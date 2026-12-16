@@ -188,7 +188,7 @@ func TestRoutingModels(t *testing.T) {
 	   {"provider":"opencode-go","provider_kind":"opencode_go","model":"deepseek-v4.1-flash","effort":"low"}]},
 	  {"kind":"quick","entries":[
 	   {"provider":"opencode-go","provider_kind":"opencode_go","model":"deepseek-v4.1-flash","effort":"high"},
-	   {"provider":"opencode-go","provider_kind":"opencode_go","model":"glm-5.3-flash"}]}]},
+	   {"provider":"opencode-free","provider_kind":"opencode_free","model":"muse-ember-1.1-free"}]}]},
 	 {"role":"reviewer","chains":[{"kind":"broad","entries":[{"provider":"codex-subscription","model":"gpt-6.2-sol"}]}]}]}`
 
 	var r evalkit.Routing
@@ -201,7 +201,7 @@ func TestRoutingModels(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{
-		"claude-subscription/claude-opus-5-5", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash",
+		"claude-subscription/claude-opus-5-5", "opencode-go/deepseek-v4.1-flash", "opencode-free/muse-ember-1.1-free",
 	}, ids)
 	assert.Equal(t, "low", got[1].Effort, "the first entry's effort")
 
@@ -227,7 +227,7 @@ func TestGatewayChat(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		assert.NoError(t, json.Unmarshal(raw, &got))
 
-		if got["model"] == "opencode-go/glm-5.3-flash" {
+		if got["model"] == "opencode-free/muse-ember-1.1-free" {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}],` +
 				`"usage":{"prompt_tokens":100,"completion_tokens":5,"cost":0.25}}`))
 
@@ -242,7 +242,7 @@ func TestGatewayChat(t *testing.T) {
 
 	gw := evalkit.Gateway{URL: srv.URL, Key: "k", HTTP: srv.Client()}
 
-	msg, usage, err := gw.Chat(t.Context(), evalkit.ParseModel("opencode-go/glm-5.3-flash"),
+	msg, usage, err := gw.Chat(t.Context(), evalkit.ParseModel("opencode-free/muse-ember-1.1-free"),
 		[]evalkit.Message{{Role: "user", Content: "hello"}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "hi", msg.Content)
