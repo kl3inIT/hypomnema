@@ -426,7 +426,7 @@ func TestFixRoundWithoutPushRereviewsOnConflictingUnchangedHead(t *testing.T) {
 	require.Len(t, w.followUps(firstReview.ID), 1, "same-head re-review is sent even when the unchanged head conflicts")
 }
 
-// Regression (PR #2805 finding 3): upgrading from schema 302 to 303 backfills review_rounds.fix_task_id from the
+// Regression (PR #2805 finding 3): upgrading to the review_rounds migration backfills review_rounds.fix_task_id from the
 // existing fix_round escalation event so an in-flight fix round created before the upgrade still triggers a re-review.
 func TestUpgradeBackfillsFixTaskIDForExistingFixRound(t *testing.T) {
 	t.Parallel()
