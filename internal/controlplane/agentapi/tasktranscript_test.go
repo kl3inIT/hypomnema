@@ -74,6 +74,10 @@ func TestAWorkerReadsOnlyItsOwnTasksTranscripts(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, text)
 	assert.True(t, isError, text)
 
+	status, text, isError = w.use(key, agenttool.ToolTaskTranscript, `{"dispatch_id":"`+d.ID+`"}`)
+	require.Equal(t, http.StatusOK, status, text)
+	assert.True(t, isError, "unknown JSON field must be rejected rather than silently listing dispatches")
+
 	chat, err := w.svc.CreateChat(ctx, "", "")
 	require.NoError(t, err)
 	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)

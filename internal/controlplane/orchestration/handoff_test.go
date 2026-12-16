@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 func handoffCall(seq int64, tool, input string) Item {
@@ -314,4 +317,95 @@ func TestATranscriptPageIsBounded(t *testing.T) {
 
 	assert.Len(t, TranscriptPageOf("dsp_a", many, 500, 0).Items, TranscriptPageMax)
 	assert.Len(t, TranscriptPageOf("dsp_a", many, 0, 0).Items, TranscriptPageDefault)
+}
+
+// Scenario (issue #689, review): a single item whose multi-byte runes exceed TranscriptAnswerBytes when JSON-encoded
+// is still bounded to TranscriptAnswerBytes; operational errors from GetDispatch are not turned into ErrNotFound.
+func TestTranscriptPageBoundsMultiByteItemAndPreservesOperationalError(t *testing.T) {
+	t.Parallel()
+
+	fourByte := []Item{handoffResult(1, strings.Repeat("😀", 9_000)+" verdict")}
+	page := TranscriptPageOf("dsp_a", fourByte, 0, TranscriptCharsMax)
+	require.Len(t, page.Items, 1)
+	assert.True(t, strings.HasSuffix(page.Items[0].Text, " verdict"))
+
+	raw, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+
+	w := fallbackWorld(t)
+	w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "do a"})
+	first := w.dispatchOf(w.schedule().Created[0])
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = w.s.TaskTranscript(canceled, first.ID, first.ID, 0, 10, 0)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNotFound)
+}
+
+// Scenario (issue #689, review): a failed edit call does not take the newest-file-change slot over an earlier
+// successful ACP patch call; when task_transcript is disallowed by the receiving worker's switches (e.g. report
+// preset), the omission note does not advertise it; a tail-cut tool result still masks a split secret.
+func TestHandoffFileChangePredicatesSwitchGatingAndTailSecretMask(t *testing.T) {
+	t.Parallel()
+
+	items := []Item{
+		{Seq: 1, Kind: ItemToolCall, CallID: "c1", Tool: "patch", Input: json.RawMessage(`{"path":"good.go"}`)},
+		{Seq: 2, Kind: ItemToolResult, CallID: "c1", Text: "patched good.go"},
+		{Seq: 3, Kind: ItemToolCall, CallID: "c2", Tool: "Edit", Input: json.RawMessage(`{"path":"bad.go"}`)},
+		{Seq: 4, Kind: ItemToolResult, CallID: "c2", Text: "old_string not found", Failed: true},
+	}
+
+	for i := range 200 {
+		seq := int64(5 + 2*i)
+		items = append(items, handoffCall(seq, "Bash", `{"command":"go test ./... `+strings.Repeat("a", 200)+`"}`),
+			handoffResult(seq+1, fmt.Sprintf("run %d ", i)+strings.Repeat("x", 1990)))
+	}
+
+	got := transcriptOf(t, HandoffSpec("s", []HandoffDispatch{{ID: "dsp_prev", Items: items}}))
+	assert.Contains(t, got, `[1] tool patch: {"path":"good.go"}`, "successful ACP patch takes the file-change slot")
+	assert.NotContains(t, got, `[3] tool Edit: {"path":"bad.go"}`, "failed Edit does not take the file-change slot")
+
+	// Switch gating through the store: a report-preset worker has no task_transcript tool, so its hand-off does not
+	// advertise it.
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "",
+		"name: reporter\ndescription: d\nruntime: claude\n"+
+			"model: {provider: claude-subscription, name: claude-opus-5-5, effort: high}\n"+
+			"fallbacks: [claude-subscription/claude-sonnet-5-5]\n"+
+			"preset: "+agenttool.PresetReport+"\n")
+	require.NoError(t, err)
+
+	w.tasks(NewTask{Ref: "r", Profile: "reporter", Spec: "do r"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+
+	longItems := make([]Item, 0, 60)
+	for i := range 30 {
+		seq := int64(1 + 2*i)
+		longItems = append(longItems, handoffCall(seq, "Bash", `{"command":"echo x"}`),
+			handoffResult(seq+1, fmt.Sprintf("run %d ", i)+strings.Repeat("x", 1990)))
+	}
+
+	_, err = w.s.AddItems(ctx, first.NodeID, first.ID, longItems)
+	require.NoError(t, err)
+
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(second.ID).Spec
+	assert.Contains(t, spec, "Left out to fit:")
+	assert.NotContains(t, spec, "task_transcript")
+
+	// A secret split across the start of a tail-cut tool result is masked by maskCut.
+	w.s.mask.Add("sk-live-secret-token-99999")
+	masked := w.s.maskCut("[51272 earlier bytes not kept] …\nret-token-99999\n--- FAIL: TestX")
+	assert.NotContains(t, masked, "ret-token-99999")
+	assert.Contains(t, masked, "--- FAIL: TestX")
 }

@@ -431,3 +431,12 @@ func TestLive(t *testing.T) {
 
 	evalkit.RunLive(t, opts, worker.Eval(t, cases))
 }
+
+func TestTranscriptAnswerAllowsCurrentDispatch(t *testing.T) {
+	t.Parallel()
+
+	c := worker.Case{Handoff: []worker.HandoffDispatch{{ID: "dsp_prev"}}}
+	got := c.Defaults("task_transcript", map[string]any{"dispatch": "dsp_evalcase"})
+	assert.Contains(t, got, `"dispatch":"dsp_evalcase"`)
+	assert.NotContains(t, got, "not a Dispatch of your Task")
+}

@@ -60,3 +60,21 @@ func TestLongItemsAreCut(t *testing.T) {
 
 	assert.LessOrEqual(t, total, nodeproto.MaxBatchBytes)
 }
+
+// Scenario (issue #689): a tool result over the 64 KiB node limit (such as a verbose go test run) keeps its tail,
+// where the verdict sits, so a hand-off and task_transcript see which test failed instead of the opening lines.
+func TestLongToolResultKeepsItsTail(t *testing.T) {
+	t.Parallel()
+
+	out := strings.Repeat("=== RUN   TestPadding\n", 3800) + "--- FAIL: TestVerdictAtEnd (0.01s)\nFAIL\n"
+	require.Greater(t, len(out), nodeproto.MaxItemBytes)
+
+	cut := Fit([]nodeproto.Item{{Kind: nodeproto.ItemToolResult, CallID: "call_1", Text: out, Failed: true}})
+	require.Len(t, cut, 1)
+
+	raw, err := json.Marshal(cut[0])
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), nodeproto.MaxItemBytes)
+	assert.Contains(t, cut[0].Text, "--- FAIL: TestVerdictAtEnd (0.01s)\nFAIL\n")
+	assert.Contains(t, cut[0].Text, "earlier bytes not kept]")
+}
