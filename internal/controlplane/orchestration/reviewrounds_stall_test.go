@@ -371,7 +371,8 @@ func TestEndedAuthorIgnoresCachedStaleHead(t *testing.T) {
 	// During the first (host) read in the pass, a webhook observes secondHead at T2 > T1, then the clock moves to T3
 	// before settleEndedTaskPullRequests consumes the cached snapshot of firstHead.
 	calls := 0
-	err = w.s.FollowPullRequests(t.Context(), func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+	err = w.s.FollowPullRequests(t.Context(), func(ctx context.Context, f FollowedRequest,
+	) (githost.Request, githost.RequestState, error) {
 		calls++
 		st := green(firstHead, "")
 		st.Branch = TaskPushBranch(author.ID, "")
