@@ -32,7 +32,7 @@ func TestRolesRoutingFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, defaultChains, "implementer/broad\t#1\tclaude\tclaude-subscription/claude-opus-5-5\t")
 	assert.Contains(t, defaultChains, "architect/broad\t#1\tclaude\tclaude-subscription/claude-fable-5-2\t")
-	assert.Contains(t, defaultChains, "implementer/quick\t#2\tomp\topencode-go/DeepSeek V4.1 Flash 1017\t")
+	assert.Contains(t, defaultChains, "implementer/quick\t#4\tomp\topencode-go/DeepSeek V4.1 Flash 1017\t")
 	assert.Contains(t, defaultChains, "reviewer/quick\t#1\tcodex\tcodex-subscription/gpt-6.2-sol\t")
 
 	// Reverse: once a custom mapping is stored via routing-apply, --chains prints the saved chains, not the default.

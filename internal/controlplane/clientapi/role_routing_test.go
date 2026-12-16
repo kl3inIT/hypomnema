@@ -248,9 +248,9 @@ func TestRoleRoutingChainsMatchesEffectiveDefaultBeforeSaveAndStoredAfterSave(t 
 
 	// Default chain includes opencode-go/deepseek-v4.1-flash on implementer/quick with its full catalog name.
 	implQuick := resp.JSON200.Roles[0].Chains[2].Entries
-	require.GreaterOrEqual(t, len(implQuick), 2)
-	assert.Equal(t, "deepseek-v4.1-flash", implQuick[1].Model)
-	assert.Equal(t, "DeepSeek V4.1 Flash 1017", val(implQuick[1].DisplayName))
+	require.GreaterOrEqual(t, len(implQuick), 4)
+	assert.Equal(t, "deepseek-v4.1-flash", implQuick[3].Model)
+	assert.Equal(t, "DeepSeek V4.1 Flash 1017", val(implQuick[3].DisplayName))
 
 	// Reverse: after saving a custom mapping, GET /role-routing/chains returns the saved mapping, not the default.
 	savedYAML := `implementer:
