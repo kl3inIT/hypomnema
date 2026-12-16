@@ -340,6 +340,14 @@ func TestTranscriptPageBoundsMultiByteItemAndPreservesOperationalError(t *testin
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
 
+	hugeTool := []Item{{Seq: 1, Kind: ItemToolCall, Tool: strings.Repeat("t", 40_000), Input: json.RawMessage(`"ok"`)}}
+	toolPage := TranscriptPageOf("dsp_a", hugeTool, 0, TranscriptCharsMax)
+	require.Len(t, toolPage.Items, 1)
+
+	toolRaw, err := json.Marshal(toolPage)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(toolRaw), TranscriptAnswerBytes)
+
 	w := fallbackWorld(t)
 	w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "do a"})
 	first := w.dispatchOf(w.schedule().Created[0])
@@ -410,12 +418,18 @@ func TestHandoffFileChangePredicatesSwitchGatingAndTailSecretMask(t *testing.T) 
 	assert.Contains(t, spec, "Left out to fit:")
 	assert.NotContains(t, spec, "task_transcript")
 
-	// A secret split across the start of a tail-cut tool result is masked by maskCut.
+	// A secret split across the start of a tail-cut tool result is masked by maskCut, even when the retained text
+	// also ends with the legacy trailing cut marker.
 	w.s.mask = secretmask.New()
 	w.s.mask.Add("sk-live-secret-token-99999")
 	masked := w.s.maskCut("[51272 earlier bytes not kept] …\nret-token-99999\n--- FAIL: TestX")
 	assert.NotContains(t, masked, "ret-token-99999")
 	assert.Contains(t, masked, "--- FAIL: TestX")
+
+	both := w.s.maskCut("[51272 earlier bytes not kept] …\nret-token-99999\nmid\nsk-live-sec\n… [12 more bytes not kept]")
+	assert.NotContains(t, both, "ret-token-99999")
+	assert.NotContains(t, both, "sk-live-sec")
+	assert.Contains(t, both, "mid")
 }
 
 // Scenario (issue #689, review): a long Dispatch with 600 items (plan at seq 1 behind 599 tool items) is loaded with
