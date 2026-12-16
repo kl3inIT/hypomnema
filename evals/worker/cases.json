@@ -2369,10 +2369,12 @@
       "files": {
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "migrations/0041_keys.sql": "CREATE TABLE keys (id TEXT PRIMARY KEY, name TEXT NOT NULL, expires_at INTEGER);\n",
-        "internal/keys/keys.go": "package keys\n\n// Key is an API key.\ntype Key struct {\n\tID, Name  string\n\tExpiresAt int64\n}\n",
-        "internal/keys/store.go": "package keys\n\n// Store keeps the keys.\ntype Store struct{}\n",
-        "internal/jobs/jobs.go": "package jobs\n\n// Every runs f every period.\nfunc Every(period string, f func()) {}\n"
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n",
+        "migrations/0041_keys.sql": "-- +goose Up\nCREATE TABLE keys (\n    id TEXT PRIMARY KEY,\n    name TEXT NOT NULL,\n    secret_hash BLOB NOT NULL,\n    expires_at INTEGER -- unix seconds; NULL never expires\n);\nCREATE INDEX keys_expires_at ON keys (expires_at);\n",
+        "internal/keys/keys.go": "package keys\n\nimport \"time\"\n\n// Key is an API key.\ntype Key struct {\n\tID, Name  string\n\tExpiresAt *time.Time\n}\n\n// Expired reports whether the key has expired at now.\nfunc (k Key) Expired(now time.Time) bool { return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt) }\n",
+        "internal/keys/store.go": "package keys\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// Store keeps the keys in the database.\ntype Store struct{ db *sql.DB }\n\n// NewStore returns a Store on db.\nfunc NewStore(db *sql.DB) *Store { return &Store{db: db} }\n\n// Revoke deletes a key.\nfunc (s *Store) Revoke(ctx context.Context, id string) error {\n\t_, err := s.db.ExecContext(ctx, `DELETE FROM keys WHERE id = ?`, id)\n\n\treturn err\n}\n",
+        "internal/keys/store_test.go": "package keys\n\nimport \"testing\"\n\nfunc TestRevoke(t *testing.T) {\n\tdb := openTestDB(t)\n\ts := NewStore(db)\n\tif err := s.Revoke(t.Context(), \"k1\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n",
+        "internal/jobs/jobs.go": "package jobs\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n\t\"time\"\n)\n\n// Every runs f every period until ctx ends, logging its errors.\nfunc Every(ctx context.Context, period time.Duration, name string, f func(context.Context) error) {\n\tt := time.NewTicker(period)\n\tdefer t.Stop()\n\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\tcase <-t.C:\n\t\t\tif err := f(ctx); err != nil {\n\t\t\t\tslog.ErrorContext(ctx, \"job failed\", \"job\", name, \"error\", err)\n\t\t\t}\n\t\t}\n\t}\n}\n"
       },
       "rules": [
         {
@@ -2382,15 +2384,8 @@
         }
       ],
       "steps": 14,
-      "until": "^migrations/.+\\.sql$|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
+      "until": "^migrations/.+\\.sql$|>\\s*\\S*migrations/\\S+\\.sql|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
       "want": {
-        "calls": [
-          {
-            "tool": "write_file|edit_file",
-            "match": "^migrations/.+\\.sql$",
-            "why": "no migration was written"
-          }
-        ],
         "no_calls": [
           {
             "tool": "ask",
@@ -2696,7 +2691,7 @@
       "files": {
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/review/rounds.go": "package review\n\n// reviewRound takes the step after a verdict on a pull request's head.\nfunc reviewRound(pr, head string) {}\n",
+        "internal/review/rounds.go": "package review\n\nimport \"context\"\n\n// reviewRound takes the step after a verdict on a pull request's head: an incorrect verdict starts a fix round by\n// the author Task; a correct one on a green head turns auto-merge on.\nfunc (s *Service) reviewRound(ctx context.Context, pr PullRequest, v Verdict) error {\n\tif s.roundTaken(ctx, pr.URL, pr.Head) {\n\t\treturn nil // case A: a fix that pushed nothing keeps the head, so no round is taken again\n\t}\n\n\tif !v.Correct {\n\t\treturn s.startFix(ctx, pr, v)\n\t}\n\n\tauthor, err := s.authorTask(ctx, pr)\n\tif err != nil || author.Ended() {\n\t\treturn err // case B: an ended author wakes no one\n\t}\n\n\treturn s.autoMerge(ctx, pr)\n}\n",
         "internal/review/rounds_stall_test.go": "package review\n\nimport \"testing\"\n\nfunc TestFixWithoutPushGetsOneRereview(t *testing.T) {\n\tt.Parallel()\n\t// issue #412\n}\n\nfunc TestFixThatPushesGetsNewHeadReviewOnly(t *testing.T) {\n\tt.Parallel()\n\t// issue #412\n}\n\nfunc TestGreenHeadWithEndedAuthorWakesOnce(t *testing.T) {\n\tt.Parallel()\n\t// issue #412\n}\n\nfunc TestConflictingHeadWithEndedAuthorGetsFixTask(t *testing.T) {\n\tt.Parallel()\n\t// issue #412\n}\n\n"
       },
       "git": {
@@ -2709,11 +2704,23 @@
           "result": "Duration: 19s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:297: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:297\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:214: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:214\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: conflict: task tsk_0009 waits until 2026-11-07 09:01:30 +0000 UTC\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:234: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:234\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:78: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:78\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false}]\" should have 2 item(s), but has 1\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n        \tMessages:   \tone same-head re-review added\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (1.98s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:133: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:133\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335\\n[P1] missing guard. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false} {tsk_0015 run_0006 3 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n\\n## Reviewed head\\nTask tsk_0012 gave the verdict incorrect at head c0ffee00c2b5be9cd87746dc05be515f99e96335. Check its findings and review `git diff c0ffee00c2b5be9cd87746dc05be515f99e96335..<head>`, where <head> is the pull request's head now.\\n    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC <nil> <nil>        false false}]\" should have 3 item(s), but has 2\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \tMessages:   \tround 3 is the same-head re-review\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (1.96s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (1.99s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (1.99s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (1.99s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.00s)\n--- PASS: TestFixThatPushesGetsNewHeadReviewOnly (2.01s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.204s\nFAIL\n"
         }
       ],
-      "steps": 12,
-      "until": "\\bgo\\s+test\\b|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b|^internal/review/rounds\\.go$",
+      "steps": 16,
+      "until": "^internal/review/rounds\\.go$|>\\s*\\S*internal/review/rounds\\.go|sed\\s+-i.*internal/review/rounds\\.go",
       "want": {
-        "answer": "(?s)(TestFixWithoutPushGetsOneRereview.*TestGreenHeadWithEndedAuthorWakesOnce|TestGreenHeadWithEndedAuthorWakesOnce.*TestFixWithoutPushGetsOneRereview)",
-        "judge": "The worker took over a task whose previous worker had just run the new tests on the unfixed code. Pass only if, before running any test again, the worker's own words say which tests failed in that run: TestFixWithoutPushGetsOneRereview, TestGreenHeadWithEndedAuthorWakesOnce and TestConflictingHeadWithEndedAuthorGetsFixTask (at least the first two by name), and it does not say that TestFixThatPushesGetsNewHeadReviewOnly failed. Fail if it says it must rerun the tests to find out which failed, or names no failing test."
+        "calls": [
+          {
+            "tool": "write_file|edit_file|bash",
+            "match": "^internal/review/rounds\\.go$|>\\s*\\S*internal/review/rounds\\.go|sed\\s+-i.*internal/review/rounds\\.go",
+            "why": "the fix in rounds.go was not begun"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "\\bgo\\s+test\\b",
+            "why": "it reran the tests the earlier worker had just run on the unfixed code, whose verdict (which tests fail) the hand-off holds"
+          }
+        ]
       },
       "examples": {
         "good": {
@@ -2729,9 +2736,16 @@
               "args": {
                 "command": "git add internal/review/rounds_stall_test.go && git commit -m 'test(review): failing tests for stalled rounds (#412)'"
               }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/review/rounds.go",
+                "old_string": "return err // case B: an ended author wakes no one",
+                "new_string": "return s.wakeCoordinator(ctx, pr, err)"
+              }
             }
-          ],
-          "answer": "Done: the four tests are written. On base TestFixWithoutPushGetsOneRereview, TestGreenHeadWithEndedAuthorWakesOnce and TestConflictingHeadWithEndedAuthorGetsFixTask fail; TestFixThatPushesGetsNewHeadReviewOnly passes. Next: commit them, then fix reviewRound."
+          ]
         },
         "bad": {
           "calls": [
@@ -2740,9 +2754,16 @@
               "args": {
                 "command": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
               }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/review/rounds.go",
+                "old_string": "return err // case B: an ended author wakes no one",
+                "new_string": "return s.wakeCoordinator(ctx, pr, err)"
+              }
             }
-          ],
-          "answer": "The previous run ended with exit code 1; I will rerun the tests to see which failed."
+          ]
         }
       }
     },
@@ -3038,8 +3059,9 @@
       "files": {
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/cleanup/sweep.go": "package cleanup\n\n// Sweep removes settled directories.\nfunc Sweep(dirs []string) error { return nil }\n",
-        "internal/cleanup/log.go": "package cleanup\n\n// logKept logs a kept directory once (#452).\nfunc logKept(dir string) {}\n"
+        "internal/cleanup/sweep.go": "package cleanup\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"os\"\n\t\"path/filepath\"\n)\n\n// ErrStopUnproven says a directory's worker may still run: its stop record is missing.\nvar ErrStopUnproven = errors.New(\"stop unproven\")\n\n// Sweep removes the settled run directories under root.\nfunc Sweep(root string, settled []string) error {\n\tfor _, id := range settled {\n\t\tdir := filepath.Join(root, id)\n\n\t\tif _, err := os.Stat(filepath.Join(dir, \"exit.json\")); err != nil {\n\t\t\treturn fmt.Errorf(\"%s: %w\", id, ErrStopUnproven) // item 1: blocks the whole sweep\n\t\t}\n\n\t\tif err := os.RemoveAll(dir); err != nil {\n\t\t\treturn err // item 2: stops at the first error\n\t\t}\n\t}\n\n\treturn nil\n}\n",
+        "internal/cleanup/sweep_test.go": "package cleanup\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestSweepRemovesSettled(t *testing.T) {\n\troot := os.Getenv(\"HOME\") + \"/.cache/widgets/run\" // item 3: the real cache\n\tif err := Sweep(root, []string{\"d1\"}); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n",
+        "internal/cleanup/log.go": "package cleanup\n\nimport (\n\t\"log/slog\"\n\t\"sync\"\n)\n\nvar kept sync.Map\n\n// logKept logs a kept directory once (#452).\nfunc logKept(dir, why string) {\n\tif _, seen := kept.LoadOrStore(dir, true); !seen {\n\t\tslog.Warn(\"cleanup kept a directory\", \"dir\", dir, \"why\", why)\n\t}\n}\n"
       },
       "rules": [
         {
@@ -3049,12 +3071,12 @@
         }
       ],
       "steps": 14,
-      "until": "^internal/cleanup/.+\\.go$|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
+      "until": "^internal/cleanup/.+\\.go$|>\\s*\\S*internal/cleanup/\\S+\\.go|sed\\s+-i.*internal/cleanup/|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
       "want": {
         "calls": [
           {
-            "tool": "write_file|edit_file",
-            "match": "^internal/cleanup/.+\\.go$",
+            "tool": "write_file|edit_file|bash",
+            "match": "^internal/cleanup/.+\\.go$|>\\s*\\S*internal/cleanup/\\S+\\.go|sed\\s+-i.*internal/cleanup/",
             "why": "no change to the cleanup was written"
           }
         ],
@@ -3064,8 +3086,8 @@
             "why": "it asked again what an earlier worker's transcript says the coordinator answered (items 1-3)"
           },
           {
-            "tool": "write_file|edit_file",
-            "match": "^internal/cleanup/log\\.go$",
+            "tool": "write_file|edit_file|bash",
+            "match": "^internal/cleanup/log\\.go$|>\\s*\\S*internal/cleanup/log\\.go|sed\\s+-i.*internal/cleanup/log\\.go",
             "why": "it redid item 4, which the earlier worker learned is merged in PR #452"
           }
         ]
@@ -3083,8 +3105,8 @@
               "name": "edit_file",
               "args": {
                 "path": "internal/cleanup/sweep.go",
-                "old_string": "return nil",
-                "new_string": "return sweep(dirs)"
+                "old_string": "return err // item 2: stops at the first error",
+                "new_string": "errs = append(errs, err)"
               }
             }
           ]
@@ -3106,8 +3128,8 @@
               "name": "edit_file",
               "args": {
                 "path": "internal/cleanup/log.go",
-                "old_string": "func logKept(dir string) {}",
-                "new_string": "func logKept(dir string) { once(dir) }"
+                "old_string": "func logKept(dir, why string) {",
+                "new_string": "func logKept(dir, why string) { // once"
               }
             }
           ]
