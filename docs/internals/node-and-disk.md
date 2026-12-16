@@ -191,13 +191,26 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   [2026-12-11-dispatch-docker-cleanup.md](../research/2026-12-11-dispatch-docker-cleanup.md).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
-- **Legacy run directories are kept (issue #2577).** A run directory from before `shim.identity` existed
-  (landed 2026-11-19) has `shim.pid` and often a confirmed `exit.json`, but no identity, so `shim.Proof` stops at
-  "the shim's recorded identity cannot be read" before its boot check: not even a reboot frees it. Nothing else
-  proves its worker gone. Those workers ran before Dispatch scopes existed (2026-11-28), so the Dispatch's named
-  scope is empty or gone whether or not they live; the old shim wrote `exit.json` once its direct child ended, while
-  that child's children could still use the worktree; and those versions set no `HYPOMNEMA_DISPATCH_ID` tag to scan
-  for. Such a directory, and a worktree whose Dispatch has one, stays until the owner decides how to free them.
+- **Legacy run directories go after a reboot, and only then (issue #2577).** A run directory from before
+  `shim.identity` existed (landed 2026-11-19) has `shim.pid` and often a confirmed `exit.json`, but no identity, so
+  there is no boot ID to compare. Those workers ran before Dispatch scopes existed (2026-11-28), so the Dispatch's
+  named scope is empty or gone whether or not they live; the old shim wrote `exit.json` once its direct child ended,
+  while that child's children could still use the worktree; and those versions set no `HYPOMNEMA_DISPATCH_ID` tag to
+  scan for. The one proof taken is the boot's, by time (owner, 2026-12-16): on Linux, a `shim.pid` whose mtime is at
+  least `shim.BootMargin` (1 h) before `/proc/stat`'s `btime` was written in an earlier boot, and its processes cannot
+  be alive (`shim.WrittenBeforeBoot`). The margin keeps a file stamped before an early-boot clock step from passing
+  for an old one. A directory with `shim.identity`, readable or not, is never judged by it, and macOS keeps legacy
+  directories (its boot time moves with the clock, `internal/node/shim/boot_darwin.go`). Each path freed by this proof,
+  a run directory's or a worktree whose accepted Dispatches it proves stopped, logs one `node.stop_proven_by_boot`
+  line naming it. A legacy directory written in the current boot stays.
+- **What stays kept (issue #2577).** A worktree one of whose accepted Dispatches has no run directory is kept
+  ("run directory is missing"): a run directory has not always been removed only after a proven stop. Node versions
+  before #859 (2026-11-18) removed it in `Supervisor.Release` right after a bare `shim.Kill`, and at a launch, with no
+  proof; only the run GC of #2082 (2026-12-05) removed one after `stoppedForRemoval`, and since #2099 the GC keeps
+  the directory with its trim mark. Nothing left on the node tells these apart. An adopted Dispatch with no live
+  holder ("no verified scope … adopted …") is kept too: that check is reached only for a shim whose `shim.identity`
+  names the current boot (`shim.look`), so it and its adoption are of this boot and the boot proof cannot apply; an
+  adopted shim of an earlier boot is freed by the boot-ID check, a legacy one by the proof above.
 - **A lost worker is reported, never killed by the daemon.** When a Dispatch's shim is gone while live processes of its
   verified scope remain and its stop is not proven (#1705), the Supervisor says so with the scope's live count
   (`runner.Supervisor.WorkerLost`), the daemon puts it on the lease heartbeat (`nodeproto.DispatchHeartbeat.WorkerLost`),

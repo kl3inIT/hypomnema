@@ -14,6 +14,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -304,6 +305,7 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 			keepDispatches(kept, tree.Dispatches)
 			continue
 		}
+		byBoot := d.provenByBoot(tree.Dispatches)
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
 		if errors.Is(err, diskguard.ErrDirty) && tree.HasRepo && d.dirtyWorktreeDue(tree) {
@@ -317,6 +319,11 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		if err != nil || r.DryRun {
 			keepDispatches(kept, tree.Dispatches)
 			continue
+		}
+		if len(byBoot) > 0 {
+			d.logger.InfoContext(ctx, "freed a worktree: its legacy Dispatches' stop is proven by the boot",
+				slog.String("event", "node.stop_proven_by_boot"), slog.String("path", tree.Path),
+				slog.Any("dispatch_ids", byBoot), slog.String("proof", shim.BootProof))
 		}
 		runDir := filepath.Dir(tree.Path)
 		if ctx.Err() == nil {
@@ -398,6 +405,21 @@ func awaitCleanup(ctx context.Context, out chan<- nodeproto.Message, acks <-chan
 			return nodeproto.CleanupAck{}, ctx.Err()
 		}
 	}
+}
+
+// provenByBoot names the Dispatches whose legacy run directory proves their stop by the boot (shim.WrittenBeforeBoot,
+// issue #2577), for the line that logs a worktree's freeing on that proof as CleanRunDir logs a run directory's.
+func (d *Daemon) provenByBoot(ids []string) []string {
+	if d.cfg.Maintenance.ShimRoot == "" {
+		return nil
+	}
+	var out []string
+	for _, id := range ids {
+		if platform.IsID("dsp", id) && shim.WrittenBeforeBoot(filepath.Join(d.cfg.Maintenance.ShimRoot, id)) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // worktreeStopped says whether every Dispatch of a worktree is proven stopped: nil, or why not, as Maintenance's

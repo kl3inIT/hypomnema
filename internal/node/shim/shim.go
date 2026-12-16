@@ -846,7 +846,8 @@ const StrictReason = "no memory scope: a stop cannot be proven (strict rule)"
 
 // Proof says, reading only and at once, whether the worker of the shim recorded in the run directory dir ended, by
 // N3 of the joint design for issues #1546 and #1548 as issue #1705's D3 states it, and why not: (c) no PID recorded;
-// (a) the shim recorded in another boot; on a node with scopes only, (b) the shim's pid dead, its group gone, no live
+// (a) the shim recorded in another boot, or, with no identity recorded, its PID written before this boot
+// (WrittenBeforeBoot); on a node with scopes only, (b) the shim's pid dead, its group gone, no live
 // process of its session, and the Dispatch's verified scope holding no live process over its subtree. That scope is
 // an adopted worker's holder's (scope.Dir, with only scope.Holder left in any cgroup.procs of the subtree: (b2)), else
 // the one the shim recorded in its identity, empty or gone ((b1)). It never writes and never signals. The reasons name
@@ -864,6 +865,9 @@ func Proof(dir string, scope Scope) (bool, string) {
 // the shim's group to be gone too, apart from the scan of its session.
 func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 	if _, err := os.Lstat(filepath.Join(dir, PIDFile)); errors.Is(err, os.ErrNotExist) {
+		return true, true, ""
+	}
+	if WrittenBeforeBoot(dir) {
 		return true, true, ""
 	}
 	identity, err := recordedIdentity(dir)
@@ -1026,6 +1030,35 @@ func PID(dir string) (int, error) {
 }
 
 const identityFile = "shim.identity"
+
+// BootMargin is how much earlier than the current boot a legacy shim.pid must have been written for its stop to be
+// proven (WrittenBeforeBoot): a clock stepped at boot, before NTP synced it, may stamp a file of this boot with an
+// earlier time; an hour covers such a step (the coordinator's guard on issue #2577; inference, no reference has one).
+const BootMargin = time.Hour
+
+// BootProof names the proof WrittenBeforeBoot gives, for the line that logs a freeing it allowed.
+const BootProof = "shim.pid was written before this boot (/proc/stat btime) and the directory has no shim.identity"
+
+// WrittenBeforeBoot says the run directory dir is a legacy one, written by a node from before shim.identity, whose
+// shim.pid was written at least BootMargin before the current boot: its shim and worker, processes of an earlier
+// boot, cannot be alive. It is the proof of the boot-ID check (rebooted), extended to a directory that recorded no
+// identity, by the file's time against the boot's (the owner's decision of 2026-12-16 on issue #2577). Only Linux
+// tells the boot's time (bootTime); macOS's kern.boottime moves with the clock (boot_darwin.go), so there a legacy
+// directory stays kept. A directory with shim.identity, readable or not, is never judged by it.
+func WrittenBeforeBoot(dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, identityFile)); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(dir, PIDFile))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	boot, err := bootTime()
+	if err != nil {
+		return false
+	}
+	return info.ModTime().Before(boot.Add(-BootMargin))
+}
 
 // BootID is the machine's boot ID, the one a shim's identity is checked with: the kernel's on Linux, empty on a
 // system without one. The node says it at hello (issue #1608).
