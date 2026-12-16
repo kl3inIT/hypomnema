@@ -136,7 +136,10 @@ func (c Case) transcriptAnswer(args map[string]any) string {
 		}
 	}
 
-	raw, _ := json.Marshal(out)
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return err.Error()
+	}
 
 	return string(raw)
 }
