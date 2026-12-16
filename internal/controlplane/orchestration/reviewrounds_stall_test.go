@@ -39,115 +39,116 @@ func (w *reviewWorld) finishCrossVendorReview(reviewerNode Node, taskID, summary
 	require.NoError(w.t, w.finish(w.begin(dispatches[0]), outcome))
 }
 
+// finishFollowUpReview runs the follow-up sent to review Task id and ends it with summary.
+func (w *reviewWorld) finishFollowUpReview(id, summary string) {
+	w.t.Helper()
+
+	next, err := w.create(id, DispatchSpec{Continue: true})
+	require.NoError(w.t, err)
+	acc, err := w.s.AcceptDispatch(w.t.Context(), w.call(next, 0))
+	require.NoError(w.t, err)
+	call := w.call(next, acc.Epoch)
+	require.NoError(w.t, w.s.ReportStarted(w.t.Context(), call, "pid:43@2", "sess_1"))
+
+	outcome := success(summary)
+	outcome.Result.Evidence = nil
+	require.NoError(w.t, w.finish(call, outcome))
+}
+
 // Scenario (issue #2804, vmap-cdp !207 / !206): a review finds the pull request incorrect for missing evidence; the
 // fix-round Task runs what was missing, updates the pull request's Verification section without pushing a new commit,
-// and succeeds. The control plane starts one same-head re-review itself, saying the head is unchanged and answered in
-// the description/Verification, and never doubles it on a second read or after a restart. The re-review counts toward
-// the review round limit as a round does today.
+// and succeeds. The control plane sends the review Task one same-head follow-up itself (the review reference's step
+// 6: a new review Task of that head is refused), saying the head is unchanged and giving the author's answer, and
+// never doubles it on a second read or after a restart. The re-review counts as a review round.
 func TestFixRoundWithoutPushGetsOneSameHeadRereview(t *testing.T) {
 	t.Parallel()
 
-	t.Run("rereview passes and moves to auto-merge", func(t *testing.T) {
-		t.Parallel()
+	const answer = "Ran e2e and wrote the result into the pull request's Verification section; no push needed."
 
-		w := newReviewWorld(t)
-		reviewNode := w.enableCrossVendorReviewer()
-		author := w.author("narrow", "Add the push retry guard.")
-		firstReview := w.verdict(firstHead, evidenceMissingFinding)
+	fixRound := func(t *testing.T, w *reviewWorld, author Task) Task {
+		t.Helper()
 
+		w.branchHello(w.node.ID, true)
 		w.pr = green(firstHead, "")
 		w.pr.Branch = TaskPushBranch(author.ID, "")
 		w.follow()
 
 		fixes := w.continuations(author.ID)
 		require.Len(t, fixes, 1, "one fix round")
-		fix := fixes[0]
 
-		// The fix round updates Verification without pushing a new commit.
 		w.advance(time.Minute)
-		_, c := w.start(fix.ID)
-		require.NoError(t, w.finish(c, withPR(
-			success("Ran e2e and wrote the result into the pull request's Verification section; no push needed."),
-			startedPR,
-		)))
+		_, c := w.start(fixes[0].ID)
+		require.NoError(t, w.finish(c, withPR(success(answer), startedPR)))
+
+		return fixes[0]
+	}
+
+	t.Run("rereview passes and moves to auto-merge", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("narrow", "Add the push retry guard.")
+		firstReview := w.verdict(firstHead, evidenceMissingFinding)
+		fix := fixRound(t, w, author)
 
 		w.drainWakes()
 		w.follow()
 
-		reviews := w.reviews()
-		require.Len(t, reviews, 2, "one same-head re-review added")
-		rereview := reviews[1]
-		assert.Equal(t, "reviewer", rereview.Profile)
-		assert.Equal(t, "narrow", rereview.Kind)
-		assert.Equal(t, "medium", rereview.Effort)
-		assert.Equal(t, TaskReady, rereview.Status)
-		assert.Contains(t, rereview.Spec, "Review pull request: "+startedPR+"\nHead: "+firstHead)
-		assert.Contains(t, rereview.Spec, "head is unchanged")
-		assert.Contains(t, rereview.Spec, "description/Verification")
-		assert.Contains(t, rereview.Spec, "## Earlier review (Task "+firstReview.ID+")\n\n"+evidenceMissingFinding)
-		assert.Contains(t, rereview.Spec, "## The author's answer (Task "+fix.ID+")")
-		assert.Contains(t, rereview.Spec, "Add the push retry guard.")
+		assert.Len(t, w.reviews(), 1, "no new review Task: a head gets one verdict")
+
+		notes := w.followUps(firstReview.ID)
+		require.Len(t, notes, 1, "one same-head follow-up on the review Task")
+		assert.Contains(t, notes[0].Note, "head is unchanged")
+		assert.Contains(t, notes[0].Note, "description/Verification")
+		assert.Contains(t, notes[0].Note, "## The author's answer (Task "+fix.ID+")\n\n"+answer)
+		assert.Empty(t, w.followUps(fix.ID), "no auto-merge follow-up while the head's verdict is incorrect")
 
 		wakes := undeliveredWakes(t, w.world, w.chat)
 		require.Len(t, wakes, 1)
-		assert.Contains(t, wakes[0], rereview.ID)
+		assert.Contains(t, wakes[0], firstReview.ID)
 
 		// A second read and a restart never double the re-review.
 		w.follow()
 		w.followWith(w.restarted())
-		assert.Len(t, w.reviews(), 2, "no duplicate same-head re-review")
+		assert.Len(t, w.followUps(firstReview.ID), 1, "no duplicate same-head follow-up")
 
-		// Once the re-review comes back correct at the same head, the follow-up proceeds on the fix round Task.
+		// Its verdict replaces the first at the same head, and the head moves on to auto-merge.
 		w.advance(time.Minute)
-		w.finishCrossVendorReview(reviewNode, rereview.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+		w.finishFollowUpReview(firstReview.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
 		w.follow()
-		assert.Len(t, w.followUps(fix.ID), 1, "correct re-review moves on to auto-merge follow-up")
+		assert.Len(t, w.followUps(fix.ID), 1, "a correct re-review moves on to the auto-merge follow-up")
 	})
 
 	t.Run("rereview counts toward the review round limit", func(t *testing.T) {
 		t.Parallel()
 
 		w := newReviewWorld(t)
-		reviewNode := w.enableCrossVendorReviewer()
 		author := w.author("narrow", "Add the push retry guard.")
 
-		// Round 1 on secondHead ended incorrect; author pushed firstHead and round 2 ended incorrect.
+		// Round 1 ended incorrect on secondHead; the author pushed firstHead and round 2 ended incorrect there.
 		w.verdict(secondHead, "Verdict: incorrect\nHead: "+secondHead+"\n[P1] missing guard.")
 		w.advance(time.Minute)
-		w.verdict(firstHead, evidenceMissingFinding)
-
-		w.pr = green(firstHead, "")
-		w.pr.Branch = TaskPushBranch(author.ID, "")
-		w.follow()
-
-		fixes := w.continuations(author.ID)
-		require.Len(t, fixes, 1)
-		fix := fixes[0]
-
-		w.advance(time.Minute)
-		_, c := w.start(fix.ID)
-		require.NoError(t, w.finish(c, withPR(success("Updated Verification; no push."), startedPR)))
+		review := w.verdict(firstHead, evidenceMissingFinding)
+		fixRound(t, w, author)
 
 		w.follow()
-		reviews := w.reviews()
-		require.Len(t, reviews, 3, "round 3 is the same-head re-review")
+		require.Len(t, w.followUps(review.ID), 1, "two rounds so far: the re-review is the third")
 
 		w.advance(time.Minute)
-		w.finishCrossVendorReview(reviewNode, reviews[2].ID, evidenceMissingFinding)
+		w.finishFollowUpReview(review.ID, evidenceMissingFinding)
 
-		// Three rounds ended incorrect (round 1 on secondHead, round 2 on firstHead, round 3 re-review on firstHead):
-		// the owner's Inbox holds the review limit item and no further automatic review or fix is started.
+		// Three rounds ended incorrect: the owner's Inbox holds the review limit item and nothing more is started.
 		items, err := w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
 		require.NoError(t, err)
-		assert.Len(t, items, 1, "re-review counted as round 3 toward the review round limit")
+		assert.Len(t, items, 1, "the re-review counted as round 3 toward the review round limit")
 
 		w.follow()
-		assert.Len(t, w.reviews(), 3, "no automatic review past the limit")
+		assert.Len(t, w.followUps(review.ID), 1, "no second re-review of that head")
 		assert.Len(t, w.continuations(author.ID), 1, "no automatic fix past the limit")
 	})
 }
 
-// Scenario (issue #2804): a fix round that did push a new head keeps today's behaviour: one review of the new head
+// Scenario (issue #2804): a fix round that did push a new head keeps today's behavior: one review of the new head
 // only, no same-head re-review of the old head.
 func TestFixRoundThatPushesGetsNewHeadReviewOnly(t *testing.T) {
 	t.Parallel()

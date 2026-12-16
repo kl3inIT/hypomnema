@@ -1403,6 +1403,7 @@ type ReviewRound struct {
 	Action      string
 	TaskID      string
 	At          int64
+	FixTaskID   sql.NullString
 }
 
 type ReviewStallTodo struct {
