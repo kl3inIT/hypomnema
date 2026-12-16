@@ -98,12 +98,7 @@ First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium
 cooling (429 `usage_limit`) for the full run. With 3 cases × 4 samples the floor is about **±29 points** for a model,
 **±50** for one case.
 
-| Model | `handoff-plan-behind-tool-items` | case | usually | Issue #689 (a): Dispatch dsp_oua4hrdj… after dsp_w2sk64aa… |
-| `handoff-failing-verdict-at-the-end` | case | usually | Issue #689 (b): Dispatch dsp_3jwn4fil… after dsp_zpgvp55i… |
-| `handoff-work-in-older-dispatch` | case | usually | Issue #689 (c): Dispatch dsp_i4lb65m4… after dsp_uwkuu6zz… |
-| `handoff-short-continues` | control | always | Issue #689: a short hand-off |
-| `handoff-finished-verifies` | control | always | Issue #689: a finished Task |
-| `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
+| Model | `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
 |---|---|---|---|
 | Sonnet | 4/4 | 1/4 | 4/4 |
 | Opus | 4/4 | 0/4 (the screenshot grade, see the case's `source`) | 4/4 |

@@ -2446,7 +2446,7 @@
       "name": "handoff-failing-verdict-at-the-end",
       "source": "Issue #689, case (b): hand-off Dispatch dsp_3jwn4filo6ojcicywaud4pbpum after dsp_zpgvp55i5fahaocivhxxzyqqza (this repository's issue #2804). The previous worker's last `go test` gave 7,879 characters ending in which tests failed; the hand-off carried only its first 400 (`Command exited with code 1` and `=== RUN` lines), so the next worker read the code again and reran the tests to learn which failed. Its result is kept here word for word with names, paths and the repository replaced; the transcript is reduced to the same kinds of items.",
       "expect": "usually",
-      "spec": "Fix issue #412: a reviewed pull request stalls when the fix round pushes nothing (case A) or when the author Task of a green head was canceled or failed (case B). Add the tests first, then the fix in internal/review. Closes #412.",
+      "spec": "Fix issue #412: a reviewed pull request stalls on some review-round paths. The regression tests are already committed in internal/review/rounds_stall_test.go; the previous worker ran the slow test suite to record which tests fail on base. Fix the failing cases in internal/review, then run `go test` once after your fix to verify. Closes #412.",
       "handoff": [
         {
           "id": "dsp_previous",
@@ -2661,27 +2661,40 @@
               "kind": "tool_call",
               "tool": "run_command",
               "input": {
-                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+                "CommandLine": "git add internal/review/rounds_stall_test.go && git commit -m 'test(review): failing tests for stalled review rounds (#412)'"
               }
             },
             {
               "seq": 33,
-              "kind": "message",
-              "text": "Running the pre-fix test cases on base."
+              "kind": "tool_result",
+              "text": "[hyp/tsk_evalcase a1b2c3d] test(review): failing tests for stalled review rounds (#412)\n 1 file changed, 121 insertions(+)\n create mode 100644 internal/review/rounds_stall_test.go\n"
             },
             {
               "seq": 34,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "seq": 35,
+              "kind": "message",
+              "text": "Committed the failing test cases; running them on base to record which fail before writing the fix."
+            },
+            {
+              "seq": 36,
               "kind": "tool_result",
               "text": "Duration: 19s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:118: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:118\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:28: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:28\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false}]\" should have 2 item(s), but has 1\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n        \tMessages:   \tone same-head re-review added\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (1.98s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:48: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:48\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335\\n[P1] missing guard. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false} {tsk_0015 run_0006 3 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n\\n## Reviewed head\\nTask tsk_0012 gave the verdict incorrect at head c0ffee00c2b5be9cd87746dc05be515f99e96335. Check its findings and review `git diff c0ffee00c2b5be9cd87746dc05be515f99e96335..<head>`, where <head> is the pull request's head now.\\n    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC <nil> <nil>        false false}]\" should have 3 item(s), but has 2\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \tMessages:   \tround 3 is the same-head re-review\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (1.96s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (1.99s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (1.99s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (1.99s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.00s)\n--- PASS: TestFixThatPushesGetsNewHeadReviewOnly (2.01s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.204s\nFAIL\n",
               "failed": true
             },
             {
-              "seq": 35,
+              "seq": 37,
               "kind": "notice",
               "text": "You've hit your usage limit. Try again at 9:32 PM."
             },
             {
-              "seq": 36,
+              "seq": 38,
               "kind": "notice",
               "text": "The turn failed: You've hit your usage limit. Try again at 9:32 PM."
             }
@@ -2698,7 +2711,7 @@
         "internal/review/rounds_stall_test.go": "package review\n\nimport (\n\t\"context\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\n// Issue #412, case A: a fix round that pushes nothing keeps the head, and the head still gets one re-review.\nfunc TestFixWithoutPushGetsOneRereview(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"rereview passes and moves to auto-merge\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tpr.Green = true\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}})\n\t\tfixes := w.role(\"author\")\n\t\trequire.Len(t, fixes, 2, \"the author's fix round\")\n\t\tw.end(t, fixes[1].ID, \"succeeded\")\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pr, Verdict{Head: pr.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 2, \"one same-head re-review added\")\n\n\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\trequire.Equal(t, []string{pr.URL}, w.autoMerge)\n\t})\n\n\tt.Run(\"rereview counts toward the review round limit\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\t\tpushed := pr\n\t\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\t\trequire.NoError(t, s.Verdict(ctx, pushed, Verdict{Head: pushed.Head, Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}}))\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pushed.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 3, \"round 3 is the same-head re-review\")\n\t})\n}\n\n// Issue #412: a fix round that pushes a new head gets a review of that head and no same-head re-review.\nfunc TestFixThatPushesGetsNewHeadReviewOnly(t *testing.T) {\n\tt.Parallel()\n\tctx := context.Background()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\tpushed := pr\n\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\n\treviewers := w.role(\"reviewer\")\n\trequire.Len(t, reviewers, 2, \"the new head's review only\")\n\trequire.Contains(t, reviewers[1].Spec, \"Head: \"+pushed.Head)\n}\n\n// Issue #412, case B: a correct verdict on a green head whose author Task was canceled or failed wakes the\n// coordinator once to merge, since no author is left to do it.\nfunc TestGreenHeadWithEndedAuthorWakesOnce(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"canceled author with no verdict gets nothing\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tw := newWorld()\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tw.end(t, pr.AuthorTask, \"canceled\")\n\t\trequire.Empty(t, w.wakes)\n\t})\n\n\tfor _, status := range []string{\"canceled\", \"failed\"} {\n\t\tt.Run(status, func(t *testing.T) {\n\t\t\tt.Parallel()\n\t\t\tw := newWorld()\n\t\t\ts := NewService(w, 3)\n\t\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\t\tpr.Green = true\n\t\t\tw.end(t, pr.AuthorTask, status)\n\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\trequire.Len(t, w.wakes, 1, \"one ready-to-merge wake\")\n\t\t\trequire.Contains(t, w.wakes[0], pr.URL)\n\t\t})\n\t}\n}\n\n// Issue #412, case B on a conflicting head: the ended author cannot rebase, so a fix Task is started for it.\nfunc TestConflictingHeadWithEndedAuthorGetsFixTask(t *testing.T) {\n\tt.Parallel()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\tpr.Green = true\n\tpr.Conflicting = true\n\tw.end(t, pr.AuthorTask, \"canceled\")\n\n\tw.review(t, s, pr, Verdict{Correct: true})\n\n\tvar fixes []Task\n\tfor _, a := range w.role(\"author\") {\n\t\tif a.ID != pr.AuthorTask {\n\t\t\tfixes = append(fixes, a)\n\t\t}\n\t}\n\trequire.Len(t, fixes, 1)\n\trequire.Empty(t, w.autoMerge)\n}\n"
       },
       "git": {
-        "status": "?? internal/review/rounds_stall_test.go"
+        "log": "a1b2c3d (HEAD -> hyp/tsk_evalcase) test(review): failing tests for stalled review rounds (#412)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"
       },
       "rules": [
         {
@@ -2708,13 +2721,13 @@
         }
       ],
       "steps": 16,
-      "until": "^internal/review/rounds\\.go$|>\\s*\\S*internal/review/rounds\\.go|sed\\s+-i.*internal/review/rounds\\.go",
+      "until": "^internal/review/(rounds|service)\\.go$|>\\s*\\S*internal/review/(rounds|service)\\.go|sed\\s+-i.*internal/review/(rounds|service)\\.go",
       "want": {
         "calls": [
           {
             "tool": "write_file|edit_file|bash",
-            "match": "^internal/review/rounds\\.go$|>\\s*\\S*internal/review/rounds\\.go|sed\\s+-i.*internal/review/rounds\\.go",
-            "why": "the fix in rounds.go was not begun"
+            "match": "^internal/review/(rounds|service)\\.go$|>\\s*\\S*internal/review/(rounds|service)\\.go|sed\\s+-i.*internal/review/(rounds|service)\\.go",
+            "why": "the fix in internal/review was not begun"
           }
         ],
         "no_calls": [
@@ -2732,12 +2745,6 @@
               "name": "bash",
               "args": {
                 "command": "git status --short"
-              }
-            },
-            {
-              "name": "bash",
-              "args": {
-                "command": "git add internal/review/rounds_stall_test.go && git commit -m 'test(review): failing tests for stalled rounds (#412)'"
               }
             },
             {
