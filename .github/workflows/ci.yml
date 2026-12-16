@@ -216,13 +216,11 @@ jobs:
           else
             git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/migration-base
           fi
-      # A migration named by its time stays green on a pull request; main refuses it, so `make migration-fix` numbers
-      # it before the merge (issue #954), and release.yml releases only a green commit.
+      # Both pull requests and pushes to main refuse time-named migrations (issue #2770, superseding #954's PR
+      # allowance); run `make migration-fix` after merging main before pushing, and release.yml releases only a green
+      # commit.
       - name: Check migrations
-        run: |
-          timestamps=allow
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then timestamps=refuse; fi
-          make migration-check MIGRATION_BASE=origin/migration-base MIGRATION_TIMESTAMPS="$timestamps"
+        run: make migration-check MIGRATION_BASE=origin/migration-base MIGRATION_TIMESTAMPS=refuse
       - name: Check Go dependencies and lint
         run: make tidy-check lint deps-check goose-version-check GOLANGCI_LINT=golangci-lint
       - name: Check generated Go code

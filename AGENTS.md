@@ -108,14 +108,14 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
   issue #1281).
 - Do not merge main into a branch only because main advanced. Merge it for a conflict, for a red check whose cause
   is on main, or for a migration. After a merge, rerun only the checks it affects (OpenClaw `AGENTS.md:46`).
-- A migration is made with `make migration-create NAME=what_it_does`, which names it by its time, so branches open
-  side by side never take the same version (#954; goose `create`, Omnara's `migration-create`). Its pull request
-  stays green with that name while open; right before it is merged (for a worker, before turning on auto-merge) it
-  merges main, runs `make migration-fix`, which numbers it after main's last (goose `fix`), and `make
-  migration-check`, then pushes and merges once green. The `migrations-current` status checks PR heads against
-  main and is refreshed for open PRs that add migrations when migrations change on main. If main takes a number
-  while the PR is open, merge main and run `make migration-fix` again (#1263). A push to main refuses a migration
-  named by its time or one whose number main took meanwhile (#334, #954).
+- A migration is made with `make migration-create NAME=what_it_does`, which names it by its time while writing
+  (#954; goose `create`, Omnara's `migration-create`). Before pushing the pull request, merge main (if needed), run
+  `make migration-fix`, which numbers it after main's last (goose `fix`), and run `make migration-check`. Both pull
+  requests and pushes to main refuse a migration named by its time (issue #2770, superseding #954's PR allowance;
+  [ADR](docs/decisions/2026-12-16-refuse-time-named-migrations-on-prs.md)). The `migrations-current` status checks
+  PR heads against main and is refreshed for open PRs that add migrations when migrations change on main. If main
+  takes a number while the PR is open, merge main and run `make migration-fix` again (#1263). A push to main also
+  refuses a migration whose number main took meanwhile (#334, #954).
 - A merge conflict in generated code (`internal/controlplane/clientapi/openapi/api.gen.go`,
   `web/src/api/generated/*.gen.ts`) is never edited by hand: resolve `api/openapi.yaml` first, take either side of
   the generated files, then run `make openapi-generate`, `make web-api-generate` and `make openapi-check` (#754).
@@ -158,7 +158,7 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 | The node builds for Windows and macOS, not only Linux | `make cross-build-check`, run by `make deps-check` (CI Static) |
 | Generated code is what its source generates, never edited by hand | `make sqlc-check`, `make openapi-check`, `make web-api-check` (CI Static, Web) |
 | A numbered migration on main never changes; no two share a number; a new one comes after main's last | `make migration-check` against main, or on a push the commit before (CI Static); `migrations-current` on PR heads (`migrations-current.yml`) |
-| A migration named by its time never reaches main or a release | `make migration-check MIGRATION_TIMESTAMPS=refuse` on a push to main (`ci.yml`); `release.yml` releases only a green commit |
+| A migration named by its time is refused on pull requests and never reaches main or a release | `make migration-check MIGRATION_TIMESTAMPS=refuse` on pull requests and pushes to main (`ci.yml`, #2770); `release.yml` releases only a green commit |
 | The goose that makes migration files is the goose the binary migrates with | `make goose-version-check` (CI Static) |
 | A pull request merges only with its checks green | the `Required` check on main's branch protection |
 | A pull request that changes the prompt surface carries an eval result in Verification ([conventions](docs/conventions.md#prompts-and-evals)) | `prompt-eval-check` (`ci.yml`, part of `Required`) and the reviewer profile |

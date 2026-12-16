@@ -98,9 +98,9 @@ openapi-check: ## Fail when the generated client API code is not what the contra
 	@test -z "$$(git status --porcelain -- $(OPENAPI_GEN))" || \
 		{ echo 'oapi-codegen generated files that are not committed'; exit 1; }
 
-# A new migration is named by the time it was made (goose's default, as Omnara's migration-create), so two open
-# branches never take the same version; `make migration-fix` gives it the next number right before it is merged
-# (issue #954). Numbers on main never change.
+# A new migration is named by the time it was made (goose's default, as Omnara's migration-create), so branches
+# never collide while writing; `make migration-fix` gives it the next number after merging main, before pushing
+# (issues #954, #2770). Numbers on main never change.
 migration-create: ## Make a migration named by its time: make migration-create NAME=what_it_does
 	@test -n "$(NAME)" || { echo 'NAME is required: make migration-create NAME=what_it_does'; exit 1; }
 	$(GOOSE) -env=none -dir $(MIGRATIONS) create "$(NAME)" sql
@@ -118,10 +118,10 @@ goose-version-check: ## Fail when tools/goose and go.mod name different goose ve
 
 # As Omnara's migration-check: a numbered migration that is on main is released and never edited or removed.
 # MIGRATION_BASE is what the migrations are checked against: origin/main for a branch; CI passes its own (issue #334).
-# A migration named by its time (14 digits) is never released: main refuses it with MIGRATION_TIMESTAMPS=refuse,
-# which CI sets on a push to main, so one that reached main may be renamed there (issue #954).
+# A migration named by its time (14 digits) is never released: both pull requests and pushes to main refuse it
+# with MIGRATION_TIMESTAMPS=refuse (issue #2770, superseding #954's PR allowance).
 MIGRATION_BASE ?= origin/main
-MIGRATION_TIMESTAMPS ?= allow
+MIGRATION_TIMESTAMPS ?= refuse
 TIMESTAMPED := [0-9]\{14\}_[^/]*\.sql$$
 
 migration-check: ## Fail when a migration on main changed, two share a number, or a new one is not after main's
@@ -139,7 +139,7 @@ migration-check: ## Fail when a migration on main changed, two share a number, o
 	done
 	@test "$(MIGRATION_TIMESTAMPS)" != refuse || { \
 	  stamped="$$(ls $(MIGRATIONS) | grep '^$(TIMESTAMPED)' || true)"; \
-	  test -z "$$stamped" || { printf 'migrations named by their time; run make migration-fix:\n%s\n' "$$stamped"; exit 1; }; \
+	  test -z "$$stamped" || { printf 'migrations named by their time; run make migration-fix after merging main:\n%s\n' "$$stamped"; exit 1; }; \
 	}
 
 TEST_TIMEOUT ?= 20m

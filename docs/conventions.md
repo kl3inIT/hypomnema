@@ -142,8 +142,9 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
   in `controlplane/orchestration`; a clock is passed in, so lease and timeout tests are exact.
 - **Generated and tidy**: `go mod tidy`, `sqlc generate` and the OpenAPI generation leave `git diff --exit-code`
   clean; released migrations are never edited (as Omnara's `migration-check`). A new migration is named by its time
-  and numbered right before its merge (`make migration-create`, `make migration-fix`, goose's `create` and `fix`, as
-  Omnara's), so parallel branches never collide on a number (issue #954).
+  while writing and numbered before pushing (`make migration-create`, `make migration-fix`, goose's `create` and
+  `fix`, as Omnara's), and renumbered after merging `main` if `main` took the number while the PR was open (issues
+  #954, #2770).
 
 ## Orchestration core
 
