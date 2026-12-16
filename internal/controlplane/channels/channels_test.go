@@ -98,6 +98,8 @@ type lark struct {
 	hold chan struct{}
 	// holdCards, when set, keeps every card that opens waiting until it is closed.
 	holdCards chan struct{}
+	// onClose, when set, runs right after a reply card is closed.
+	onClose func(text string)
 	// recordings are the voice messages' recordings, by their key; another key cannot be downloaded.
 	recordings map[string][]byte
 	// downloads are the files messages carry, by their key and kind ("image:key" or "file:key"); another cannot
@@ -425,9 +427,13 @@ func (r *reply) Update(_ context.Context, text string) error {
 
 func (r *reply) Close(_ context.Context, text string) error {
 	r.l.mu.Lock()
-	defer r.l.mu.Unlock()
-
 	r.l.cards[r.id].text, r.l.cards[r.id].closed = text, true
+	onClose := r.l.onClose
+	r.l.mu.Unlock()
+
+	if onClose != nil {
+		onClose(text)
+	}
 
 	return nil
 }
@@ -1105,6 +1111,17 @@ func TestTheOwnersMessageReachesTheCoordinatorAndItsAnswerComesBackAsACard(t *te
 		return assert.ObjectsAreEqual([]string{ownerDM + ": I gave it to a worker."}, w.lark.sent())
 	}, eventual, tick, "one card, closed with the kept reply")
 
+	// Stop the control plane the moment the second card closes, before any post-send work runs,
+	// so a restart must already see the card as sent in the store (issue #2769).
+	stopBeforeRestart := w.stop
+	w.lark.mu.Lock()
+	w.lark.onClose = func(text string) {
+		if text == "The pull request is open." {
+			stopBeforeRestart()
+		}
+	}
+	w.lark.mu.Unlock()
+
 	// The coordinator speaks again later, with nothing written live: a Run it follows ended.
 	_, err := w.orch.AddChatMessage(t.Context(), chat, orchestration.ChatCoordinator, "The pull request is open.")
 	require.NoError(t, err)
@@ -1115,6 +1132,10 @@ func TestTheOwnersMessageReachesTheCoordinatorAndItsAnswerComesBackAsACard(t *te
 		}, w.lark.sent())
 	}, eventual, tick, "a second card, closed with the kept reply")
 
+	w.lark.mu.Lock()
+	w.lark.onClose = nil
+	w.lark.mu.Unlock()
+
 	assert.Equal(t, []string{
 		"owner: fix the login page", "coordinator: I gave it to a worker.", "coordinator: The pull request is open.",
 	}, w.texts(chat), "the message Lark delivered twice was taken once")
@@ -1124,6 +1145,13 @@ func TestTheOwnersMessageReachesTheCoordinatorAndItsAnswerComesBackAsACard(t *te
 	w.run(main)
 	w.lark.say(direct("om_2", ownerDM, ownerID, "thanks"))
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 4 }, eventual, tick)
+	msgs, err := w.orch.ListChatMessages(t.Context(), chat, 0, 0)
+	require.NoError(t, err)
+	lastSeq := msgs[len(msgs)-1].Seq
+	require.Eventually(t, func() bool {
+		chats := w.larkChats()
+		return len(chats) == 1 && chats[0].SentSeq >= lastSeq
+	}, eventual, tick, "the restarted relay drained up to the new message")
 	assert.Len(t, w.lark.sent(), 2, "what was sent before the restart is not sent again")
 }
 

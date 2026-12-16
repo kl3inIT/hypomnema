@@ -457,14 +457,8 @@ func (r *relay) kept(ctx context.Context) {
 		}
 
 		sent := r.sent
-		r.send(ctx, slices.DeleteFunc(msgs, func(m orchestration.ChatMessage) bool { return m.Seq <= sent }), false)
-
-		if !r.retired.Load() {
-			if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
-				r.failed(ctx, "recording what was sent", err)
-
-				return
-			}
+		if !r.send(ctx, slices.DeleteFunc(msgs, func(m orchestration.ChatMessage) bool { return m.Seq <= sent }), false) {
+			return
 		}
 	}
 }
@@ -479,16 +473,29 @@ func (r *relay) keep(ctx context.Context) {
 	}
 
 	r.send(ctx, msgs, true)
+}
 
+// markSent records seq as sent before the service call, so a restart or
+// shutdown right after sending cannot re-send the same reply (issue #2769).
+func (r *relay) markSent(ctx context.Context, seq int64) bool {
 	if !r.retired.Load() {
-		if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
+		if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, seq); err != nil {
 			r.failed(ctx, "recording what was sent", err)
+
+			return false
 		}
 	}
+
+	r.sent = seq
+
+	return true
 }
 
 // send ends a reply, or sends one, for each kept message; with one, it stops after the first that ends a reply.
-func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one bool) {
+// It returns false when recording sent progress fails, so kept stops instead of looping on the same messages.
+func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one bool) bool {
+	lastSeq := r.sent
+
 	for i := 0; i < len(msgs); i++ {
 		m := msgs[i]
 		ended := true
@@ -498,27 +505,48 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 			i+1 < len(msgs) && msgs[i+1].Kind == orchestration.ChatStopped:
 			// What a turn the person stopped had written is kept together with its stopped row (coordinator
 			// keepReply): the reply closes with it and says it was stopped.
-			r.stopped(ctx, m.Text)
-			r.settle(ctx, false)
-
+			text := m.Text
 			i++
 			m = msgs[i]
+
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
+			r.stopped(ctx, text)
+			r.settle(ctx, false)
 		case m.Role == orchestration.ChatCoordinator && strings.TrimSpace(m.Text) != "":
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
 			r.finish(ctx, m.Text+r.artifacts(ctx, m.Seq))
 			r.settle(ctx, false)
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
 			r.stopped(ctx, r.text.String())
 			r.settle(ctx, false)
 		case m.Kind == orchestration.ChatContinued:
 			// The control plane restarted and the Bot goes on with the turn a restart cut (issue #716): the person
 			// is told, and the message the Bot works on still waits for its reply.
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
 			r.line(ctx, m.Text)
 
 			ended = false
 		case m.Kind == orchestration.ChatCut:
 			// A restart cut the turn and it is not continued: the person is told, and the message is not worked
 			// on any more.
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
 			r.line(ctx, m.Text)
 			r.settle(ctx, false)
 
@@ -526,6 +554,10 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 		case m.Kind == orchestration.ChatFailed:
 			// The model's call failed: what was written stays, with a line that says why it stops there
 			// (MemoryOS), and the message is marked as failed (Hermes).
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
 			partial := strings.TrimSpace(r.text.String())
 			if partial != "" {
 				partial += "\n\n"
@@ -537,10 +569,16 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 			ended = false
 		}
 
-		r.sent = m.Seq
+		lastSeq = m.Seq
 
 		if one && ended {
-			return
+			return true
 		}
 	}
+
+	if lastSeq > r.sent {
+		return r.markSent(ctx, lastSeq)
+	}
+
+	return true
 }
