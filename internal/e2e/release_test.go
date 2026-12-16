@@ -152,7 +152,7 @@ func TestAnUnconfirmedStopIsAskedAgainAndNeverReleased(t *testing.T) {
 		w := newWorld(t)
 		first, stop, worker, task := w.startedWorker()
 
-		require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
+		require.NoError(t, w.svc.CancelTask(t.Context(), task.ID, orchestration.AddressOwner))
 		require.Eventually(t, func() bool { return len(first.snapshot().stops) > 0 }, wait, 5*time.Millisecond)
 		require.NoError(t, stop())
 
@@ -180,7 +180,7 @@ func TestAnUnconfirmedStopIsAskedAgainAndNeverReleased(t *testing.T) {
 		w := newWorld(t)
 		r, _, worker, task := w.startedWorker()
 
-		require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
+		require.NoError(t, w.svc.CancelTask(t.Context(), task.ID, orchestration.AddressOwner))
 		require.Eventually(t, func() bool {
 			// A lease renewed at or after the stop request is the heartbeat that acknowledged it.
 			d := w.dispatch(worker.ID())

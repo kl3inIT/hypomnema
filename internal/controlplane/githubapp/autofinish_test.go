@@ -48,7 +48,7 @@ func TestAClosedDeliverySettlesATrackedPullRequestAfterItsTaskIsCanceled(t *test
 		}, nil
 	}
 	require.NoError(t, w.svc.FollowPullRequests(t.Context(), failing, true))
-	require.NoError(t, w.svc.CancelTask(t.Context(), task))
+	require.NoError(t, w.svc.CancelTask(t.Context(), task, orchestration.AddressOwner))
 
 	require.Equal(t, http.StatusAccepted, w.deliver("pull_request", "closed-1802", pullRequestBody("closed", false)))
 

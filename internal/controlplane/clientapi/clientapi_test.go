@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -317,6 +318,12 @@ func TestACoordinatorChangesOnlyItsOwnRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, canceled.StatusCode(), string(canceled.Body))
 	assert.Equal(t, openapi.RunStatusCanceled, canceled.JSON200.Status)
+
+	// The canceled events say who asked (issue #2782): the coordinator's own cancel, then the owner's of the Run.
+	assert.Equal(t, map[string]string{
+		tasks.JSON201.Data[1].Id: "coordinator " + orchestration.CancelTaskAsked,
+		tasks.JSON201.Data[0].Id: "owner " + orchestration.CancelRunCanceled,
+	}, canceledBy(t, w.svc, run.Id))
 
 	ownerRun, err := w.svc.CreateRun(ctx, orchestration.NewRun{CreatedBy: "web", Objective: "legacy owner run"})
 	require.NoError(t, err)
@@ -1757,7 +1764,7 @@ func TestAWakeUpIsSentWithItsEvent(t *testing.T) {
 
 	tasks, err := w.svc.CreateTasks(ctx, run.ID, []orchestration.NewTask{{Ref: "a", Spec: "a"}})
 	require.NoError(t, err)
-	require.NoError(t, w.svc.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, w.svc.CancelTask(ctx, tasks[0].ID, orchestration.AddressOwner))
 
 	_, err = w.svc.WakeChats(ctx)
 	require.NoError(t, err)
@@ -1770,6 +1777,7 @@ func TestAWakeUpIsSentWithItsEvent(t *testing.T) {
 		require.NotNil(t, msgs[1].Wake, how)
 		assert.Equal(t, openapi.ChatWake{
 			Event: openapi.WakeTaskStatus, RunId: &run.ID, TaskId: &tasks[0].ID, Status: ptr("canceled"),
+			Reason: ptr(orchestration.CancelTaskAsked),
 		}, *msgs[1].Wake, how)
 	}
 
@@ -1979,4 +1987,25 @@ func TestToDispatchExposesCoolingCode(t *testing.T) {
 	})
 	require.NotNil(t, withoutCode.Result)
 	assert.Nil(t, withoutCode.Result.CoolingCode)
+}
+
+// canceledBy maps each canceled Task of the Run to who canceled it and why, as its task.status event says.
+func canceledBy(t *testing.T, svc *orchestration.Service, runID string) map[string]string {
+	t.Helper()
+
+	page, err := svc.ListEvents(t.Context(), 0, orchestration.EventFilter{RunID: runID}, orchestration.EventPageMax)
+	require.NoError(t, err)
+
+	out := map[string]string{}
+
+	for _, e := range page.Events {
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(e.Payload, &raw))
+
+		if e.Kind == orchestration.EventTaskStatus && raw["to"] == "canceled" {
+			out[e.TaskID] = fmt.Sprint(raw["canceled_by"], " ", raw["reason"])
+		}
+	}
+
+	return out
 }

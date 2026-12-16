@@ -252,7 +252,7 @@ func TestAManualFinishOrCancelStillWorksAndTheSweepDoesNotDoubleTheEvent(t *test
 	w.run = newRun(t, w.s)
 	canceled := w.run
 	w.succeed(w.tasks(NewTask{Ref: "b", Spec: "do it"})[0].ID, "done")
-	require.NoError(t, w.s.CancelRun(t.Context(), canceled.ID))
+	require.NoError(t, w.s.CancelRun(t.Context(), canceled.ID, AddressOwner))
 	w.advance(10 * autoFinishAfter)
 	assert.Empty(t, w.sweep(t))
 	assert.Equal(t, RunCanceled, w.runStatus(t, canceled.ID))
@@ -333,7 +333,7 @@ func TestACanceledFollowUpDoesNotHideTheOpenPullRequestOfItsSucceededDispatch(t 
 	p.state.Failed = []string{"Required"}
 	p.follow(t)
 	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
-	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID, AddressOwner))
 	p.deliver(t)
 
 	w.advance(24 * time.Hour)
@@ -398,7 +398,7 @@ func TestATrackedPullRequestSettlesAfterItsFollowUpIsCanceled(t *testing.T) {
 	p.state.Failed = []string{"Required"}
 	p.follow(t)
 	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
-	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID, AddressOwner))
 	p.deliver(t)
 
 	w.advance(24 * time.Hour)
@@ -425,7 +425,7 @@ func TestAStaleClosedPollDoesNotOverwriteAReopenedPullRequestOfAnEndedTask(t *te
 	p.state.Failed = []string{"Required"}
 	p.follow(t)
 	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
-	require.NoError(t, w.s.CancelTask(ctx, p.task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, p.task.ID, AddressOwner))
 	p.deliver(t)
 
 	d, err := store.New(w.db).LastDispatchOfTask(ctx, p.task.ID)

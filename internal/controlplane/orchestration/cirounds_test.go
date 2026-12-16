@@ -104,7 +104,7 @@ func TestARedPullRequestWithoutAutoMergeGetsOneTaskContinuingItsAuthor(t *testin
 			// One step per head: a second read, a restart, or the Task canceled by the owner makes none again.
 			w.follow()
 			w.followWith(w.restarted())
-			require.NoError(t, w.s.CancelTask(t.Context(), fix.ID))
+			require.NoError(t, w.s.CancelTask(t.Context(), fix.ID, AddressOwner))
 			w.follow()
 			assert.Len(t, w.continuations(author.ID), 1, "one step per head")
 

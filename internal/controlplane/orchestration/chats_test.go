@@ -87,7 +87,7 @@ func TestRunEventsWakeTheirChatOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "creating a Task needs no coordinator")
 
-	require.NoError(t, w.s.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(ctx, tasks[0].ID, AddressOwner))
 
 	n, err = w.s.WakeChats(ctx)
 	require.NoError(t, err)

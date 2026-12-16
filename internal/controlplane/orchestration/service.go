@@ -471,10 +471,10 @@ func (s *Service) FinishRun(ctx context.Context, id string) error {
 	})
 }
 
-// CancelRun cancels a Run and every Task in it that has not ended. A Task
+// CancelRun cancels a Run and every Task in it that has not ended, by the owner or the coordinator. A Task
 // whose Dispatch may still be running is canceled once that Dispatch stops
 // (Omnigent's _best_effort_stop walks every running worker the same way).
-func (s *Service) CancelRun(ctx context.Context, id string) error {
+func (s *Service) CancelRun(ctx context.Context, id string, by Addressee) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := s.transitionRun(ctx, q, now, id, RunOpen, RunCanceled); err != nil {
 			return err
@@ -496,7 +496,7 @@ func (s *Service) CancelRun(ctx context.Context, id string) error {
 				continue
 			}
 
-			if err := s.cancelTask(ctx, q, now, t); err != nil {
+			if err := s.cancelTask(ctx, q, now, t, canceledBy(by, CancelRunCanceled)); err != nil {
 				return err
 			}
 		}
@@ -885,9 +885,15 @@ func failTask(ctx context.Context, q *store.Queries, now int64, id, reason strin
 }
 
 // cancelNow cancels a Task that has no Dispatch left running, closes its open
-// Gate, and blocks its dependents.
-func cancelNow(ctx context.Context, q *store.Queries, now int64, id string) error {
-	if err := transitionTask(ctx, q, now, id, TaskCanceled, BlockedNone, ""); err != nil {
+// Gate, and blocks its dependents. Its status event says who canceled it and why.
+func cancelNow(ctx context.Context, q *store.Queries, now int64, id string, cause cancelCause) error {
+	_, e, err := moveTask(ctx, q, now, id, TaskCanceled, BlockedNone, "")
+	if err != nil {
+		return err
+	}
+
+	e.payload["reason"], e.payload["canceled_by"] = cause.why, cause.by
+	if err := emit(ctx, q, now, e); err != nil {
 		return err
 	}
 
@@ -907,17 +913,17 @@ func cancelNow(ctx context.Context, q *store.Queries, now int64, id string) erro
 	return blockDependents(ctx, q, now, id)
 }
 
-// CancelTask cancels a Task that has not ended. If its Dispatch may still be
+// CancelTask cancels a Task that has not ended, by the owner or the coordinator. If its Dispatch may still be
 // running, the Dispatch is asked to stop and the Task is canceled only once
 // the stop is confirmed or the Dispatch otherwise settles, so no second worker
 // starts while the first may still push (Orca's beginWorkerStop).
-func (s *Service) CancelTask(ctx context.Context, id string) error {
+func (s *Service) CancelTask(ctx context.Context, id string, by Addressee) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		return s.cancelTask(ctx, q, now, id)
+		return s.cancelTask(ctx, q, now, id, canceledBy(by, CancelTaskAsked))
 	})
 }
 
-func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, id string) error {
+func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, id string, cause cancelCause) error {
 	task, err := q.GetTask(ctx, id)
 	if err != nil {
 		return notFound(err, "task", id)
@@ -929,11 +935,21 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 
 	d, err := q.ActiveDispatchOfTask(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return cancelNow(ctx, q, now, id)
+		return cancelNow(ctx, q, now, id, cause)
 	}
 
 	if err != nil {
 		return fmt.Errorf("reading the dispatch of task %s: %w", id, err)
+	}
+
+	// The first cancel asked names the cause, as cancel_requested_at keeps the first ask.
+	if !task.CancelRequestedAt.Valid {
+		d.StopReason = nullString(cause.stopReason())
+		if err := q.SetCancelStopReason(ctx, store.SetCancelStopReasonParams{
+			StopReason: d.StopReason, ID: d.ID,
+		}); err != nil {
+			return fmt.Errorf("recording why task %s is canceled: %w", id, err)
+		}
 	}
 
 	if err := q.RequestTaskCancel(ctx, store.RequestTaskCancelParams{Now: now, ID: id}); err != nil {
@@ -979,6 +995,16 @@ func (s *Service) EndUnconfirmedStop(ctx context.Context, taskID string) error {
 		if DispatchStatus(d.Status) != DispatchStopUnknown {
 			return fmt.Errorf("%w: dispatch %s of task %s is %s; only a stop that could not be confirmed is ended",
 				ErrConflict, d.ID, taskID, d.Status)
+		}
+
+		// A stop no cancel asked for (the loop guard's) ends as the owner's cancel.
+		if !strings.HasPrefix(d.StopReason.String, cancelStopPrefix) {
+			d.StopReason = nullString(canceledBy(AddressOwner, CancelStopEnded).stopReason())
+			if err := q.SetCancelStopReason(ctx, store.SetCancelStopReasonParams{
+				StopReason: d.StopReason, ID: d.ID,
+			}); err != nil {
+				return fmt.Errorf("recording why task %s is canceled: %w", taskID, err)
+			}
 		}
 
 		return s.settle(ctx, q, now, d, DispatchCanceled, FailureNone, &Result{Summary: summaryStopEnded}, nil, false)

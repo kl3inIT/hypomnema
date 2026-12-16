@@ -234,7 +234,7 @@ func TestFailuresThatAreNotTheNodesMarkNothing(t *testing.T) {
 
 		task := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: fmt.Sprintf("cancel-%d", i)})[0]
 		c := w.accept(w.dispatchOn(w.node, task.ID))
-		require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+		require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 		require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 	}
 

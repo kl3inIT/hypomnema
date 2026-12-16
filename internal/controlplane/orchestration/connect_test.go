@@ -65,7 +65,7 @@ func TestNodePendingListsOffersStopsAndAnswers(t *testing.T) {
 	require.NoError(t, err)
 
 	stopping, _ := w.start(tasks[1].ID)
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[1].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[1].ID, AddressOwner))
 
 	queued := w.dispatch(tasks[2].ID)
 
@@ -168,7 +168,7 @@ func TestNodeConnectAppliesAPendingCancelToALostDispatch(t *testing.T) {
 	d := w.dispatch(tasks[0].ID)
 	w.accept(d)
 	w.loseLease()
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID, AddressOwner))
 	require.Equal(t, TaskBlocked, w.task(tasks[0].ID).Status, "the cancel waits for the unknown Dispatch")
 
 	assert.Empty(t, w.connect([]string{}))

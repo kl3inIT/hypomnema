@@ -305,7 +305,7 @@ func TestRunFollowsUntilTheTaskEnds(t *testing.T) {
 		10*time.Millisecond)
 
 	taskID := regexp.MustCompile(`task (tsk_\w+)`).FindStringSubmatch(buf.String())[1]
-	require.NoError(t, w.svc.CancelTask(t.Context(), taskID))
+	require.NoError(t, w.svc.CancelTask(t.Context(), taskID, orchestration.AddressOwner))
 
 	select {
 	case err := <-done:
