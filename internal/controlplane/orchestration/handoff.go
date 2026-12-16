@@ -80,11 +80,9 @@ const (
 // Task's spec is given again, as OpenMausBot sends the person's message again
 // on the backup (server/quota-switch.ts, continueOn).
 func handoffSpec(ctx context.Context, q *store.Queries, d store.Dispatch, spec string) (string, error) {
-	out := spec + "\n\n" + handoffIntro
-
 	prev, err := q.PreviousDispatchOfTask(ctx, d.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return out + handoffRules, nil
+		return HandoffSpec(spec, nil), nil
 	}
 
 	if err != nil {
@@ -98,24 +96,64 @@ func handoffSpec(ctx context.Context, q *store.Queries, d store.Dispatch, spec s
 		return "", fmt.Errorf("reading the transcript of %s: %w", prev.ID, err)
 	}
 
-	if tail := transcriptTail(rows); tail != "" {
+	items := make([]Item, 0, len(rows))
+	for i := len(rows) - 1; i >= 0; i-- {
+		items = append(items, itemOf(rows[i]))
+	}
+
+	return HandoffSpec(spec, []HandoffDispatch{{ID: prev.ID, Items: items}}), nil
+}
+
+// HandoffDispatch is an earlier Dispatch of a Task as a hand-off reads it: its
+// id and its transcript, oldest first.
+type HandoffDispatch struct {
+	ID    string
+	Items []Item
+}
+
+// HandoffSpec is what a hand-off's worker is told, from the Task's spec and the
+// earlier Dispatches of its Task, newest first. The evals build it from cases.
+func HandoffSpec(spec string, earlier []HandoffDispatch) string {
+	out := spec + "\n\n" + handoffIntro
+	if len(earlier) == 0 {
+		return out + handoffRules
+	}
+
+	items := earlier[0].Items
+	newestFirst := make([]Item, 0, min(len(items), handoffItems))
+
+	for i := len(items) - 1; i >= 0 && len(newestFirst) < handoffItems; i-- {
+		newestFirst = append(newestFirst, items[i])
+	}
+
+	if tail := transcriptTail(newestFirst); tail != "" {
 		out += "\nThe end of the previous worker's transcript:\n<previous_transcript>\n" + tail +
 			"</previous_transcript>\n\n"
 	}
 
-	return out + handoffRules, nil
+	return out + handoffRules
+}
+
+// itemOf decodes a stored item; one that does not decode keeps only its seq and kind.
+func itemOf(row store.DispatchItem) Item {
+	it := Item{Seq: row.Seq, Kind: ItemKind(row.Kind), CreatedAt: millis(row.CreatedAt)}
+	if json.Unmarshal([]byte(row.Data), &it) != nil {
+		return Item{Seq: row.Seq, Kind: ItemKind(row.Kind), CreatedAt: millis(row.CreatedAt)}
+	}
+
+	return it
 }
 
 // transcriptTail writes items, given newest first, as lines oldest first: the
 // newest that fit the bound. A worker's reasoning is left out.
-func transcriptTail(newestFirst []store.DispatchItem) string {
+func transcriptTail(newestFirst []Item) string {
 	var (
 		lines []string
 		used  int
 	)
 
-	for _, row := range newestFirst {
-		line := transcriptLine(row)
+	for _, it := range newestFirst {
+		line := transcriptLine(it)
 		if line == "" {
 			continue
 		}
@@ -135,15 +173,10 @@ func transcriptTail(newestFirst []store.DispatchItem) string {
 	return b.String()
 }
 
-func transcriptLine(row store.DispatchItem) string {
-	var it Item
-	if json.Unmarshal([]byte(row.Data), &it) != nil {
-		return ""
-	}
-
+func transcriptLine(it Item) string {
 	var line string
 
-	switch ItemKind(row.Kind) {
+	switch it.Kind {
 	case ItemMessage:
 		line = "worker: " + it.Text
 	case ItemToolCall:
