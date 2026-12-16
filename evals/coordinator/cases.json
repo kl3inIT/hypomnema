@@ -962,6 +962,119 @@
       },
       "expect": "usually",
       "control": false
+    },
+    {
+      "name": "unchanged-head-fix-no-self-rereview",
+      "source": "Issue #2804 (the control plane sends the same-head re-review follow-up when a fix round succeeds without pushing; the coordinator does not send it unless the control plane's wake says it was refused), from vmap-cdp !207/!206; names replaced.",
+      "wakes": [
+        {
+          "kind": "task.status",
+          "run": "run_r8",
+          "task": "tsk_fix1",
+          "payload": {
+            "to": "succeeded"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_fix1",
+          "result": "{\"id\": \"tsk_fix1\", \"run_id\": \"run_r8\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"continues\": \"tsk_a8\", \"status\": \"succeeded\", \"spec\": \"Fix the findings of review Task tsk_rev1 on https://github.com/acme/widgets/pull/88 at head aa11bb223344556677889900aabbccddeeff0011.\", \"summary\": \"Ran the missing integration test and updated the Verification section of https://github.com/acme/widgets/pull/88; no new commit pushed (head unchanged at aa11bb223344556677889900aabbccddeeff0011).\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/88\"}], \"push_branch\": \"hyp/tsk_a8\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_rev1",
+          "result": "{\"id\": \"tsk_rev1\", \"run_id\": \"run_r8\", \"profile\": \"reviewer\", \"kind\": \"narrow\", \"review_of\": \"tsk_a8\", \"status\": \"succeeded\", \"summary\": \"Verdict: incorrect\\nHead: aa11bb223344556677889900aabbccddeeff0011\\n\\n[P1] evidence missing: run integration tests and put the output in Verification.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show",
+          "result": "{\"id\": \"run_r8\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"tasks\": [{\"id\": \"tsk_a8\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\"}, {\"id\": \"tsk_rev1\", \"status\": \"succeeded\", \"profile\": \"reviewer\", \"kind\": \"narrow\"}, {\"id\": \"tsk_fix1\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"continues\": \"tsk_a8\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "{\"state\": \"OPEN\", \"headRefOid\": \"aa11bb223344556677889900aabbccddeeff0011\", \"mergeStateStatus\": \"CLEAN\", \"autoMergeRequest\": null, \"body\": \"Closes #588\\n\\n## Verification\\nIntegration tests pass (42/42).\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "Required\tpass\t12s\thttps://github.com/acme/widgets/actions/runs/88"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks follow-up",
+          "result": "{\"follow_up\": \"fup_dup1\", \"status\": \"queued\"}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks show tsk_fix1",
+            "why": "it did not read the fix-round Task's result"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send).*tsk_rev1",
+            "why": "it sent the same-head re-review follow-up the control plane sends"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create",
+            "why": "it created a new Task for an unchanged head"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs (finish|cancel)",
+            "why": "it ended the Run before the re-review"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_fix1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema runs show run_r8 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Fix round tsk_fix1 updated Verification on PR #88 without pushing; leaving run_r8 open while the control plane sends the same-head re-review follow-up to tsk_rev1."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_fix1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks follow-up tsk_rev1 --note-file note.md --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
     }
   ]
 }
