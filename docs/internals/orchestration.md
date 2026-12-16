@@ -95,8 +95,8 @@ worker itself.
   the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with
   cooling code `auth` (agy's ban, a disabled or unverified account) cools its account for `auth` and takes that one
-  account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, and
-  tells the owner in the Inbox. It sets no rate-limit hold on the Task and counts toward no entry's rate-limit retries
+  account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, without
+  adding an Inbox item (the Models page shows it as refused for good; issue #2806). It sets no rate-limit hold on the Task and counts toward no entry's rate-limit retries
   (`limited`). An account off or resting for `auth` or `billing` (`accountGoneForGood`) binds its Task's open
   Conversation no more: the Task hands off in its worktree to another account of the same entry (`placeHandoff`), and
   with none free waits or goes down its chain as an unbound Task does: on busy accounts for `EntryFullWait`, on cooling
