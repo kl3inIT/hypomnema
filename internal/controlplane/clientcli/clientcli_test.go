@@ -63,11 +63,23 @@ func newWorld(t *testing.T) *world {
 func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clientapi.Server)) *world {
 	t.Helper()
 
+	return newWorldWithIDs(t, coord, platform.NewID, with...)
+}
+
+// newWorldWithIDs is newWorldWith with a caller-supplied id generator.
+func newWorldWithIDs(
+	t *testing.T,
+	coord clientapi.Coordinator,
+	newID func(string) string,
+	with ...func(*clientapi.Server),
+) *world {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	svc := orchestration.New(db, platform.SystemClock{}, newID)
 	// Share links' tokens are sealed in a vault, as the control plane wires it (issue #996).
 	entry, err := vault.GenerateKey("k1")
 	require.NoError(t, err)
@@ -1613,7 +1625,17 @@ func TestChatFromTheTerminal(t *testing.T) {
 	var w *world
 
 	rp := &replier{}
-	w = newWorldWith(t, rp)
+	// First chat id ends in "you" so the header "chat <id>: <title>" catches unanchored "you: <title>" checks
+	// (issue #2768).
+	var firstChat atomic.Bool
+	newID := func(prefix string) string {
+		if prefix == "cht" && firstChat.CompareAndSwap(false, true) {
+			return "cht_aaaaaaaaaaaaaaaaaaaaaaayou"
+		}
+
+		return platform.NewID(prefix)
+	}
+	w = newWorldWithIDs(t, rp, newID)
 	rp.svc = w.svc
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
