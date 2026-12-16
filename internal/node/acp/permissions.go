@@ -556,7 +556,7 @@ func (t *turn) expireCancelLocked(now time.Time, caughtUp bool) string {
 	t.failure = fmt.Sprintf("%s; agy did not end the turn within %s of session/cancel",
 		cmp.Or(t.failure, "agy permission request was canceled"), agyCancelDeadline)
 	t.cancelFailure = t.failure
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 
 	return t.cancelFailure

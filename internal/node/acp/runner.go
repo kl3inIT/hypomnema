@@ -70,6 +70,12 @@ const (
 	// session/load, session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS
 	// host.ts:54,394-402 and Orca HANDSHAKE_TIMEOUT_MS acp-shared-server.ts:34,153).
 	agyStartupDeadline = 60 * time.Second
+	// agyBackgroundWorkCap bounds how long one running backgrounded run_command counts as work on the lease
+	// heartbeat (issue #2782): a command that names a shorter NotificationTimeoutSeconds counts until then, any
+	// other until this cap, so a watcher that never ends cannot keep StallAfter from firing. Orca bounds the idle
+	// hold of a background call that may never report an end the same way
+	// (UNVERIFIABLE_BACKGROUND_IDLE_HOLD_MS, acp-tool-background-handoff-fields.ts:11-13).
+	agyBackgroundWorkCap = 60 * time.Minute
 )
 
 // jsonRPCMethodNotFound is JSON-RPC's code for a method the agent does not have.
@@ -250,6 +256,13 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		}
 		t.cancelBy, t.cancelFailure = s.CancelBy, s.CancelFailure
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
+		t.executeUntil, t.executeBounds = maps.Clone(s.ExecuteUntil), maps.Clone(s.ExecuteBounds)
+		for id, running := range t.executeCalls {
+			// A call an earlier node saved has no bound: it gets the cap from now.
+			if _, bounded := t.executeUntil[id]; running && !bounded {
+				t.startExecuteBoundLocked(id, 0)
+			}
+		}
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -273,36 +286,38 @@ type saved struct {
 	PromptAt time.Time `json:"prompt_at,omitzero"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956). Fault is a classified fault notice seen in an agy reply chunk (issue #2023).
-	Refused            string              `json:"refused,omitempty"`
-	SignsIn            bool                `json:"signs_in,omitempty"`
-	Resuming           bool                `json:"resuming,omitempty"`
-	ReplyNotice        string              `json:"reply_notice,omitempty"`
-	NoticeLine         string              `json:"notice_line,omitempty"`
-	NoticeLineDead     bool                `json:"notice_line_dead,omitempty"`
-	Fault              *nodeproto.AgyError `json:"fault,omitempty"`
-	SteeringSupported  bool                `json:"steering_supported,omitempty"`
-	PromptSteers       bool                `json:"prompt_steers,omitempty"`
-	StartupStep        string              `json:"startup_step,omitempty"`
-	StartupBy          time.Time           `json:"startup_by,omitzero"`
-	StartupFailure     string              `json:"startup_failure,omitempty"`
-	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
-	Nudges             int                 `json:"nudges,omitempty"`
-	FinishNudged       bool                `json:"finish_nudged,omitempty"`
-	NotFoundContinues  int                 `json:"not_found_continues,omitempty"`
-	Interrupted        bool                `json:"interrupted,omitempty"`
-	TurnWorked         bool                `json:"turn_worked,omitempty"`
-	PromptID           int                 `json:"prompt_id,omitempty"`
-	LastPromptID       int                 `json:"last_prompt_id,omitempty"`
-	PromptSent         bool                `json:"prompt_sent,omitempty"`
-	PromptIdle         bool                `json:"prompt_idle,omitempty"`
-	SteerPromptID      int                 `json:"steer_prompt_id,omitempty"`
-	SteerPromptAt      time.Time           `json:"steer_prompt_at,omitzero"`
-	SteerSettledResult json.RawMessage     `json:"steer_settled_result,omitempty"`
-	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
-	CancelBy           time.Time           `json:"cancel_by,omitzero"`
-	CancelFailure      string              `json:"cancel_failure,omitempty"`
-	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
-	TurnID             string              `json:"turn_id,omitempty"`
+	Refused            string                   `json:"refused,omitempty"`
+	SignsIn            bool                     `json:"signs_in,omitempty"`
+	Resuming           bool                     `json:"resuming,omitempty"`
+	ReplyNotice        string                   `json:"reply_notice,omitempty"`
+	NoticeLine         string                   `json:"notice_line,omitempty"`
+	NoticeLineDead     bool                     `json:"notice_line_dead,omitempty"`
+	Fault              *nodeproto.AgyError      `json:"fault,omitempty"`
+	SteeringSupported  bool                     `json:"steering_supported,omitempty"`
+	PromptSteers       bool                     `json:"prompt_steers,omitempty"`
+	StartupStep        string                   `json:"startup_step,omitempty"`
+	StartupBy          time.Time                `json:"startup_by,omitzero"`
+	StartupFailure     string                   `json:"startup_failure,omitempty"`
+	PendingPermissions []pendingPermission      `json:"pending_permissions,omitempty"`
+	Nudges             int                      `json:"nudges,omitempty"`
+	FinishNudged       bool                     `json:"finish_nudged,omitempty"`
+	NotFoundContinues  int                      `json:"not_found_continues,omitempty"`
+	Interrupted        bool                     `json:"interrupted,omitempty"`
+	TurnWorked         bool                     `json:"turn_worked,omitempty"`
+	PromptID           int                      `json:"prompt_id,omitempty"`
+	LastPromptID       int                      `json:"last_prompt_id,omitempty"`
+	PromptSent         bool                     `json:"prompt_sent,omitempty"`
+	PromptIdle         bool                     `json:"prompt_idle,omitempty"`
+	SteerPromptID      int                      `json:"steer_prompt_id,omitempty"`
+	SteerPromptAt      time.Time                `json:"steer_prompt_at,omitzero"`
+	SteerSettledResult json.RawMessage          `json:"steer_settled_result,omitempty"`
+	LateAskBy          time.Time                `json:"late_ask_by,omitzero"`
+	CancelBy           time.Time                `json:"cancel_by,omitzero"`
+	CancelFailure      string                   `json:"cancel_failure,omitempty"`
+	ExecuteCalls       map[string]bool          `json:"execute_calls,omitempty"`
+	ExecuteUntil       map[string]time.Time     `json:"execute_until,omitempty"`
+	ExecuteBounds      map[string]time.Duration `json:"execute_bounds,omitempty"`
+	TurnID             string                   `json:"turn_id,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -444,7 +459,10 @@ type turn struct {
 	// answer (issue #2058). executeCalls tracks in-turn non-daemon execute tool calls on native agy turns (issue
 	// #2057; agy 1.5.10+ keeps session/prompt open while a backgrounded run_command runs, Orca
 	// antigravity-dialect.ts:253-254, acp-tool-timeline.ts:245-246): keyed by toolCallId, true once in_progress,
-	// false while pending approval.
+	// false while pending approval. executeUntil is when a running call stops counting as background work, and
+	// executeBounds a pending call's bound until it runs (issue #2782, agyBackgroundWorkCap).
+	executeUntil      map[string]time.Time
+	executeBounds     map[string]time.Duration
 	nudges            int
 	notFoundContinues int
 	// finishNudged says the worker was sent runner.FinishNudge (issue #2626): a worker gets it once.
@@ -912,7 +930,8 @@ func (t *turn) State() []byte {
 		PromptID: t.promptID, LastPromptID: t.lastPromptID, PromptSent: t.promptSent, PromptIdle: t.promptIdle,
 		SteerPromptID: t.steerPromptID, SteerPromptAt: t.steerPromptAt, SteerSettledResult: steerSettledResult,
 		LateAskBy: t.lateAskBy, CancelBy: t.cancelBy, CancelFailure: t.cancelFailure,
-		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
+		ExecuteCalls: maps.Clone(t.executeCalls), ExecuteUntil: maps.Clone(t.executeUntil),
+		ExecuteBounds: maps.Clone(t.executeBounds), TurnID: t.turnID,
 	})
 
 	return raw
@@ -929,8 +948,10 @@ func (t *turn) BackgroundWork() bool {
 		return false
 	}
 
-	for _, running := range t.executeCalls {
-		if running {
+	now := t.now()
+	for id, running := range t.executeCalls {
+		until, bounded := t.executeUntil[id]
+		if running && (!bounded || now.Before(until)) {
 			return true
 		}
 	}
@@ -991,7 +1012,7 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 	reason := fmt.Sprintf("agy startup timed out waiting for %s", t.startupStep)
 	t.failure = reason
 	t.startupFailure = reason
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 
@@ -1110,7 +1131,7 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.promptSent = false
 	t.promptSendFailed = ""
 	t.promptIdle = false
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.promptAt = t.now()
 	t.mu.Unlock()
 
@@ -1211,7 +1232,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			t.fault = nil
 			t.replyNotice = ""
 			t.turnWorked = false
-			t.executeCalls = nil
+			t.clearExecuteCallsLocked()
 			t.mu.Unlock()
 
 			if w != nil {
@@ -1239,7 +1260,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				t.text.Reset()
 				t.resetNoticeStateLocked()
 				t.turnWorked = false
-				t.executeCalls = nil
+				t.clearExecuteCallsLocked()
 				t.mu.Unlock()
 
 				w.Logger().InfoContext(ctx, "agy returned only a deferred status; nudging on the same session",
@@ -1281,7 +1302,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			t.text.Reset()
 			t.resetNoticeStateLocked()
 			t.turnWorked = false
-			t.executeCalls = nil
+			t.clearExecuteCallsLocked()
 			t.mu.Unlock()
 
 			w.Logger().InfoContext(ctx, "the worker ended its turn without finish; nudging it once",
@@ -1299,7 +1320,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	t.done = true
 	t.promptIdle = false
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.clearStartupLocked()
 
 	if ended.StopReason != "end_turn" && t.failure == "" {
@@ -1500,7 +1521,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	}
 	t.answered = strings.TrimSpace(text)
 	t.promptIdle = false
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.cancelBy = time.Time{}
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
@@ -1518,7 +1539,7 @@ func (t *turn) failResumed(ctx context.Context, w *runner.Worker, text string) {
 	t.session = t.resume
 	t.failure = strings.TrimSpace(text)
 	t.answered = t.failure
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
@@ -1749,39 +1770,104 @@ func (t *turn) trackExecuteCallLocked(
 	}
 
 	if isDaemonCommand(rawInput) {
-		delete(t.executeCalls, id)
+		t.forgetExecuteCallLocked(id)
 
 		return
 	}
 
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "completed", "failed", "cancelled", "canceled": //nolint:misspell // ACP uses cancelled.
-		delete(t.executeCalls, id)
+		t.forgetExecuteCallLocked(id)
 	case "pending":
 		if _, known := t.executeCalls[id]; !known && isExecuteTool(name, toolKind) {
-			if t.executeCalls == nil {
-				t.executeCalls = map[string]bool{}
-			}
-			t.executeCalls[id] = false
+			t.setExecuteCallLocked(id, false, rawInput)
 		}
 	case "in_progress":
-		_, known := t.executeCalls[id]
-		if known || isExecuteTool(name, toolKind) {
-			if t.executeCalls == nil {
-				t.executeCalls = map[string]bool{}
-			}
-			t.executeCalls[id] = true
+		running, known := t.executeCalls[id]
+		if !running && (known || isExecuteTool(name, toolKind)) {
+			t.setExecuteCallLocked(id, true, rawInput)
 		}
 	case "":
 		// A fresh execute tool_call with no status defaults to running; a status-less tool_call_update
 		// keeps the call's prior approval wait (Orca acp-tool-timeline.ts:192-194,251).
 		if isNew && isExecuteTool(name, toolKind) {
-			if t.executeCalls == nil {
-				t.executeCalls = map[string]bool{}
-			}
-			t.executeCalls[id] = true
+			t.setExecuteCallLocked(id, true, rawInput)
 		}
 	}
+}
+
+// setExecuteCallLocked records an execute call as pending or running; a call's bound starts when it first runs.
+func (t *turn) setExecuteCallLocked(id string, running bool, rawInput json.RawMessage) {
+	if t.executeCalls == nil {
+		t.executeCalls = map[string]bool{}
+	}
+
+	t.executeCalls[id] = running
+
+	bound := t.executeBounds[id]
+	if b := notificationTimeout(rawInput); b > 0 {
+		bound = b
+	}
+
+	if !running {
+		if bound > 0 {
+			if t.executeBounds == nil {
+				t.executeBounds = map[string]time.Duration{}
+			}
+
+			t.executeBounds[id] = bound
+		}
+
+		return
+	}
+
+	delete(t.executeBounds, id)
+	t.startExecuteBoundLocked(id, bound)
+}
+
+// startExecuteBoundLocked starts the bound of a running call: its own notification timeout, at most
+// agyBackgroundWorkCap.
+func (t *turn) startExecuteBoundLocked(id string, bound time.Duration) {
+	if bound <= 0 || bound > agyBackgroundWorkCap {
+		bound = agyBackgroundWorkCap
+	}
+
+	if t.executeUntil == nil {
+		t.executeUntil = map[string]time.Time{}
+	}
+
+	t.executeUntil[id] = t.now().Add(bound)
+}
+
+func (t *turn) forgetExecuteCallLocked(id string) {
+	delete(t.executeCalls, id)
+	delete(t.executeUntil, id)
+	delete(t.executeBounds, id)
+}
+
+func (t *turn) clearExecuteCallsLocked() {
+	t.executeCalls, t.executeUntil, t.executeBounds = nil, nil, nil
+}
+
+// notificationTimeout is the NotificationTimeoutSeconds an agy run_command names, at most agyBackgroundWorkCap;
+// zero when it names none.
+func notificationTimeout(raw json.RawMessage) time.Duration {
+	if len(raw) == 0 {
+		return 0
+	}
+
+	var input struct {
+		Seconds float64 `json:"NotificationTimeoutSeconds"`
+	}
+	if json.Unmarshal(raw, &input) != nil || input.Seconds <= 0 {
+		return 0
+	}
+
+	if input.Seconds >= agyBackgroundWorkCap.Seconds() {
+		return agyBackgroundWorkCap
+	}
+
+	return time.Duration(input.Seconds * float64(time.Second))
 }
 
 func isExecuteTool(name, kind string) bool {

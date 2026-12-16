@@ -171,7 +171,7 @@ func (t *turn) parkOrDeliverLateAsk(ctx context.Context, w *runner.Worker) bool 
 	t.mu.Lock()
 	session := t.session
 	t.promptIdle = true
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	if t.lateAskBy.IsZero() {
 		t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
 	}
@@ -297,7 +297,7 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 // startLatePromptLocked starts the state of a new session/prompt that carries a late ask result.
 func (t *turn) startLatePromptLocked() {
 	t.promptIdle = false
-	t.executeCalls = nil
+	t.clearExecuteCallsLocked()
 	t.lateAskBy = time.Time{}
 	t.text.Reset()
 	t.resetNoticeStateLocked()
