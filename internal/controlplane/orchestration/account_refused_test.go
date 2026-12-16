@@ -43,10 +43,9 @@ func tokenSet(t *testing.T, db *sql.DB, account string, version int) RefusedToke
 
 // Scenario: Anthropic refused a Claude account for good two days and four hours after it was added, with words that
 // hold a token. A refusal of a token set the owner has since signed in over records nothing. That one account goes
-// off with why and when, and keeps when it was added; another account of the same organization keeps serving. The
-// owner gets one Inbox item that names the account and how long it lived. A second refusal an hour later changes
-// nothing, the time first recorded included. Turning the account on clears why and when; a refusal after that is a
-// new one.
+// off with why and when, and keeps when it was added; another account of the same organization keeps serving. No
+// Inbox item is added (issue #2806). A second refusal an hour later changes nothing, the time first recorded
+// included. Turning the account on clears why and when; a refusal after that is a new one.
 func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 	t.Parallel()
 
@@ -81,7 +80,6 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 		"authentication_error: OAuth access token has been revoked. Authorization: Bearer sk-ant-oat01-abcdef123456")
 	require.NoError(t, err)
 	assert.True(t, off.Taken)
-	assert.True(t, off.Told)
 
 	byID := func() map[string]Account {
 		t.Helper()
@@ -111,17 +109,9 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 	assert.Empty(t, other.OffCode)
 	assert.Nil(t, other.OffAt)
 
-	notice, err := s.Inbox().Get(ctx, off.Notice)
+	notices, err := s.Inbox().List(ctx, inboxstore.Filter{SourceKind: inboxstore.FromAccount}, "", 50)
 	require.NoError(t, err)
-	assert.Equal(t, inboxstore.FromAccount, notice.Source.Kind)
-	assert.Equal(t, "claude:"+refused.ID, notice.Source.ID)
-	assert.Contains(t, notice.Title, "a@example.com")
-	assert.Contains(t, notice.Notes, "2d 4h")
-	assert.NotContains(t, notice.Notes, "b@example.com")
-
-	for _, text := range []string{notice.Title, notice.Notes, notice.Source.Quote} {
-		assert.NotContains(t, text, "sk-ant")
-	}
+	assert.Empty(t, notices.Items, "a refused account adds no Inbox item")
 
 	clock.now = at.Add(time.Hour)
 
@@ -129,8 +119,6 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	assert.False(t, again.Taken)
-	assert.False(t, again.Told)
-	assert.Equal(t, off.Notice, again.Notice)
 
 	got = byID()[refused.ID]
 	assert.Equal(t, at.UnixMilli(), got.OffAt.UnixMilli(), "a second refusal keeps the time first recorded")
@@ -148,8 +136,10 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	assert.True(t, later.Taken)
-	assert.True(t, later.Told, "a refusal after the owner turned it on is told again")
-	assert.NotEqual(t, off.Notice, later.Notice)
+
+	notices, err = s.Inbox().List(ctx, inboxstore.Filter{SourceKind: inboxstore.FromAccount}, "", 50)
+	require.NoError(t, err)
+	assert.Empty(t, notices.Items, "a refusal after the owner turned it on adds no Inbox item")
 
 	_, err = s.TakeAccountOff(ctx, "codex", sibling.ID, RefusedToken{Secret: sibling.ID, Version: 1}, "refused")
 	require.ErrorIs(t, err, ErrInvalid, "the runtime named is the account's")
@@ -255,4 +245,90 @@ func TestGatewayDispatchAuthCoolingDoesNotLogAccountOffUntold(t *testing.T) {
 	}))
 	assert.Equal(t, TaskReady, w.task(created.ID).Status)
 	assert.NotContains(t, buf.String(), "account_off_untold")
+}
+
+// Scenario (issue #2806): open "Account refused" Inbox items created before this change are closed as done once by
+// the migration (including snoozed ones), while already-closed refused-account items, deactivated-workspace notices,
+// and unrelated open items stay untouched.
+func TestTheMigrationClosesOpenRefusedAccountInboxItems(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, _ := databaseAt(t, migrationBefore(t, "_close_refused_account_inbox_items.sql"))
+
+	for _, row := range [][]any{
+		// id, state, snoozed_until, title, source_kind, source_id, created_by_kind, created_by, idempotency_key, idempotency_hash, closed_at
+		{
+			"tdo_refused_open", "open", nil,
+			"Account refused: claude account a@example.com is off",
+			"account", "claude:acc_1", "system", "accounts",
+			"hypomnema:account:claude:acc_1:1000", "account", nil,
+		},
+		{
+			"tdo_refused_snoozed", "open", int64(9999999999999),
+			"Account refused: antigravity account b@example.com is off",
+			"account", "antigravity:acc_2", "system", "accounts",
+			"hypomnema:account:antigravity:acc_2:2000", "account", nil,
+		},
+		{
+			"tdo_refused_closed", "dropped", nil,
+			"Account refused: claude account c@example.com is off",
+			"account", "claude:acc_3", "system", "accounts",
+			"hypomnema:account:claude:acc_3:3000", "account", int64(3500),
+		},
+		{
+			"tdo_workspace_off", "open", nil,
+			"Workspace deactivated by OpenAI: Codex account d@example.com is off",
+			"account", "codex:ws_1", "system", "accounts",
+			"hypomnema:account:codex:ws_1:4000", "account", nil,
+		},
+		{
+			"tdo_unrelated", "open", nil,
+			"Account refused: follow up with support",
+			"owner", "", "owner", "",
+			nil, nil, nil,
+		},
+	} {
+		_, err := db.ExecContext(ctx, `INSERT INTO todos (
+				id, state, snoozed_until, title, source_kind, source_id,
+				created_by_kind, created_by, assignee_kind, assignee,
+				idempotency_key, idempotency_hash, closed_at, created_at, updated_at
+			) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'me', '', ?9, ?10, ?11, 1, 1)`, row...)
+		require.NoError(t, err, row)
+	}
+
+	require.NoError(t, Migrate(ctx, db))
+	require.NoError(t, CheckSchema(ctx, db))
+
+	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
+
+	for _, id := range []string{"tdo_refused_open", "tdo_refused_snoozed"} {
+		got, err := s.Inbox().Get(ctx, id)
+		require.NoError(t, err, id)
+		assert.Equal(t, inboxstore.Done, got.State, id)
+		assert.Nil(t, got.SnoozedUntil, id)
+		assert.NotNil(t, got.ClosedAt, id)
+		assert.Equal(t, 2, got.Revision, id)
+		require.Len(t, got.Events, 1, id)
+		assert.Equal(t, inboxstore.Actor{Kind: inboxstore.System, ID: "accounts"}, got.Events[0].Actor, id)
+		assert.Equal(t, inboxstore.EventState, got.Events[0].Kind, id)
+		assert.Equal(t, 2, got.Events[0].Revision, id)
+		assert.JSONEq(t, `{"state":"open"}`, string(got.Events[0].Before), id)
+		assert.JSONEq(t, `{"state":"done","reason":"Refused accounts are shown on the Models page without an Inbox item."}`,
+			string(got.Events[0].After), id)
+	}
+
+	closed, err := s.Inbox().Get(ctx, "tdo_refused_closed")
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Dropped, closed.State, "an already-closed refused-account item stays as it was")
+	assert.Equal(t, 1, closed.Revision)
+	assert.Empty(t, closed.Events)
+
+	for _, id := range []string{"tdo_workspace_off", "tdo_unrelated"} {
+		kept, err := s.Inbox().Get(ctx, id)
+		require.NoError(t, err, id)
+		assert.Equal(t, inboxstore.Open, kept.State, id)
+		assert.Equal(t, 1, kept.Revision, id)
+		assert.Empty(t, kept.Events, id)
+	}
 }

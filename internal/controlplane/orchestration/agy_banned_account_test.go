@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
@@ -77,6 +78,10 @@ func TestABannedAccountIsTurnedOffAndTheTaskMovesToTheNextAccount(t *testing.T) 
 	assert.Equal(t, OffAccountRefused, off.OffCode)
 	assert.Contains(t, off.OffReason, "violation of Terms of Service", "the vendor's words")
 	assert.Equal(t, AccountActive, w.account(accounts[1].ID).Status, "only that one account")
+
+	notices, err := w.s.Inbox().List(t.Context(), inboxstore.Filter{SourceKind: inboxstore.FromAccount}, "", 50)
+	require.NoError(t, err)
+	assert.Empty(t, notices.Items, "a refused account adds no Inbox item")
 
 	next := w.schedule()
 	require.Len(t, next.Created, 1, "wait: %s", w.task(task.ID).WaitingReason)
