@@ -255,6 +255,9 @@ const limits: Record<string, object> = {
 }
 
 async function fakeServer(page: Page, start?: Account[]) {
+  // Capture each test's own start time so relative labels like "25m ago" do not drift when a worker runs many tests.
+  const at = Date.now()
+  const accountLimits = structuredClone(limits)
   // The Antigravity provider runs agy until the owner switches it (issue #1867).
   let antigravityMode: "agy" | "direct" = "agy"
   let accounts: Account[] = start ?? [
@@ -281,7 +284,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       plan: "pro",
       sign_in: "active",
       egress_node_id: "nod_b",
-      cooling_until: iso(now + 2 * 3600_000),
+      cooling_until: iso(at + 2 * 3600_000),
       cooling_reason: "rate limit",
     },
     {
@@ -348,8 +351,8 @@ async function fakeServer(page: Page, start?: Account[]) {
       verification: {
         url: verifyLink,
         message: "Verify your account to continue.",
-        asked_at: iso(now - 25 * 60_000),
-        next_try_at: iso(now + 35 * 60_000),
+        asked_at: iso(at - 25 * 60_000),
+        next_try_at: iso(at + 35 * 60_000),
       },
     },
   ]
@@ -398,7 +401,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       if (pending?.runtime === "antigravity") {
         const signedIn = accounts.find((account) => account.id === "acc_verify")!
         delete signedIn.verification
-        delete limits[signedIn.id]
+        delete accountLimits[signedIn.id]
 
         return json(signedIn)
       }
@@ -486,7 +489,7 @@ async function fakeServer(page: Page, start?: Account[]) {
         `${call} ${body.request_id ? "with a request id" : ""} of ${body.grant_id ?? "any"}`,
       )
 
-      const reading = limits[id] as {
+      const reading = accountLimits[id] as {
         windows: { name: string; used_percent: number }[]
         resets?: { available: number; grants: { id: string; available: number }[] }
       }
@@ -516,7 +519,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       const fresh = new URL(request.url()).searchParams.get("fresh") === "true"
       if (fresh) calls.push(`${call}?fresh`)
 
-      return json(limits[id] ?? { windows: [], unavailable: "not_given" })
+      return json(accountLimits[id] ?? { windows: [], unavailable: "not_given" })
     }
 
     if (kind === "accounts" && id) {
