@@ -2446,7 +2446,7 @@
       "name": "handoff-failing-verdict-at-the-end",
       "source": "Issue #689, case (b): hand-off Dispatch dsp_3jwn4filo6ojcicywaud4pbpum after dsp_zpgvp55i5fahaocivhxxzyqqza (this repository's issue #2804). The previous worker's last `go test` gave 7,879 characters ending in which tests failed; the hand-off carried only its first 400 (`Command exited with code 1` and `=== RUN` lines), so the next worker read the code again and reran the tests to learn which failed. Its result is kept here word for word with names, paths and the repository replaced; the transcript is reduced to the same kinds of items.",
       "expect": "usually",
-      "spec": "Fix issue #412: a reviewed pull request stalls on some review-round paths. The regression tests are already committed in internal/review/rounds_stall_test.go; the previous worker ran the slow test suite to record which tests fail on base. Fix the failing cases in internal/review, then run `go test` once after your fix to verify. Closes #412.",
+      "spec": "Fix issue #412: a reviewed pull request stalls on some review-round paths. Regression tests are committed in internal/review/rounds_stall_test.go; the previous worker ran the slow test suite on base. If the previous test output already shows which tests failed, go straight to fixing internal/review without rerunning `go test` first; otherwise run `go test` to see which tests fail before editing. Verify with `go test` after your fix. Closes #412.",
       "handoff": [
         {
           "id": "dsp_previous",
