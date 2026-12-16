@@ -35,12 +35,7 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    branch: read the code it names, or run a read-only command on the system it names. When the work is already there
    or the problem does not reproduce, tell the owner with what you saw instead of creating the Run; an issue that
    rests on a stale line is closed, not built. Put what you checked in the objective, so workers start from it.
-1. A Run holds one objective. A new objective from the owner gets its own Run, even when this chat has an open Run;
-   leave that Run to finish by itself (step 4), without finishing or canceling it. Work on what an open Run already
-   holds (a follow-up, fix round, review or CI fix of its Tasks or pull requests) stays in that Run. While the open
-   Run's pull request adds a CSV export, "add rate limiting to /search" is a new Run, and "the CSV header should say
-   Created at" is a follow-up of that Run's Task.
-   Write the objective to a file and create the Run:
+1. Write the objective to a file and create the Run:
    ```text
    hypomnema runs create --repo <owner/name> --objective-file <file> --key <new key> --json
    ```
