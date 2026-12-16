@@ -1,11 +1,16 @@
 package orchestration
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // The scenarios of issue #2804: a reviewed pull request stalled when (A) the fix round succeeded without pushing a
@@ -325,4 +330,179 @@ func TestConflictingHeadAfterCorrectVerdictWithCanceledAuthorGetsCIFixTask(t *te
 	w.follow()
 	w.followWith(w.restarted())
 	assert.Len(t, w.continuations(author.ID), 1, "one ci_fix Task per head")
+}
+
+// Regression (PR #2805 finding 1): when an earlier read in the same pass cached a green head H, and a webhook
+// observes a newer head H2 before settleEndedTaskPullRequests runs, the cached snapshot keeps its original read
+// timestamp so staleRead rejects it instead of emitting a ready_to_merge wake for H.
+func TestEndedAuthorIgnoresCachedStaleHead(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	reviewNode := w.enableCrossVendorReviewer()
+	author := w.author("narrow", "Add the push retry guard.")
+	w.pr = green(firstHead, "")
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+	w.advance(time.Minute)
+	w.finishCrossVendorReview(reviewNode, reviews[0].ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+
+	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, "Wait.")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CancelTask(t.Context(), author.ID, AddressCoordinator))
+
+	// A second open Run has a succeeded Task watching the same PR so FollowPullRequests reads and caches it first.
+	otherRun, err := w.s.CreateRun(t.Context(), NewRun{
+		Objective: "Watch PR", CreatedBy: "pi", ChatID: w.chat, Repo: w.run.Repo,
+	})
+	require.NoError(t, err)
+	otherTasks, err := w.s.CreateTasks(t.Context(), otherRun.ID, []NewTask{{
+		Ref: "watch", Profile: "explorer", Kind: "quick", Spec: "Watch PR.",
+	}})
+	require.NoError(t, err)
+	_, oc := w.start(otherTasks[0].ID)
+	require.NoError(t, w.finish(oc, withPR(success("Observed PR."), startedPR)))
+
+	w.drainWakes()
+
+	// During the first (host) read in the pass, a webhook observes secondHead at T2 > T1, then the clock moves to T3
+	// before settleEndedTaskPullRequests consumes the cached snapshot of firstHead.
+	calls := 0
+	err = w.s.FollowPullRequests(t.Context(), func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		calls++
+		st := green(firstHead, "")
+		st.Branch = TaskPushBranch(author.ID, "")
+
+		if calls == 1 {
+			w.advance(10 * time.Second)
+			observedAt := w.clock.Now().UnixMilli()
+			require.NoError(t, w.s.write(ctx, func(q *store.Queries, _ int64) error {
+				return q.ObserveReviewHead(ctx, store.ObserveReviewHeadParams{
+					PullRequest: startedPR, Head: secondHead, ObservedAt: observedAt,
+				})
+			}))
+			w.advance(10 * time.Second)
+		}
+
+		return githost.Request{Repo: f.Repo, Number: 1760}, st, nil
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls, "the pass cached the first read")
+	assert.Empty(t, undeliveredWakes(t, w.world, w.chat), "stale cached head H must not emit a ready_to_merge wake")
+}
+
+// Regression (PR #2805 finding 2): if the base branch moved and caused a conflict while the fix-round Task updated
+// the pull request's Verification section without pushing, the unchanged head still gets its one same-head re-review.
+func TestFixRoundWithoutPushRereviewsOnConflictingUnchangedHead(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	author := w.author("narrow", "Add the push retry guard.")
+	firstReview := w.verdict(firstHead, evidenceMissingFinding)
+
+	w.pr = green(firstHead, "")
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.follow()
+
+	fixes := w.continuations(author.ID)
+	require.Len(t, fixes, 1)
+
+	w.advance(time.Minute)
+	_, c := w.start(fixes[0].ID)
+	require.NoError(t, w.finish(c, withPR(success("Updated Verification section; no push."), startedPR)))
+
+	// Base moved while fixing Verification, so the unchanged head now conflicts.
+	w.drainWakes()
+	w.pr = green(firstHead, "")
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.pr.Conflict = true
+	w.follow()
+
+	require.Len(t, w.followUps(firstReview.ID), 1, "same-head re-review is sent even when the unchanged head conflicts")
+}
+
+// Regression (PR #2805 finding 3): upgrading from schema 302 to 303 backfills review_rounds.fix_task_id from the
+// existing fix_round escalation event so an in-flight fix round created before the upgrade still triggers a re-review.
+func TestUpgradeBackfillsFixTaskIDForExistingFixRound(t *testing.T) {
+	t.Parallel()
+
+	own := migrationVersion(t, "_review_rounds_rereview_ready.sql")
+	db, p := databaseAt(t, own-1)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC).UnixMilli()
+
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO runs (id, objective, status, created_by, repo, created_at, updated_at) VALUES ('run_1', 'Fix PR', 'open', 'owner', 'acme/widgets', ?, ?)`,
+		now, now)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO tasks (id, run_id, position, profile, kind, status, spec, created_at, updated_at)
+		 VALUES ('tsk_author', 'run_1', 0, 'implementer', 'narrow', 'succeeded', 'spec', ?, ?),
+		        ('tsk_fix', 'run_1', 1, 'implementer', 'narrow', 'ready', 'fix spec', ?, ?)`,
+		now, now, now, now)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO review_rounds (pull_request, head, action, task_id, at) VALUES (?, ?, 'fix_round', 'tsk_author', ?)`,
+		startedPR, firstHead, now)
+	require.NoError(t, err)
+
+	payload, err := json.Marshal(map[string]any{
+		"kind":         "review_round",
+		"state":        "fix_round",
+		"pull_request": startedPR,
+		"head":         firstHead,
+		"fix_task":     "tsk_fix",
+	})
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO events (kind, run_id, task_id, payload, created_at) VALUES ('escalation', 'run_1', 'tsk_author', ?, ?)`,
+		string(payload), now)
+	require.NoError(t, err)
+
+	_, err = p.UpTo(ctx, own)
+	require.NoError(t, err)
+
+	fixTaskID, err := store.New(db).FixRoundTaskOf(ctx, store.FixRoundTaskOfParams{
+		PullRequest: startedPR, Head: firstHead,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "tsk_fix", fixTaskID, "migration backfills fix_task_id from the fix_round escalation event")
+}
+
+// Regression (PR #2805 finding 4): after a correct verdict and a canceled author, a conflicting head still gets a
+// ci_fix Task even if auto-merge is armed (the canceled author cannot receive a settling follow-up).
+func TestConflictingHeadAfterCorrectVerdictWithCanceledAuthorAndArmedAutoMergeGetsCIFixTask(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	reviewNode := w.enableCrossVendorReviewer()
+	author := w.author("narrow", "Add the push retry guard.")
+	w.pr = green(firstHead, "")
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+	w.advance(time.Minute)
+	w.finishCrossVendorReview(reviewNode, reviews[0].ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+
+	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, "Wait.")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CancelTask(t.Context(), author.ID, AddressCoordinator))
+
+	w.drainWakes()
+	w.pr = green(firstHead, "")
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.pr.AutoMerge = true
+	w.pr.Conflict = true
+	w.follow()
+
+	fixes := w.continuations(author.ID)
+	require.Len(t, fixes, 1, "one ci_fix Task continuing the canceled author even with auto-merge armed")
+	assert.Contains(t, fixes[0].Spec, "conflicts with its base at "+firstHead[:12])
+	assert.Equal(t, TaskCanceled, w.task(author.ID).Status, "canceled author itself stays canceled")
 }
