@@ -61,6 +61,10 @@ model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `gl
 (owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers. It was
 removed on 2026-12-01: OpenCode Go no longer offers it (see the live mapping below).
 
+Every built-in chain ends with the same tail, in this order: `opencode-free/deepseek-v4.1-flash-free`,
+`opencode-free/muse-ember-1.1-free`, `opencode-go/deepseek-v4.1-flash`. GLM is not in any chain (owner, 2026-12-16,
+issue #2807).
+
 A server's live mapping is its own configuration, kept in its database: read it with `hypomnema roles routing`.
 This repository documents only the built-in mapping and how routing works.
 
