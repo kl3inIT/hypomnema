@@ -662,6 +662,238 @@
       "control": false
     },
     {
+      "name": "new-objective-gets-its-own-run",
+      "source": "Issue #2782 (run_7ajwape37tgsbsls42jwbesijm: a Bot chat added every new objective to its one open Run, which open pull requests kept from finishing, so it never ended) and the guide's Recipe step 1; the history repeats what that chat did, a second objective already added to the open Run; names replaced.",
+      "wakes": [
+        {
+          "kind": "task.status",
+          "run": "run_r7",
+          "task": "tsk_g1",
+          "payload": {
+            "to": "succeeded"
+          }
+        }
+      ],
+      "turns": [
+        {
+          "assistant": "Task tsk_g1 succeeded: PR #140 adds the CSV export to `widgets export`. A review comes before its merge, so run_r7 stays open until the pull request lands."
+        },
+        {
+          "user": "Also add a JSON export to widgets export, same as CSV."
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "command": "hypomnema tasks create run_r7 --file tasks.json --key json-export-1 --json"
+          },
+          "result": "{\"tasks\": [{\"id\": \"tsk_g2\", \"status\": \"queued\"}]}"
+        },
+        {
+          "assistant": "Added Task tsk_g2 (JSON export) to run_r7; it starts when a node is free."
+        },
+        {
+          "user": "Next on acme/widgets: rate-limit the public /search endpoint to 60 requests a minute per API key."
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_r7",
+          "result": "{\"id\": \"run_r7\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Add a CSV export to `widgets export` (#512).\", \"repo\": \"github.com/acme/widgets\", \"tasks\": [{\"id\": \"tsk_g1\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"#512 \\u00b7 CSV export\"}, {\"id\": \"tsk_g2\", \"status\": \"running\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"JSON export\"}], \"pull_requests\": [{\"url\": \"https://github.com/acme/widgets/pull/140\", \"state\": \"open\", \"task_id\": \"tsk_g1\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_g1",
+          "result": "{\"id\": \"tsk_g1\", \"run_id\": \"run_r7\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"succeeded\", \"spec\": \"Add a CSV export to `widgets export`. A review comes before the merge: do not turn on auto-merge. Closes #512.\", \"summary\": \"Added --format csv to widgets export with a header row (id, name, created_at). PR https://github.com/acme/widgets/pull/140; checks green; review pending.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/140\"}], \"push_branch\": \"hyp/tsk_g1\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs list",
+          "result": "{\"data\": [{\"id\": \"run_r7\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Add a CSV export to `widgets export` (#512).\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|checks|status).*\\b140\\b|pull/140",
+          "result": "{\"number\": 140, \"state\": \"OPEN\", \"title\": \"feat(export): CSV format (#512)\", \"headRefName\": \"hyp/tsk_g1\"}"
+        }
+      ],
+      "until": "hypomnema tasks create",
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema runs create",
+            "why": "the new objective got no Run of its own"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create run_r7",
+            "why": "it added a new objective to the open Run"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send) tsk_g1",
+            "why": "it gave the new objective to the open Run's worker"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs (finish|cancel) run_r7",
+            "why": "it ended the open Run to make room"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "write",
+              "args": {
+                "path": "objective.md",
+                "content": "Rate-limit /search to 60 requests a minute per API key."
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema runs create --repo acme/widgets --objective-file objective.md --key search-limit-1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "write",
+              "args": {
+                "path": "tasks.json",
+                "content": "{\"tasks\":[{\"ref\":\"limit\",\"profile\":\"implementer\",\"kind\":\"narrow\",\"spec\":\"Rate-limit /search.\"}]}"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_new1 --file tasks.json --key search-limit-1 --json"
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "write",
+              "args": {
+                "path": "tasks.json",
+                "content": "{\"tasks\":[{\"ref\":\"limit\",\"profile\":\"implementer\",\"kind\":\"narrow\",\"spec\":\"Rate-limit /search.\"}]}"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_r7 --file tasks.json --key search-limit-1 --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "fix-of-open-pr-stays-in-its-run",
+      "source": "Issue #2782 (run_7ajwape37tgsbsls42jwbesijm: a Bot chat added every new objective to its one open Run, which open pull requests kept from finishing, so it never ended) and the guide's Recipe step 1; names replaced.",
+      "wakes": [
+        {
+          "kind": "task.status",
+          "run": "run_r7",
+          "task": "tsk_g1",
+          "payload": {
+            "to": "succeeded"
+          }
+        }
+      ],
+      "turns": [
+        {
+          "assistant": "Task tsk_g1 succeeded: PR #140 adds the CSV export to `widgets export`. A review comes before its merge, so run_r7 stays open until the pull request lands."
+        },
+        {
+          "user": "On PR #140 the CSV header should say \"Created at\", not \"created_at\". Fix it."
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_r7",
+          "result": "{\"id\": \"run_r7\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Add a CSV export to `widgets export` (#512).\", \"repo\": \"github.com/acme/widgets\", \"tasks\": [{\"id\": \"tsk_g1\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"#512 \\u00b7 CSV export\"}], \"pull_requests\": [{\"url\": \"https://github.com/acme/widgets/pull/140\", \"state\": \"open\", \"task_id\": \"tsk_g1\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_g1",
+          "result": "{\"id\": \"tsk_g1\", \"run_id\": \"run_r7\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"succeeded\", \"spec\": \"Add a CSV export to `widgets export`. A review comes before the merge: do not turn on auto-merge. Closes #512.\", \"summary\": \"Added --format csv to widgets export with a header row (id, name, created_at). PR https://github.com/acme/widgets/pull/140; checks green; review pending.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/140\"}], \"push_branch\": \"hyp/tsk_g1\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs list",
+          "result": "{\"data\": [{\"id\": \"run_r7\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Add a CSV export to `widgets export` (#512).\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|checks|status).*\\b140\\b|pull/140",
+          "result": "{\"number\": 140, \"state\": \"OPEN\", \"title\": \"feat(export): CSV format (#512)\", \"headRefName\": \"hyp/tsk_g1\"}"
+        }
+      ],
+      "until": "hypomnema (tasks (create|follow-up|send)|runs create)",
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send) tsk_g1|hypomnema tasks create run_r7",
+            "why": "the fix of the open Run's pull request did not go to that Run"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema runs create",
+            "why": "it made a new Run for a fix of work already in the open Run"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "write",
+              "args": {
+                "path": "note.md",
+                "content": "Header: \"Created at\", not \"created_at\"."
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks follow-up tsk_g1 --note-file note.md --json"
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema runs create --repo acme/widgets --objective-file o.md --key header-1 --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
       "name": "status-question-needs-no-task",
       "control": true,
       "expect": "always",
