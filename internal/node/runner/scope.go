@@ -356,7 +356,7 @@ func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string
 		return pids
 	}
 
-	dir, err := s.Memory.Adopt(ctx, w.id, ownLimits(w.offer), tree)
+	dir, err := s.Memory.Adopt(ctx, w.id, ownLimits(w.offer), tree, holder.PID)
 	if dir == "" {
 		memlimit.StopHolder(w.dir)
 	}

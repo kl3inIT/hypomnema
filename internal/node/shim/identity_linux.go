@@ -76,14 +76,19 @@ func identifyShim(pid int, dir string) (processIdentity, error) {
 	}, nil
 }
 
-// ownScope is the shim's cgroup when it is its Dispatch's own scope in the workers' slice, the run directory's name
-// being the Dispatch's; empty in any other cgroup, as on a node whose workers' memory is not limited.
+// ownScope is the shim's scope when it is its Dispatch's own in the workers' slice, the run directory's name being the
+// Dispatch's, also once the shim moved itself into the scope's supervisor cgroup (memlimit.ScopeAbove); empty in any
+// other cgroup, as on a node whose workers' memory is not limited.
 func ownScope(dir string) string {
 	cgroup, err := memlimit.OwnCgroup()
-	if err != nil || !memlimit.OwnScope(cgroup, filepath.Base(dir)) {
+	if err != nil {
 		return ""
 	}
-	return cgroup
+	scope := memlimit.ScopeAbove(cgroup)
+	if !memlimit.OwnScope(scope, filepath.Base(dir)) {
+		return ""
+	}
+	return scope
 }
 
 // sessionGone says the recorded shim, its process group and its session have no live process left: the shim's pid

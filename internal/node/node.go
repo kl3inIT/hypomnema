@@ -348,6 +348,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	if !memory.On() {
 		logger.WarnContext(ctx, "workers' memory is not limited: they run in the node's own cgroup",
 			slog.String("event", "node.memory_limit_off"), slog.String("reason", memory.Reason))
+	} else if !memory.Split {
+		// The worker then shares its scope, and its limits, with its shim (issue #2576 item 3).
+		logger.WarnContext(ctx, "workers' scopes are not split: a worker at its limits may take its shim with it",
+			slog.String("event", "node.worker_split_off"), slog.String("reason", memory.SplitReason))
 	}
 	// Workers reach the Docker Engine through their shim, which labels what they make there, so it ends with their
 	// Dispatch (issue #2593); a node that reaches no Engine says so here, and each cleanup pass looks for it again

@@ -151,6 +151,10 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	spec.Dir = o.Worktree
 	spec.Env = tagEnv(tempEnv(spec.Env, temp), d.ID)
 	spec.MemoryScope = s.Memory.On()
+	if s.Memory.On() && s.Memory.Split {
+		limits := s.Memory.ScopeLimits(ownLimits(o))
+		spec.Worker = &limits
+	}
 	if docker := s.Docker.Setup(); docker.On() {
 		socket := filepath.Join(s.socketDir(d.ID), dockerreap.SocketFile)
 		spec.Env = setEnv(spec.Env, "DOCKER_HOST", dockerreap.DockerHost(socket))
@@ -285,7 +289,7 @@ func (s *Supervisor) rollBack(ctx context.Context, w *Worker) string {
 	return dir
 }
 
-// ownLimits are the limits a worker's profile sets for its scope.
+// ownLimits are the limits a worker's profile sets for its tree.
 func ownLimits(o nodeproto.Offer) memlimit.Limits {
 	return memlimit.Limits{Memory: o.MemoryLimit, Pids: o.PidsLimit}
 }
