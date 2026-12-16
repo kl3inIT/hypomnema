@@ -946,7 +946,7 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 	if !task.CancelRequestedAt.Valid {
 		d.StopReason = nullString(cause.stopReason())
 		if err := q.SetCancelStopReason(ctx, store.SetCancelStopReasonParams{
-			Now: now, StopReason: d.StopReason, ID: d.ID,
+			StopReason: d.StopReason, ID: d.ID,
 		}); err != nil {
 			return fmt.Errorf("recording why task %s is canceled: %w", id, err)
 		}
@@ -995,6 +995,16 @@ func (s *Service) EndUnconfirmedStop(ctx context.Context, taskID string) error {
 		if DispatchStatus(d.Status) != DispatchStopUnknown {
 			return fmt.Errorf("%w: dispatch %s of task %s is %s; only a stop that could not be confirmed is ended",
 				ErrConflict, d.ID, taskID, d.Status)
+		}
+
+		// A stop no cancel asked for (the loop guard's) ends as the owner's cancel.
+		if !strings.HasPrefix(d.StopReason.String, cancelStopPrefix) {
+			d.StopReason = nullString(canceledBy(AddressOwner, CancelStopEnded).stopReason())
+			if err := q.SetCancelStopReason(ctx, store.SetCancelStopReasonParams{
+				StopReason: d.StopReason, ID: d.ID,
+			}); err != nil {
+				return fmt.Errorf("recording why task %s is canceled: %w", taskID, err)
+			}
 		}
 
 		return s.settle(ctx, q, now, d, DispatchCanceled, FailureNone, &Result{Summary: summaryStopEnded}, nil, false)

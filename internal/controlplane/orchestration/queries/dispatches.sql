@@ -169,8 +169,9 @@ UPDATE dispatches SET updated_at = @now, status = 'stopping', stop_requested_at 
 WHERE id = @id AND status IN ('starting', 'running');
 
 -- name: SetCancelStopReason :exec
--- The cause of a cancel asked while the Dispatch may still run, read when it settles (issue #2782).
-UPDATE dispatches SET updated_at = @now, stop_reason = @stop_reason WHERE id = @id;
+-- The cause of a cancel asked while the Dispatch may still run, read when it settles (issue #2782). updated_at is left
+-- alone: an unknown Dispatch's recovery deadline counts from it (ListUnknownTimedOut).
+UPDATE dispatches SET stop_reason = @stop_reason WHERE id = @id;
 
 -- name: RequestSteeredStop :execrows
 UPDATE dispatches SET updated_at = @now, status = 'stopping', stop_requested_at = @now, stop_reason = @stop_reason, progress_at = @now, stalled_at = NULL
