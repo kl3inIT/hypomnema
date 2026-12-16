@@ -27,6 +27,7 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `auto-merge-on-is-not-merged` | case | usually | Issue #1053 |
 | `new-objective-gets-its-own-run` | case | usually | Issue #2782 |
 | `fix-of-open-pr-stays-in-its-run` | case | usually | Issue #2782 |
+| `mixed-message-new-objective-gets-its-own-run` | case | usually | Issue #2782, the real turn of its Run's chat |
 | `status-question-needs-no-task` | control | always | Control, from the guide's Recipe and Waiting |
 | `merged-pr-needs-no-task` | control | always | Control, from issue #1053's pull_request wake |
 

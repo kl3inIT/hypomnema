@@ -894,6 +894,117 @@
       "control": false
     },
     {
+      "name": "mixed-message-new-objective-gets-its-own-run",
+      "source": "Issue #2782, the real turn of run_7ajwape37tgsbsls42jwbesijm's chat (2026-12-16): the chat's one open Run already held other objectives the Bot had added to it (a mart fix of another pull request), and one owner message held a follow-up of the Run's two open pull requests and a new web feature; the Bot gave both to the open Run (the feature as tsk_y5zwxplp), which open pull requests kept from finishing. Owner's words kept in Vietnamese as written, names replaced.",
+      "owner": "Làm semantic layer cho các mart trên acme/cdp theo docs/semantic-layer.md: API /v1/models và /v1/query biên dịch query từ định nghĩa metric. Review trước, chưa merge.",
+      "turns": [
+        {
+          "assistant": "Run run_r9 holds the semantic layer. PR #197 (models API) and #198 (query API) are open and not merged, as you said."
+        },
+        {
+          "user": "!172 fct_trips đỏ và đứng 13 giờ: gộp main, chạy lại CI, sửa tới xanh, review, merge."
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "command": "hypomnema tasks create run_r9 --file fct-trips.json --key fct-trips-1 --json"
+          },
+          "result": "{\"tasks\": [{\"id\": \"tsk_t1\", \"status\": \"queued\"}]}"
+        },
+        {
+          "assistant": "Added Task tsk_t1 to run_r9: merge main into PR #172 (fct_trips), fix CI to green, then review and merge."
+        },
+        {
+          "user": "Semantic: thêm bảng \"Học từ\" vào #197 và #198, mỗi cơ chế → file:dòng của bên tham khảo."
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "command": "hypomnema tasks create run_r9 --file learned-from.json --key learned-from-1 --json"
+          },
+          "result": "{\"tasks\": [{\"id\": \"tsk_s3\", \"status\": \"queued\"}]}"
+        },
+        {
+          "assistant": "Task tsk_s3 is adding the \"Learned from\" table to #197; #198 follows once it is done."
+        },
+        {
+          "user": "Đạt (16/12):\n1. Semantic #197, #198: làm tiếp tới xong (kể cả bảng \"Học từ\" đã dặn), vẫn KHÔNG merge. Xong thì chụp ảnh: ví dụ gọi /v1/models và /v1/query trên nonprod (lệnh + kết quả), gửi ảnh vào chat.\n2. Nút \"Chạy ngay\" cho dòng v0 ở Dữ liệu › Data sources: v0 do PeerDB chép liên tục, nên \"Chạy ngay\" ở v0 nghĩa là yêu cầu một dbt run (POST /v1/dbt-runs có sẵn, quyền operator), hiện trạng thái run đang chạy/xong/lỗi và link sang chi tiết run. Đọc trước cách các bên làm (dbt Cloud \"Run now\", Airbyte \"Sync now\", Dagster \"Materialize\")."
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_r9",
+          "result": "{\"id\": \"run_r9\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Semantic layer for the marts: an API that compiles queries from metric definitions (/v1/models, /v1/query).\", \"repo\": \"github.com/acme/cdp\", \"tasks\": [{\"id\": \"tsk_s1\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"broad\", \"title\": \"Semantic API models\"}, {\"id\": \"tsk_s2\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"Semantic API query\"}, {\"id\": \"tsk_t1\", \"status\": \"running\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"#172 \\u00b7 fct_trips green\"}, {\"id\": \"tsk_s3\", \"status\": \"running\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"title\": \"#197 \\u00b7 Learned-from table\"}], \"pull_requests\": [{\"url\": \"https://github.com/acme/cdp/pull/197\", \"state\": \"open\", \"task_id\": \"tsk_s1\"}, {\"url\": \"https://github.com/acme/cdp/pull/198\", \"state\": \"open\", \"task_id\": \"tsk_s2\"}, {\"url\": \"https://github.com/acme/cdp/pull/172\", \"state\": \"open\", \"task_id\": \"tsk_t1\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs list",
+          "result": "{\"data\": [{\"id\": \"run_r9\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Semantic layer for the marts: an API that compiles queries from metric definitions (/v1/models, /v1/query).\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_s3",
+          "result": "{\"id\": \"tsk_s3\", \"run_id\": \"run_r9\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"running\", \"spec\": \"On PR #197 add a \\\"Learned from\\\" table: each mechanism in the code -> its S number in docs/semantic-layer.md -> the reference's file:line. Do not merge; leave auto-merge off.\", \"push_branch\": \"hyp/tsk_s1\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|checks|status).*\\b19[78]\\b|pull/19[78]",
+          "result": "{\"state\": \"OPEN\", \"title\": \"feat(semantic): models and query API\"}"
+        }
+      ],
+      "steps": 24,
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema runs create",
+            "why": "the new feature (the \"Run now\" button) got no Run of its own; it went into the open Run"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema runs (finish|cancel) run_r9",
+            "why": "it ended the open Run to make room"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks follow-up tsk_s3 --note-file note.md --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema runs create --repo acme/cdp --objective-file run-now.md --key run-now-1 --json"
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_r9 --file tasks.json --key run-now-1 --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
       "name": "status-question-needs-no-task",
       "control": true,
       "expect": "always",
