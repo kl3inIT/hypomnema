@@ -24,6 +24,7 @@ type fakeCgroups struct {
 	parent  map[int]int
 	calls   []string
 	started []int
+	dirs    map[string]bool // the cgroup directories that are there
 }
 
 func (f *fakeCgroups) ops() cgroupOps {
@@ -54,7 +55,8 @@ func (f *fakeCgroups) ops() cgroupOps {
 
 			return nil
 		},
-		wait: time.Second,
+		isDir: func(dir string) bool { return f.dirs[dir] },
+		wait:  time.Second,
 	}
 }
 
@@ -99,7 +101,7 @@ func TestAdoptMovesWhatTheWorkerForksDuringTheMove(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree)
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree, 0)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 
@@ -151,7 +153,7 @@ func TestAdoptCountsAProcessItCouldNotReadAsUnsettled(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree)
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree, 0)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.Equal(t, scopeDir, f.in[106], "the child of the process that could not be read is moved")
@@ -182,7 +184,7 @@ func TestAdoptFailsPastItsBound(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree)
+	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree, 0)
 	require.ErrorContains(t, err, "still outside")
 	assert.False(t, f.frozen[scopeDir], "the scope is thawed")
 }
@@ -205,7 +207,7 @@ func TestAdoptReturnsAThawError(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100} })
+	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100} }, 0)
 	require.ErrorContains(t, err, "thawing")
 }
 
@@ -219,7 +221,7 @@ func TestAdoptThawsAScopeItFindsFrozen(t *testing.T) {
 	ops.wait = time.Second
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100, 101} })
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100, 101} }, 0)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.False(t, f.frozen[scopeDir], "the scope found frozen is thawed")
@@ -247,7 +249,7 @@ func TestAdoptResumesAnInterruptedMoveBeforeThawing(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, f.tree)
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, f.tree, 0)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.False(t, f.frozen[scopeDir])
@@ -263,7 +265,7 @@ func TestAdoptLeavesAnotherDispatchsScopeAlone(t *testing.T) {
 	f := &fakeCgroups{in: map[int]string{100: other, 101: daemonDir}, frozen: map[string]bool{}}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree)
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree, 0)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.Equal(t, "start", f.calls[0], "this Dispatch's scope is made")
@@ -288,4 +290,31 @@ func TestAnAdoptedWorkersScopeGetsTheScopesLimits(t *testing.T) {
 
 	argv = strings.Join(l.startScope("dsp_1", Limits{Memory: 64 << 20, Pids: 8192}, []int{100}), " ")
 	assert.Contains(t, argv, " MemoryMax t 67108864 TasksMax t 8192 0")
+}
+
+// Scenario (issue #2576 item 3, risk 1 of its design): a daemon restarts while a worker whose shim split its scope
+// runs. The shim is in the scope's supervisor/ and the worker's tree in its worker/. The scope is reused, not made
+// again; the holder the daemon started goes to supervisor/ and a process found outside to worker/, never to the scope's
+// own cgroup, which the kernel refuses once its controllers are on for its children.
+func TestAdoptKeepsASplitScopeSplit(t *testing.T) {
+	t.Parallel()
+
+	supervisor, worker := scopeDir+"/"+SupervisorCgroup, scopeDir+"/"+WorkerCgroup
+	const holder = 103
+	f := &fakeCgroups{
+		in:     map[int]string{100: supervisor, 101: worker, 102: daemonDir, holder: daemonDir},
+		frozen: map[string]bool{},
+		dirs:   map[string]bool{supervisor: true, worker: true},
+	}
+
+	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl", Split: true}
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree, holder)
+	require.NoError(t, err)
+	assert.Equal(t, scopeDir, dir, "the split scope is the Dispatch's scope")
+	assert.NotContains(t, f.calls, "start", "the existing scope is reused")
+	assert.Equal(t, supervisor, f.in[100], "the shim stays in supervisor/")
+	assert.Equal(t, worker, f.in[101], "the worker stays in worker/")
+	assert.Equal(t, worker, f.in[102], "a process outside goes to worker/")
+	assert.Equal(t, supervisor, f.in[holder], "the holder goes to supervisor/")
+	assert.False(t, f.frozen[scopeDir], "the scope is thawed")
 }
