@@ -13,8 +13,21 @@ CREATE TABLE review_rounds_new (
     PRIMARY KEY (pull_request, head, action)
 ) STRICT;
 
-INSERT INTO review_rounds_new (pull_request, head, action, task_id, at)
-SELECT pull_request, head, action, task_id, at FROM review_rounds;
+INSERT INTO review_rounds_new (pull_request, head, action, task_id, at, fix_task_id)
+SELECT r.pull_request, r.head, r.action, r.task_id, r.at,
+       CASE WHEN r.action = 'fix_round' THEN (
+           SELECT t.id FROM events e
+           JOIN tasks t ON t.id = json_extract(e.payload, '$.fix_task')
+           WHERE e.task_id = r.task_id
+             AND e.kind = 'escalation'
+             AND json_extract(e.payload, '$.kind') = 'review_round'
+             AND json_extract(e.payload, '$.state') = 'fix_round'
+             AND lower(json_extract(e.payload, '$.pull_request')) = lower(r.pull_request)
+             AND lower(json_extract(e.payload, '$.head')) = lower(r.head)
+           ORDER BY e.seq DESC
+           LIMIT 1
+       ) END
+FROM review_rounds r;
 
 DROP TABLE review_rounds;
 ALTER TABLE review_rounds_new RENAME TO review_rounds;

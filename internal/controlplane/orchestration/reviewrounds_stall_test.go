@@ -506,3 +506,20 @@ func TestConflictingHeadAfterCorrectVerdictWithCanceledAuthorAndArmedAutoMergeGe
 	assert.Contains(t, fixes[0].Spec, "conflicts with its base at "+firstHead[:12])
 	assert.Equal(t, TaskCanceled, w.task(author.ID).Status, "canceled author itself stays canceled")
 }
+
+// Regression (PR #2805 P2 follow-up): same-head re-review notes for GitLab MRs name `glab mr view` rather than
+// `gh pr view`.
+func TestRereviewNoteUsesGitLabCLIForGitLabMR(t *testing.T) {
+	t.Parallel()
+
+	fix := store.Task{ID: "tsk_fix"}
+	f := FollowedRequest{
+		Kind:    githost.GitLab,
+		URL:     "https://gitlab.example.com/group/proj/-/merge_requests/207",
+		Request: githost.Request{Repo: githost.Repo{Host: "gitlab.example.com", Path: "group/proj"}, Number: 207},
+	}
+
+	note := rereviewNote(fix, f, firstHead)
+	assert.Contains(t, note, "`glab mr view 207 -R group/proj`")
+	assert.NotContains(t, note, "gh pr view")
+}

@@ -1036,7 +1036,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			return err
 		}
 
-		read = rememberReads(read, reads)
+		read = rememberReads(read, reads, func() int64 { return s.clock.Now().UnixMilli() })
 
 		if ended, err = s.endedTaskPullRequestsDue(ctx); err != nil {
 			return err
@@ -1102,6 +1102,9 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			errs = append(errs, fmt.Errorf("reading the pull request of %s: %w", f.Branch, err))
 		default:
 			f.Request, f.URL = r, requestURL(f.Kind, r)
+			if got, ok := reads[strings.ToLower(f.URL)]; ok && got.readAt > 0 {
+				f.readAt = got.readAt
+			}
 			if st.Head != "" {
 				f.Head = strings.ToLower(st.Head)
 			}
@@ -1160,7 +1163,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 
 	if found {
 		errs = append(errs, s.followReviewStallRequests(ctx, read, seen, held))
-		if _, err := s.settleEndedTaskPullRequests(ctx, read, ended); err != nil {
+		if _, err := s.settleEndedTaskPullRequests(ctx, read, reads, ended); err != nil {
 			errs = append(errs, err)
 		}
 
@@ -1436,7 +1439,8 @@ func (s *Service) endedTaskPullRequestsDue(ctx context.Context) ([]endedPRDue, e
 
 // settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
 // closed. The App's merged or closed delivery takes the other path, settleEndedClosedPullRequest, without a read.
-func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest, due []endedPRDue,
+func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest, reads map[string]lookupRead,
+	due []endedPRDue,
 ) (int, error) {
 	var (
 		settled int
@@ -1449,8 +1453,12 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 
 		_, st, err := read(ctx, FollowedRequest{
 			TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, Kind: item.kind, Repo: item.repo,
-			Hint: item.hint, Found: true, URL: row.URL,
+			Hint: item.hint, Found: true, URL: row.URL, readAt: readAt,
 		})
+
+		if got, ok := reads[strings.ToLower(row.URL)]; ok && got.readAt > 0 {
+			readAt = got.readAt
+		}
 
 		if errors.Is(err, ErrCannotFollow) || errors.Is(err, githost.ErrNoRequest) {
 			// Not read here, as the followed pass says once: the Run stays open until readRunPullRequests marks it unreadable.

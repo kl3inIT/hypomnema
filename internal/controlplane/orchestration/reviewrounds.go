@@ -155,7 +155,9 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 			return plan, nil
 		case !st.AutoMerge && !st.Conflict && !st.Draft && reviewDue(st, s.clock.Now()) == reviewDueNow:
 			action = reviewRoundReady
-		case redWithoutAutoMerge(st):
+		case !st.Draft && (st.Conflict || len(st.Failed) > 0):
+			// An ended author cannot receive settling's follow-up even when auto-merge is armed, so a conflict or
+			// failed required check gets a ci_fix Task continuing it regardless of st.AutoMerge.
 			action = reviewRoundCIFix
 		default:
 			return plan, nil
@@ -178,10 +180,6 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 	case redWithoutAutoMerge(st):
 		action = reviewRoundCIFix
 	default:
-		return plan, nil
-	}
-
-	if action == reviewRoundRereview && reviewDue(st, s.clock.Now()) != reviewDueNow {
 		return plan, nil
 	}
 
@@ -325,6 +323,9 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		nt = fixRoundTask(ctx, q, plan.author, review, f, head, st)
 	case reviewRoundCIFix:
 		payload["reason"] = redReason(head, st)
+		if st.AutoMerge {
+			payload["auto_merge"] = true
+		}
 		if plan.held {
 			payload["held"] = true
 
@@ -362,7 +363,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)
 
 		if plan.action == reviewRoundRereview {
-			target, note = review.ID, rereviewNote(plan.author, f.URL, head)
+			target, note = review.ID, rereviewNote(plan.author, f, head)
 		}
 
 		switch err := s.followUpIn(ctx, q, now, target, AddressCoordinator, fid, note); {
@@ -460,10 +461,15 @@ func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f Follo
 
 	var b strings.Builder
 
+	am := "with auto-merge off"
+	if st.AutoMerge {
+		am = "with auto-merge on"
+	}
+
 	fmt.Fprintf(&b, "Make your pull request mergeable again.\n\nPull request: %s\nHead: %s\n\n", f.URL, head)
-	fmt.Fprintf(&b, "The control plane started this Task: the pull request %s, with auto-merge off, after Task %s "+
+	fmt.Fprintf(&b, "The control plane started this Task: the pull request %s, %s, after Task %s "+
 		"finished. You continue Task %s's branch, so your commits go to that pull request.\n\n## What to fix\n\n",
-		redReason(head, st), author.ID, author.ID)
+		redReason(head, st), am, author.ID, author.ID)
 
 	if st.Conflict {
 		fmt.Fprintf(&b, "- It conflicts with its base at %s. %s\n", short(head), conflictFix)
@@ -512,11 +518,20 @@ func redReason(head string, st githost.RequestState) string {
 // rereviewNote is the follow-up that has the review Task review the same head again, as the review reference's step 6
 // has the coordinator send it when the fix round pushed nothing, so its answer is in the pull request's
 // description/Verification (issue #2804).
-func rereviewNote(fix store.Task, pr, head string) string {
+func rereviewNote(fix store.Task, f FollowedRequest, head string) string {
+	viewCmd := fmt.Sprintf("gh pr view %s", f.URL)
+	if f.Kind == githost.GitLab {
+		if f.Request.Number > 0 && f.Request.Repo.Path != "" {
+			viewCmd = fmt.Sprintf("glab mr view %d -R %s", f.Request.Number, f.Request.Repo.Path)
+		} else {
+			viewCmd = fmt.Sprintf("glab mr view %s", f.URL)
+		}
+	}
+
 	return fmt.Sprintf("Review pull request %s again at the same head %s.\n\nThe head is unchanged: fix-round Task %s "+
 		"pushed no commit. It answered your findings in the pull request's description/Verification section; read it as "+
-		"it stands now (`gh pr view %s`), and judge each finding against it and the diff at this head. You only "+
-		"review: never push.\n\n## The author's answer (Task %s)\n\n%s\n", pr, head, fix.ID, pr, fix.ID,
+		"it stands now (`%s`), and judge each finding against it and the diff at this head. You only "+
+		"review: never push.\n\n## The author's answer (Task %s)\n\n%s\n", f.URL, head, fix.ID, viewCmd, fix.ID,
 		strings.TrimSpace(fix.Result.String))
 }
 
@@ -592,8 +607,13 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 func ciFixWakeText(e store.Event, p map[string]any) string {
 	str := func(k string) string { v, _ := p[k].(string); return v }
 
-	at := fmt.Sprintf("Pull request %s at head %s %s, with auto-merge off", str("pull_request"), short(str("head")),
-		str("reason"))
+	am := "with auto-merge off"
+	if armed, _ := p["auto_merge"].(bool); armed {
+		am = "with auto-merge on"
+	}
+
+	at := fmt.Sprintf("Pull request %s at head %s %s, %s", str("pull_request"), short(str("head")),
+		str("reason"), am)
 
 	if held, _ := p["held"].(bool); held {
 		return fmt.Sprintf("%s, and it reached the review round limit: the control plane made no Task. Keep the Run "+
