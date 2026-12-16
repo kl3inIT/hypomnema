@@ -432,9 +432,13 @@ func TestReviewD5CommandUsesOnlyKernelProcessName(t *testing.T) {
 	go func() { _ = cmd.Wait() }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "comm"))
-	require.NoError(t, err)
-	require.Equal(t, "hypomnema-worke", strings.TrimSpace(string(comm)))
+	// Start returns when the child's close-on-exec status pipe closes, which the kernel does in begin_new_exec before
+	// it sets the new comm, so the name is still the test binary's for a moment.
+	pid := strconv.Itoa(cmd.Process.Pid)
+	require.Eventually(t, func() bool {
+		comm, err := os.ReadFile(filepath.Join("/proc", pid, "comm")) //nolint:gosec // the test's own child
+		return err == nil && strings.TrimSpace(string(comm)) == "hypomnema-worke"
+	}, 10*time.Second, time.Millisecond, "the child to finish exec")
 
 	p, ok := describe(cmd.Process.Pid)
 	require.True(t, ok)
