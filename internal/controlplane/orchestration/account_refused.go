@@ -3,10 +3,8 @@ package orchestration
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"time"
 
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
@@ -15,8 +13,8 @@ import (
 // one account is taken out of use, with the vendor's code and short message and when, until the owner turns it on
 // again (EnableAccount), as sub2api keeps the error of an account refused for good and stops scheduling it
 // (backend/internal/service/ratelimit_service.go:433-583, handleAuthError then SetError). Unlike a deactivated
-// workspace (workspace_off.go), no other account goes with it: Anthropic refuses an account, not its siblings. The
-// owner is told once for each refusal by the Inbox item of #1414 (TellAccount).
+// workspace (workspace_off.go), no other account goes with it: Anthropic refuses an account, not its siblings. No
+// Inbox item is added: the Models page shows it as refused for good (issue #2806).
 
 // OffAccountRefused is why an account is off when its vendor refused it for good (Account.OffCode).
 const OffAccountRefused = "account_refused"
@@ -25,9 +23,6 @@ const OffAccountRefused = "account_refused"
 type AccountOff struct {
 	// Taken says this call took it out of use; false when a cause already had.
 	Taken bool
-	// Notice is the Inbox item that tells the owner, and Told says this call added it.
-	Notice string
-	Told   bool
 }
 
 // RefusedToken is the token set of an account its vendor refused: the vault secret it is kept in and its version.
@@ -39,7 +34,7 @@ type RefusedToken struct {
 // TakeAccountOff takes one account of runtime out of use because its vendor refused it for good, keeping reason (the
 // provider's code and message) short and without secrets, but only while refused is still the account's current token
 // set: a refusal of a version the owner has since signed in over records nothing. An account already off for a cause
-// stays as it is, its time and words included. The owner is told once for each time it goes off.
+// stays as it is, its time and words included.
 func (s *Service) TakeAccountOff(
 	ctx context.Context, runtime, accountID string, refused RefusedToken, reason string,
 ) (AccountOff, error) {
@@ -73,56 +68,7 @@ func (s *Service) TakeAccountOff(
 		return AccountOff{}, err
 	}
 
-	out.Notice, out.Told, err = s.tellRefused(ctx, accountID)
-
-	return out, err
-}
-
-// tellAccountOff tells the owner of an account a worker's run found refused for good (issue #2401), once for each time
-// it goes off.
-func (s *Service) tellAccountOff(ctx context.Context, accountID string) error {
-	_, _, err := s.tellRefused(ctx, accountID)
-
-	return err
-}
-
-// tellRefused adds the Inbox item that tells the owner an account is off as refused for good, once for each time it
-// goes off; nothing when it is not off for that cause.
-func (s *Service) tellRefused(ctx context.Context, accountID string) (notice string, told bool, err error) {
-	acct, err := s.read().GetAccount(ctx, accountID)
-	if err != nil {
-		return "", false, notFound(err, "account", accountID)
-	}
-
-	if acct.OffCode.String != OffAccountRefused || !acct.OffAt.Valid {
-		// The owner turned it on meanwhile, signed it in again before the refusal was recorded, or another cause took
-		// it off.
-		return "", false, nil
-	}
-
-	runtime := acct.Runtime
-	off, added := millis(acct.OffAt.Int64), millis(acct.CreatedAt)
-
-	todo, told, err := s.Inbox().TellAccount(ctx, inboxstore.AccountNotice{
-		// One notice for each time the account goes off: once the owner turned it on, a new refusal is a new notice.
-		Key:    runtime + ":" + accountID + ":" + strconv.FormatInt(acct.OffAt.Int64, 10),
-		Source: runtime + ":" + accountID,
-		Title:  fmt.Sprintf("Account refused: %s account %s is off", runtime, acct.Label),
-		Notes:  accountOffNotes(acct.Label, acct.OffReason.String, added, off),
-		Quote:  acct.OffReason.String,
-	})
-	if err != nil {
-		return "", false, fmt.Errorf("telling the owner of a refused account: %w", err)
-	}
-
-	return todo.ID, told, nil
-}
-
-func accountOffNotes(label, reason string, added, off time.Time) string {
-	return fmt.Sprintf("The provider refused %s for good (%s UTC): %s\n\nIt was added %s UTC and lived %s. It is out "+
-		"of use, alone: the other accounts keep serving. It stays off until you turn it on again on the Models page.",
-		label, off.UTC().Format("2006-01-02 15:04"), reason, added.UTC().Format("2006-01-02 15:04"),
-		Lifetime(off.Sub(added)))
+	return out, nil
 }
 
 // Lifetime says how long an account served, from when it was added to when it went off (issue #1763), in days and

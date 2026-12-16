@@ -1276,10 +1276,10 @@ func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reas
 	return nil
 }
 
-// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), and tells the owner
-// once for each time it goes off (orchestration). version is the vault version of the token set the vendor refused:
-// once the account has another, such as after the owner signed it in again, nothing is recorded. reason is the
-// vendor's code and message; only the account and the notice are logged. taken says this call took it out of use.
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), without adding an
+// Inbox item (issue #2806). version is the vault version of the token set the vendor refused: once the account has
+// another, such as after the owner signed it in again, nothing is recorded. reason is the vendor's code and message;
+// only the account is logged. taken says this call took it out of use.
 func (s *Service) TakeAccountOff(
 	ctx context.Context, runtime, accountID string, version int, reason string,
 ) (taken bool, err error) {
@@ -1301,8 +1301,7 @@ func (s *Service) TakeAccountOff(
 
 	if off.Taken {
 		s.logger.WarnContext(ctx, "an account refused for good is out of use",
-			slog.String("event", "subscription.account_off"), slog.String("account_id", accountID),
-			slog.String("notice", off.Notice))
+			slog.String("event", "subscription.account_off"), slog.String("account_id", accountID))
 	}
 
 	return off.Taken, nil
