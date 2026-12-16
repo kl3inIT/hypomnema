@@ -134,6 +134,7 @@ jobs:
               - '.github/workflows/ci.yml'
             prompt_surface:
               - 'internal/node/runner/prompt.go'
+              - 'internal/controlplane/orchestration/handoff.go'
               - 'deploy/profiles/*.yaml'
               - 'deploy/profiles/*.yml'
               - 'deploy/coordinator/AGENTS.md'

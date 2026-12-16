@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -195,8 +196,11 @@ func TestAHandoffOfferCarriesTheEarlierWorkersTranscript(t *testing.T) {
 		items = append(items, handoffCall(int64(2+i), "Bash", `{"command":"ls"}`))
 	}
 
-	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items)
-	require.NoError(t, err)
+	for start := 0; start < len(items); start += 200 {
+		end := min(start+200, len(items))
+		_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items[start:end])
+		require.NoError(t, err)
+	}
 
 	resets := w.clock.Now().Add(time.Hour)
 	w.gatewayCooling("/v1/messages", first.Model, resets)
@@ -232,8 +236,11 @@ func TestTaskTranscriptReadsOnlyTheCallersTask(t *testing.T) {
 		items = append(items, handoffResult(int64(3+i), fmt.Sprintf("r%d", i)))
 	}
 
-	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items)
-	require.NoError(t, err)
+	for start := 0; start < len(items); start += 200 {
+		end := min(start+200, len(items))
+		_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items[start:end])
+		require.NoError(t, err)
+	}
 
 	resets := w.clock.Now().Add(time.Hour)
 	w.gatewayCooling("/v1/messages", first.Model, resets)
@@ -404,8 +411,50 @@ func TestHandoffFileChangePredicatesSwitchGatingAndTailSecretMask(t *testing.T) 
 	assert.NotContains(t, spec, "task_transcript")
 
 	// A secret split across the start of a tail-cut tool result is masked by maskCut.
+	w.s.mask = secretmask.New()
 	w.s.mask.Add("sk-live-secret-token-99999")
 	masked := w.s.maskCut("[51272 earlier bytes not kept] …\nret-token-99999\n--- FAIL: TestX")
 	assert.NotContains(t, masked, "ret-token-99999")
 	assert.Contains(t, masked, "--- FAIL: TestX")
+}
+
+// Scenario (issue #689, review): a long Dispatch with 600 items (plan at seq 1 behind 599 tool items) is loaded with
+// bounded queries, keeps seq 1 and the newest items, and reports the exact total item count in the omission note.
+func TestHandoffSpecBoundsReadsOnLongDispatch(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "long", Profile: "writer", Spec: "do long"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+
+	items := make([]Item, 0, 600)
+	items = append(items, Item{Seq: 1, Kind: ItemMessage, Text: "Plan: keep expired keys 30 days."})
+
+	for i := range 599 {
+		seq := int64(2 + i)
+		if i%2 == 0 {
+			items = append(items, handoffCall(seq, "Bash", `{"command":"go test ./..."}`))
+		} else {
+			items = append(items, handoffResult(seq, fmt.Sprintf("run %d ", i)+strings.Repeat("x", 1500)))
+		}
+	}
+
+	for start := 0; start < len(items); start += 200 {
+		end := min(start+200, len(items))
+		_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items[start:end])
+		require.NoError(t, err)
+	}
+
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(second.ID).Spec
+	assert.Contains(t, spec, "[1] worker: Plan: keep expired keys 30 days.")
+	assert.Contains(t, spec, "run 597 ")
+	assert.Regexp(t, `Left out to fit: \d+ of the 600 items of `+first.ID, spec)
 }

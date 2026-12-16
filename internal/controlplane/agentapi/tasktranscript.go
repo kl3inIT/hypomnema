@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -52,7 +53,10 @@ func (s *Server) taskTranscriptCall(w http.ResponseWriter, r *http.Request, a ag
 		Limit    int    `json:"limit"`
 		MaxChars int    `json:"max_chars"`
 	}
-	if json.Unmarshal(orEmpty(call.Arguments), &args) != nil || args.After < 0 {
+	dec := json.NewDecoder(bytes.NewReader(orEmpty(call.Arguments)))
+	dec.DisallowUnknownFields()
+
+	if dec.Decode(&args) != nil || dec.More() || args.After < 0 {
 		answerTool(w, "task_transcript takes {} to list your task's Dispatches, or {dispatch, after, limit, "+
 			"max_chars} to read one", true)
 

@@ -115,6 +115,10 @@ func (c Case) transcriptAnswer(args map[string]any) string {
 	} else {
 		found := false
 
+		if id == "dsp_evalcase" {
+			out, found = orchestration.TranscriptPageOf(id, nil, num("limit"), num("max_chars")), true
+		}
+
 		for _, d := range c.handoffDispatches() {
 			if d.ID != id {
 				continue

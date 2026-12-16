@@ -41,8 +41,11 @@ WHERE d.id = @id AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR
 ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1;
 
 -- name: EarlierDispatchesOfTask :many
--- The Dispatches of a Task before this one, newest first: the workers a hand-off reads (issue #689).
-SELECT p.* FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+-- The Dispatches of a Task before this one, newest first, with each Dispatch's non-reasoning item count: the workers
+-- a hand-off reads (issue #689).
+SELECT p.id,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = p.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
 WHERE d.id = @id AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
 ORDER BY p.created_at DESC, p.rowid DESC;
 

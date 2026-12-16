@@ -12,6 +12,16 @@ SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq > @after O
 -- name: ListDispatchItemsBefore :many
 SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq < @before ORDER BY seq DESC LIMIT @lim;
 
+-- name: ListRecentNonReasoningDispatchItems :many
+SELECT * FROM dispatch_items
+WHERE dispatch_id = @dispatch_id AND kind <> 'reasoning'
+ORDER BY seq DESC LIMIT @lim;
+
+-- name: ListRecentDispatchMessages :many
+SELECT * FROM dispatch_items
+WHERE dispatch_id = @dispatch_id AND kind = 'message'
+ORDER BY seq DESC LIMIT @lim;
+
 -- name: SetDispatchActivity :exec
 UPDATE dispatches SET activity = @activity WHERE id = @id;
 

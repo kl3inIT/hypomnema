@@ -40,8 +40,8 @@ func TestLongItemsAreCut(t *testing.T) {
 	assert.True(t, strings.HasPrefix(written["content"], "é<é<"))
 	assert.Contains(t, written["content"], "more bytes not kept]")
 
-	assert.True(t, strings.HasPrefix(cut[1].Text, "é<é<"))
-	assert.Contains(t, cut[1].Text, "more bytes not kept]")
+	assert.True(t, strings.HasSuffix(cut[1].Text, "é<é<"))
+	assert.Contains(t, cut[1].Text, "earlier bytes not kept]")
 
 	// Many large items of one line still fit one batch together.
 	many := make([]nodeproto.Item, 12)

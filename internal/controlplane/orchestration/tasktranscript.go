@@ -2,7 +2,9 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -97,7 +99,15 @@ func (s *Service) TaskTranscript(ctx context.Context, caller, dispatchID string,
 	}
 
 	d, err := q.GetDispatch(ctx, dispatchID)
-	if err != nil || d.TaskID != own.TaskID {
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return TranscriptPage{}, fmt.Errorf("%w: dispatch %s is not a Dispatch of your Task", ErrNotFound, dispatchID)
+		}
+
+		return TranscriptPage{}, fmt.Errorf("reading dispatch %s: %w", dispatchID, err)
+	}
+
+	if d.TaskID != own.TaskID {
 		return TranscriptPage{}, fmt.Errorf("%w: dispatch %s is not a Dispatch of your Task", ErrNotFound, dispatchID)
 	}
 
@@ -156,10 +166,8 @@ func TranscriptPageOf(dispatchID string, items []Item, limit, maxChars int) Tran
 			break
 		}
 
-		e := transcriptEntry(it, maxChars)
-
-		raw, err := json.Marshal(e)
-		if err != nil {
+		e, raw, ok := boundedTranscriptEntry(it, maxChars, len(page.Items) == 0, TranscriptAnswerBytes-size-1)
+		if !ok {
 			continue
 		}
 
@@ -175,6 +183,25 @@ func TranscriptPageOf(dispatchID string, items []Item, limit, maxChars int) Tran
 	}
 
 	return page
+}
+
+func boundedTranscriptEntry(it Item, maxChars int, shrinkToFit bool, byteBudget int) (TranscriptEntry, []byte, bool) {
+	chars := maxChars
+
+	for {
+		e := transcriptEntry(it, chars)
+
+		raw, err := json.Marshal(e)
+		if err != nil {
+			return TranscriptEntry{}, nil, false
+		}
+
+		if !shrinkToFit || len(raw) <= byteBudget || chars <= 64 {
+			return e, raw, true
+		}
+
+		chars = max(chars/2, 64)
+	}
 }
 
 func transcriptEntry(it Item, maxChars int) TranscriptEntry {
