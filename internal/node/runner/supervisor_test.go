@@ -1916,6 +1916,53 @@ func TestAWorkerRunsInItsScopeInTheWorkersSlice(t *testing.T) {
 	assert.Equal(t, 1, report.stopped)
 }
 
+// Scenario (issue #2576 item 3): on a node whose probe split a scope, the shim's scope is delegated and has no limit
+// of its own, and the shim is told the limits for its worker's cgroup: the profile's limits.memory and the default
+// pids limit. A stand-in for systemd-run records its arguments and the spec, and runs the shim.
+func TestASplitWorkerGetsItsLimitsInItsSpec(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd is Linux's")
+	}
+
+	bin := t.TempDir()
+	args, spec := filepath.Join(bin, "args"), filepath.Join(bin, "spec.json")
+	systemdRun := filepath.Join(bin, "systemd-run")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args +
+		"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nfor dir; do :; done\ncp \"$dir/spec.json\" " + spec +
+		"\nexec \"$@\"\n"
+	require.NoError(t, platform.WriteExecutable(systemdRun, script))
+
+	g := newRig(t, "hang")
+	g.sup.Memory = memlimit.Limit{SystemdRun: systemdRun, Systemctl: "systemctl", OOMPolicy: true, Split: true}
+
+	d := g.dispatch()
+	d.Offer.MemoryLimit = 4 << 30
+
+	report := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, report))
+	require.Eventually(t, func() bool { return report.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+
+	raw, err := os.ReadFile(args) //nolint:gosec // the stand-in's own file
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
+		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--property=Delegate=memory pids", "--",
+		g.sup.Exe, "shim", "--dir", g.sup.dir("dsp_1"),
+	}, strings.Split(strings.TrimSpace(string(raw)), "\n"))
+
+	raw, err = os.ReadFile(spec) //nolint:gosec // the stand-in's own file
+	require.NoError(t, err)
+	var got shim.Spec
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.True(t, got.MemoryScope)
+	assert.Equal(t, &memlimit.Limits{Memory: 4 << 30, Pids: memlimit.DefaultTasksMax}, got.Worker)
+
+	g.sup.Stop("dsp_1")
+	report.wait(t)
+	assert.Equal(t, 1, report.stopped)
+}
+
 // Scenario: on a real node whose user manager delegates memory, the workers' slice is given a ceiling of 512 MiB and
 // a worker takes 2 GiB (issue #1313's acceptance). The kernel kills it inside the slice, this process, outside it as
 // the daemon is, goes on, and the worker ends oom_killed. It sets hypomnema-workers.slice itself, and reverts it after,

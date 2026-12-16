@@ -29,6 +29,8 @@ type cgroupOps struct {
 	// moveInto writes a process into a cgroup's cgroup.procs; freeze writes its cgroup.freeze.
 	moveInto func(dir string, pid int) error
 	freeze   func(dir string, frozen bool) error
+	// isDir says a cgroup directory is there.
+	isDir func(dir string) bool
 	// wait bounds the whole adoption.
 	wait time.Duration
 }
@@ -46,13 +48,21 @@ var hostCgroups = cgroupOps{
 
 		return os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte(value), 0o600)
 	},
+	isDir: func(dir string) bool {
+		info, err := os.Stat(dir)
+
+		return err == nil && info.IsDir()
+	},
 }
 
 // Adopt moves a worker an earlier daemon started, the processes tree lists (its shim, everything under it, and the
 // holder that keeps its scope until the cleanup proves its stop, Holder), into the Dispatch's own scope in WorkerSlice, as Start
 // would have put it (issue #1313, review rounds 1 and 2): a node that updated itself while workers ran keeps them
 // under the ceiling. It returns the scope's cgroup directory. If the shim is already in the Dispatch's own scope,
-// adoption finishes the move there.
+// adoption finishes the move there. A scope the shim split (Split) is reused as it is: the holder is moved into its
+// SupervisorCgroup and any other process outside into its WorkerCgroup, as cgroup v2 refuses a process in a cgroup
+// whose controllers are on for its children (systemd docs/CGROUP_DELEGATION.md, no-processes-in-inner-nodes). A scope
+// Adopt makes is flat, with the limits, as Scope makes one without Split.
 //
 // The scope is made for processes that already run with the manager's StartTransientUnit and its PIDs property
 // (systemd.scope(5): a scope's processes are started elsewhere and handed to it). A process the worker forked between
@@ -65,11 +75,14 @@ var hostCgroups = cgroupOps{
 // Supervisor then stops the worker rather than leave it outside the ceiling, or frozen. Memory a process had
 // already used stays charged to the cgroup it was in until it is freed (the kernel's cgroup-v2.rst, "Memory
 // Ownership"): the ceiling covers what the worker uses after the move.
-func (l Limit) Adopt(ctx context.Context, dispatchID string, own Limits, tree func() []int) (string, error) {
-	return l.adopt(ctx, hostCgroups, dispatchID, own, tree)
+// holder is the holder's pid among those tree lists, 0 for none.
+func (l Limit) Adopt(ctx context.Context, dispatchID string, own Limits, tree func() []int, holder int,
+) (string, error) {
+	return l.adopt(ctx, hostCgroups, dispatchID, own, tree, holder)
 }
 
 func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own Limits, tree func() []int,
+	holder int,
 ) (dir string, err error) {
 	if !l.On() {
 		return "", errors.New("the workers' memory is not limited")
@@ -84,8 +97,8 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own 
 	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348). Only this Dispatch's own scope
 	// is reused: another one in the slice, such as the scope of a worker that runs these tests, is never frozen or
 	// filled (PR #1404 review round 1).
-	if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
-		dir = got
+	if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(ScopeAbove(got), dispatchID) {
+		dir = ScopeAbove(got)
 	} else {
 		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
@@ -99,8 +112,8 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own 
 
 	// The scope's job moves the processes; wait for the shim to be in it.
 	for dir == "" {
-		if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
-			dir = got
+		if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(ScopeAbove(got), dispatchID) {
+			dir = ScopeAbove(got)
 
 			break
 		}
@@ -113,6 +126,9 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own 
 			return "", err
 		}
 	}
+
+	// The shim splits its scope before it starts its worker, so a scope with its worker's cgroup is split.
+	split := ops.isDir(filepath.Join(dir, WorkerCgroup))
 
 	if err := ops.freeze(dir, true); err != nil {
 		return dir, fmt.Errorf("freezing %s: %w", ScopeName(dispatchID), err)
@@ -142,10 +158,18 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own 
 			switch {
 			case err != nil:
 				unsettled++
-			case got != dir:
+			case ScopeAbove(got) != dir:
 				unsettled++
 
-				if err := ops.moveInto(dir, pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+				into := dir
+				switch {
+				case split && pid == holder:
+					into = filepath.Join(dir, SupervisorCgroup)
+				case split:
+					into = filepath.Join(dir, WorkerCgroup)
+				}
+
+				if err := ops.moveInto(into, pid); err != nil && !errors.Is(err, syscall.ESRCH) {
 					return dir, fmt.Errorf("moving process %d into %s: %w", pid, ScopeName(dispatchID), err)
 				}
 			}
@@ -302,8 +326,8 @@ func HeldScope(dir string) string {
 	return scope
 }
 
-// Held is the scope a worker's holder is in and the holder's pid, from its run directory; empty and 0 when it has
-// none in the slice. A stop takes the holder for the one process that may be left in the scope of a worker that
+// Held is the scope a worker's holder is in, the scope above its cgroup in a split scope (ScopeAbove), and the holder's
+// pid, from its run directory; empty and 0 when it has none in a worker's scope of the slice. A stop takes the holder for the one process that may be left in the scope of a worker that
 // ended (the joint design for issues #1546 and #1548, N3 (b)).
 func Held(dir string) (string, int) {
 	h, ok := readHolder(dir)
@@ -311,8 +335,13 @@ func Held(dir string) (string, int) {
 		return "", 0
 	}
 
-	scope, err := cgroupOf(h.PID)
-	if err != nil || !inSlice(scope) {
+	cgroup, err := cgroupOf(h.PID)
+	if err != nil {
+		return "", 0
+	}
+
+	scope := ScopeAbove(cgroup)
+	if scope == "" {
 		return "", 0
 	}
 

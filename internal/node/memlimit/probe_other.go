@@ -22,7 +22,7 @@ func OwnOOMKills() (int64, error) { return 0, errors.New("cgroups are Linux's") 
 func OwnPidsHits() (int64, error) { return 0, errors.New("cgroups are Linux's") }
 
 // Adopt is never asked off Linux, where the limit is off.
-func (Limit) Adopt(context.Context, string, Limits, func() []int) (string, error) {
+func (Limit) Adopt(context.Context, string, Limits, func() []int, int) (string, error) {
 	return "", errors.New("cgroups are Linux's")
 }
 
@@ -64,6 +64,9 @@ func OwnCgroup() (string, error) { return "", errors.New("cgroups are Linux's") 
 func (Limit) ScopeDir(context.Context, string) (string, error) {
 	return "", errors.New("cgroups are Linux's")
 }
+
+// SplitOwn is never asked off Linux, where no worker runs in a scope.
+func SplitOwn(string, Limits) (int, error) { return -1, errors.New("cgroups are Linux's") }
 
 // KillScope is never asked off Linux.
 func KillScope(string) error { return errors.New("cgroups are Linux's") }

@@ -10,7 +10,7 @@
 // kill inside the slice never takes the daemon down. This is Buildkite's
 // Elastic CI Stack, which runs its agent's jobs in buildkite-agent.slice
 // with MemoryHigh, MemoryMax and MemorySwapMax
-// (packer/linux/stack/conf/bin/bk-install-elastic-stack.sh:732-776 at 3780df0), with
+// (packer/linux/stack/conf/bin/bk-install-elastic-stack.sh:621-635 at 3780df0), with
 // the slice's MemoryMax set to the node's allocatable memory, which the
 // control plane computes (Kubernetes' allocatable, issue #731) and sends at
 // hello and with each heartbeat's acknowledgement. MemoryHigh is the same
@@ -18,10 +18,22 @@
 // 477-494): a live check found that with MemoryHigh at 90% a worker growing
 // past it stays throttled between the two for 15 minutes and more, never
 // killed, while with both equal the kernel kills it within a second (the
-// owner chose that, 2026-11-28). MemorySwapMax is 0. A worker's own scope gets
-// its profile's limits.memory and limits.pids as MemoryMax and TasksMax, or
+// owner chose that, 2026-11-28). MemorySwapMax is 0. A worker's tree gets
+// its profile's limits.memory and limits.pids as memory.max and pids.max, or
 // defaults when the profile sets none (ScopeLimits, issue #2576), so one
 // worker's fork storm cannot fill the slice the others share.
+//
+// The scope is delegated (Delegate=memory pids) and split in two cgroups
+// (issue #2576 item 3): the shim moves itself into supervisor/ and starts
+// its worker straight into worker/, which alone carries the limits, so a
+// worker at its pids or memory limit does not take its shim with it, as
+// Kubernetes keeps the kubelet apart from kubepods and containerd its shim
+// apart from the container (Split). cgroup v2 lets no process stay in a
+// cgroup whose controllers are enabled for its children, so the shim cannot
+// stay in the scope's own cgroup (systemd docs/CGROUP_DELEGATION.md, the
+// no-processes-in-inner-nodes rule). Where the probe could not split a
+// scope, the shim shares one flat scope with its worker, which then carries
+// the limits, as before.
 //
 // The shim reads its scope's memory.events when its worker exits: an
 // oom_kill there is a process of this worker the kernel killed for memory,
@@ -78,6 +90,11 @@ type Limit struct {
 	// Slice is WorkerSlice's cgroup directory, whose use the node reports with each heartbeat (issue #2287 part 5);
 	// empty when it is off.
 	Slice string
+	// Split says a scope is delegated and its shim splits it into SupervisorCgroup and WorkerCgroup, the latter with
+	// the limits (issue #2576 item 3); false: the shim and its worker share one flat scope with the limits.
+	Split bool
+	// SplitReason says why Split is false while the limit is on.
+	SplitReason string
 }
 
 // On says the workers run in WorkerSlice.
@@ -94,6 +111,34 @@ func (l Limit) Hello() *nodeproto.MemoryLimit {
 
 // ScopeName is the transient scope a Dispatch's worker runs in.
 func ScopeName(dispatchID string) string { return "hypomnema-worker-" + dispatchID + ".scope" }
+
+// SupervisorCgroup and WorkerCgroup are the two cgroups a split scope holds: the shim (and an adopted worker's holder)
+// in the first, the worker and everything it spawns in the second, with the limits (systemd's docs/CGROUP_DELEGATION.md
+// "supervisor/" beside each container's "payload-xyz/", at 22853e3a:369-371).
+const (
+	SupervisorCgroup = "supervisor"
+	WorkerCgroup     = "worker"
+)
+
+// ScopeAbove is the worker's scope in WorkerSlice that holds the cgroup directory dir: dir itself, or the scope dir is
+// under, as a split scope's SupervisorCgroup and WorkerCgroup are. Empty when dir is in no worker's scope.
+func ScopeAbove(dir string) string {
+	marker := "/" + nodeproto.WorkerSlice + "/"
+
+	i := strings.Index(dir, marker)
+	if i < 0 {
+		return ""
+	}
+
+	slice := dir[:i+len(marker)]
+	name, _, _ := strings.Cut(dir[len(slice):], "/")
+
+	if !strings.HasPrefix(name, "hypomnema-worker-") || !strings.HasSuffix(name, ".scope") {
+		return ""
+	}
+
+	return slice + name
+}
 
 // OwnScope reports whether dir is the Dispatch's own scope in WorkerSlice: the only cgroup a stop may kill or take
 // as proof that a worker ended (the joint design for issues #1546 and #1548, N3 and N4).
@@ -210,12 +255,13 @@ func ScopeProcs(dir string) ([]int, error) {
 	return pids, nil
 }
 
-// Limits are a worker's own scope's limits, from its profile's limits.memory and limits.pids; 0 takes the default.
+// Limits are a worker's own limits, from its profile's limits.memory and limits.pids; 0 takes the default. They are its
+// split scope's WorkerCgroup's memory.max and pids.max, or a flat scope's MemoryMax and TasksMax.
 type Limits struct {
-	// Memory is the scope's MemoryMax in bytes.
-	Memory int64
-	// Pids is the scope's TasksMax: the processes and threads its cgroup may hold at once (pids.max counts tasks).
-	Pids int64
+	// Memory is the limit in bytes.
+	Memory int64 `json:"memory,omitempty"`
+	// Pids is the processes and threads the cgroup may hold at once (pids.max counts tasks).
+	Pids int64 `json:"pids,omitempty"`
 }
 
 // DefaultTasksMax is a worker scope's TasksMax when its profile sets no limits.pids (issue #2576). OpenHands gives
@@ -227,7 +273,8 @@ type Limits struct {
 // at 114 and 58 (pids.peak). 4096 is six times the highest, and still stops a fork storm long before the slice fills:
 // the storm of 2026-12-10 made 9,324 processes of about 1.6 MB each, so 4096 of them is about 6.5 GB, under
 // nodeproto.DefaultScopeMemory of a 15.6 GB slice, and the storm meets the pids wall, where forks fail with
-// EAGAIN and nothing is killed, before the memory one. The shim shares the scope and counts in it too.
+// EAGAIN and nothing is killed, before the memory one. In a split scope the limit is on WorkerCgroup, so the shim
+// does not count in it; in a flat one it does.
 const DefaultTasksMax = 4096
 
 // ScopeLimits are the limits a Dispatch's scope gets: the profile's own where it sets them, else the defaults, the
@@ -265,8 +312,9 @@ func cgroupValue(dir, file string) int64 {
 }
 
 // Scope is the command that runs the argv after it in the Dispatch's scope inside WorkerSlice: systemd-run moves
-// itself into the new scope and then executes the argv, which keeps its pid. The scope gets ScopeLimits of own.
-// Nil when the limit is off.
+// itself into the new scope and then executes the argv, which keeps its pid. A split scope is delegated, with the
+// memory and pids controllers, and gets no limit of its own: the shim writes ScopeLimits of own on WorkerCgroup
+// (Split). A flat one gets ScopeLimits of own as MemoryMax and TasksMax. Nil when the limit is off.
 func (l Limit) Scope(dispatchID string, own Limits) []string {
 	if !l.On() {
 		return nil
@@ -280,6 +328,10 @@ func (l Limit) Scope(dispatchID string, own Limits) []string {
 		args = append(args, "--property=OOMPolicy=continue")
 	}
 
+	if l.Split {
+		return append(args, "--property=Delegate="+delegated, "--")
+	}
+
 	limits := l.ScopeLimits(own)
 	if limits.Memory > 0 {
 		args = append(args, "--property=MemoryMax="+strconv.FormatInt(limits.Memory, 10))
@@ -289,6 +341,10 @@ func (l Limit) Scope(dispatchID string, own Limits) []string {
 
 	return append(args, "--")
 }
+
+// delegated are the controllers a split scope is delegated, the ones its WorkerCgroup's limits need; the user manager
+// delegates these two (user@.service, Delegate=pids memory).
+const delegated = "memory pids"
 
 // SliceProperties are WorkerSlice's memory properties for a ceiling of memoryMax bytes: MemoryMax and MemoryHigh at
 // it, so a worker over it is killed rather than throttled without end, and no swap. A ceiling of 0 or less has none:
@@ -363,6 +419,12 @@ func (l Limit) Pressure(dispatchID string) Pressure {
 		p.ScopeOOMKill, _ = eventCount(events, "oom_kill")
 		p.ScopeCurrent = cgroupValue(scope, "memory.current")
 		p.ScopeMax = cgroupValue(scope, "memory.max")
+
+		// A split scope's limit is its worker's cgroup's.
+		if worker := filepath.Join(scope, WorkerCgroup); cgroupValue(worker, "memory.max") > 0 {
+			p.ScopeCurrent = cgroupValue(worker, "memory.current")
+			p.ScopeMax = cgroupValue(worker, "memory.max")
+		}
 	}
 
 	return p

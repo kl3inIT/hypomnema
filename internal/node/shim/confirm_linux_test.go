@@ -212,6 +212,10 @@ func TestARealScopeConfirmsAStopOnceItIsEmpty(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	spec := Spec{Argv: []string{exe, "shim-test-worker", "lasting-parent"}, Dir: dir, Env: os.Environ(), MemoryScope: true}
+	if limit.Split {
+		// The kill and the proof cover the whole split scope, the shim's supervisor/ and its worker's worker/.
+		spec.Worker = &memlimit.Limits{Pids: 512}
+	}
 	require.NoError(t, WriteSpec(dir, spec))
 	_, err = Start(exe, dir, limit.Scope(filepath.Base(dir), memlimit.Limits{})...)
 	require.NoError(t, err)

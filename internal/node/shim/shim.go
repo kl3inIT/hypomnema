@@ -119,6 +119,10 @@ type Spec struct {
 	// MemoryScope says the shim runs in a systemd scope of its own (internal/node/memlimit, issue #1313): it then
 	// says in its exit how many of its worker's processes the kernel killed for memory meanwhile.
 	MemoryScope bool `json:"memory_scope,omitempty"`
+	// Worker, when set, has the shim split its scope before it starts its worker (memlimit.SplitOwn, issue #2576 item
+	// 3): the shim moves itself into the scope's supervisor cgroup and starts the worker in its worker cgroup, with
+	// these limits, and with a higher OOM score than its own (placeWorker).
+	Worker *memlimit.Limits `json:"worker,omitempty"`
 	// Docker, when set, has the shim serve its worker the Docker Engine on dockerreap.SocketFile in its socket
 	// directory, labeling what the worker creates there (issue #2593); the worker's DOCKER_HOST names that socket.
 	Docker *Docker `json:"docker,omitempty"`
@@ -268,7 +272,9 @@ func Main(ctx context.Context, socketDir string) error {
 	if _, err := root.Stat(ExitFile); err == nil {
 		return nil
 	}
+	placed := placeWorker(cmd, spec.Worker, filepath.Base(dir), stderr)
 	stop, err := startWorker(cmd)
+	placed()
 	out.started()
 	if err != nil {
 		return writeExit(root, Exit{Code: -1, Error: err.Error()}.with(out.finish()))

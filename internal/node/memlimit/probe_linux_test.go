@@ -57,28 +57,28 @@ func noRun(t *testing.T) func(context.Context, ...string) ([]byte, error) {
 // (issue #1313 row 6).
 func TestProbeSaysWhyMemoryCannotBeLimited(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	l := probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1003, noRun(t))
+	l := probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1003, noRun(t), noSplit(t))
 	assert.False(t, l.On())
 	assert.Contains(t, l.Reason, "no systemd")
 
 	fakeSystemd(t)
 
-	l = probe(t.Context(), t.TempDir(), 1003, noRun(t))
+	l = probe(t.Context(), t.TempDir(), 1003, noRun(t), noSplit(t))
 	assert.False(t, l.On())
 	assert.Contains(t, l.Reason, "cgroup v2 is not mounted")
 
-	l = probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1002, noRun(t))
+	l = probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1002, noRun(t), noSplit(t))
 	assert.False(t, l.On())
 	assert.Contains(t, l.Reason, "no systemd user manager runs for this user (user@1002.service)")
 
-	l = probe(t.Context(), cgroupTree(t, "cpu pids"), 1003, noRun(t))
+	l = probe(t.Context(), cgroupTree(t, "cpu pids"), 1003, noRun(t), noSplit(t))
 	assert.False(t, l.On())
 	assert.Equal(t, "the systemd user manager does not delegate the memory controller (user@1003.service has: cpu pids)",
 		l.Reason)
 
 	l = probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1003, func(context.Context, ...string) ([]byte, error) {
 		return []byte("Failed to connect to bus: No medium found\n"), errors.New("exit status 1")
-	})
+	}, noSplit(t))
 	assert.False(t, l.On())
 	assert.Equal(t, "no scope could be started in hypomnema-workers.slice: Failed to connect to bus: No medium found",
 		l.Reason)
@@ -98,7 +98,7 @@ func TestProbeFindsTheLimitAndTheOOMPolicy(t *testing.T) {
 	}
 
 	root := cgroupTree(t, "cpu memory pids")
-	l := probe(t.Context(), root, 1003, record)
+	l := probe(t.Context(), root, 1003, record, splits(nil))
 	require.True(t, l.On(), l.Reason)
 	assert.True(t, l.OOMPolicy)
 	assert.Equal(t, filepath.Join(root, "user.slice/user-1003.slice/user@1003.service/hypomnema.slice/"+
@@ -113,9 +113,69 @@ func TestProbeFindsTheLimitAndTheOOMPolicy(t *testing.T) {
 		}
 
 		return nil, nil
-	})
+	}, splits(nil))
 	require.True(t, l.On(), l.Reason)
 	assert.False(t, l.OOMPolicy)
+}
+
+// Scenario (issue #2576 item 3): the probe splits a delegated scope as a shim would. Where that works the workers'
+// scopes are split; where it fails they run flat, as before, and the node says why.
+func TestProbeSplitsAScopeOnlyWhereItCan(t *testing.T) {
+	fakeSystemd(t)
+
+	record := func(context.Context, ...string) ([]byte, error) { return nil, nil }
+
+	var asked Limit
+	l := probe(t.Context(), cgroupTree(t, "memory pids"), 1003, record, func(_ context.Context, l Limit) error {
+		asked = l
+
+		return nil
+	})
+	require.True(t, l.On(), l.Reason)
+	assert.True(t, l.Split)
+	assert.Empty(t, l.SplitReason)
+	assert.True(t, asked.Split, "the probe's scope is delegated as a worker's would be")
+	assert.Contains(t, asked.Scope("dsp_1", Limits{}), "--property=Delegate=memory pids")
+
+	l = probe(t.Context(), cgroupTree(t, "memory pids"), 1003, record,
+		splits(errors.New("writing +memory +pids to cgroup.subtree_control: device or resource busy")))
+	require.True(t, l.On(), "a scope that cannot be split still limits the worker, flat")
+	assert.False(t, l.Split)
+	assert.Equal(t, "a worker's scope could not be split: writing +memory +pids to cgroup.subtree_control: "+
+		"device or resource busy", l.SplitReason)
+}
+
+func noSplit(t *testing.T) func(context.Context, Limit) error {
+	t.Helper()
+
+	return func(context.Context, Limit) error {
+		t.Fatal("no scope is split when the probe already knows")
+
+		return nil
+	}
+}
+
+func splits(err error) func(context.Context, Limit) error {
+	return func(context.Context, Limit) error { return err }
+}
+
+// Scenario (issue #2576 item 3): before Linux 6.12 a refused fork counts only in the cgroup of the process that forked,
+// so a split scope's own pids.events says 0 while its worker's says the hits; the scope's hits are the larger. A flat
+// scope has no worker's cgroup.
+func TestScopePidsHitsReadsASplitScopesWorker(t *testing.T) {
+	t.Parallel()
+
+	scope := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(scope, "pids.events"), []byte("max 0\n"), 0o600))
+	n, err := ScopePidsHits(scope)
+	require.NoError(t, err)
+	assert.Zero(t, n, "flat")
+
+	require.NoError(t, os.Mkdir(filepath.Join(scope, WorkerCgroup), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(scope, WorkerCgroup, "pids.events"), []byte("max 71\n"), 0o600))
+	n, err = ScopePidsHits(scope)
+	require.NoError(t, err)
+	assert.Equal(t, int64(71), n)
 }
 
 // Scenario: the shim finds its own cgroup in /proc/self/cgroup's cgroup v2 line.
@@ -143,6 +203,8 @@ func TestARealScopeCountsAnOOMKill(t *testing.T) {
 
 	l := Probe(t.Context())
 	require.True(t, l.On(), l.Reason)
+	// A flat scope, as on a node whose probe could not split one: the limit is the scope's own.
+	l.Split = false
 
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -154,6 +216,19 @@ func TestARealScopeCountsAnOOMKill(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	assert.Contains(t, string(out), "oom_kills=1")
+}
+
+// Scenario (issue #2576 item 3): on a machine whose user manager delegates memory and pids, the probe splits a real
+// delegated scope as a shim would, and the workers' scopes are then split. It runs only when
+// HYPOMNEMA_TEST_SYSTEMD_SCOPE is set: it starts a transient unit of the user's systemd.
+func TestARealProbeSplitsAScope(t *testing.T) {
+	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
+		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
+	}
+
+	l := Probe(t.Context())
+	require.True(t, l.On(), l.Reason)
+	assert.True(t, l.Split, l.SplitReason)
 }
 
 // TestOOMKillHelper runs inside the scope: a child allocates past the scope's 32 MiB, and this process, which

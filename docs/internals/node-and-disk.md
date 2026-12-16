@@ -90,14 +90,34 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   plane's `worker_memory_max` (allocatable memory) ensures fast kernel OOM kills.
 - **Zero allocatable never lifts the ceiling.** A `worker_memory_max` of 0 (or missing) keeps the last applied limit
   instead of resetting to `infinity`.
-- **Each worker's scope has its own limits (issue #2576).** `memlimit.ScopeLimits` gives every scope, started or
-  adopted, `TasksMax` (profile `limits.pids`, default 4096) and `MemoryMax` (profile `limits.memory`, else the offer's
+- **Each worker has its own limits (issue #2576).** `memlimit.ScopeLimits` gives every worker, started or adopted,
+  a pids limit (profile `limits.pids`, default 4096) and a memory limit (profile `limits.memory`, else the offer's
   learned ceiling (issue #2700), else `nodeproto.DefaultScopeMemory`: half the slice's `memory.max`, at least 4 GiB, at
-  most the slice), so one worker's fork storm cannot fill the slice. The shim
-  shares the scope today, so a storm at `TasksMax` can kill a Go shim (`newosproc`); the daemon then reads the
-  scope's `pids.events` and names the pids limit in the shim's death. A `max` in `pids.events` marks the Dispatch
+  most the slice), so one worker's fork storm cannot fill the slice. A `max` in `pids.events` marks the Dispatch
   `worker_error` (`pids_limited`), as `oom_kill` does. A start whose shim never opens its socket says whether the
   slice was full or its scope was killed for memory (`memlimit.Pressure`).
+- **The shim sits apart from its worker's tree (issue #2576 item 3).** The scope is started with
+  `Delegate=memory pids` and no limit of its own. Before it starts the worker, the shim makes `supervisor/` and
+  `worker/` in it, moves itself into `supervisor/`, turns `+memory +pids` on in the scope's `cgroup.subtree_control`,
+  writes the limits from its spec (`Spec.Worker`) as `worker/memory.max` and `worker/pids.max`, and starts the worker
+  straight into `worker/` (`CLONE_INTO_CGROUP`). The worker's `oom_score_adj` is the shim's + 500 (at most 1000): the
+  shim raises its own for the start and lowers it back, so at a slice-wide OOM the kernel kills workers before
+  shims. A storm at `pids.max` then fails forks with `EAGAIN` in `worker/` only; the shim keeps its threads and
+  writes the exit itself. The shim cannot stay in the scope's own cgroup: cgroup v2 refuses controllers for the
+  children of a cgroup that holds a process (systemd `docs/CGROUP_DELEGATION.md`, no-processes-in-inner-nodes), and
+  without `Delegate=` systemd may reset the scope's `cgroup.subtree_control`.
+  - Everything that proves or ends a stop still reads the **scope**: the shim's recorded `Cgroup`, `ScopeDir`,
+    `ScopeEmpty`, `ScopeProcs`, `KillScope` (`cgroup.kill`), the lost-worker count and `oom_kill` (its
+    `memory.events` counts both sub-cgroups). `ScopeOf`, `Held` and the shim's own reads go up from `supervisor/`
+    to the scope (`memlimit.ScopeAbove`). Pids hits are the larger of the scope's and `worker/`'s `pids.events`:
+    before Linux 6.12 a refused fork counts only in the forking process's cgroup.
+  - Adoption reuses a split scope: the holder goes to `supervisor/`, a process found outside to `worker/`. A scope
+    adoption makes for a worker from before the slice stays flat, with the limits on the scope.
+  - The probe splits a real delegated scope at node start (`probeSplit`). Where it fails, scopes stay flat as before
+    (one scope, limits as `MemoryMax`/`TasksMax`, the shim counted in them) and the node logs
+    `node.worker_split_off` with the reason once; hello does not carry it. A shim that cannot split at run time says
+    why in its stderr log and runs its worker in its own cgroup, without the limits.
+  - macOS, Windows and Linux without a delegated user manager are unchanged: no scope, no split, no limits.
 - **OOM attribution and adoption.** Before a scope disappears with its last process, the shim (and a `sleep infinity`
   holder process for adopted workers) reads `memory.events` (`oom_kill`). Any `oom_kill` in the scope marks the
   Dispatch `worker_error` (`oom_killed`) even if the worker exited 0. Adopted workers from an older daemon are moved

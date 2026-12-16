@@ -26,13 +26,14 @@ const cgroupRoot = "/sys/fs/cgroup"
 // Probe finds whether the node can run its workers in WorkerSlice under a memory ceiling: systemd-run and systemctl
 // are on PATH, cgroup v2 is mounted, the user's systemd manager has the memory controller (its
 // user@<uid>.service/cgroup.controllers, which systemd fills from its Delegate=), and a scope can be started in the
-// slice, with OOMPolicy=continue where the manager takes it.
+// slice, with OOMPolicy=continue where the manager takes it. It then splits a delegated scope as a shim would
+// (probeSplit), and the workers' scopes are split only when that worked (Limit.Split).
 func Probe(ctx context.Context) Limit {
-	return probe(ctx, cgroupRoot, os.Getuid(), runCommand)
+	return probe(ctx, cgroupRoot, os.Getuid(), runCommand, probeSplit)
 }
 
 func probe(ctx context.Context, root string, uid int,
-	run func(ctx context.Context, argv ...string) ([]byte, error),
+	run func(ctx context.Context, argv ...string) ([]byte, error), split func(ctx context.Context, l Limit) error,
 ) Limit {
 	systemdRun, err := exec.LookPath("systemd-run")
 	if err != nil {
@@ -90,17 +91,74 @@ func probe(ctx context.Context, root string, uid int,
 	}
 
 	err = scope(l)
-	if err == nil {
+	if err != nil {
+		// systemd before 253 takes no OOMPolicy= for a scope; it leaves the scope running after a kill in it anyway.
+		l.OOMPolicy = false
+		if again := scope(l); again != nil {
+			return Limit{Reason: fmt.Sprintf("no scope could be started in %s: %v", nodeproto.WorkerSlice, err)}
+		}
+	}
+
+	// A scope that cannot be split runs its shim and worker flat, as before: podman does not fail a container for
+	// ending up in another cgroup (libpod/conmon_cgroup_linux.go:95-98 at 2d3f9b3943f8).
+	delegated := Limit{SystemdRun: l.SystemdRun, OOMPolicy: l.OOMPolicy, Slice: l.Slice, Split: true}
+	if err := split(ctx, delegated); err != nil {
+		l.SplitReason = "a worker's scope could not be split: " + err.Error()
+
 		return l
 	}
 
-	// systemd before 253 takes no OOMPolicy= for a scope; it leaves the scope running after a kill in it anyway.
-	l.OOMPolicy = false
-	if again := scope(l); again == nil {
-		return l
+	l.Split = true
+
+	return l
+}
+
+// probeSplit starts a delegated scope whose process waits, splits it from outside with Split, with a pids limit, and
+// kills it: the whole way a shim takes, but that the shim moves itself.
+func probeSplit(ctx context.Context, l Limit) error {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		return err
 	}
 
-	return Limit{Reason: fmt.Sprintf("no scope could be started in %s: %v", nodeproto.WorkerSlice, err)}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	id := "probe-split-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	argv := append(l.Scope(id, Limits{}), sleep, "60")
+
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // systemd's own tool, found on PATH
+	cmd.WaitDelay = time.Second
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	dir := ""
+
+	defer func() {
+		if dir != "" {
+			_ = KillScope(dir)
+		}
+
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+
+	// systemd-run moves itself into the scope, then executes sleep under the same pid.
+	for dir == "" {
+		if got, err := cgroupOf(cmd.Process.Pid); err == nil && OwnScope(got, id) {
+			dir = got
+
+			break
+		}
+
+		if err := pause(ctx); err != nil {
+			return fmt.Errorf("the probe's process was not moved into its scope: %w", err)
+		}
+	}
+
+	return Split(dir, cmd.Process.Pid, Limits{Pids: 64})
 }
 
 // cgroupOf is the cgroup directory of a process, under the cgroup v2 mount.
@@ -119,18 +177,20 @@ func cgroupOf(pid int) (string, error) {
 }
 
 // ScopeOf is the cgroup directory of a worker's scope in WorkerSlice, from its shim's pid, for its memory.events
-// (ScopeOOMKills); an error for a shim that is not in the slice.
+// (ScopeOOMKills): the shim's cgroup, or the scope above it when the shim split its scope (ScopeAbove); an error for a
+// shim that is not in a worker's scope of the slice.
 func ScopeOf(pid int) (string, error) {
 	dir, err := cgroupOf(pid)
 	if err != nil {
 		return "", err
 	}
 
-	if !inSlice(dir) {
+	scope := ScopeAbove(dir)
+	if scope == "" {
 		return "", fmt.Errorf("the shim %d is not in %s but in %s", pid, nodeproto.WorkerSlice, dir)
 	}
 
-	return dir, nil
+	return scope, nil
 }
 
 // ScopeOOMKills is the oom_kill count of a scope's cgroup directory.
@@ -143,56 +203,72 @@ func ScopeOOMKills(dir string) (int64, error) {
 	return OOMKills(events)
 }
 
-// ScopePidsHits is how many forks a scope's cgroup refused at its pids limit, from its pids.events.
+// ScopePidsHits is how many forks a scope's cgroup refused at its pids limit, from its pids.events, or its
+// WorkerCgroup's when that says more. Before Linux 6.12 the kernel counts a refused fork only in the cgroup of the
+// process that forked, not in its parents (kernel/cgroup/pids.c, pids_can_fork; 6.12 made pids.events hierarchical
+// and added pids.events.local), so a split scope's own count misses its worker's hits there.
 func ScopePidsHits(dir string) (int64, error) {
 	events, err := os.ReadFile(filepath.Join(dir, "pids.events")) //nolint:gosec // the kernel's file
 	if err != nil {
 		return 0, err
 	}
 
-	return PidsHits(events)
+	hits, err := PidsHits(events)
+	if err != nil {
+		return 0, err
+	}
+
+	//nolint:gosec // the kernel's file
+	if events, err := os.ReadFile(filepath.Join(dir, WorkerCgroup, "pids.events")); err == nil {
+		if worker, err := PidsHits(events); err == nil && worker > hits {
+			hits = worker
+		}
+	}
+
+	return hits, nil
 }
 
-// OwnOOMKills is the oom_kill count of the cgroup the calling process is in, from /proc/self/cgroup and its
-// memory.events.
+// OwnOOMKills is the oom_kill count of the calling process's worker scope (ownCounted), from its memory.events,
+// which counts its descendants' kills too (Documentation/admin-guide/cgroup-v2.rst, "memory.events").
 func OwnOOMKills() (int64, error) {
-	events, err := ownFile("memory.events")
+	dir, err := ownCounted()
 	if err != nil {
 		return 0, err
 	}
 
-	return OOMKills(events)
+	return ScopeOOMKills(dir)
 }
 
-// OwnPidsHits is how many forks the cgroup the calling process is in refused at its pids limit (ScopePidsHits).
+// OwnPidsHits is how many forks the calling process's worker scope (ownCounted) refused at its pids limit
+// (ScopePidsHits).
 func OwnPidsHits() (int64, error) {
-	events, err := ownFile("pids.events")
+	dir, err := ownCounted()
 	if err != nil {
 		return 0, err
 	}
 
-	return PidsHits(events)
+	return ScopePidsHits(dir)
 }
 
-// ownFile is a file of the cgroup the calling process is in, from /proc/self/cgroup.
-func ownFile(name string) ([]byte, error) {
-	raw, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		return nil, err
-	}
-
-	path, err := unifiedPath(raw)
-	if err != nil {
-		return nil, err
-	}
-
-	return os.ReadFile(filepath.Join(cgroupRoot, path, name)) //nolint:gosec // the kernel's file
-}
-
-// OwnResources is what the cgroup the calling process is in uses (ScopeResources), or nil when its cgroup cannot
-// be found.
-func OwnResources() *nodeproto.Resources {
+// ownCounted is the cgroup whose counts are the calling shim's worker's: its scope, even once the shim moved itself
+// into the scope's SupervisorCgroup (ScopeAbove); else the cgroup it is in.
+func ownCounted() (string, error) {
 	dir, err := OwnCgroup()
+	if err != nil {
+		return "", err
+	}
+
+	if scope := ScopeAbove(dir); scope != "" {
+		return scope, nil
+	}
+
+	return dir, nil
+}
+
+// OwnResources is what the calling process's worker scope (ownCounted) uses (ScopeResources), or nil when its cgroup
+// cannot be found.
+func OwnResources() *nodeproto.Resources {
+	dir, err := ownCounted()
 	if err != nil {
 		return nil
 	}
@@ -200,10 +276,10 @@ func OwnResources() *nodeproto.Resources {
 	return ScopeResources(dir)
 }
 
-// TrackOwnResources starts tracking the calling process's cgroup working-set memory peak over a worker's run
-// (issue #2287), or returns nil when its cgroup cannot be found.
+// TrackOwnResources starts tracking the working-set memory peak of the calling process's worker scope (ownCounted)
+// over a worker's run (issue #2287), or returns nil when its cgroup cannot be found.
 func TrackOwnResources() *ResourceTracker {
-	dir, err := OwnCgroup()
+	dir, err := ownCounted()
 	if err != nil {
 		return nil
 	}

@@ -84,6 +84,65 @@ func TestScopeRunsTheWorkerInTheSliceWithItsLimits(t *testing.T) {
 	assert.Nil(t, Limit{Reason: "no systemd"}.Scope("dsp_1", Limits{Memory: 4 << 30}))
 }
 
+// Scenario (issue #2576 item 3): where the probe split a scope, a worker's scope is delegated the memory and pids
+// controllers and gets no limit of its own: the limits are its worker's cgroup's, which the shim writes, so the shim
+// does not count in them.
+func TestASplitScopeIsDelegatedAndLeavesTheLimitsToTheWorker(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(slice, "memory.max"), []byte("15693860864\n"), 0o600))
+	split := Limit{SystemdRun: "/usr/bin/systemd-run", Systemctl: "/usr/bin/systemctl", OOMPolicy: true, Slice: slice,
+		Split: true}
+
+	assert.Equal(t, []string{
+		"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
+		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--property=Delegate=memory pids", "--",
+	}, split.Scope("dsp_1", Limits{Memory: 4 << 30, Pids: 16384}))
+	assert.Equal(t, Limits{Memory: 7846930432, Pids: DefaultTasksMax}, split.ScopeLimits(Limits{}),
+		"the worker's cgroup takes the same defaults")
+}
+
+// Scenario (issue #2576 item 3): the scope of a cgroup is the cgroup itself, or the worker's scope it is under, as a
+// split scope's supervisor/ and worker/ are; anything else is in no worker's scope.
+func TestScopeAboveIsTheWorkersScope(t *testing.T) {
+	t.Parallel()
+
+	slice := "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/hypomnema.slice/" + nodeproto.WorkerSlice
+	scope := slice + "/hypomnema-worker-dsp_1.scope"
+	assert.Equal(t, scope, ScopeAbove(scope))
+	assert.Equal(t, scope, ScopeAbove(scope+"/supervisor"))
+	assert.Equal(t, scope, ScopeAbove(scope+"/worker"))
+	assert.Equal(t, scope, ScopeAbove(scope+"/worker/made-by-the-agent"))
+	assert.Empty(t, ScopeAbove(slice))
+	assert.Empty(t, ScopeAbove(slice+"/probe-1.scope"), "not a worker's scope")
+	assert.Empty(t, ScopeAbove("/sys/fs/cgroup/user.slice/hypomnema-worker-dsp_1.scope"), "outside the slice")
+	assert.Empty(t, ScopeAbove(""))
+}
+
+// Scenario (issue #2576 item 3): a start that timed out in a split scope says its worker's limit, not the scope's
+// "max".
+func TestPressureReadsASplitScopesWorkerLimit(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	scope := filepath.Join(slice, ScopeName("dsp_1"))
+	worker := filepath.Join(scope, WorkerCgroup)
+	require.NoError(t, os.MkdirAll(worker, 0o700))
+	for path, content := range map[string]string{
+		filepath.Join(scope, "memory.events"):   "low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n",
+		filepath.Join(scope, "memory.current"):  "2200000000\n",
+		filepath.Join(scope, "memory.max"):      "max\n",
+		filepath.Join(worker, "memory.current"): "2147483648\n",
+		filepath.Join(worker, "memory.max"):     "2147483648\n",
+	} {
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	assert.Equal(t, "the kernel killed 1 process(es) of the worker's scope for memory: memory.current 2147483648 of "+
+		"memory.max 2147483648 bytes", Limit{SystemdRun: "systemd-run", Slice: slice}.Pressure("dsp_1").Since(Pressure{}))
+}
+
 // Scenario (issue #2576): the default MemoryMax is half the slice, at least 4 GiB (OpenHands' --memory 4g), never
 // over the slice; a slice without a ceiling gives none.
 func TestDefaultScopeMemoryIsAShareOfTheSlice(t *testing.T) {
