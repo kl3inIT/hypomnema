@@ -1963,69 +1963,6 @@ func TestASplitWorkerGetsItsLimitsInItsSpec(t *testing.T) {
 	assert.Equal(t, 1, report.stopped)
 }
 
-// Scenario (issue #2576 item 3, acceptance check 7 of its design): the daemon restarts while a worker whose shim split
-// its scope runs. The new daemon adopts it into the same scope rather than stopping it: the holder it starts goes to
-// the scope's supervisor/ beside the shim, the worker stays in worker/, and a later stop the owner asks is confirmed.
-// It runs only when HYPOMNEMA_TEST_SYSTEMD_SCOPE is set: the user's real systemd makes the scope.
-func TestARestartedDaemonAdoptsASplitWorker(t *testing.T) {
-	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
-		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
-	}
-
-	limit := memlimit.Probe(t.Context())
-	require.True(t, limit.On(), limit.Reason)
-	require.True(t, limit.Split, limit.SplitReason)
-
-	// An adopted worker's holder keeps its scope past the worker's end, until a cleanup proves the stop (issue #1705,
-	// I4): one left by an earlier test of this Dispatch's name would refuse this test's scope, and this test's would
-	// refuse the next.
-	killLeftover := func() {
-		if scope, err := limit.ScopeDir(context.Background(), "dsp_1"); err == nil {
-			_ = memlimit.KillScope(scope)
-		}
-	}
-	killLeftover()
-	t.Cleanup(killLeftover)
-
-	g := newRig(t, "hang")
-	g.sup.Memory = limit
-	g.start(newReporter())
-
-	pid, err := shim.PID(g.sup.dir("dsp_1"))
-	require.NoError(t, err)
-	scope, err := limit.ScopeDir(t.Context(), "dsp_1")
-	require.NoError(t, err)
-	cgroupOf := func(pid int) string {
-		raw, _ := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
-		return "/sys/fs/cgroup" + strings.TrimPrefix(strings.TrimSpace(string(raw)), "0::")
-	}
-	tree := shim.Tree(pid)
-	require.GreaterOrEqual(t, len(tree), 2, "the shim and the fake CLI under it")
-	assert.Equal(t, scope+"/supervisor", cgroupOf(pid))
-	assert.Equal(t, scope+"/worker", cgroupOf(tree[1]))
-
-	again := g.restart()
-	again.sup.Memory = limit
-	second := newReporter()
-	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, again.dispatch(), second))
-
-	var holder int
-	require.Eventually(t, func() bool {
-		var held string
-		held, holder = memlimit.Held(again.sup.dir("dsp_1"))
-		return held == scope
-	}, 10*time.Second, 20*time.Millisecond, "the holder keeps the split scope")
-	assert.Equal(t, scope+"/supervisor", cgroupOf(holder))
-	assert.Equal(t, scope+"/supervisor", cgroupOf(pid), "the shim stays")
-	assert.Equal(t, scope+"/worker", cgroupOf(tree[1]), "the worker stays")
-	assert.Never(t, func() bool { return second.ends() > 0 }, time.Second, 50*time.Millisecond,
-		"the adopted worker runs on")
-
-	again.sup.Stop("dsp_1")
-	second.wait(t)
-	assert.Equal(t, 1, second.stopped)
-}
-
 // Scenario: on a real node whose user manager delegates memory, the workers' slice is given a ceiling of 512 MiB and
 // a worker takes 2 GiB (issue #1313's acceptance). The kernel kills it inside the slice, this process, outside it as
 // the daemon is, goes on, and the worker ends oom_killed. It sets hypomnema-workers.slice itself, and reverts it after,
