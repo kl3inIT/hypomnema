@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -822,11 +821,7 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		return fmt.Errorf("encoding the result: %w", err)
 	}
 
-	var refused string
-
-	err = nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
-		refused = ""
-
+	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
@@ -899,17 +894,6 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
-		if o.Class == FailureRateLimited && o.Result.CoolingCode == CoolingAuth {
-			conv, err := q.GetConversation(ctx, d.ConversationID)
-			if err != nil {
-				return notFound(err, "conversation", d.ConversationID)
-			}
-
-			if conv.AccountRef != profilestore.GatewayAccountRef {
-				refused = conv.AccountRef
-			}
-		}
-
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
 		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
 		if o.ContextOverflow && o.Class == FailureWorkerError {
@@ -920,19 +904,6 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
-	if err != nil || refused == "" {
-		return err
-	}
-
-	// The owner hears of an account turned off as of one the gateway turned off (issue #1763); the Dispatch stands
-	// whatever comes of the notice.
-	if err := s.tellAccountOff(ctx, refused); err != nil {
-		slog.WarnContext(ctx, "the owner was not told of an account turned off",
-			slog.String("event", "orchestration.account_off_untold"), slog.String("account_id", refused),
-			slog.String("error", err.Error()))
-	}
-
-	return nil
 }
 
 func validOutcome(o Outcome) error {

@@ -63,11 +63,23 @@ func newWorld(t *testing.T) *world {
 func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clientapi.Server)) *world {
 	t.Helper()
 
+	return newWorldWithIDs(t, coord, platform.NewID, with...)
+}
+
+// newWorldWithIDs is newWorldWith with a caller-supplied id generator.
+func newWorldWithIDs(
+	t *testing.T,
+	coord clientapi.Coordinator,
+	newID func(string) string,
+	with ...func(*clientapi.Server),
+) *world {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	svc := orchestration.New(db, platform.SystemClock{}, newID)
 	// Share links' tokens are sealed in a vault, as the control plane wires it (issue #996).
 	entry, err := vault.GenerateKey("k1")
 	require.NoError(t, err)
@@ -1613,7 +1625,17 @@ func TestChatFromTheTerminal(t *testing.T) {
 	var w *world
 
 	rp := &replier{}
-	w = newWorldWith(t, rp)
+	// First chat id ends in "you" so the header "chat <id>: <title>" catches unanchored "you: <title>" checks
+	// (issue #2768).
+	var firstChat atomic.Bool
+	newID := func(prefix string) string {
+		if prefix == "cht" && firstChat.CompareAndSwap(false, true) {
+			return "cht_aaaaaaaaaaaaaaaaaaaaaaayou"
+		}
+
+		return platform.NewID(prefix)
+	}
+	w = newWorldWithIDs(t, rp, newID)
 	rp.svc = w.svc
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -1625,20 +1647,20 @@ func TestChatFromTheTerminal(t *testing.T) {
 
 	out, err := w.cmd(t, "chat", "add", "a", "health", "page")
 	require.NoError(t, err)
-	assert.Contains(t, out, "pi: I read: add a health page")
-	assert.Contains(t, out, "· pi ran bash: hypomnema runs list --json")
+	assert.Regexp(t, `(?m)^pi: I read: add a health page$`, out)
+	assert.Regexp(t, `(?m)^  · pi ran bash: hypomnema runs list --json$`, out)
 
 	chatID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(out)[1]
 
 	out, err = w.cmdIn(t, "and a test\n", "chat", "--text-file", "-")
 	require.NoError(t, err)
 	assert.Contains(t, out, "chat "+chatID, "the main Bot's main chat")
-	assert.Contains(t, out, "pi: I read: and a test")
+	assert.Regexp(t, `(?m)^pi: I read: and a test$`, out)
 
 	out, err = w.cmd(t, "chat", "--last", "2")
 	require.NoError(t, err)
-	assert.Contains(t, out, "pi: I read: and a test")
-	assert.NotContains(t, out, "you: add a health page", "only the last two")
+	assert.Regexp(t, `(?m)^pi: I read: and a test$`, out)
+	assert.NotRegexp(t, `(?m)^you: add a health page$`, out, "only the last two")
 
 	var chats openapi.ChatList
 	w.jsonCmd(t, &chats, "", "chats")
@@ -1755,7 +1777,7 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	shown, err := w.cmd(t, "chat", "--bot", vmap.Id)
 	require.NoError(t, err)
 	assert.Contains(t, shown, "chat "+mainID)
-	assert.Contains(t, shown, "you: again")
+	assert.Regexp(t, `(?m)^you: again$`, shown)
 
 	none, err := w.cmd(t, "chat", "--bot", maps.Id)
 	require.NoError(t, err)
@@ -1777,7 +1799,7 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	started, err := w.cmd(t, "chat", "--bot", vmap.Id, "/new")
 	require.NoError(t, err)
 	startedID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(started)[1]
-	assert.NotContains(t, started, "you: /new")
+	assert.NotRegexp(t, `(?m)^you: /new$`, started)
 	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
 	assert.Equal(t, mainID, val(bot.MainChat), "/new leaves the main chat unchanged")
 	assert.NotEqual(t, freshID, startedID)
@@ -1810,7 +1832,7 @@ func TestChatNewAndSlashNewKeepTheMainChat(t *testing.T) {
 	require.NoError(t, err)
 	slashID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(slash)[1]
 	assert.NotEqual(t, mainID, slashID)
-	assert.NotContains(t, slash, "you: /new")
+	assert.NotRegexp(t, `(?m)^you: /new$`, slash)
 
 	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
 	assert.Equal(t, mainID, val(bot.MainChat), "/new must not change the Bot's main chat")

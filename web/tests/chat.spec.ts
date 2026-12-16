@@ -293,6 +293,7 @@ async function fakeServer(
     }
 
     if (path === "/me") return json({ id: "usr_1", name: "admin", kind: "owner" })
+    if (path === "/setup-changes") return json({ data: [] })
     if (path === "/approvals") return json({ data: work.approvals ?? [] })
     const deciding = /^\/approvals\/([^/]+)\/decision$/.exec(path)
     if (deciding) {

@@ -55,6 +55,7 @@ whose reviewer text and graders are the same):
 | DeepSeek Flash | 0/8, 0/8 | 100 | ±25 |
 | Codex | 7/8, 7/8 (both fail `hand-built-input-is-p2`); second run 2026-12-10 ~03:12 UTC, issue #945 | 12 | ±25 |
 | DeepSeek Free | not run (503 circuit open, 2026-12-10 ~03:20 UTC) | not measured | ±25 |
+| Muse Ember Free | not run yet (in the chains since 2026-12-16) | not measured | ±25 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
