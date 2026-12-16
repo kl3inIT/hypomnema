@@ -160,3 +160,49 @@ func TestASupersededOutsideReviewSaysTheControlPlaneCanceledIt(t *testing.T) {
 
 	assert.Equal(t, cause(CanceledByControlPlane, CancelReviewSuperseded), canceledEvent(t, w.s, d.TaskID))
 }
+
+// Scenario (issue #2782, review of PR #2788): a cancel asked while the node is out of touch does not move the hour the
+// control plane waits for that node: the Dispatch is still reaped as lost on time, and its Task canceled as asked.
+func TestACancelOfAnUnknownTaskKeepsItsRecoveryDeadline(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	d, _ := w.start(task.ID)
+	w.loseLease()
+	require.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
+
+	w.advance(UnknownTimeout - time.Minute)
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
+
+	w.advance(time.Minute)
+	assert.Equal(t, []string{d.ID}, w.reap().Lost)
+	assert.Equal(t, TaskCanceled, w.task(task.ID).Status)
+	assert.Equal(t, cause("owner", CancelTaskAsked), canceledEvent(t, w.s, task.ID))
+}
+
+// Scenario (issue #2782, review of PR #2788): the loop guard stops a worker, the node never confirms the stop, and the
+// owner ends it (`tasks end-stop`): the Task's cancel is the owner's. A stop the coordinator's cancel asked for keeps
+// the coordinator's cause.
+func TestTheOwnerEndingAnUnconfirmedStopSaysTheOwnerCanceled(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(specs(2)...)
+
+	looping, _ := w.start(tasks[0].ID)
+	w.tools(looping, failing("make test", "no rule"), failing("make test", "no rule"), failing("make test", "no rule"))
+	require.Equal(t, DispatchStopping, w.dispatchOf(looping.ID).Status)
+	w.advance(LeaseDuration)
+	require.Equal(t, []string{looping.ID}, w.reap().StopUnknown)
+	require.NoError(t, w.s.EndUnconfirmedStop(t.Context(), tasks[0].ID))
+
+	asked, _ := w.start(tasks[1].ID)
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[1].ID, AddressCoordinator))
+	w.loseLease()
+	require.Equal(t, DispatchStopUnknown, w.dispatchOf(asked.ID).Status)
+	require.NoError(t, w.s.EndUnconfirmedStop(t.Context(), tasks[1].ID))
+
+	assert.Equal(t, cause("owner", CancelStopEnded), canceledEvent(t, w.s, tasks[0].ID))
+	assert.Equal(t, cause("coordinator", CancelTaskAsked), canceledEvent(t, w.s, tasks[1].ID))
+}

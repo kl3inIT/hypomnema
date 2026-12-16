@@ -16,6 +16,8 @@ const (
 	CancelReviewSuperseded = "review_superseded"
 	// CancelDispatchCanceled is a Task whose Dispatch ended canceled though no cancel of the Task was asked.
 	CancelDispatchCanceled = "dispatch_canceled"
+	// CancelStopEnded is a stop no cancel asked for (the loop guard's) that could not be confirmed and the owner ended.
+	CancelStopEnded = "stop_ended"
 )
 
 // cancelCause is who canceled a Task and why.
