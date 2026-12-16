@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test"
 import { shot } from "./shot.js"
 
 // Issue #2782: a Run with one failed Task and one still running reads "Working · 1 failed" in the chat's docked strip,
-// on a computer and on a phone, against a fake client API: the failure stays visible, the work going on is not hidden.
+// and "Queued · 1 failed" while the other waits, on a computer and on a phone, against a fake client API: the failure
+// stays visible, the work going on is not hidden. Two Runs fold under one row that counts the working one as running.
 
 const now = "2026-12-16T03:00:00Z"
 
@@ -85,7 +86,20 @@ const run = {
   updated_at: now,
 }
 
-async function fakeServer(page: Page) {
+const queued = task("tsk_3", 2, "Add the churn dashboard", "ready")
+
+const second = {
+  ...run,
+  id: "run_2",
+  objective: "Write the release notes for 0.9",
+  created_at: "2026-12-16T02:10:00Z",
+}
+const notes = task("tsk_4", 1, "Draft the notes from the merged pull requests", "ready", {
+  run_id: second.id,
+})
+
+// fakeServer answers for the chat's open Runs, each with its Tasks.
+async function fakeServer(page: Page, runs: { run: typeof run; tasks: object[] }[]) {
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
     const json = (body: unknown, status = 200) =>
@@ -99,9 +113,12 @@ async function fakeServer(page: Page) {
     if (path === "/chats/cht_1/stream" || path === "/events/stream") {
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
     }
-    if (path === "/runs") return json({ data: [run] })
-    if (path === "/runs/run_1") return json({ ...run, tasks: [failed, running] })
-    if (path === "/tasks") return json({ data: [failed, running], runs: [run], after: 0 })
+    if (path === "/runs") return json({ data: runs.map((r) => r.run) })
+    const one = runs.find((r) => path === `/runs/${r.run.id}`)
+    if (one) return json({ ...one.run, tasks: one.tasks })
+    if (path === "/tasks") {
+      return json({ data: runs.flatMap((r) => r.tasks), runs: runs.map((r) => r.run), after: 0 })
+    }
 
     return json({ data: [] })
   })
@@ -110,10 +127,34 @@ async function fakeServer(page: Page) {
 test("a Run with a failed Task and one still working reads Working with the failure", async ({
   page,
 }) => {
-  await fakeServer(page)
+  await fakeServer(page, [{ run, tasks: [failed, running] }])
   await page.goto("/chats/cht_1")
 
   await expect(page.getByText("Working · 1 failed")).toBeVisible()
   await expect(page.getByText("Failed", { exact: true })).toBeVisible()
   await shot(page, "run-failed-working")
+})
+
+test("a Run with a failed Task and one waiting reads Queued with the failure", async ({ page }) => {
+  await fakeServer(page, [{ run, tasks: [failed, queued] }])
+  await page.goto("/chats/cht_1")
+
+  await expect(page.getByText("Queued · 1 failed")).toBeVisible()
+  await shot(page, "run-failed-queued")
+})
+
+test("two Runs, one with a failed Task still working, fold as one running", async ({ page }) => {
+  await fakeServer(page, [
+    { run, tasks: [failed, running] },
+    { run: second, tasks: [notes] },
+  ])
+  await page.goto("/chats/cht_1")
+
+  const fold = page.getByRole("button", { name: "2 Runs, 1 running" })
+  await expect(fold).toBeVisible()
+  await shot(page, "runs-fold-running")
+
+  await fold.click()
+  await expect(page.getByText("Working · 1 failed")).toBeVisible()
+  await shot(page, "runs-fold-running-open")
 })
