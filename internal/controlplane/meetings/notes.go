@@ -26,8 +26,10 @@ const (
 	// maxInputChars is about two hours of speech; past it the middle is left out and the summary says so
 	// (MemoryOS MAX_INPUT_CHARS).
 	maxInputChars = 120_000
-	// maxOutputTokens leaves room for a reasoning model's reasoning as well as the notes (MemoryOS
-	// MAX_OUTPUT_TOKENS: 4,096 cut a long meeting's JSON off).
+	// maxOutputTokens is the fallback when the gateway does not know the notes model's largest output; it leaves
+	// room for a reasoning model's reasoning as well as the notes (MemoryOS MAX_OUTPUT_TOKENS: 4,096 cut a long
+	// meeting's JSON off; issue #2785: 16,384 still cut a long meeting's notes off, so writeNotes asks for the
+	// model's known maximum first).
 	maxOutputTokens = 16_384
 	maxTitleWords   = 10
 )
@@ -258,15 +260,22 @@ func notesResponseFormat(titled bool) json.RawMessage {
  }`)
 }
 
-// request is the chat completion asked of the notes model.
-func request(model string, s subject, lines []meetingstore.Line, shown map[string]string) ([]byte, error) {
+// request is the chat completion asked of the notes model. maxTokens is the model's known largest output, or <= 0
+// to fall back to maxOutputTokens.
+func request(
+	model string, maxTokens int64, s subject, lines []meetingstore.Line, shown map[string]string,
+) ([]byte, error) {
+	if maxTokens <= 0 {
+		maxTokens = maxOutputTokens
+	}
+
 	body, err := json.Marshal(map[string]any{
 		"model": model,
 		"messages": []map[string]string{
 			{"role": "system", "content": instructions(s)},
 			{"role": "user", "content": transcript(s, lines, shown)},
 		},
-		"max_tokens":      maxOutputTokens,
+		"max_tokens":      maxTokens,
 		"response_format": notesResponseFormat(s.Titled),
 	})
 	if err != nil {
@@ -299,12 +308,28 @@ type answerItem struct {
 // errUnreadable is an answer that is not the notes asked for.
 var errUnreadable = errors.New("the model's answer is not the notes asked for")
 
+// errTruncated is an answer stopped by the model's output limit (issue #2785).
+var errTruncated = errors.New("the model's answer stopped on its output limit")
+
+// isOutputLimit reports whether a chat completion choice's finish_reason indicates output truncation:
+// OpenAI's "length" (also mapped by modelgateway/claude/stream.go and modelgateway/antigravity/stream.go) or
+// "max_tokens" (as handled by modelgateway/responseschat/stream.go).
+func isOutputLimit(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "length", "max_tokens":
+		return true
+	default:
+		return false
+	}
+}
+
 // readAnswer reads the notes from a chat completion: the first choice's text, the JSON object in it, with or
 // without a code fence around it.
 func readAnswer(completion []byte) (answer, error) {
 	var chat struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -312,6 +337,10 @@ func readAnswer(completion []byte) (answer, error) {
 
 	if err := json.Unmarshal(completion, &chat); err != nil || len(chat.Choices) == 0 {
 		return answer{}, errUnreadable
+	}
+
+	if isOutputLimit(chat.Choices[0].FinishReason) {
+		return answer{}, errTruncated
 	}
 
 	text := contentText(chat.Choices[0].Message.Content)

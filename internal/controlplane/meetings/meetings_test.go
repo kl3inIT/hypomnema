@@ -90,7 +90,19 @@ type fakeModel struct {
 	keys         []string
 	answer       string
 	finishReason string
+	maxOutput    map[string]int64
 	failWith     error
+}
+
+func (m *fakeModel) MaxOutput(_ context.Context, model string) (int64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if n, ok := m.maxOutput[model]; ok && n > 0 {
+		return n, true
+	}
+
+	return 0, false
 }
 
 func (m *fakeModel) CompleteWithOptionalSchema(_ context.Context, keyID string, body []byte) ([]byte, error) {
@@ -640,6 +652,46 @@ func TestNotesStoppedOnOutputLimitReportLengthFailure(t *testing.T) {
 					"with a longer output on Settings → Meetings.",
 				d.Meeting.Notes.Failure)
 			assert.NotContains(t, d.Meeting.Notes.Failure, "was not the notes asked for")
+		})
+	}
+}
+
+// The notes request carries the model's known largest output (including when below 16,384, never asking for more
+// than the model allows), and falls back to 16,384 when the model's limit is unknown (issue #2785).
+func TestNotesRequestUsesModelMaxOutputWithFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		model     string
+		maxOutput map[string]int64
+		want      int64
+	}{
+		{
+			"known larger than fallback",
+			"claude-subscription/claude-sonnet-5-5",
+			map[string]int64{"claude-subscription/claude-sonnet-5-5": 64_000},
+			64_000,
+		},
+		{"known smaller than fallback", "small-model", map[string]int64{"small-model": 8_192}, 8_192},
+		{"unknown model falls back to 16384", "unknown-model", nil, 16_384},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.model.maxOutput = tc.maxOutput
+			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: tc.model}))
+
+			_ = w.upload(t, meetings.Upload{})
+			w.svc.Work(t.Context())
+
+			require.Len(t, w.model.asked, 1)
+			var req struct {
+				MaxTokens int64 `json:"max_tokens"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(w.model.asked[0]), &req))
+			assert.Equal(t, tc.want, req.MaxTokens)
 		})
 	}
 }

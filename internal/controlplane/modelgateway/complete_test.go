@@ -176,3 +176,25 @@ func TestNotesSchemaReachesTheConfirmedClaudeTargetThroughAnAlias(t *testing.T) 
 	assert.Equal(t, "claude-sonnet-5-5", native.Model)
 	assert.JSONEq(t, `{"format":{"type":"json_schema","schema":{"type":"object"}}}`, string(native.OutputConfig))
 }
+
+func TestServerMaxOutput(t *testing.T) {
+	t.Parallel()
+
+	upstream, _ := provider(t, plain(http.StatusOK, answer))
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+	ctx := t.Context()
+
+	_, ok := g.server.MaxOutput(ctx, "no-such-model")
+	assert.False(t, ok)
+
+	_, ok = g.server.MaxOutput(ctx, "gpt")
+	assert.False(t, ok, "unknown upstream without set max_output")
+
+	want := int64(64_000)
+	_, err := g.svc.SetAttributes(ctx, "gpt", modelgateway.Attributes{MaxOutput: &want})
+	require.NoError(t, err)
+
+	got, ok := g.server.MaxOutput(ctx, "gpt")
+	require.True(t, ok)
+	assert.Equal(t, want, got)
+}

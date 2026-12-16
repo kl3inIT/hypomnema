@@ -339,6 +339,22 @@ func (s *Service) Resolve(ctx context.Context, m Model) (Resolved, error) {
 	return s.resolve(ctx, m, s.providers, s.antigravityMode)
 }
 
+// MaxOutput returns a model's resolved largest output in tokens, or (0, false) when the model or its limit is
+// unknown (issue #2785).
+func (s *Service) MaxOutput(ctx context.Context, name string) (int64, bool) {
+	m, err := s.GetModel(ctx, name)
+	if err != nil {
+		return 0, false
+	}
+
+	r, err := s.Resolve(ctx, m)
+	if err != nil || r.MaxOutput.Value == nil || *r.MaxOutput.Value <= 0 {
+		return 0, false
+	}
+
+	return *r.MaxOutput.Value, true
+}
+
 // WorkerEfforts are the reasoning effort levels a worker's CLI is told its model takes (issue #2661): the model's own
 // (Resolve: set, or models.dev's), else those its first target's vendor list gives (OpenCode's live list, whose
 // metadata OpenCode Go's catalog rows leave to it, prices.Find), else models.dev's OpenCode Go row, as a role's effort

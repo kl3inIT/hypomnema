@@ -59,6 +59,7 @@ type Speech interface {
 // Models asks a gateway chat model in-process: the gateway's server.
 type Models interface {
 	CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error)
+	MaxOutput(ctx context.Context, model string) (int64, bool)
 }
 
 // Usage records a meeting's calls on the gateway key they are counted on, as a Bot's are on its chat's key.
@@ -551,7 +552,8 @@ func (s *Service) writeNotes(ctx context.Context, id string) {
 		return
 	}
 
-	body, err := request(set.NotesModel, subject{
+	maxTokens, _ := s.cfg.Models.MaxOutput(ctx, set.NotesModel)
+	body, err := request(set.NotesModel, maxTokens, subject{
 		Title: d.Meeting.Title, Titled: d.Meeting.Titled, When: d.Meeting.CreatedAt, People: d.Meeting.People,
 		Language: d.Meeting.Language, Names: names,
 	}, d.Lines, shown)
@@ -581,6 +583,14 @@ func (s *Service) writeNotes(ctx context.Context, id string) {
 
 	a, err := readAnswer(completion)
 	if err != nil {
+		if errors.Is(err, errTruncated) {
+			s.failNotes(ctx, id, "The notes were longer than "+set.NotesModel+" can write in one answer. Write them "+
+				"again, or pick a model with a longer output on Settings → Meetings.",
+				slog.String("error", "output limit reached"))
+
+			return
+		}
+
 		s.failNotes(ctx, id, "The answer of "+set.NotesModel+" was not the notes asked for. Write them again, or "+
 			"pick another model on Settings → Meetings.", slog.String("error", notesDecodeError(err)))
 
