@@ -396,7 +396,8 @@ func TestHasEvalResult(t *testing.T) {
 		},
 		{
 			name: "shell comments inside fenced blocks do not end Verification",
-			body: "## Verification\n\n```sh\n# claude-subscription/claude-opus-5-5\ngo test ./evals/worker -args -live\n```\n\n" +
+			body: "## Verification\n\n```sh\n# claude-subscription/claude-opus-5-5\n" +
+				"go test ./evals/worker -args -live\n```\n\n" +
 				"~~~\n# codex-subscription/gpt-6.2-sol\n~~~\n\n" +
 				"| Eval | Model | Before | After |\n|---|---|---|---|\n| reviewer | Opus | 8/9 | 9/9 |\n",
 			want: true,
