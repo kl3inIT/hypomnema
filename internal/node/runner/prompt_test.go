@@ -709,14 +709,19 @@ func TestPromptTellsGatewayWorkerAboutOtherModels(t *testing.T) {
 		"the gateway models line comes before the task, for the prompt cache")
 }
 
-// Scenario (issue #2516): an implementer is told that a worker or Bot prompt-surface fix starts as an eval case from
-// the real Run with names replaced, and a text change is kept only when that case and the rest pass on every routed
-// model. The line comes once, before the task (for prompt caching), and read-only workers do not receive write rules.
+// Scenario (issues #2516, #2793): an implementer is told the large/small prompt-change split — live evals only for
+// large changes (with a real-Run eval case for worker/Bot failures), and contract tests only for small wording edits.
+// The line comes once, before the task (for prompt caching), and read-only workers do not receive write rules.
 func TestPromptTurnsPromptFailureIntoEvalCase(t *testing.T) {
 	t.Parallel()
 
-	const want = "- For a worker or Bot prompt-surface fix, start with an eval case from the real Run (names replaced) " +
-		"and keep a text change only when that case and the rest pass on every routed model.\n"
+	const want = "- For a large prompt-surface change (adding or removing a rule, step or tool, changing what the " +
+		"model is told to do or not do, or fixing a failure), run the live eval before and after on every routed " +
+		"model (for a worker or Bot failure, start with an eval case from the real Run with names replaced and keep " +
+		"the change only when that case and the rest pass). For a small prompt change (wording, typos, examples, " +
+		"links, formatting, or moving text without changing what it says), skip the live eval: state " +
+		//nolint:misspell // exact phrase from issue #2793
+		"`small prompt change: no behaviour change` and show `go test ./evals/...` in Verification.\n"
 
 	impl := offered()
 	p := Prompt(impl)

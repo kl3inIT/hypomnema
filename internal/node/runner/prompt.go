@@ -81,8 +81,14 @@ const writeRules =
 	"reaches the bug, and say so.\n" +
 	// Issue #2516 (#945 piece 1): a worker or Bot failure becomes an eval case before any prompt text changes, after
 	// claude-api prompt-audit.md:146 ("Patch accretion"), gemini-cli evals/*.eval.ts and t3code evals/.
-	"- For a worker or Bot prompt-surface fix, start with an eval case from the real Run (names replaced) " +
-	"and keep a text change only when that case and the rest pass on every routed model.\n" +
+	// Issue #2793 (owner, 2026-12-16): live evals run only for large prompt changes, not small wording edits.
+	"- For a large prompt-surface change (adding or removing a rule, step or tool, changing what the model is told " +
+	"to do or not do, or fixing a failure), run the live eval before and after on every routed model (for a worker " +
+	"or Bot failure, start with an eval case from the real Run with names replaced and keep the change only when " +
+	"that case and the rest pass). For a small prompt change (wording, typos, examples, links, formatting, or moving " +
+	//nolint:misspell // exact phrase from issue #2793
+	"text without changing what it says), skip the live eval: state `small prompt change: no behaviour change` and " +
+	"show `go test ./evals/...` in Verification.\n" +
 	// Issue #1280 (owner, 2026-11-27): a pull request shows what was run and seen. OpenClaw
 	// .github/pull_request_template.md:54-62 ("a planned check is not a result") and AGENTS.md:90-94 (a fix's
 	// tests red on the base, green with the fix; inspected screenshots for visual changes) (b7943beac); t3code

@@ -679,14 +679,21 @@ func formatASTNode(fset *token.FileSet, node any) string {
 	return buf.String()
 }
 
+const smallChangePhrase = "small prompt change: no behaviour change" //nolint:misspell // exact phrase from issue #2793
+
 var (
-	headingRE    = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
-	evalFileRE   = regexp.MustCompile(`(?i)(?:^|[\s` + "`" + `(\["'])evals/[a-z0-9_./-]+\.json\b`)
-	tableSepRE   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
-	beforeWordRE = regexp.MustCompile(`(?i)\b(before|baseline)\b`)
-	afterWordRE  = regexp.MustCompile(`(?i)\bafter\b`)
-	evalWordRE   = regexp.MustCompile(`(?i)\b(evals?|scenarios?|cases?)\b`)
-	modelWordRE  = regexp.MustCompile(`(?i)\bmodels?\b`)
+	headingRE          = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
+	evalFileRE         = regexp.MustCompile(`(?i)(?:^|[\s` + "`" + `(\["'])evals/[a-z0-9_./-]+\.json\b`)
+	tableSepRE         = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
+	beforeWordRE       = regexp.MustCompile(`(?i)\b(before|baseline)\b`)
+	afterWordRE        = regexp.MustCompile(`(?i)\bafter\b`)
+	evalWordRE         = regexp.MustCompile(`(?i)\b(evals?|scenarios?|cases?)\b`)
+	modelWordRE        = regexp.MustCompile(`(?i)\bmodels?\b`)
+	contractCmdRE      = regexp.MustCompile(`(?m)\bgo\s+test\b[^\n]*\./evals/\.\.\.([^\n]*)`)
+	contractPassLineRE = regexp.MustCompile(`(?m)^\s*(?:ok\s+\S*evals(?:/\S*)?\b|PASS\s*$)`)
+	contractFailLineRE = regexp.MustCompile(`(?m)^\s*FAIL\s+\S*evals(?:/\S*)?\b`)
+	inlinePassRE       = regexp.MustCompile(`(?i)\b(ok|pass|passed)\b`)
+	inlineFailRE       = regexp.MustCompile(`(?i)\bfail(?:ed)?\b`)
 )
 
 // extractVerificationSection returns the text under the PR body's Verification heading (with HTML comments removed).
@@ -727,8 +734,9 @@ func extractVerificationSection(body string) string {
 	return htmlCommentRE.ReplaceAllString(strings.Join(section, "\n"), "")
 }
 
-// hasEvalResult reports whether the PR body's Verification section carries either a results file name under evals/
-// or a before/after Markdown table whose header names an eval and a model.
+// hasEvalResult reports whether the PR body's Verification section carries a results file name under evals/,
+// a before/after Markdown table whose header names an eval and a model, or (for a small wording-only change,
+// issue #2793) smallChangePhrase together with a passing `go test ./evals/...` result.
 func hasEvalResult(body string) bool {
 	section := extractVerificationSection(body)
 	if strings.TrimSpace(section) == "" {
@@ -739,7 +747,39 @@ func hasEvalResult(body string) bool {
 		return true
 	}
 
-	return hasBeforeAfterTable(section)
+	if hasBeforeAfterTable(section) {
+		return true
+	}
+
+	return hasSmallChangeResult(section)
+}
+
+func hasSmallChangeResult(section string) bool {
+	if !strings.Contains(section, smallChangePhrase) {
+		return false
+	}
+
+	if contractFailLineRE.MatchString(section) {
+		return false
+	}
+
+	matches := contractCmdRE.FindAllStringSubmatch(section, -1)
+	if len(matches) == 0 {
+		return false
+	}
+
+	if contractPassLineRE.MatchString(section) {
+		return true
+	}
+
+	for _, m := range matches {
+		tail := m[1]
+		if inlinePassRE.MatchString(tail) && !inlineFailRE.MatchString(tail) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func hasBeforeAfterTable(section string) bool {
@@ -820,8 +860,10 @@ func checkRepo(ctx context.Context, repoDir, baseRef, headRef, body string) (Res
 		Touched: touched,
 		Message: fmt.Sprintf(
 			"prompt-surface files changed (%s) without an eval result in the PR Verification section "+
-				"(add an evals/.../*.json results file name, or a before/after table whose header must name an eval and a model; see docs/conventions.md#prompts-and-evals)",
+				"(add an evals/.../*.json results file name, a before/after table whose header must name an eval and a model, "+
+				"or for a small wording-only change state %q with a `go test ./evals/...` pass result; see docs/conventions.md#prompts-and-evals)",
 			strings.Join(touched, ", "),
+			smallChangePhrase,
 		),
 	}, nil
 }

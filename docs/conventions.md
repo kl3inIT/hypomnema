@@ -274,12 +274,16 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
 
 ## Prompts and evals
 
-A change to a text a model reads (a prompt, a guide, a skill, a profile, a tool description) runs the
+A **large** change to a text a model reads (a prompt, a guide, a skill, a profile, a tool description) runs the
 [evals](../evals/README.md) that read it, on the routed models, before and after the change, and puts both in the
 pull request (issue #945; t3code `evals/README.md`: compared with a baseline on the same model, not run in CI).
+A **small** change runs only the free contract tests (`go test ./evals/...`), with no live run (owner, 2026-12-16,
+issue #2793).
 
 | Rule | From |
 |---|---|
+| **Large change — live eval before and after**: a new rule, step or tool is added to a prompt surface, or one is removed; a change to what the model is told to do or not to do; or a change made for a failure (which becomes a case that fails on the old text and passes on the new, #2516). | owner, 2026-12-16 (issue #2793) |
+| **Small change — no live run**: wording, typos, examples, links or formatting, or moving text without changing what it says. The pull request's Verification states `small prompt change: no behaviour change` and runs only the free contract tests (`go test ./evals/...`). | owner, 2026-12-16 (issue #2793) |
 | **Run the evals the text touches**: the worker prompt → `worker`; the reviewer profile or review spec → `reviewer`; the coordinator skill → `coordinator`; the Bot rules, `hypomnema bots prompt` or a Bot tool description → `bot` (and `coordinator`); the triage prompt → `triage`. | t3code `evals/README.md` (an eval per text it ships) |
 | **Compare with a baseline of the same model**: a run on `main` and a run on the branch, with `-baseline`; the pull request's Verification gives the eval × model table of score, tokens and cost and names the cases that changed. Never an absolute score. | t3code `evals/README.md` (baseline rule) |
 | **A text changed for a failure gets its case**: the Run or chat where the model went wrong becomes a case that fails on the old text and passes on the new, with its source and names replaced; a prompt-surface change is kept only when that case and the rest pass on every routed model. | claude-api `prompt-audit.md:146` ("Patch accretion"); gemini-cli `evals/*.eval.ts`; t3code `evals/` ("Rules for cases") (issue #2516) |
