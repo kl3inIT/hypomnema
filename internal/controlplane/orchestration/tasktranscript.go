@@ -205,7 +205,12 @@ func boundedTranscriptEntry(it Item, maxChars int, shrinkToFit bool, byteBudget 
 }
 
 func transcriptEntry(it Item, maxChars int) TranscriptEntry {
-	e := TranscriptEntry{Seq: it.Seq, Kind: string(it.Kind), Tool: it.Tool, Failed: it.Failed}
+	tool := it.Tool
+	if utf8.RuneCountInString(tool) > maxChars {
+		tool = string([]rune(tool)[:maxChars]) + "…"
+	}
+
+	e := TranscriptEntry{Seq: it.Seq, Kind: string(it.Kind), Tool: tool, Failed: it.Failed}
 
 	text := it.Text
 	if it.Kind == ItemToolCall {

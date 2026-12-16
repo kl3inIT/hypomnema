@@ -20,15 +20,28 @@ var (
 
 // maskCut masks a text a node may have cut.
 func (s *Service) maskCut(text string) string {
-	if loc := nodeCut.FindStringIndex(text); loc != nil {
-		return s.mask.Head(text[:loc[0]]) + text[loc[0]:]
-	}
+	var head, tail string
 
 	if loc := nodeCutHead.FindStringIndex(text); loc != nil {
-		return text[:loc[1]] + s.mask.Tail(text[loc[1]:])
+		head = text[:loc[1]]
+		text = text[loc[1]:]
 	}
 
-	return s.mask.String(text)
+	if loc := nodeCut.FindStringIndex(text); loc != nil {
+		tail = text[loc[0]:]
+		text = text[:loc[0]]
+	}
+
+	switch {
+	case head != "" && tail != "":
+		return head + s.mask.Head(s.mask.Tail(text)) + tail
+	case head != "":
+		return head + s.mask.Tail(text)
+	case tail != "":
+		return s.mask.Head(text) + tail
+	default:
+		return s.mask.String(text)
+	}
 }
 
 // maskItem masks a transcript item's text and the strings of its tool input.
