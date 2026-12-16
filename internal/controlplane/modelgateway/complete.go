@@ -30,6 +30,12 @@ func (s *Server) CompleteWithOptionalSchema(ctx context.Context, keyID string, b
 	return s.completeRequest(ctx, keyID, body, true)
 }
 
+// MaxOutput returns a model's resolved largest output in tokens, or (0, false) when the model or its limit is
+// unknown (issue #2785).
+func (s *Server) MaxOutput(ctx context.Context, model string) (int64, bool) {
+	return s.svc.MaxOutput(ctx, model)
+}
+
 func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte, optionalSchema bool) ([]byte, error) {
 	started := s.svc.clock.Now()
 

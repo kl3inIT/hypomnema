@@ -85,11 +85,24 @@ func (f *fakeSoniox) serve(t *testing.T) *httptest.Server {
 
 // fakeModel is the gateway's chat model as the notes ask it: it keeps each request and answers the notes given.
 type fakeModel struct {
-	mu       sync.Mutex
-	asked    []string
-	keys     []string
-	answer   string
-	failWith error
+	mu           sync.Mutex
+	asked        []string
+	keys         []string
+	answer       string
+	finishReason string
+	maxOutput    map[string]int64
+	failWith     error
+}
+
+func (m *fakeModel) MaxOutput(_ context.Context, model string) (int64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if n, ok := m.maxOutput[model]; ok && n > 0 {
+		return n, true
+	}
+
+	return 0, false
 }
 
 func (m *fakeModel) CompleteWithOptionalSchema(_ context.Context, keyID string, body []byte) ([]byte, error) {
@@ -106,6 +119,11 @@ func (m *fakeModel) CompleteWithOptionalSchema(_ context.Context, keyID string, 
 	content, err := json.Marshal("```json\n" + m.answer + "\n```")
 	if err != nil {
 		return nil, err
+	}
+
+	if m.finishReason != "" {
+		return fmt.Appendf(nil, `{"choices":[{"finish_reason":%q,"message":{"role":"assistant","content":%s}}]}`,
+			m.finishReason, content), nil
 	}
 
 	return fmt.Appendf(nil, `{"choices":[{"message":{"role":"assistant","content":%s}}]}`, content), nil
@@ -606,6 +624,74 @@ func TestUnreadableNotesLogOnlySafeDecodeDetails(t *testing.T) {
 			assert.NotContains(t, log, "Private-Name")
 			assert.NotContains(t, log, "Private-Person")
 			assert.NotContains(t, log, "Chào mọi người")
+		})
+	}
+}
+
+// A completion that stops on the model's output limit (finish_reason length or max_tokens) stores a failure naming
+// the output limit rather than claiming the answer was not the notes asked for (issue #2785).
+func TestNotesStoppedOnOutputLimitReportLengthFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, reason := range []string{"length", "max_tokens"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.model.answer = `{"decisions":[{"quote":"Hôm nay mình chốt","line":1,"text":"Launch"`
+			w.model.finishReason = reason
+
+			m := w.upload(t, meetings.Upload{})
+			w.svc.Work(t.Context())
+
+			d, err := w.svc.Get(t.Context(), m.ID)
+			require.NoError(t, err)
+			assert.Equal(t, meetingstore.NotesFailed, d.Meeting.Notes.State)
+			assert.Equal(t,
+				"The notes were longer than notes-model can write in one answer. Write them again, or pick a model "+
+					"with a longer output on Settings → Meetings.",
+				d.Meeting.Notes.Failure)
+			assert.NotContains(t, d.Meeting.Notes.Failure, "was not the notes asked for")
+		})
+	}
+}
+
+// The notes request carries the model's known largest output (including when below 16,384, never asking for more
+// than the model allows), and falls back to 16,384 when the model's limit is unknown (issue #2785).
+func TestNotesRequestUsesModelMaxOutputWithFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		model     string
+		maxOutput map[string]int64
+		want      int64
+	}{
+		{
+			"known larger than fallback",
+			"claude-subscription/claude-sonnet-5-5",
+			map[string]int64{"claude-subscription/claude-sonnet-5-5": 64_000},
+			64_000,
+		},
+		{"known smaller than fallback", "small-model", map[string]int64{"small-model": 8_192}, 8_192},
+		{"unknown model falls back to 16384", "unknown-model", nil, 16_384},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.model.maxOutput = tc.maxOutput
+			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: tc.model}))
+
+			_ = w.upload(t, meetings.Upload{})
+			w.svc.Work(t.Context())
+
+			require.Len(t, w.model.asked, 1)
+			var req struct {
+				MaxTokens int64 `json:"max_tokens"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(w.model.asked[0]), &req))
+			assert.Equal(t, tc.want, req.MaxTokens)
 		})
 	}
 }
