@@ -19,6 +19,7 @@ func TestIsPromptSurfacePath(t *testing.T) {
 	}{
 		// On the prompt surface.
 		{"internal/node/runner/prompt.go", true},
+		{"internal/controlplane/orchestration/handoff.go", true},
 		{"deploy/profiles/reviewer.yaml", true},
 		{"deploy/profiles/implementer.yaml", true},
 		{"deploy/coordinator/AGENTS.md", true},
@@ -38,6 +39,8 @@ func TestIsPromptSurfacePath(t *testing.T) {
 		{"deploy/profiles/files.go", false},
 		{"internal/node/runner/prompt_test.go", false},
 		{"internal/node/runner/runner.go", false},
+		{"internal/controlplane/orchestration/handoff_test.go", false},
+		{"internal/controlplane/orchestration/tasktranscript.go", false},
 		{"internal/shared/agenttool/exec_ca.go", false},
 		{"internal/shared/agenttool/switches_test.go", false},
 		{"internal/controlplane/agentapi/artifacts_test.go", false},
@@ -77,6 +80,20 @@ func TestTouchesPromptSurface(t *testing.T) {
 			base: "package runner\n\nconst prompt = \"// old\"\n",
 			head: "package runner\n\nconst prompt = \"// new\"\n",
 			want: true,
+		},
+		{
+			name: "the hand-off's text is prompt surface (issue #689)",
+			path: "internal/controlplane/orchestration/handoff.go",
+			base: "package orchestration\n\nconst handoffIntro = \"Another worker began this task.\"\n",
+			head: "package orchestration\n\nconst handoffIntro = \"Another worker began this task; read it.\"\n",
+			want: true,
+		},
+		{
+			name: "a comment of the hand-off's text is exempt",
+			path: "internal/controlplane/orchestration/handoff.go",
+			base: "package orchestration\n\n// old\nconst handoffIntro = \"x\"\n",
+			head: "package orchestration\n\n// new\nconst handoffIntro = \"x\"\n",
+			want: false,
 		},
 		{
 			name: "go new prompt-surface file with tool description triggers",

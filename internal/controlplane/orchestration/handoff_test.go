@@ -1,0 +1,317 @@
+package orchestration
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func handoffCall(seq int64, tool, input string) Item {
+	return Item{Seq: seq, Kind: ItemToolCall, Tool: tool, Input: json.RawMessage(input)}
+}
+
+func handoffResult(seq int64, text string) Item {
+	return Item{Seq: seq, Kind: ItemToolResult, Text: text}
+}
+
+// transcriptOf is the text between the hand-off's transcript tags.
+func transcriptOf(t *testing.T, spec string) string {
+	t.Helper()
+
+	_, rest, ok := strings.Cut(spec, "<previous_transcript>\n")
+	require.True(t, ok, spec)
+	inside, _, ok := strings.Cut(rest, "</previous_transcript>")
+	require.True(t, ok, spec)
+
+	return inside
+}
+
+// Scenario (issue #689, part 1): the previous worker wrote its plan, changed a file, then ran tool after tool whose
+// output is far beyond the budget. The hand-off keeps the plan, the file change and the newest result first, then
+// the worker's older messages before any older tool item; the oldest results are left out.
+func TestAHandoffKeepsTheWorkersMessagesAndLastChangeBeforeOlderToolItems(t *testing.T) {
+	t.Parallel()
+
+	items := []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "Plan: 1. add the column. 2. the store. 3. the API."},
+		handoffCall(2, "Edit", `{"file_path":"store.go"}`),
+		handoffResult(3, "edited store.go"),
+		{Seq: 4, Kind: ItemReasoning, Text: "secret thoughts"},
+		{Seq: 5, Kind: ItemMessage, Text: "Step 1 is done; running the tests."},
+	}
+
+	for i := range 60 {
+		seq := int64(6 + 2*i)
+		items = append(items, handoffCall(seq, "Bash", `{"command":"go test ./..."}`),
+			handoffResult(seq+1, fmt.Sprintf("run %d ", i)+strings.Repeat("x", 1990)))
+	}
+
+	spec := HandoffSpec("Add the column.", []HandoffDispatch{{ID: "dsp_prev", Items: items}})
+	got := transcriptOf(t, spec)
+
+	assert.Contains(t, got, "[1] worker: Plan: 1. add the column.")
+	assert.Contains(t, got, "[5] worker: Step 1 is done")
+	assert.Contains(t, got, `[2] tool Edit: {"file_path":"store.go"}`, "the newest file change, though old")
+	assert.Contains(t, got, "run 59 ", "the newest result")
+	assert.NotContains(t, got, "run 0 ", "an old result is left out")
+	assert.NotContains(t, got, "secret thoughts", "reasoning is never carried")
+	assert.Less(t, strings.Index(got, "[1] worker"), strings.Index(got, "[5] worker"), "written in order")
+	assert.LessOrEqual(t, utf8.RuneCountInString(got), handoffRunes+200)
+
+	assert.Regexp(t, `Left out to fit: \d+ of the 124 items of dsp_prev\. Read them with the task_transcript tool`, spec)
+	assert.Contains(t, spec, "This history is context, not a new request")
+	assert.True(t, strings.HasSuffix(spec, handoffRules))
+}
+
+// Scenario (issue #689, part 2): the previous worker's last `go test` printed thousands of characters ending in its
+// verdict. The hand-off keeps the result's end, marked [truncated], at 2,000 characters; a long tool call keeps its
+// start, cut at 400.
+func TestALongToolResultKeepsItsEndAndACallItsStart(t *testing.T) {
+	t.Parallel()
+
+	output := "=== RUN   TestFirst\n" + strings.Repeat("--- PASS: TestSomething (0.00s)\n", 240) +
+		"--- FAIL: TestTheBudget (0.01s)\nFAIL\nFAIL\texample.com/orchestration\t3.2s"
+	require.Greater(t, utf8.RuneCountInString(output), 7_000)
+
+	spec := HandoffSpec("s", []HandoffDispatch{{ID: "dsp_prev", Items: []Item{
+		handoffCall(1, "Bash", `{"command":"go test ./internal/x/ `+strings.Repeat("-run X ", 100)+`"}`),
+		{Seq: 2, Kind: ItemToolResult, Text: output, Failed: true},
+	}}})
+	got := transcriptOf(t, spec)
+
+	assert.Contains(t, got, "[2] result (failed): [truncated]\n")
+	assert.Contains(t, got, "--- FAIL: TestTheBudget (0.01s)\nFAIL\nFAIL\texample.com/orchestration\t3.2s\n")
+	assert.NotContains(t, got, "=== RUN   TestFirst", "the start of the result is cut")
+
+	_, kept, _ := strings.Cut(got, "[truncated]\n")
+	kept, _, _ = strings.Cut(kept, "\n</dispatch>")
+	assert.Equal(t, handoffResultRunes, utf8.RuneCountInString(kept))
+
+	callLine, _, _ := strings.Cut(got[strings.Index(got, "[1] "):], "\n")
+	assert.True(t, strings.HasPrefix(callLine, `[1] tool Bash: {"command":"go test ./internal/x/`))
+	assert.Equal(t, handoffLineRunes+len("[1] ")+1, utf8.RuneCountInString(callLine), "cut at 400 and marked …")
+	assert.NotContains(t, spec, "Left out to fit", "nothing was left out")
+}
+
+// Scenario (issue #689, part 3): the work sits in an older Dispatch and the previous one died after two items. Every
+// earlier Dispatch is read, each block naming its Dispatch, written oldest first; the budget is filled from the
+// newest Dispatch first, so when it is short the older Dispatch's tool items go first, not its messages.
+func TestEveryEarlierDispatchIsReadNewestFirstAndNamed(t *testing.T) {
+	t.Parallel()
+
+	older := []Item{{Seq: 1, Kind: ItemMessage, Text: "I added the migration and the store."}}
+	for i := range 20 {
+		older = append(older, handoffResult(int64(2+i), fmt.Sprintf("older %d ", i)+strings.Repeat("o", 1990)))
+	}
+
+	newer := []Item{{Seq: 1, Kind: ItemMessage, Text: "Continuing."}}
+	for i := range 16 {
+		newer = append(newer, handoffResult(int64(2+i), fmt.Sprintf("newer %d ", i)+strings.Repeat("n", 1990)))
+	}
+
+	spec := HandoffSpec("s", []HandoffDispatch{{ID: "dsp_newer", Items: newer}, {ID: "dsp_older", Items: older}})
+	got := transcriptOf(t, spec)
+
+	first := strings.Index(got, `<dispatch id="dsp_older" worker="1 of 2">`)
+	second := strings.Index(got, `<dispatch id="dsp_newer" worker="2 of 2, the one before you">`)
+	require.GreaterOrEqual(t, first, 0, got)
+	require.Greater(t, second, first, "oldest first")
+
+	assert.Contains(t, got, "I added the migration and the store.", "an older worker's message is kept")
+	assert.Contains(t, got, "newer 0 ", "the newer Dispatch's items fill the budget first")
+	assert.NotContains(t, got, "older 0 ", "the older Dispatch's oldest tool item is left out")
+	assert.Regexp(t, `Left out to fit: \d+ of the 21 items of dsp_older\.`, spec)
+	assert.NotContains(t, spec, "items of dsp_newer", "nothing of the newer Dispatch was left out")
+
+	dead := HandoffSpec("s", []HandoffDispatch{{ID: "dsp_dead"}, {ID: "dsp_older", Items: older[:1]}})
+	assert.Contains(t, dead, "<dispatch id=\"dsp_dead\" worker=\"2 of 2, the one before you\">\n(no transcript)\n")
+}
+
+// Scenario (issue #689, part 4): the budget is 36,000 characters with no count of items: a hundred short items are
+// all carried, which the old forty would not; with much more, what is carried stays within the budget.
+func TestTheBudgetIsCharactersWithNoItemCount(t *testing.T) {
+	t.Parallel()
+
+	var short []Item
+	for i := range 100 {
+		short = append(short, handoffResult(int64(i+1), fmt.Sprintf("ok %d", i)))
+	}
+
+	spec := HandoffSpec("s", []HandoffDispatch{{ID: "dsp_prev", Items: short}})
+	assert.Contains(t, spec, "[1] result: ok 0\n")
+	assert.Contains(t, spec, "[100] result: ok 99\n")
+	assert.NotContains(t, spec, "Left out to fit")
+
+	var long []Item
+	for i := range 400 {
+		long = append(long, handoffResult(int64(i+1), strings.Repeat("y", 300)))
+	}
+
+	got := transcriptOf(t, HandoffSpec("s", []HandoffDispatch{{ID: "dsp_prev", Items: long}}))
+	lines := strings.Count(got, "] result: ")
+	assert.Greater(t, lines, 100)
+	assert.Less(t, lines, 400)
+
+	used := 0
+	for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+		if strings.HasPrefix(line, "[") {
+			used += utf8.RuneCountInString(line) + 1
+		}
+	}
+
+	assert.LessOrEqual(t, used, handoffRunes)
+}
+
+// Scenario (issue #689, part 5): a Task with no earlier Dispatch is told no transcript and no left-out note.
+func TestAHandoffWithoutAnEarlierDispatch(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "s\n\n"+handoffIntro+handoffRules, HandoffSpec("s", nil))
+}
+
+// Scenario (issue #689, parts 3 and 5, through the store): a worker writes its plan and runs tools, then meets a
+// usage limit; its profile's fallback takes over. The offer it is sent carries the plan under its Dispatch's name.
+func TestAHandoffOfferCarriesTheEarlierWorkersTranscript(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "do a"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+
+	items := []Item{{Seq: 1, Kind: ItemMessage, Text: "Plan: write the migration, then the API."}}
+	for i := range 45 {
+		items = append(items, handoffCall(int64(2+i), "Bash", `{"command":"ls"}`))
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items)
+	require.NoError(t, err)
+
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.True(t, second.Handoff)
+
+	spec := w.offerOf(second.ID).Spec
+	assert.True(t, strings.HasPrefix(spec, "do a\n\n"+handoffIntro))
+	assert.Contains(t, spec, `<dispatch id="`+first.ID+`" worker="1 of 1, the one before you">`+"\n"+
+		"[1] worker: Plan: write the migration, then the API.\n")
+	assert.Contains(t, spec, `[46] tool Bash: {"command":"ls"}`)
+}
+
+// Scenario (issue #689, part 5): a worker reads its Task's earlier Dispatch with task_transcript: the list marks its
+// own, a page is read from a seq on and gives where to go on, reasoning is left out, and a Dispatch of another Task
+// is not found.
+func TestTaskTranscriptReadsOnlyTheCallersTask(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "do a"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+
+	items := []Item{{Seq: 1, Kind: ItemMessage, Text: "plan"}, {Seq: 2, Kind: ItemReasoning, Text: "hidden"}}
+	for i := range 30 {
+		items = append(items, handoffResult(int64(3+i), fmt.Sprintf("r%d", i)))
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items)
+	require.NoError(t, err)
+
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+
+	list, err := w.s.TaskDispatches(ctx, second.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, first.ID, list[0].ID)
+	assert.Equal(t, int64(31), list[0].Items, "reasoning is not counted")
+	assert.False(t, list[0].You)
+	assert.True(t, list[1].You)
+	assert.True(t, list[1].Handoff)
+
+	page, err := w.s.TaskTranscript(ctx, second.ID, first.ID, 0, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 10)
+	assert.Equal(t, "plan", page.Items[0].Text)
+	assert.Equal(t, int64(3), page.Items[1].Seq, "reasoning is passed over")
+	assert.True(t, page.HasMore)
+
+	rest, err := w.s.TaskTranscript(ctx, second.ID, first.ID, page.NextAfter, 100, 0)
+	require.NoError(t, err)
+	require.Len(t, rest.Items, 21)
+	assert.Equal(t, "r29", rest.Items[20].Text)
+	assert.False(t, rest.HasMore)
+
+	w.tasks(NewTask{Ref: "b", Profile: "writer", Spec: "do b"})
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	var other string
+
+	for _, id := range w.schedule().Created {
+		if d := w.dispatchOf(id); w.task(d.TaskID).Spec == "do b" {
+			other = id
+		}
+	}
+
+	require.NotEmpty(t, other)
+
+	_, err = w.s.TaskTranscript(ctx, other, first.ID, 0, 10, 0)
+	require.ErrorIs(t, err, ErrNotFound, "another Task's worker reads nothing of this one")
+	_, err = w.s.TaskTranscript(ctx, second.ID, "dsp_nowhere", 0, 10, 0)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// Scenario (issue #689, part 5): a page of task_transcript is bounded: each item cut at max_chars (a result keeping
+// its end), at most 100 items, and the whole answer at most 30,000 bytes, reading on by next_after.
+func TestATranscriptPageIsBounded(t *testing.T) {
+	t.Parallel()
+
+	big := []Item{
+		handoffResult(1, "start "+strings.Repeat("z", 30_000)+" verdict"),
+		handoffResult(2, strings.Repeat("a", 19_000)),
+		handoffResult(3, "small"),
+	}
+
+	page := TranscriptPageOf("dsp_a", big, 0, TranscriptCharsMax)
+	require.Len(t, page.Items, 1, "a second 19,000 would pass 30,000 bytes")
+	assert.True(t, strings.HasSuffix(page.Items[0].Text, " verdict"))
+	assert.True(t, strings.HasPrefix(page.Items[0].Text, "[truncated]\n"))
+	assert.Equal(t, 30_014, page.Items[0].Chars)
+	assert.Equal(t, int64(1), page.NextAfter)
+	assert.True(t, page.HasMore)
+
+	raw, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+
+	call := TranscriptPageOf("dsp_a", []Item{handoffCall(1, "Bash", `{"command":"`+strings.Repeat("c", 50)+`"}`)},
+		0, 10)
+	assert.Equal(t, `{"command"`+"…", call.Items[0].Text, "a call keeps its start")
+
+	var many []Item
+	for i := range 150 {
+		many = append(many, handoffResult(int64(i+1), "ok"))
+	}
+
+	assert.Len(t, TranscriptPageOf("dsp_a", many, 500, 0).Items, TranscriptPageMax)
+	assert.Len(t, TranscriptPageOf("dsp_a", many, 0, 0).Items, TranscriptPageDefault)
+}
