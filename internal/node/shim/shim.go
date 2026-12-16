@@ -1021,6 +1021,14 @@ func PID(dir string) (int, error) {
 
 const identityFile = "shim.identity"
 
+// BootMargin is how much earlier than the current boot a legacy shim.pid must have been written for its stop to be
+// proven (WrittenBeforeBoot): a clock stepped at boot, before NTP synced it, may stamp a file of this boot with an
+// earlier time; an hour covers such a step (the coordinator's guard on issue #2577; inference, no reference has one).
+const BootMargin = time.Hour
+
+// BootProof names the proof WrittenBeforeBoot gives, for the line that logs a freeing it allowed.
+const BootProof = "shim.pid was written before this boot (/proc/stat btime) and the directory has no shim.identity"
+
 // BootID is the machine's boot ID, the one a shim's identity is checked with: the kernel's on Linux, empty on a
 // system without one. The node says it at hello (issue #1608).
 func BootID() (string, error) { return bootID() }
