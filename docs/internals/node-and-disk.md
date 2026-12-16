@@ -180,8 +180,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   least `shim.BootMargin` (1 h) before `/proc/stat`'s `btime` was written in an earlier boot, and its processes cannot
   be alive (`shim.WrittenBeforeBoot`). The margin keeps a file stamped before an early-boot clock step from passing
   for an old one. A directory with `shim.identity`, readable or not, is never judged by it, and macOS keeps legacy
-  directories (its boot time moves with the clock, `internal/node/shim/boot_darwin.go`). Each path freed by this proof
-  logs one `node.stop_proven_by_boot` line naming it. A legacy directory written in the current boot stays.
+  directories (its boot time moves with the clock, `internal/node/shim/boot_darwin.go`). Each path freed by this proof,
+  a run directory's or a worktree whose accepted Dispatches it proves stopped, logs one `node.stop_proven_by_boot`
+  line naming it. A legacy directory written in the current boot stays.
 - **What stays kept (issue #2577).** A worktree one of whose accepted Dispatches has no run directory is kept
   ("run directory is missing"): a run directory has not always been removed only after a proven stop. Node versions
   before #859 (2026-11-18) removed it in `Supervisor.Release` right after a bare `shim.Kill`, and at a launch, with no
