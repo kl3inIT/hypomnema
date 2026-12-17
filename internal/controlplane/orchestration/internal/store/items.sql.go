@@ -154,6 +154,86 @@ func (q *Queries) ListDispatchItemsBefore(ctx context.Context, arg ListDispatchI
 	return items, nil
 }
 
+const listRecentDispatchMessages = `-- name: ListRecentDispatchMessages :many
+SELECT dispatch_id, seq, kind, data, created_at FROM dispatch_items
+WHERE dispatch_id = ?1 AND kind = 'message'
+ORDER BY seq DESC LIMIT ?2
+`
+
+type ListRecentDispatchMessagesParams struct {
+	DispatchID string
+	Lim        int64
+}
+
+func (q *Queries) ListRecentDispatchMessages(ctx context.Context, arg ListRecentDispatchMessagesParams) ([]DispatchItem, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentDispatchMessages, arg.DispatchID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DispatchItem{}
+	for rows.Next() {
+		var i DispatchItem
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Seq,
+			&i.Kind,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentNonReasoningDispatchItems = `-- name: ListRecentNonReasoningDispatchItems :many
+SELECT dispatch_id, seq, kind, data, created_at FROM dispatch_items
+WHERE dispatch_id = ?1 AND kind <> 'reasoning'
+ORDER BY seq DESC LIMIT ?2
+`
+
+type ListRecentNonReasoningDispatchItemsParams struct {
+	DispatchID string
+	Lim        int64
+}
+
+func (q *Queries) ListRecentNonReasoningDispatchItems(ctx context.Context, arg ListRecentNonReasoningDispatchItemsParams) ([]DispatchItem, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentNonReasoningDispatchItems, arg.DispatchID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DispatchItem{}
+	for rows.Next() {
+		var i DispatchItem
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Seq,
+			&i.Kind,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setDispatchActivity = `-- name: SetDispatchActivity :exec
 UPDATE dispatches SET activity = ?1 WHERE id = ?2
 `

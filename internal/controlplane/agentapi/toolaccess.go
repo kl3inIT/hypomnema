@@ -40,6 +40,11 @@ func (s *Server) ToolUnavailability(ctx context.Context, runtime string) map[str
 					continue
 				}
 				reason = "This runtime does not get this tool"
+			case "transcripts":
+				if readsTaskTranscripts(a) {
+					continue
+				}
+				reason = "This runtime does not get this tool"
 			case "requests":
 				if asksConnections(a) {
 					continue

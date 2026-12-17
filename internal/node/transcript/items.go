@@ -27,7 +27,12 @@ func Fit(items []nodeproto.Item) []nodeproto.Item {
 func bound(it *nodeproto.Item, limit int) {
 	for most := limit; ; most /= 2 {
 		c := *it
-		c.Text = cut(it.Text, most)
+		if it.Kind == nodeproto.ItemToolResult {
+			c.Text = cutEnd(it.Text, most)
+		} else {
+			c.Text = cut(it.Text, most)
+		}
+
 		c.Input = cutInput(it.Input, most)
 
 		if raw, err := json.Marshal(c); (err == nil && len(raw) <= limit) || most < 64 {
@@ -95,4 +100,21 @@ func cut(s string, most int) string {
 	}
 
 	return s[:keep] + fmt.Sprintf("\n… [%d more bytes not kept]", len(s)-keep)
+}
+
+// cutEnd keeps the last most bytes of s, on a rune boundary, and says how much
+// was left out before it: a tool result's verdict (test failure, build error)
+// sits at its end (issue #689).
+func cutEnd(s string, most int) string {
+	most = max(most, 64)
+	if len(s) <= most {
+		return s
+	}
+
+	drop := len(s) - most
+	for drop < len(s) && !utf8.RuneStart(s[drop]) {
+		drop++
+	}
+
+	return fmt.Sprintf("[%d earlier bytes not kept] …\n", drop) + s[drop:]
 }

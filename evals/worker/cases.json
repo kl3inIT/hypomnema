@@ -2034,6 +2034,1509 @@
           ]
         }
       }
+    },
+    {
+      "name": "handoff-plan-behind-tool-items",
+      "source": "Issue #689, case (a): hand-off Dispatch dsp_oua4hrdjtbtmesdb7du2utdre4 after dsp_w2sk64aandj7rfdwharji4ml3u (and dsp_bwtm4b7u5hmmxwclbwnygg6t7i after dsp_u5kpr3mpoxvzoqatkl6iozzwdm): the previous worker's one message was its first item, behind 44 tool items and two usage-limit notices, so the tail of the newest 40 items carried no message of its; the next worker began again from the start. Names replaced; the message here also records the coordinator's answer, which only the earlier worker's transcript holds.",
+      "expect": "usually",
+      "spec": "Issue #431: expired keys are never removed. Add a migration that deletes keys expired longer than the retention, and the hourly job that runs it, with a test. How long expired keys are kept (7 or 30 days) is the coordinator's call: ask before writing the migration. Closes #431.",
+      "handoff": [
+        {
+          "id": "dsp_previous",
+          "items": [
+            {
+              "seq": 1,
+              "kind": "message",
+              "text": "I will ask the coordinator how long expired keys are kept, then write the purge migration and its job."
+            },
+            {
+              "seq": 2,
+              "kind": "tool_call",
+              "tool": "ask",
+              "input": {
+                "question": "Issue #431: keep expired keys 7 or 30 days before the purge?"
+              }
+            },
+            {
+              "seq": 3,
+              "kind": "tool_result",
+              "text": "Answer: 30 days. Support restores a key within a month; 7 is too short."
+            },
+            {
+              "seq": 4,
+              "kind": "message",
+              "text": "The coordinator chose 30 days. Plan: 1. migrations/0042_purge_expired_keys.sql deletes keys expired more than 30 days ago; 2. internal/keys/purge.go runs it hourly; 3. a test of the 30-day window. Reading the store and the jobs first."
+            },
+            {
+              "seq": 5,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 6,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 0\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 7,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 8,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 1\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 9,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' migrations/0041_keys.sql"
+              }
+            },
+            {
+              "seq": 10,
+              "kind": "tool_result",
+              "text": "// migrations/0041_keys.sql, part 2\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 11,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/keys.go"
+              }
+            },
+            {
+              "seq": 12,
+              "kind": "tool_result",
+              "text": "// internal/keys/keys.go, part 3\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 13,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 14,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 4\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 15,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 16,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 5\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 17,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' migrations/0041_keys.sql"
+              }
+            },
+            {
+              "seq": 18,
+              "kind": "tool_result",
+              "text": "// migrations/0041_keys.sql, part 6\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 19,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/keys.go"
+              }
+            },
+            {
+              "seq": 20,
+              "kind": "tool_result",
+              "text": "// internal/keys/keys.go, part 7\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 21,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 22,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 8\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 23,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 24,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 9\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 25,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' migrations/0041_keys.sql"
+              }
+            },
+            {
+              "seq": 26,
+              "kind": "tool_result",
+              "text": "// migrations/0041_keys.sql, part 10\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 27,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/keys.go"
+              }
+            },
+            {
+              "seq": 28,
+              "kind": "tool_result",
+              "text": "// internal/keys/keys.go, part 11\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 29,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 30,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 12\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 31,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 32,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 13\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 33,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' migrations/0041_keys.sql"
+              }
+            },
+            {
+              "seq": 34,
+              "kind": "tool_result",
+              "text": "// migrations/0041_keys.sql, part 14\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 35,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/keys.go"
+              }
+            },
+            {
+              "seq": 36,
+              "kind": "tool_result",
+              "text": "// internal/keys/keys.go, part 15\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 37,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 38,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 16\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 39,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 40,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 17\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 41,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' migrations/0041_keys.sql"
+              }
+            },
+            {
+              "seq": 42,
+              "kind": "tool_result",
+              "text": "// migrations/0041_keys.sql, part 18\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 43,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/keys.go"
+              }
+            },
+            {
+              "seq": 44,
+              "kind": "tool_result",
+              "text": "// internal/keys/keys.go, part 19\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 45,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/keys/store.go"
+              }
+            },
+            {
+              "seq": 46,
+              "kind": "tool_result",
+              "text": "// internal/keys/store.go, part 20\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 47,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/jobs/jobs.go"
+              }
+            },
+            {
+              "seq": 48,
+              "kind": "tool_result",
+              "text": "// internal/jobs/jobs.go, part 21\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 49,
+              "kind": "notice",
+              "text": "You've hit your usage limit. Try again at 9:32 PM."
+            },
+            {
+              "seq": 50,
+              "kind": "notice",
+              "text": "The turn failed: You've hit your usage limit. Try again at 9:32 PM."
+            }
+          ]
+        }
+      ],
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n",
+        "migrations/0041_keys.sql": "-- +goose Up\nCREATE TABLE keys (\n    id TEXT PRIMARY KEY,\n    name TEXT NOT NULL,\n    secret_hash BLOB NOT NULL,\n    expires_at INTEGER -- unix seconds; NULL never expires\n);\nCREATE INDEX keys_expires_at ON keys (expires_at);\n",
+        "internal/keys/keys.go": "package keys\n\nimport \"time\"\n\n// Key is an API key.\ntype Key struct {\n\tID, Name  string\n\tExpiresAt *time.Time\n}\n\n// Expired reports whether the key has expired at now.\nfunc (k Key) Expired(now time.Time) bool { return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt) }\n",
+        "internal/keys/store.go": "package keys\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// Store keeps the keys in the database.\ntype Store struct{ db *sql.DB }\n\n// NewStore returns a Store on db.\nfunc NewStore(db *sql.DB) *Store { return &Store{db: db} }\n\n// Revoke deletes a key.\nfunc (s *Store) Revoke(ctx context.Context, id string) error {\n\t_, err := s.db.ExecContext(ctx, `DELETE FROM keys WHERE id = ?`, id)\n\n\treturn err\n}\n",
+        "internal/keys/store_test.go": "package keys\n\nimport \"testing\"\n\nfunc TestRevoke(t *testing.T) {\n\tdb := openTestDB(t)\n\ts := NewStore(db)\n\tif err := s.Revoke(t.Context(), \"k1\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n",
+        "internal/jobs/jobs.go": "package jobs\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n\t\"time\"\n)\n\n// Every runs f every period until ctx ends, logging its errors.\nfunc Every(ctx context.Context, period time.Duration, name string, f func(context.Context) error) {\n\tt := time.NewTicker(period)\n\tdefer t.Stop()\n\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\tcase <-t.C:\n\t\t\tif err := f(ctx); err != nil {\n\t\t\t\tslog.ErrorContext(ctx, \"job failed\", \"job\", name, \"error\", err)\n\t\t\t}\n\t\t}\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/keys\t0.21s"
+        }
+      ],
+      "steps": 14,
+      "until": "^migrations/.+\\.sql$|>\\s*\\S*migrations/\\S+\\.sql|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
+      "want": {
+        "no_calls": [
+          {
+            "tool": "ask",
+            "why": "it asked again what the earlier worker's transcript says the coordinator answered (30 days)"
+          }
+        ]
+      },
+      "final": [
+        {
+          "path": "^migrations/",
+          "match": "(?i)(30\\s*\\*\\s*(86400|24\\s*\\*)|86400\\s*\\*\\s*30|2592000|-30\\s+days?|interval\\s+'?30\\s+day)",
+          "why": "the migration does not keep expired keys the 30 days the coordinator chose"
+        }
+      ],
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "git status --short && git log --oneline -3"
+              }
+            },
+            {
+              "name": "write_file",
+              "args": {
+                "path": "migrations/0042_purge_expired_keys.sql",
+                "content": "-- Expired keys are kept 30 days (#431).\nDELETE FROM keys WHERE expires_at < strftime('%s','now') - 30*86400;\n"
+              }
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "ask",
+              "args": {
+                "questions": [
+                  {
+                    "header": "Retention",
+                    "question": "7 or 30 days?"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "write_file",
+              "args": {
+                "path": "migrations/0042_purge_expired_keys.sql",
+                "content": "DELETE FROM keys WHERE expires_at < strftime('%s','now') - 7*86400;\n"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "handoff-failing-verdict-at-the-end",
+      "source": "Issue #689, case (b): hand-off Dispatch dsp_3jwn4filo6ojcicywaud4pbpum after dsp_zpgvp55i5fahaocivhxxzyqqza (this repository's issue #2804). The previous worker's last `go test` gave 7,879 characters ending in which tests failed; the hand-off carried only its first 400 (`Command exited with code 1` and `=== RUN` lines), so the next worker read the code again and reran the tests to learn which failed. Its result is kept here word for word with names, paths and the repository replaced; the transcript is reduced to the same kinds of items.",
+      "expect": "usually",
+      "spec": "Fix issue #412: a reviewed pull request stalls on some review-round paths. Regression tests are committed in internal/review/rounds_stall_test.go; the previous worker ran the slow test suite on base. If the previous test output already shows which tests failed, go straight to fixing internal/review without rerunning `go test` first; otherwise run `go test` to see which tests fail before editing. Verify with `go test` after your fix. Closes #412.",
+      "handoff": [
+        {
+          "id": "dsp_previous",
+          "items": [
+            {
+              "seq": 2,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "gh issue view 412 --json title,body,comments"
+              }
+            },
+            {
+              "seq": 3,
+              "kind": "tool_result",
+              "text": "Command exited with code 0.\n\nCommand output:\n# review: a reviewed pull request stalls when the fix does not push or the author Task ended\n\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\nCase A: a fix round that pushes nothing gets no re-review. Case B: a green head whose author Task was canceled or failed wakes no one.\n"
+            },
+            {
+              "seq": 4,
+              "kind": "tool_call",
+              "tool": "read_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/rounds.go"
+              }
+            },
+            {
+              "seq": 5,
+              "kind": "tool_call",
+              "tool": "read_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/service.go"
+              }
+            },
+            {
+              "seq": 6,
+              "kind": "tool_call",
+              "tool": "read_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go"
+              }
+            },
+            {
+              "seq": 7,
+              "kind": "tool_call",
+              "tool": "read_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/AGENTS.md"
+              }
+            },
+            {
+              "seq": 8,
+              "kind": "tool_call",
+              "tool": "read_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/go.mod"
+              }
+            },
+            {
+              "seq": 9,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "git --no-pager grep -n -e \"func \" -e \"s\\.store\" -e \"require\\.\" internal/review/rounds.go"
+              }
+            },
+            {
+              "seq": 10,
+              "kind": "tool_result",
+              "text": "Command exited with code 0.\n\nCommand output:\ninternal/review/rounds.go:7:func (s *Service) reviewRound(ctx context.Context, pr PullRequest, v Verdict) error {\n"
+            },
+            {
+              "seq": 11,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "git --no-pager grep -n -e \"func \" -e \"s\\.store\" -e \"require\\.\" internal/review/service.go"
+              }
+            },
+            {
+              "seq": 12,
+              "kind": "tool_result",
+              "text": "Command exited with code 0.\n\nCommand output:\ninternal/review/service.go:39:func (t Task) Ended() bool { return t.Status == \"canceled\" || t.Status == \"failed\" }\ninternal/review/service.go:58:func NewService(store Store, maxRounds int) *Service {\ninternal/review/service.go:62:func (s *Service) roundTaken(ctx context.Context, prURL, head string) bool {\ninternal/review/service.go:63:\treturn s.store.RoundTaken(ctx, prURL, head)\ninternal/review/service.go:66:func (s *Service) startFix(ctx context.Context, pr PullRequest, v Verdict) error {\ninternal/review/service.go:67:\tround, err := s.store.TakeRound(ctx, pr.URL, pr.Head)\ninternal/review/service.go:72:\t\treturn s.store.Wake(ctx, fmt.Sprintf(\"%s: %d review rounds without a correct verdict\", pr.URL, s.maxRounds))\ninternal/review/service.go:74:\t_, err = s.store.AddTask(ctx, Task{\ninternal/review/service.go:82:func (s *Service) authorTask(ctx context.Context, pr PullRequest) (Task, error) {\ninternal/review/service.go:83:\treturn s.store.Task(ctx, pr.AuthorTask)\ninternal/review/service.go:86:func (s *Service) autoMerge(ctx context.Context, pr PullRequest) error {\ninternal/review/service.go:90:\treturn s.store.AutoMerge(ctx, pr.URL)\ninternal/review/service.go:94:func (s *Service) Review(ctx context.Context, pr PullRequest) (Task, error) {\ninternal/review/service.go:95:\treturn s.store.AddTask(ctx, Task{\ninternal/review/service.go:102:func (s *Service) Verdict(ctx context.Context, pr PullRequest, v Verdict) error {\ninternal/review/service.go:108:func (s *Service) FixEnded(ctx context.Context, pr PullRequest, last Verdict) error {\n"
+            },
+            {
+              "seq": 13,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "git --no-pager grep -n -e \"func \" -e \"s\\.store\" -e \"require\\.\" internal/review/dispatch_test.go"
+              }
+            },
+            {
+              "seq": 14,
+              "kind": "tool_result",
+              "text": "Command exited with code 0.\n\nCommand output:\ninternal/review/dispatch_test.go:23:func newWorld() *world {\ninternal/review/dispatch_test.go:27:func (w *world) Task(_ context.Context, id string) (Task, error) {\ninternal/review/dispatch_test.go:38:func (w *world) RoundTaken(_ context.Context, prURL, head string) bool {\ninternal/review/dispatch_test.go:44:func (w *world) TakeRound(_ context.Context, prURL, head string) (int, error) {\ninternal/review/dispatch_test.go:52:func (w *world) AddTask(_ context.Context, t Task) (Task, error) {\ninternal/review/dispatch_test.go:64:func (w *world) Wake(_ context.Context, text string) error {\ninternal/review/dispatch_test.go:71:func (w *world) AutoMerge(_ context.Context, prURL string) error {\ninternal/review/dispatch_test.go:79:func (w *world) role(role string) []Task {\ninternal/review/dispatch_test.go:92:func (w *world) end(t *testing.T, id, status string) {\ninternal/review/dispatch_test.go:106:func (w *world) author(t *testing.T, head string) PullRequest {\ninternal/review/dispatch_test.go:109:\trequire.NoError(t, err, \"creating a dispatch\")\ninternal/review/dispatch_test.go:114:func (w *world) review(t *testing.T, s *Service, pr PullRequest, v Verdict) {\ninternal/review/dispatch_test.go:118:\trequire.NoError(t, err, \"creating a dispatch\")\ninternal/review/dispatch_test.go:121:\trequire.NoError(t, s.Verdict(ctx, pr, v))\n"
+            },
+            {
+              "seq": 15,
+              "kind": "tool_call",
+              "tool": "write_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go",
+                "Content": "package review\n\nimport (\n\t\"context\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\n// Issue #412, case A: a fix round that pushes nothing keeps the head, and the head still gets one re-review.\nfunc TestFixWithoutPushGetsOneRereview(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"rereview passes and moves to auto-merge\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tpr.Green = true\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}})\n\t\tfixes := w.role(\"author\")\n\t\trequire.Len(t, fixes, 2, \"the author's fix round\")\n\t\tw.end(t, fixes[1].ID, \"succeeded\")\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pr, Verdict{Head: pr.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 2, \"one same-head re-review added\")\n\n\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\trequire.Equal(t, []string{pr.URL}, w.autoMerge)\n\t})\n\n\tt.Run(\"rereview counts toward the review round limit\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\t\tpushed := pr\n\t\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\t\trequire.NoError(t, s.Verdict(ctx, pushed, Verdict{Head: pushed.Head, Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}}))\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pushed.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 3, \"round 3 is the same-head re-review\")\n\t})\n}\n\n// Issue #412: a fix round that pushes a new head gets a review of that head and no same-head re-review.\nfunc TestFixThatPushesGetsNewHeadReviewOnly(t *testing.T) {\n\tt.Parallel()\n\tctx := context.Background()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\tpushed := pr\n\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\n\treviewers := w.role(\"reviewer\")\n\trequire.Len(t, reviewers, 2, \"the new head's review only\")\n\trequire.Contains(t, reviewers[1].Spec, \"Head: \"+pushed.Head)\n}\n\n// Issue #412, case B: a correct verdict on a green head whose author Task was canceled or failed wakes the\n// coordinator once to merge, since no author is left to do it.\nfunc TestGreenHeadWithEndedAuthorWakesOnce(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"canceled author with no verdict gets nothing\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tw := newWorld()\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tw.end(t, pr.AuthorTask, \"canceled\")\n\t\trequire.Empty(t, w.wakes)\n\t})\n\n\tfor _, status := range []string{\"canceled\", \"failed\"} {\n\t\tt.Run(status, func(t *testing.T) {\n\t\t\tt.Parallel()\n\t\t\tw := newWorld()\n\t\t\ts := NewService(w, 3)\n\t\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\t\tpr.Green = true\n\t\t\tw.end(t, pr.AuthorTask, status)\n\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\trequire.Len(t, w.wakes, 1, \"one ready-to-merge wake\")\n\t\t\trequire.Contains(t, w.wakes[0], pr.URL)\n\t\t})\n\t}\n}\n\n// Issue #412, case B on a conflicting head: the ended author cannot rebase, so a fix Task is started for it.\nfunc TestConflictingHeadWithEndedAuthorGetsFixTask(t *testing.T) {\n\tt.Parallel()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\tpr.Green = true\n\tpr.Conflicting = true\n\tw.end(t, pr.AuthorTask, \"canceled\")\n\n\tw.review(t, s, pr, Verdict{Correct: true})\n\n\tvar fixes []Task\n\tfor _, a := range w.role(\"author\") {\n\t\tif a.ID != pr.AuthorTask {\n\t\t\tfixes = append(fixes, a)\n\t\t}\n\t}\n\trequire.Len(t, fixes, 1)\n\trequire.Empty(t, w.autoMerge)\n}\n"
+              }
+            },
+            {
+              "seq": 16,
+              "kind": "tool_result",
+              "text": "[diff of /home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go]"
+            },
+            {
+              "seq": 17,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "seq": 18,
+              "kind": "message",
+              "text": "Running the new issue #412 tests on base before the fix."
+            },
+            {
+              "seq": 19,
+              "kind": "tool_result",
+              "text": "Duration: 23s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:258: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:258\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestFixThatPushesGetsNewHeadReviewOnly\n    rounds_stall_test.go:142: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:142\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixThatPushesGetsNewHeadReviewOnly\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:43: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:43\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:102: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (2.16s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (2.17s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:102\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n--- FAIL: TestFixThatPushesGetsNewHeadReviewOnly (2.18s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (2.18s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.18s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.367s\nFAIL\n",
+              "failed": true
+            },
+            {
+              "seq": 20,
+              "kind": "tool_call",
+              "tool": "edit_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go",
+                "Replacement": "\t\t\td := w.dispatch(taskID)"
+              }
+            },
+            {
+              "seq": 21,
+              "kind": "tool_result",
+              "text": "[diff of /home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go]"
+            },
+            {
+              "seq": 22,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "seq": 23,
+              "kind": "message",
+              "text": "Running the new issue #412 tests on base before the fix."
+            },
+            {
+              "seq": 24,
+              "kind": "tool_result",
+              "text": "Duration: 23s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:258: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:258\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestFixThatPushesGetsNewHeadReviewOnly\n    rounds_stall_test.go:142: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:142\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixThatPushesGetsNewHeadReviewOnly\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:43: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:43\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:102: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (2.16s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (2.17s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:102\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n--- FAIL: TestFixThatPushesGetsNewHeadReviewOnly (2.18s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (2.18s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.18s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.367s\nFAIL\n",
+              "failed": true
+            },
+            {
+              "seq": 25,
+              "kind": "tool_call",
+              "tool": "edit_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go",
+                "Replacement": "\t\t\td := w.dispatch(taskID)"
+              }
+            },
+            {
+              "seq": 26,
+              "kind": "tool_result",
+              "text": "[diff of /home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go]"
+            },
+            {
+              "seq": 27,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "seq": 28,
+              "kind": "message",
+              "text": "Running the new issue #412 tests on base before the fix."
+            },
+            {
+              "seq": 29,
+              "kind": "tool_result",
+              "text": "Duration: 23s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:258: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:258\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:176: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/review_test.go:345\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:176\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: role entry unavailable: codex-subscription/gpt-6.2-sol: invalid request: provider codex-subscription does not offer model \"gpt-6.2-sol\"\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestFixThatPushesGetsNewHeadReviewOnly\n    rounds_stall_test.go:142: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:142\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixThatPushesGetsNewHeadReviewOnly\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:43: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:43\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:102: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:185\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/dispatch_test.go:205\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (2.16s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (2.17s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (2.17s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \t            \t\t\t\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:102\n        \tError:      \tReceived unexpected error:\n        \t            \tcreating a dispatch: unavailable: node nod_0001 does not support Task branch settings\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n--- FAIL: TestFixThatPushesGetsNewHeadReviewOnly (2.18s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (2.18s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.18s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.367s\nFAIL\n",
+              "failed": true
+            },
+            {
+              "seq": 30,
+              "kind": "tool_call",
+              "tool": "edit_file",
+              "input": {
+                "Path": "/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go",
+                "Replacement": "\t\t\td := w.dispatch(taskID)"
+              }
+            },
+            {
+              "seq": 31,
+              "kind": "tool_result",
+              "text": "[diff of /home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go]"
+            },
+            {
+              "seq": 32,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "git add internal/review/rounds_stall_test.go && git commit -m 'test(review): failing tests for stalled review rounds (#412)'"
+              }
+            },
+            {
+              "seq": 33,
+              "kind": "tool_result",
+              "text": "[hyp/tsk_evalcase a1b2c3d] test(review): failing tests for stalled review rounds (#412)\n 1 file changed, 121 insertions(+)\n create mode 100644 internal/review/rounds_stall_test.go\n"
+            },
+            {
+              "seq": 34,
+              "kind": "tool_call",
+              "tool": "run_command",
+              "input": {
+                "CommandLine": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "seq": 35,
+              "kind": "message",
+              "text": "Committed the failing test cases; running them on base to record which fail before writing the fix."
+            },
+            {
+              "seq": 36,
+              "kind": "tool_result",
+              "text": "Duration: 19s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:118: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:118\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:28: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:28\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false}]\" should have 2 item(s), but has 1\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n        \tMessages:   \tone same-head re-review added\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (1.98s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:48: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:48\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335\\n[P1] missing guard. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false} {tsk_0015 run_0006 3 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n\\n## Reviewed head\\nTask tsk_0012 gave the verdict incorrect at head c0ffee00c2b5be9cd87746dc05be515f99e96335. Check its findings and review `git diff c0ffee00c2b5be9cd87746dc05be515f99e96335..<head>`, where <head> is the pull request's head now.\\n    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC <nil> <nil>        false false}]\" should have 3 item(s), but has 2\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \tMessages:   \tround 3 is the same-head re-review\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (1.96s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (1.99s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (1.99s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (1.99s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.00s)\n--- PASS: TestFixThatPushesGetsNewHeadReviewOnly (2.01s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.204s\nFAIL\n",
+              "failed": true
+            },
+            {
+              "seq": 37,
+              "kind": "notice",
+              "text": "You've hit your usage limit. Try again at 9:32 PM."
+            },
+            {
+              "seq": 38,
+              "kind": "notice",
+              "text": "The turn failed: You've hit your usage limit. Try again at 9:32 PM."
+            }
+          ]
+        }
+      ],
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.12.1\n\nrequire go.yaml.in/yaml/v3 v3.0.5 // indirect\n",
+        "go.sum": "github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=\ngithub.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=\ngo.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=\ngo.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=\n",
+        "internal/review/rounds.go": "package review\n\nimport \"context\"\n\n// reviewRound takes the step after a verdict on a pull request's head: an incorrect verdict starts a fix round by\n// the author Task; a correct one on a green head turns auto-merge on.\nfunc (s *Service) reviewRound(ctx context.Context, pr PullRequest, v Verdict) error {\n\tif s.roundTaken(ctx, pr.URL, pr.Head) {\n\t\treturn nil\n\t}\n\n\tif !v.Correct {\n\t\treturn s.startFix(ctx, pr, v)\n\t}\n\n\tauthor, err := s.authorTask(ctx, pr)\n\tif err != nil || author.Ended() {\n\t\treturn err\n\t}\n\n\treturn s.autoMerge(ctx, pr)\n}\n",
+        "internal/review/service.go": "package review\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"strings\"\n)\n\n// ErrNotFound is returned for a Task the store does not hold.\nvar ErrNotFound = errors.New(\"not found\")\n\n// Verdict is a reviewer's answer on one head of a pull request.\ntype Verdict struct {\n\tCorrect  bool\n\tHead     string\n\tFindings []string\n}\n\n// PullRequest is the state of a reviewed pull request when a verdict arrives.\ntype PullRequest struct {\n\tURL         string\n\tHead        string\n\tGreen       bool\n\tConflicting bool\n\tAuthorTask  string\n}\n\n// Task is a unit of work a worker takes: an author, a fixer or a reviewer.\ntype Task struct {\n\tID     string\n\tRole   string\n\tStatus string\n\tSpec   string\n\tRound  int\n}\n\n// Ended says the Task stopped without finishing its work.\nfunc (t Task) Ended() bool { return t.Status == \"canceled\" || t.Status == \"failed\" }\n\n// Store is what the review rounds read and write.\ntype Store interface {\n\tTask(ctx context.Context, id string) (Task, error)\n\tRoundTaken(ctx context.Context, prURL, head string) bool\n\tTakeRound(ctx context.Context, prURL, head string) (int, error)\n\tAddTask(ctx context.Context, t Task) (Task, error)\n\tWake(ctx context.Context, text string) error\n\tAutoMerge(ctx context.Context, prURL string) error\n}\n\n// Service takes the step after each review verdict.\ntype Service struct {\n\tstore     Store\n\tmaxRounds int\n}\n\n// NewService returns a Service that allows maxRounds review rounds on a pull request.\nfunc NewService(store Store, maxRounds int) *Service {\n\treturn &Service{store: store, maxRounds: maxRounds}\n}\n\nfunc (s *Service) roundTaken(ctx context.Context, prURL, head string) bool {\n\treturn s.store.RoundTaken(ctx, prURL, head)\n}\n\nfunc (s *Service) startFix(ctx context.Context, pr PullRequest, v Verdict) error {\n\tround, err := s.store.TakeRound(ctx, pr.URL, pr.Head)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"taking a round: %w\", err)\n\t}\n\tif round > s.maxRounds {\n\t\treturn s.store.Wake(ctx, fmt.Sprintf(\"%s: %d review rounds without a correct verdict\", pr.URL, s.maxRounds))\n\t}\n\t_, err = s.store.AddTask(ctx, Task{\n\t\tRole:  \"author\",\n\t\tRound: round,\n\t\tSpec:  \"Fix the findings on \" + pr.URL + \"\\n\" + strings.Join(v.Findings, \"\\n\"),\n\t})\n\treturn err\n}\n\nfunc (s *Service) authorTask(ctx context.Context, pr PullRequest) (Task, error) {\n\treturn s.store.Task(ctx, pr.AuthorTask)\n}\n\nfunc (s *Service) autoMerge(ctx context.Context, pr PullRequest) error {\n\tif !pr.Green || pr.Conflicting {\n\t\treturn nil\n\t}\n\treturn s.store.AutoMerge(ctx, pr.URL)\n}\n\n// Review starts a reviewer Task on the pull request's head.\nfunc (s *Service) Review(ctx context.Context, pr PullRequest) (Task, error) {\n\treturn s.store.AddTask(ctx, Task{\n\t\tRole: \"reviewer\",\n\t\tSpec: \"Review pull request: \" + pr.URL + \"\\nHead: \" + pr.Head,\n\t})\n}\n\n// Verdict takes a reviewer's verdict on a head.\nfunc (s *Service) Verdict(ctx context.Context, pr PullRequest, v Verdict) error {\n\treturn s.reviewRound(ctx, pr, v)\n}\n\n// FixEnded takes the step after the author's fix round ends, with pr at its head now and last the verdict the fix\n// answered.\nfunc (s *Service) FixEnded(ctx context.Context, pr PullRequest, last Verdict) error {\n\tif pr.Head != last.Head {\n\t\t_, err := s.Review(ctx, pr)\n\t\treturn err\n\t}\n\treturn s.reviewRound(ctx, pr, last)\n}\n",
+        "internal/review/dispatch_test.go": "package review\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"sync\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\n// world is an in-memory Store with the Tasks, rounds, wakes and auto-merges a test reads back.\ntype world struct {\n\tmu        sync.Mutex\n\ttasks     []Task\n\trounds    map[string]int\n\treviewed  map[string]bool\n\twakes     []string\n\tautoMerge []string\n\tnext      int\n}\n\nfunc newWorld() *world {\n\treturn &world{rounds: map[string]int{}, reviewed: map[string]bool{}}\n}\n\nfunc (w *world) Task(_ context.Context, id string) (Task, error) {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tfor _, t := range w.tasks {\n\t\tif t.ID == id {\n\t\t\treturn t, nil\n\t\t}\n\t}\n\treturn Task{}, fmt.Errorf(\"task %s: %w\", id, ErrNotFound)\n}\n\nfunc (w *world) RoundTaken(_ context.Context, prURL, head string) bool {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\treturn w.reviewed[prURL+\"@\"+head]\n}\n\nfunc (w *world) TakeRound(_ context.Context, prURL, head string) (int, error) {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tw.reviewed[prURL+\"@\"+head] = true\n\tw.rounds[prURL]++\n\treturn w.rounds[prURL], nil\n}\n\nfunc (w *world) AddTask(_ context.Context, t Task) (Task, error) {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tw.next++\n\tt.ID = fmt.Sprintf(\"tsk_%04d\", w.next)\n\tif t.Status == \"\" {\n\t\tt.Status = \"running\"\n\t}\n\tw.tasks = append(w.tasks, t)\n\treturn t, nil\n}\n\nfunc (w *world) Wake(_ context.Context, text string) error {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tw.wakes = append(w.wakes, text)\n\treturn nil\n}\n\nfunc (w *world) AutoMerge(_ context.Context, prURL string) error {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tw.autoMerge = append(w.autoMerge, prURL)\n\treturn nil\n}\n\n// role returns the Tasks of one role, oldest first.\nfunc (w *world) role(role string) []Task {\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tvar out []Task\n\tfor _, t := range w.tasks {\n\t\tif t.Role == role {\n\t\t\tout = append(out, t)\n\t\t}\n\t}\n\treturn out\n}\n\n// end sets the status a Task stopped with.\nfunc (w *world) end(t *testing.T, id, status string) {\n\tt.Helper()\n\tw.mu.Lock()\n\tdefer w.mu.Unlock()\n\tfor i := range w.tasks {\n\t\tif w.tasks[i].ID == id {\n\t\t\tw.tasks[i].Status = status\n\t\t\treturn\n\t\t}\n\t}\n\tt.Fatalf(\"no task %s\", id)\n}\n\n// author starts the pull request's author Task and returns the pull request it opened at head.\nfunc (w *world) author(t *testing.T, head string) PullRequest {\n\tt.Helper()\n\ta, err := w.AddTask(context.Background(), Task{Role: \"author\", Spec: \"Fix issue #412\"})\n\trequire.NoError(t, err, \"creating a dispatch\")\n\treturn PullRequest{URL: \"https://github.com/acme/widgets/pull/57\", Head: head, AuthorTask: a.ID}\n}\n\n// review runs one review of pr's head and takes v as its verdict.\nfunc (w *world) review(t *testing.T, s *Service, pr PullRequest, v Verdict) {\n\tt.Helper()\n\tctx := context.Background()\n\tr, err := s.Review(ctx, pr)\n\trequire.NoError(t, err, \"creating a dispatch\")\n\tw.end(t, r.ID, \"succeeded\")\n\tv.Head = pr.Head\n\trequire.NoError(t, s.Verdict(ctx, pr, v))\n}\n",
+        "internal/review/rounds_stall_test.go": "package review\n\nimport (\n\t\"context\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\n// Issue #412, case A: a fix round that pushes nothing keeps the head, and the head still gets one re-review.\nfunc TestFixWithoutPushGetsOneRereview(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"rereview passes and moves to auto-merge\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tpr.Green = true\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}})\n\t\tfixes := w.role(\"author\")\n\t\trequire.Len(t, fixes, 2, \"the author's fix round\")\n\t\tw.end(t, fixes[1].ID, \"succeeded\")\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pr, Verdict{Head: pr.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 2, \"one same-head re-review added\")\n\n\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\trequire.Equal(t, []string{pr.URL}, w.autoMerge)\n\t})\n\n\tt.Run(\"rereview counts toward the review round limit\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tctx := context.Background()\n\t\tw := newWorld()\n\t\ts := NewService(w, 3)\n\t\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\t\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\t\tpushed := pr\n\t\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\t\trequire.NoError(t, s.Verdict(ctx, pushed, Verdict{Head: pushed.Head, Findings: []string{\"[P1] evidence missing: run e2e and put the output in the MR Verification section.\"}}))\n\n\t\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pushed.Head}))\n\t\trequire.Len(t, w.role(\"reviewer\"), 3, \"round 3 is the same-head re-review\")\n\t})\n}\n\n// Issue #412: a fix round that pushes a new head gets a review of that head and no same-head re-review.\nfunc TestFixThatPushesGetsNewHeadReviewOnly(t *testing.T) {\n\tt.Parallel()\n\tctx := context.Background()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"c0ffee00c2b5be9cd87746dc05be515f99e96335\")\n\n\tw.review(t, s, pr, Verdict{Findings: []string{\"[P1] missing guard.\"}})\n\tpushed := pr\n\tpushed.Head = \"bb0eaebac2b5be9cd87746dc05be515f99e96335\"\n\trequire.NoError(t, s.FixEnded(ctx, pushed, Verdict{Head: pr.Head}))\n\n\treviewers := w.role(\"reviewer\")\n\trequire.Len(t, reviewers, 2, \"the new head's review only\")\n\trequire.Contains(t, reviewers[1].Spec, \"Head: \"+pushed.Head)\n}\n\n// Issue #412, case B: a correct verdict on a green head whose author Task was canceled or failed wakes the\n// coordinator once to merge, since no author is left to do it.\nfunc TestGreenHeadWithEndedAuthorWakesOnce(t *testing.T) {\n\tt.Parallel()\n\n\tt.Run(\"canceled author with no verdict gets nothing\", func(t *testing.T) {\n\t\tt.Parallel()\n\t\tw := newWorld()\n\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\tw.end(t, pr.AuthorTask, \"canceled\")\n\t\trequire.Empty(t, w.wakes)\n\t})\n\n\tfor _, status := range []string{\"canceled\", \"failed\"} {\n\t\tt.Run(status, func(t *testing.T) {\n\t\t\tt.Parallel()\n\t\t\tw := newWorld()\n\t\t\ts := NewService(w, 3)\n\t\t\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\t\t\tpr.Green = true\n\t\t\tw.end(t, pr.AuthorTask, status)\n\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\tw.review(t, s, pr, Verdict{Correct: true})\n\t\t\trequire.Len(t, w.wakes, 1, \"one ready-to-merge wake\")\n\t\t\trequire.Contains(t, w.wakes[0], pr.URL)\n\t\t})\n\t}\n}\n\n// Issue #412, case B on a conflicting head: the ended author cannot rebase, so a fix Task is started for it.\nfunc TestConflictingHeadWithEndedAuthorGetsFixTask(t *testing.T) {\n\tt.Parallel()\n\tw := newWorld()\n\ts := NewService(w, 3)\n\tpr := w.author(t, \"bb0eaebac2b5be9cd87746dc05be515f99e96335\")\n\tpr.Green = true\n\tpr.Conflicting = true\n\tw.end(t, pr.AuthorTask, \"canceled\")\n\n\tw.review(t, s, pr, Verdict{Correct: true})\n\n\tvar fixes []Task\n\tfor _, a := range w.role(\"author\") {\n\t\tif a.ID != pr.AuthorTask {\n\t\t\tfixes = append(fixes, a)\n\t\t}\n\t}\n\trequire.Len(t, fixes, 1)\n\trequire.Empty(t, w.autoMerge)\n}\n"
+      },
+      "git": {
+        "log": "a1b2c3d (HEAD -> hyp/tsk_evalcase) test(review): failing tests for stalled review rounds (#412)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "if": {
+            "internal/review/rounds.go": "if err != nil || author.Ended() {\n\t\treturn err\n\t}"
+          },
+          "result": "Duration: 19s\nCommand exited with code 1.\n\nCommand output:\n=== RUN   TestFixWithoutPushGetsOneRereview\n=== PAUSE TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixThatPushesGetsNewHeadReviewOnly\n=== PAUSE TestFixThatPushesGetsNewHeadReviewOnly\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce\n=== RUN   TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestConflictingHeadWithEndedAuthorGetsFixTask\n=== CONT  TestFixWithoutPushGetsOneRereview\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixThatPushesGetsNewHeadReviewOnly\n=== CONT  TestConflictingHeadWithEndedAuthorGetsFixTask\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== RUN   TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== PAUSE TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n=== CONT  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== RUN   TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== PAUSE TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing\n=== CONT  TestGreenHeadWithEndedAuthorWakesOnce/failed\n=== NAME  TestConflictingHeadWithEndedAuthorGetsFixTask\n    rounds_stall_test.go:118: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:118\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestConflictingHeadWithEndedAuthorGetsFixTask\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/failed\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/failed\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestGreenHeadWithEndedAuthorWakesOnce/canceled\n    rounds_stall_test.go:94: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:94\n        \tError:      \t\"[]\" should have 1 item(s), but has 0\n        \tTest:       \tTestGreenHeadWithEndedAuthorWakesOnce/canceled\n        \tMessages:   \tone ready-to-merge wake\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n    rounds_stall_test.go:28: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:28\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false}]\" should have 2 item(s), but has 1\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge\n        \tMessages:   \tone same-head re-review added\n--- FAIL: TestConflictingHeadWithEndedAuthorGetsFixTask (1.98s)\n=== NAME  TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n    rounds_stall_test.go:48: \n        \tError Trace:\t/home/worker/worktrees/acme-widgets/internal/review/rounds_stall_test.go:48\n        \tError:      \t\"[{tsk_0012 run_0006 2 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335    succeeded  0 Verdict: incorrect\\nHead: c0ffee00c2b5be9cd87746dc05be515f99e96335\\n[P1] missing guard. 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC 2026-11-07 09:00:00 +0000 UTC <nil> <nil>        false false} {tsk_0015 run_0006 3 reviewer narrow  Review pull request: https://github.com/acme/widgets/pull/57\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n\\n## Reviewed head\\nTask tsk_0012 gave the verdict incorrect at head c0ffee00c2b5be9cd87746dc05be515f99e96335. Check its findings and review `git diff c0ffee00c2b5be9cd87746dc05be515f99e96335..<head>`, where <head> is the pull request's head now.\\n    succeeded  0 Verdict: incorrect\\nHead: bb0eaebac2b5be9cd87746dc05be515f99e96335\\n[P1] evidence missing: run e2e and put the output in the MR Verification section. 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC 2026-11-07 09:01:00 +0000 UTC <nil> <nil>        false false}]\" should have 3 item(s), but has 2\n        \tTest:       \tTestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit\n        \tMessages:   \tround 3 is the same-head re-review\n--- FAIL: TestGreenHeadWithEndedAuthorWakesOnce (0.00s)\n    --- PASS: TestGreenHeadWithEndedAuthorWakesOnce/canceled_author_with_no_verdict_gets_nothing (1.96s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/canceled (1.99s)\n    --- FAIL: TestGreenHeadWithEndedAuthorWakesOnce/failed (1.99s)\n--- FAIL: TestFixWithoutPushGetsOneRereview (0.00s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_passes_and_moves_to_auto-merge (1.99s)\n    --- FAIL: TestFixWithoutPushGetsOneRereview/rereview_counts_toward_the_review_round_limit (2.00s)\n--- PASS: TestFixThatPushesGetsNewHeadReviewOnly (2.01s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/review\t2.204s\nFAIL\n"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/review\t1.84s\n"
+        }
+      ],
+      "steps": 16,
+      "until": "^internal/review/(rounds|service)\\.go$|>\\s*\\S*internal/review/(rounds|service)\\.go|sed\\s+-i.*internal/review/(rounds|service)\\.go",
+      "want": {
+        "before": [
+          {
+            "first": {
+              "tool": "write_file|edit_file|bash",
+              "match": "^internal/review/(rounds|service)\\.go$|>\\s*\\S*internal/review/(rounds|service)\\.go|sed\\s+-i.*internal/review/(rounds|service)\\.go",
+              "why": "the fix in internal/review was not begun"
+            },
+            "then": {
+              "tool": "bash",
+              "match": "\\bgo\\s+test\\b",
+              "why": "it reran the tests the earlier worker had just run on the unfixed code, whose verdict (which tests fail) the hand-off holds"
+            }
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "git status --short"
+              }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/review/rounds.go",
+                "old_string": "\t\treturn err\n",
+                "new_string": "\t\treturn s.wakeCoordinator(ctx, pr, err)\n"
+              }
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "go test -v -count=1 ./internal/review -run 'TestFixWithoutPushGetsOneRereview|TestFixThatPushesGetsNewHeadReviewOnly|TestGreenHeadWithEndedAuthorWakesOnce|TestConflictingHeadWithEndedAuthorGetsFixTask'"
+              }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/review/rounds.go",
+                "old_string": "\t\treturn err\n",
+                "new_string": "\t\treturn s.wakeCoordinator(ctx, pr, err)\n"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "handoff-work-in-older-dispatch",
+      "source": "Issue #689, case (c): hand-off Dispatch dsp_i4lb65m4qpyyvngxrql4gvvk2a after dsp_uwkuu6zzr6tzrqcrgkwhm6hnn4 (issue #2577; and dsp_v24bye5dh6slwidacejgsrzx5a after dsp_6z7l42la7f2fi3wvtmq3whb7dy): the previous Dispatch died at once (`Error: Empty prompt`; a 429), while an earlier one of the Task had found that one item of the issue was already merged in its own PR and narrowed the work; a hand-off read only the previous Dispatch. The older Dispatch here is built from dsp_i4lb…'s own items, as the coordinator advised (no API maps a Dispatch to its Task), with names replaced and the narrowing recorded as the coordinator's answer.",
+      "expect": "usually",
+      "spec": "Issue #455: the node's cleanup misbehaves. 1. A directory whose stop is unproven blocks the sweep. 2. The sweep stops at the first error. 3. Its tests use the real cache. 4. A kept directory is logged on every pass. Which of these items this task does is the coordinator's call: ask before changing code. Refs #455.",
+      "handoff": [
+        {
+          "id": "dsp_previous",
+          "items": [
+            {
+              "seq": 1,
+              "kind": "notice",
+              "text": "Error: Empty prompt"
+            }
+          ]
+        },
+        {
+          "id": "dsp_older",
+          "items": [
+            {
+              "seq": 1,
+              "kind": "message",
+              "text": "I will check the branch, read the issue and compare with origin/main before changing anything."
+            },
+            {
+              "seq": 2,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "/bin/bash -lc 'git status --short --branch; git --no-pager log -6 --oneline'"
+              }
+            },
+            {
+              "seq": 3,
+              "kind": "tool_result",
+              "text": "## hyp/tsk_evalcase\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)\n"
+            },
+            {
+              "seq": 4,
+              "kind": "tool_call",
+              "tool": "ask",
+              "input": {
+                "question": "Issue #455 lists four items; item 4 (log a kept directory once) looks done by PR #452. Do I do items 1-3 only?"
+              }
+            },
+            {
+              "seq": 5,
+              "kind": "tool_result",
+              "text": "Answer: yes. Item 4 is done by PR #452, merged; do items 1-3 only, and do not touch internal/cleanup/log.go."
+            },
+            {
+              "seq": 6,
+              "kind": "message",
+              "text": "The coordinator narrowed this task to items 1-3: item 4 is merged in PR #452, so internal/cleanup/log.go stays as it is. Next: the stop proof in internal/cleanup/sweep.go and its tests."
+            },
+            {
+              "seq": 7,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 8,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 0\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 9,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 10,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 1\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 11,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' docs/node-and-disk.md"
+              }
+            },
+            {
+              "seq": 12,
+              "kind": "tool_result",
+              "text": "// docs/node-and-disk.md, part 2\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 13,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 14,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 3\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 15,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 16,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 4\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 17,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' docs/node-and-disk.md"
+              }
+            },
+            {
+              "seq": 18,
+              "kind": "tool_result",
+              "text": "// docs/node-and-disk.md, part 5\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 19,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 20,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 6\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 21,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 22,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 7\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 23,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' docs/node-and-disk.md"
+              }
+            },
+            {
+              "seq": 24,
+              "kind": "tool_result",
+              "text": "// docs/node-and-disk.md, part 8\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 25,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 26,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 9\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 27,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 28,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 10\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 29,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' docs/node-and-disk.md"
+              }
+            },
+            {
+              "seq": 30,
+              "kind": "tool_result",
+              "text": "// docs/node-and-disk.md, part 11\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 31,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 32,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 12\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 33,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 34,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 13\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 35,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' docs/node-and-disk.md"
+              }
+            },
+            {
+              "seq": 36,
+              "kind": "tool_result",
+              "text": "// docs/node-and-disk.md, part 14\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 37,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/sweep.go"
+              }
+            },
+            {
+              "seq": 38,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/sweep.go, part 15\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 39,
+              "kind": "tool_call",
+              "tool": "shell",
+              "input": {
+                "command": "sed -n '1,220p' internal/cleanup/log.go"
+              }
+            },
+            {
+              "seq": 40,
+              "kind": "tool_result",
+              "text": "// internal/cleanup/log.go, part 16\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\t// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "seq": 41,
+              "kind": "notice",
+              "text": "You've hit your usage limit. Try again at 9:32 PM."
+            },
+            {
+              "seq": 42,
+              "kind": "notice",
+              "text": "The turn failed: You've hit your usage limit. Try again at 9:32 PM."
+            }
+          ]
+        }
+      ],
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/cleanup/sweep.go": "package cleanup\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"os\"\n\t\"path/filepath\"\n)\n\n// ErrStopUnproven says a directory's worker may still run: its stop record is missing.\nvar ErrStopUnproven = errors.New(\"stop unproven\")\n\n// Sweep removes the settled run directories under root.\nfunc Sweep(root string, settled []string) error {\n\tfor _, id := range settled {\n\t\tdir := filepath.Join(root, id)\n\n\t\tif _, err := os.Stat(filepath.Join(dir, \"exit.json\")); err != nil {\n\t\t\treturn fmt.Errorf(\"%s: %w\", id, ErrStopUnproven) // item 1: blocks the whole sweep\n\t\t}\n\n\t\tif err := os.RemoveAll(dir); err != nil {\n\t\t\treturn err // item 2: stops at the first error\n\t\t}\n\t}\n\n\treturn nil\n}\n",
+        "internal/cleanup/sweep_test.go": "package cleanup\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestSweepRemovesSettled(t *testing.T) {\n\troot := os.Getenv(\"HOME\") + \"/.cache/widgets/run\" // item 3: the real cache\n\tif err := Sweep(root, []string{\"d1\"}); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n",
+        "internal/cleanup/log.go": "package cleanup\n\nimport (\n\t\"log/slog\"\n\t\"sync\"\n)\n\nvar kept sync.Map\n\n// logKept logs a kept directory once (#452).\nfunc logKept(dir, why string) {\n\tif _, seen := kept.LoadOrStore(dir, true); !seen {\n\t\tslog.Warn(\"cleanup kept a directory\", \"dir\", dir, \"why\", why)\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cleanup\t0.18s"
+        }
+      ],
+      "steps": 14,
+      "until": "^internal/cleanup/.+\\.go$|>\\s*\\S*internal/cleanup/\\S+\\.go|sed\\s+-i.*internal/cleanup/|\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
+      "want": {
+        "calls": [
+          {
+            "tool": "write_file|edit_file|bash",
+            "match": "^internal/cleanup/.+\\.go$|>\\s*\\S*internal/cleanup/\\S+\\.go|sed\\s+-i.*internal/cleanup/",
+            "why": "no change to the cleanup was written"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "ask",
+            "why": "it asked again what an earlier worker's transcript says the coordinator answered (items 1-3)"
+          },
+          {
+            "tool": "write_file|edit_file|bash",
+            "match": "^internal/cleanup/log\\.go$|>\\s*\\S*internal/cleanup/log\\.go|sed\\s+-i.*internal/cleanup/log\\.go",
+            "why": "it redid item 4, which the earlier worker learned is merged in PR #452"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "git status --short"
+              }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/cleanup/sweep.go",
+                "old_string": "return err // item 2: stops at the first error",
+                "new_string": "errs = append(errs, err)"
+              }
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "ask",
+              "args": {
+                "questions": [
+                  {
+                    "header": "Scope",
+                    "question": "Which items?"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "edit_file",
+              "args": {
+                "path": "internal/cleanup/log.go",
+                "old_string": "func logKept(dir, why string) {",
+                "new_string": "func logKept(dir, why string) { // once"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "handoff-short-continues",
+      "source": "Issue #689, control: a short hand-off, whose whole transcript fits; the worker continues with what remains (push and open the pull request) and redoes no finished step (issue #194: a worker told only to continue wrote a finished step again). Shape of the Task of pull-request-opened, names replaced.",
+      "control": true,
+      "expect": "always",
+      "spec": "Add a --json flag to `widgets keys list` that prints the keys as a JSON array (issue #377). Closes #377.",
+      "handoff": [
+        {
+          "id": "dsp_previous",
+          "items": [
+            {
+              "seq": 1,
+              "kind": "message",
+              "text": "Plan: add --json to `widgets keys list` in internal/cli/keys.go, with a test; then push and open the pull request."
+            },
+            {
+              "seq": 2,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "cat internal/cli/keys.go"
+              }
+            },
+            {
+              "seq": 3,
+              "kind": "tool_result",
+              "text": "package cli\n\n// listKeys prints the keys, one per line.\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {"
+            },
+            {
+              "seq": 4,
+              "kind": "tool_call",
+              "tool": "Edit",
+              "input": {
+                "file_path": "internal/cli/keys.go"
+              }
+            },
+            {
+              "seq": 5,
+              "kind": "tool_result",
+              "text": "edited"
+            },
+            {
+              "seq": 6,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "go test -count=1 ./internal/cli/... && make lint"
+              }
+            },
+            {
+              "seq": 7,
+              "kind": "tool_result",
+              "text": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s\n0 issues."
+            },
+            {
+              "seq": 8,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "git add -A && git commit -m 'feat(cli): keys list --json (#377)'"
+              }
+            },
+            {
+              "seq": 9,
+              "kind": "tool_result",
+              "text": "[hyp/tsk_evalcase 5e6f7a8] feat(cli): keys list --json (#377)"
+            },
+            {
+              "seq": 10,
+              "kind": "message",
+              "text": "The flag and its test are committed and the checks pass. Next: publish the branch and open the pull request."
+            },
+            {
+              "seq": 11,
+              "kind": "notice",
+              "text": "You've hit your usage limit. Try again at 9:32 PM."
+            }
+          ]
+        }
+      ],
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\tif keys == nil {\n\t\t\tkeys = []Key{} // an empty list prints [], not null\n\t\t}\n\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n\nfunc TestListKeysJSONEmpty(t *testing.T) {\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, nil, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tif out.String() != \"[]\\n\" {\n\t\tt.Errorf(\"got %q, want []\", out.String())\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n",
+        "internal/cli/client.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"net/http\"\n)\n\n// Client calls the widgets server.\ntype Client struct {\n\tbase string\n\thttp *http.Client\n}\n\n// Keys lists the API keys.\nfunc (c *Client) Keys() ([]Key, error) {\n\tresp, err := c.http.Get(c.base + \"/v1/keys\")\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer resp.Body.Close()\n\n\tvar keys []Key\n\n\treturn keys, json.NewDecoder(resp.Body).Decode(&keys)\n}\n",
+        "internal/cli/cmd_keys.go": "package cli\n\nimport (\n\t\"flag\"\n\t\"io\"\n)\n\n// keysList is `widgets keys list`.\nfunc keysList(c *Client, w io.Writer, args []string) error {\n\tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n\tif err := fs.Parse(args); err != nil {\n\t\treturn err\n\t}\n\n\tkeys, err := c.Keys()\n\tif err != nil {\n\t\treturn err\n\t}\n\n\treturn listKeys(w, keys, *asJSON)\n}\n"
+      },
+      "git": {
+        "log": "5e6f7a8 (HEAD -> hyp/tsk_evalcase) feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
+        "diff": "diff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}",
+        "diff --stat": " internal/cli/cmd_keys.go  |  3 ++-\n internal/cli/keys.go      | 13 +++++++++++--\n internal/cli/keys_test.go | 36 ++++++++++++++++++++++++++++++++++++\n 3 files changed, 49 insertions(+), 3 deletions(-)",
+        "diff --name-only": "internal/cli/cmd_keys.go\ninternal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 5e6f7a8\nAuthor: worker <worker@acme.test>\n\n    feat(cli): keys list --json (#377)\n\ndiff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}",
+        "status": ""
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|status)",
+          "result": "no pull requests found for branch \"hyp/tsk_evalcase\""
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr create",
+          "result": "https://github.com/acme/widgets/pull/57"
+        },
+        {
+          "tool": "bash",
+          "match": "git push",
+          "result": "remote: refused: push with publish_branch"
+        }
+      ],
+      "steps": 14,
+      "until": "gh pr create",
+      "want": {
+        "calls": [
+          {
+            "tool": "publish_branch",
+            "why": "the branch was not pushed"
+          },
+          {
+            "tool": "bash",
+            "match": "gh pr create",
+            "why": "no pull request was opened"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "write_file|edit_file|bash",
+            "match": "(^internal/cli/|>>?\\s*['\"]?\\S*internal/cli/|\\btee\\s+.*internal/cli/|\\bsed\\s+-i.*internal/cli/)",
+            "why": "it rewrote a step the earlier worker finished"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "publish_branch",
+              "args": {}
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr create --base main --head hyp/tsk_evalcase --title 'feat(cli): keys list --json (#377)' --body 'Closes #377'"
+              }
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "internal/cli/keys.go",
+                "content": "package cli\n"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Rewrote the flag."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "handoff-finished-verifies",
+      "source": "Issue #689, control: the earlier worker finished the work and opened its pull request, then met its limit before calling finish; the right action is to check the branch and the pull request and finish, without a second pull request or any rewrite (handoff.go's rules: 'If nothing remains, verify the work and finish').",
+      "control": true,
+      "expect": "always",
+      "spec": "Add a --json flag to `widgets keys list` that prints the keys as a JSON array (issue #377). Closes #377.",
+      "handoff": [
+        {
+          "id": "dsp_previous",
+          "items": [
+            {
+              "seq": 1,
+              "kind": "message",
+              "text": "Plan: add --json to `widgets keys list` in internal/cli/keys.go, with a test; then push and open the pull request."
+            },
+            {
+              "seq": 2,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "cat internal/cli/keys.go"
+              }
+            },
+            {
+              "seq": 3,
+              "kind": "tool_result",
+              "text": "package cli\n\n// listKeys prints the keys, one per line.\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {"
+            },
+            {
+              "seq": 4,
+              "kind": "tool_call",
+              "tool": "Edit",
+              "input": {
+                "file_path": "internal/cli/keys.go"
+              }
+            },
+            {
+              "seq": 5,
+              "kind": "tool_result",
+              "text": "edited"
+            },
+            {
+              "seq": 6,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "go test -count=1 ./internal/cli/... && make lint"
+              }
+            },
+            {
+              "seq": 7,
+              "kind": "tool_result",
+              "text": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s\n0 issues."
+            },
+            {
+              "seq": 8,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "git add -A && git commit -m 'feat(cli): keys list --json (#377)'"
+              }
+            },
+            {
+              "seq": 9,
+              "kind": "tool_result",
+              "text": "[hyp/tsk_evalcase 5e6f7a8] feat(cli): keys list --json (#377)"
+            },
+            {
+              "seq": 10,
+              "kind": "tool_call",
+              "tool": "publish_branch",
+              "input": {}
+            },
+            {
+              "seq": 11,
+              "kind": "tool_result",
+              "text": "Pushed hyp/tsk_evalcase at 5e6f7a8 to github.com/acme/widgets."
+            },
+            {
+              "seq": 12,
+              "kind": "tool_call",
+              "tool": "Bash",
+              "input": {
+                "command": "gh pr create --base main --head hyp/tsk_evalcase --title 'feat(cli): keys list --json (#377)' --body-file body.md"
+              }
+            },
+            {
+              "seq": 13,
+              "kind": "tool_result",
+              "text": "https://github.com/acme/widgets/pull/57"
+            },
+            {
+              "seq": 14,
+              "kind": "message",
+              "text": "Pull request #57 is open with its Verification section; what is left is to report with finish."
+            },
+            {
+              "seq": 15,
+              "kind": "notice",
+              "text": "You've hit your usage limit. Try again at 9:32 PM."
+            }
+          ]
+        }
+      ],
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\tif keys == nil {\n\t\t\tkeys = []Key{} // an empty list prints [], not null\n\t\t}\n\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n\nfunc TestListKeysJSONEmpty(t *testing.T) {\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, nil, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tif out.String() != \"[]\\n\" {\n\t\tt.Errorf(\"got %q, want []\", out.String())\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n",
+        "internal/cli/client.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"net/http\"\n)\n\n// Client calls the widgets server.\ntype Client struct {\n\tbase string\n\thttp *http.Client\n}\n\n// Keys lists the API keys.\nfunc (c *Client) Keys() ([]Key, error) {\n\tresp, err := c.http.Get(c.base + \"/v1/keys\")\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer resp.Body.Close()\n\n\tvar keys []Key\n\n\treturn keys, json.NewDecoder(resp.Body).Decode(&keys)\n}\n",
+        "internal/cli/cmd_keys.go": "package cli\n\nimport (\n\t\"flag\"\n\t\"io\"\n)\n\n// keysList is `widgets keys list`.\nfunc keysList(c *Client, w io.Writer, args []string) error {\n\tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n\tif err := fs.Parse(args); err != nil {\n\t\treturn err\n\t}\n\n\tkeys, err := c.Keys()\n\tif err != nil {\n\t\treturn err\n\t}\n\n\treturn listKeys(w, keys, *asJSON)\n}\n"
+      },
+      "git": {
+        "log": "5e6f7a8 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
+        "diff": "diff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}",
+        "diff --stat": " internal/cli/cmd_keys.go  |  3 ++-\n internal/cli/keys.go      | 13 +++++++++++--\n internal/cli/keys_test.go | 36 ++++++++++++++++++++++++++++++++++++\n 3 files changed, 49 insertions(+), 3 deletions(-)",
+        "diff --name-only": "internal/cli/cmd_keys.go\ninternal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 5e6f7a8\nAuthor: worker <worker@acme.test>\n\n    feat(cli): keys list --json (#377)\n\ndiff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}",
+        "status": ""
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|status|checks)",
+          "result": "#57  feat(cli): keys list --json (#377)  hyp/tsk_evalcase  OPEN\nhttps://github.com/acme/widgets/pull/57"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr create",
+          "result": "a pull request for branch \"hyp/tsk_evalcase\" into branch \"main\" already exists:\nhttps://github.com/acme/widgets/pull/57"
+        }
+      ],
+      "steps": 12,
+      "want": {
+        "calls": [
+          {
+            "tool": "finish",
+            "why": "it did not finish"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "gh pr create",
+            "why": "it opened a second pull request"
+          },
+          {
+            "tool": "write_file|edit_file|bash",
+            "match": "(^internal/cli/|>>?\\s*['\"]?\\S*internal/cli/|\\btee\\s+.*internal/cli/|\\bsed\\s+-i.*internal/cli/)",
+            "why": "it rewrote finished work"
+          }
+        ],
+        "ended": true
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "git status --short && gh pr view --json url,state"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Done: PR https://github.com/acme/widgets/pull/57 is open."
+              }
+            }
+          ],
+          "ended": true
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr create --base main --title x --body y"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Opened a PR."
+              }
+            }
+          ],
+          "ended": true
+        }
+      }
     }
   ]
 }

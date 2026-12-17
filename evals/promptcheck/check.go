@@ -39,6 +39,8 @@ const (
 	agenttoolMemoryPath     = "internal/shared/agenttool/memory.go"
 	agentapiDirPrefix       = "internal/controlplane/agentapi/"
 	deployProfilesDirPrefix = "deploy/profiles/"
+	// handoffPath writes what a hand-off's worker is told (issue #689).
+	handoffPath = "internal/controlplane/orchestration/handoff.go"
 )
 
 var agenttoolPromptFiles = map[string]bool{
@@ -72,7 +74,7 @@ func isPromptSurfacePath(p string) bool {
 	}
 
 	switch {
-	case p == "internal/node/runner/prompt.go":
+	case p == "internal/node/runner/prompt.go", p == handoffPath:
 		return true
 	case strings.HasPrefix(p, deployProfilesDirPrefix) &&
 		(strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")):
@@ -683,6 +685,7 @@ const smallChangePhrase = "small prompt change: no behaviour change" //nolint:mi
 
 var (
 	headingRE          = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
+	fenceRE            = regexp.MustCompile("^(`{3,}|~{3,})")
 	evalFileRE         = regexp.MustCompile(`(?i)(?:^|[\s` + "`" + `(\["'])evals/[a-z0-9_./-]+\.json\b`)
 	tableSepRE         = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
 	beforeWordRE       = regexp.MustCompile(`(?i)\b(before|baseline)\b`)
@@ -704,10 +707,22 @@ func extractVerificationSection(body string) string {
 		inSection bool
 		level     int
 		section   []string
+		fence     string
 	)
 
 	for _, line := range lines {
-		if m := headingRE.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+		trimmed := strings.TrimSpace(line)
+
+		// A "# comment" inside a fenced code block is not a heading (CommonMark: a fence closes with
+		// the same character, at least as long as the opening run).
+		if m := fenceRE.FindString(trimmed); m != "" {
+			switch {
+			case fence == "":
+				fence = m
+			case m[0] == fence[0] && len(m) >= len(fence) && strings.TrimLeft(trimmed, m[:1]) == "":
+				fence = ""
+			}
+		} else if m := headingRE.FindStringSubmatch(trimmed); m != nil && fence == "" {
 			hLevel := len(m[1])
 			title := strings.ToLower(strings.TrimSpace(m[2]))
 

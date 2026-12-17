@@ -11,17 +11,37 @@ import (
 // the node sent it: a report sent again gets its receipt whatever was registered meanwhile, and the report's kind,
 // ids and keys are never masked, as only content is (review round 1 of PR #1789).
 
-// nodeCut is the note a node puts where it cut a long text or input string (node/transcript's cut): the text before
-// it may end in a piece of a value.
-var nodeCut = regexp.MustCompile(`\n… \[\d+ more bytes not kept\]$`)
+// nodeCut and nodeCutHead are the notes a node puts where it cut a long text or input string (node/transcript's cut
+// and cutEnd): the kept text next to the note may hold a piece of a secret value.
+var (
+	nodeCut     = regexp.MustCompile(`\n… \[\d+ more bytes not kept\]$`)
+	nodeCutHead = regexp.MustCompile(`^\[\d+ earlier bytes not kept\] …\n`)
+)
 
 // maskCut masks a text a node may have cut.
 func (s *Service) maskCut(text string) string {
-	if loc := nodeCut.FindStringIndex(text); loc != nil {
-		return s.mask.Head(text[:loc[0]]) + text[loc[0]:]
+	var head, tail string
+
+	if loc := nodeCutHead.FindStringIndex(text); loc != nil {
+		head = text[:loc[1]]
+		text = text[loc[1]:]
 	}
 
-	return s.mask.String(text)
+	if loc := nodeCut.FindStringIndex(text); loc != nil {
+		tail = text[loc[0]:]
+		text = text[:loc[0]]
+	}
+
+	switch {
+	case head != "" && tail != "":
+		return head + s.mask.Head(s.mask.Tail(text)) + tail
+	case head != "":
+		return head + s.mask.Tail(text)
+	case tail != "":
+		return s.mask.Head(text) + tail
+	default:
+		return s.mask.String(text)
+	}
 }
 
 // maskItem masks a transcript item's text and the strings of its tool input.

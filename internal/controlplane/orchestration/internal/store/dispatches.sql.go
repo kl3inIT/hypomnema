@@ -318,6 +318,44 @@ func (q *Queries) DeleteReceiptsBefore(ctx context.Context, createdBefore int64)
 	return result.RowsAffected()
 }
 
+const earlierDispatchesOfTask = `-- name: EarlierDispatchesOfTask :many
+SELECT p.id,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = p.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+WHERE d.id = ?1 AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+ORDER BY p.created_at DESC, p.rowid DESC
+`
+
+type EarlierDispatchesOfTaskRow struct {
+	ID    string
+	Items int64
+}
+
+// The Dispatches of a Task before this one, newest first, with each Dispatch's non-reasoning item count: the workers
+// a hand-off reads (issue #689).
+func (q *Queries) EarlierDispatchesOfTask(ctx context.Context, id string) ([]EarlierDispatchesOfTaskRow, error) {
+	rows, err := q.db.QueryContext(ctx, earlierDispatchesOfTask, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EarlierDispatchesOfTaskRow{}
+	for rows.Next() {
+		var i EarlierDispatchesOfTaskRow
+		if err := rows.Scan(&i.ID, &i.Items); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const failedStartsOnOtherNodes = `-- name: FailedStartsOnOtherNodes :many
 SELECT d.id, d.node_id FROM dispatches d
 WHERE d.task_id = ?1 AND d.status = 'failed' AND d.failure_class = 'start_failed' AND d.node_id <> ?2
@@ -2222,6 +2260,54 @@ type StopWaitingParams struct {
 func (q *Queries) StopWaiting(ctx context.Context, arg StopWaitingParams) error {
 	_, err := q.db.ExecContext(ctx, stopWaiting, arg.Now, arg.ID)
 	return err
+}
+
+const transcriptsOfTask = `-- name: TranscriptsOfTask :many
+SELECT d.id, d.status, d.model, d.handoff, d.created_at,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = d.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches d WHERE d.task_id = ?1 AND d.declined_low_disk = 0
+ORDER BY d.created_at, d.rowid
+`
+
+type TranscriptsOfTaskRow struct {
+	ID        string
+	Status    string
+	Model     sql.NullString
+	Handoff   int64
+	CreatedAt int64
+	Items     int64
+}
+
+// The Dispatches of a Task, oldest first, with how many items of their transcripts a worker reads (task_transcript,
+// issue #689): a worker's reasoning is not one.
+func (q *Queries) TranscriptsOfTask(ctx context.Context, taskID string) ([]TranscriptsOfTaskRow, error) {
+	rows, err := q.db.QueryContext(ctx, transcriptsOfTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TranscriptsOfTaskRow{}
+	for rows.Next() {
+		var i TranscriptsOfTaskRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.Model,
+			&i.Handoff,
+			&i.CreatedAt,
+			&i.Items,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const trimReceipts = `-- name: TrimReceipts :execrows

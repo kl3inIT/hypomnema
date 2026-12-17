@@ -132,6 +132,11 @@ type Store interface {
 	// message.
 	SearchChats(ctx context.Context, chatID, query string, limit int) ([]orchestration.ChatHit, error)
 	ChatAround(ctx context.Context, chatID, chat string, around int64, window int) (orchestration.ChatWindow, error)
+	// TaskDispatches and TaskTranscript serve task_transcript (issue #689): the Dispatches of a worker's own Task and a
+	// page of one's transcript.
+	TaskDispatches(ctx context.Context, caller string) ([]orchestration.TranscriptDispatch, error)
+	TaskTranscript(ctx context.Context, caller, dispatchID string, after int64, limit, maxChars int,
+	) (orchestration.TranscriptPage, error)
 	// SSHOfDispatch says whether a Dispatch's repository is cloned over SSH, and its host's keys, for the SSH key
 	// (issue #625).
 	SSHOfDispatch(ctx context.Context, dispatchID string) (hostKeys string, overSSH bool, err error)

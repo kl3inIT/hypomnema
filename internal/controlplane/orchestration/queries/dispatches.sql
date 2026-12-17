@@ -40,6 +40,23 @@ SELECT p.* FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
 WHERE d.id = @id AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
 ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1;
 
+-- name: EarlierDispatchesOfTask :many
+-- The Dispatches of a Task before this one, newest first, with each Dispatch's non-reasoning item count: the workers
+-- a hand-off reads (issue #689).
+SELECT p.id,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = p.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+WHERE d.id = @id AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+ORDER BY p.created_at DESC, p.rowid DESC;
+
+-- name: TranscriptsOfTask :many
+-- The Dispatches of a Task, oldest first, with how many items of their transcripts a worker reads (task_transcript,
+-- issue #689): a worker's reasoning is not one.
+SELECT d.id, d.status, d.model, d.handoff, d.created_at,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = d.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches d WHERE d.task_id = @task_id AND d.declined_low_disk = 0
+ORDER BY d.created_at, d.rowid;
+
 -- name: CountFallbacksOfRun :one
 -- The Dispatches of a Run that ran under a backup of a profile in one stretch of its limit.
 SELECT count(*) FROM dispatches d JOIN tasks t ON t.id = d.task_id
