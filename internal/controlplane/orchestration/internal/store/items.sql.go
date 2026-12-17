@@ -108,28 +108,37 @@ func (q *Queries) LatestEarlierDispatchItemByKind(ctx context.Context, arg Lates
 }
 
 const latestEarlierFileChange = `-- name: LatestEarlierFileChange :one
+WITH failed_calls AS (
+    SELECT DISTINCT r.dispatch_id, json_extract(r.data, '$.call_id') AS call_id
+    FROM dispatches p
+    JOIN dispatches d ON d.task_id = p.task_id
+    JOIN dispatch_items r ON r.dispatch_id = p.id
+    WHERE d.id = ?1 AND p.declined_low_disk = 0
+      AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+      AND r.kind = 'tool_result'
+      AND json_valid(r.data)
+      AND coalesce(json_extract(r.data, '$.failed'), 0) <> 0
+      AND coalesce(json_extract(r.data, '$.call_id'), '') <> ''
+)
 SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
 JOIN dispatches d ON d.task_id = p.task_id
 JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN failed_calls f
+  ON f.dispatch_id = i.dispatch_id
+ AND f.call_id = json_extract(i.data, '$.call_id')
 WHERE d.id = ?1 AND p.declined_low_disk = 0
   AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
   AND i.kind = 'tool_call'
   AND json_valid(i.data)
   AND lower(coalesce(json_extract(i.data, '$.tool'), '')) IN ('write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'patch')
-  AND NOT EXISTS (
-      SELECT 1 FROM dispatch_items r
-      WHERE r.dispatch_id = i.dispatch_id AND r.kind = 'tool_result'
-        AND json_valid(r.data)
-        AND coalesce(json_extract(r.data, '$.failed'), 0) <> 0
-        AND coalesce(json_extract(r.data, '$.call_id'), '') <> ''
-        AND json_extract(r.data, '$.call_id') = json_extract(i.data, '$.call_id')
-  )
+  AND f.dispatch_id IS NULL
 ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
 LIMIT 1
 `
 
 // The newest successful file-changing tool call across earlier Dispatches of the Task (issues #689, #2819).
+// Materializing failed (dispatch_id, call_id) once avoids O(N^2) correlated scans when a Dispatch has many failed edits.
 func (q *Queries) LatestEarlierFileChange(ctx context.Context, id string) (DispatchItem, error) {
 	row := q.db.QueryRowContext(ctx, latestEarlierFileChange, id)
 	var i DispatchItem
