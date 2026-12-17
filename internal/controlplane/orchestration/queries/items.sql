@@ -12,15 +12,64 @@ SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq > @after O
 -- name: ListDispatchItemsBefore :many
 SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq < @before ORDER BY seq DESC LIMIT @lim;
 
--- name: ListRecentNonReasoningDispatchItems :many
-SELECT * FROM dispatch_items
-WHERE dispatch_id = @dispatch_id AND kind <> 'reasoning'
-ORDER BY seq DESC LIMIT @lim;
+-- name: ListEarlierDispatchMessages :many
+-- Messages of earlier Dispatches of the Task, newest first, bounded for hand-off selection (issues #689, #2819).
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+WHERE d.id = @id AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind = 'message'
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT @lim;
 
--- name: ListRecentDispatchMessages :many
-SELECT * FROM dispatch_items
-WHERE dispatch_id = @dispatch_id AND kind = 'message'
-ORDER BY seq DESC LIMIT @lim;
+-- name: LatestEarlierDispatchItemByKind :one
+-- The newest item of one kind across earlier Dispatches of the Task (issues #689, #2819).
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+WHERE d.id = @id AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind = @kind
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT 1;
+
+-- name: LatestEarlierFileChange :one
+-- The newest successful file-changing tool call across earlier Dispatches of the Task (issues #689, #2819).
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+WHERE d.id = @id AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind = 'tool_call'
+  AND json_valid(i.data)
+  AND lower(coalesce(json_extract(i.data, '$.tool'), '')) IN ('write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'patch')
+  AND NOT EXISTS (
+      SELECT 1 FROM dispatch_items r
+      WHERE r.dispatch_id = i.dispatch_id AND r.kind = 'tool_result'
+        AND json_valid(r.data)
+        AND coalesce(json_extract(r.data, '$.failed'), 0) <> 0
+        AND coalesce(json_extract(r.data, '$.call_id'), '') <> ''
+        AND json_extract(r.data, '$.call_id') = json_extract(i.data, '$.call_id')
+  )
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT 1;
+
+-- name: ListEarlierNonMessageDispatchItems :many
+-- Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, bounded for hand-off selection
+-- (issues #689, #2819).
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+WHERE d.id = @id AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind NOT IN ('reasoning', 'message')
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT @lim;
 
 -- name: SetDispatchActivity :exec
 UPDATE dispatches SET activity = @activity WHERE id = @id;
