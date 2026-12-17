@@ -614,3 +614,40 @@ func TestHandoffBoundsQueriesAcrossManyEarlierDispatches(t *testing.T) {
 	assert.Contains(t, spec, "d24-r39 ")
 	assert.LessOrEqual(t, counted.itemQueries, 6, "handoff should not query dispatch_items per earlier Dispatch")
 }
+
+// Scenario (issue #2819): TaskDispatches bounds its response to TranscriptAnswerBytes (like TaskTranscript) and
+// preserves operational errors from the caller lookup without collapsing them into ErrNotFound.
+func TestTaskDispatchesIsBoundedToTranscriptAnswerBytes(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "many-list", Profile: "writer", Spec: "do many list"})
+	first := w.dispatchOf(w.schedule().Created[0])
+
+	now := w.clock.Now().UnixMilli()
+	for i := range 300 {
+		did := fmt.Sprintf("dsp_list_%04d", i)
+		ts := now + int64(i+1)*1000
+		_, err := w.db.ExecContext(ctx,
+			`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, model, handoff, created_at, updated_at, settled_at)
+			 VALUES (?, ?, ?, ?, 'failed', 'rate_limited', 'claude-subscription/claude-opus-5-5', 1, ?, ?, ?)`,
+			did, first.TaskID, first.ConversationID, first.NodeID, ts, ts, ts)
+		require.NoError(t, err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+
+	_, err := w.s.TaskDispatches(canceled, first.ID)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNotFound)
+
+	list, err := w.s.TaskDispatches(ctx, first.ID)
+	require.NoError(t, err)
+
+	raw, err := json.Marshal(list)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+}
