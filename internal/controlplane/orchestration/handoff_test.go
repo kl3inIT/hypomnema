@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
@@ -471,4 +473,144 @@ func TestHandoffSpecBoundsReadsOnLongDispatch(t *testing.T) {
 	assert.Contains(t, spec, "[1] worker: Plan: keep expired keys 30 days.")
 	assert.Contains(t, spec, "run 597 ")
 	assert.Regexp(t, `Left out to fit: \d+ of the 600 items of `+first.ID, spec)
+}
+
+type countingDBTX struct {
+	db          store.DBTX
+	itemQueries int
+}
+
+func (c *countingDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return c.db.ExecContext(ctx, query, args...)
+}
+
+func (c *countingDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	return c.db.PrepareContext(ctx, query)
+}
+
+func (c *countingDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "FROM dispatch_items") || strings.Contains(query, "JOIN dispatch_items") {
+		c.itemQueries++
+	}
+
+	return c.db.QueryContext(ctx, query, args...)
+}
+
+func (c *countingDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "FROM dispatch_items") || strings.Contains(query, "JOIN dispatch_items") {
+		c.itemQueries++
+	}
+
+	return c.db.QueryRowContext(ctx, query, args...)
+}
+
+// Scenario (issue #2819): when a newer Dispatch has large messages whose loaded total exceeds 36,000 runes (so one
+// does not fit and is skipped), an older Dispatch's short message that still fits in the remaining budget is kept.
+func TestHandoffKeepsOlderShortMessageAfterLargeSkippedMessages(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "msg-budget", Profile: "writer", Spec: "do msg budget"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "Plan: older short message must be kept."},
+		handoffResult(2, "older result"),
+	})
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	call2 := w.begin(second.ID)
+
+	// Newer Dispatch: 25,000-rune message (fits) + 20,000-rune message (skipped; leaves ~11,000 runes) + file change +
+	// enough tool results to saturate otherRunes (>= 36,000) so the older Dispatch is not fetched as recent items.
+	newerItems := []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "skipped-large: " + strings.Repeat("b", 20_000)},
+		{Seq: 2, Kind: ItemMessage, Text: "kept-large: " + strings.Repeat("a", 25_000)},
+		{Seq: 3, Kind: ItemToolCall, CallID: "e1", Tool: "Edit", Input: json.RawMessage(`{"path":"a.go"}`)},
+		{Seq: 4, Kind: ItemToolResult, CallID: "e1", Text: "edited"},
+	}
+	for i := range 20 {
+		newerItems = append(newerItems, handoffResult(int64(5+i), fmt.Sprintf("r%d ", i)+strings.Repeat("x", 1990)))
+	}
+
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, newerItems)
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(third.ID).Spec
+	assert.Contains(t, spec, "[1] worker: Plan: older short message must be kept.")
+	assert.NotContains(t, spec, "skipped-large:")
+}
+
+// Scenario (issue #2819): a long Task with many earlier Dispatches builds its hand-off with a bounded number of
+// dispatch_items queries, rather than reading up to 200 rows from every earlier Dispatch.
+func TestHandoffBoundsQueriesAcrossManyEarlierDispatches(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "many-dsp", Profile: "writer", Spec: "do many"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "Plan: first dispatch."},
+	})
+	require.NoError(t, err)
+
+	now := w.clock.Now().UnixMilli()
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	w.advance(time.Minute)
+	w.alive(w.node)
+	next := w.dispatchOf(w.schedule().Created[0])
+
+	// Insert 25 earlier Dispatches between first and next, each with 40 tool items and no file changes.
+	for i := range 25 {
+		did := fmt.Sprintf("dsp_hist_%02d", i)
+		ts := now + int64(i+1)*1000
+		_, err = w.db.ExecContext(ctx,
+			`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, model, handoff, created_at, updated_at, settled_at)
+			 VALUES (?, ?, ?, ?, 'failed', 'rate_limited', ?, 1, ?, ?, ?)`,
+			did, first.TaskID, first.ConversationID, first.NodeID, first.Model, ts, ts, ts)
+		require.NoError(t, err)
+
+		for j := range 40 {
+			seq := int64(j + 1)
+			data, mErr := json.Marshal(Item{Text: fmt.Sprintf("d%d-r%d ", i, j) + strings.Repeat("x", 1500)})
+			require.NoError(t, mErr)
+			_, err = w.db.ExecContext(ctx,
+				`INSERT INTO dispatch_items (dispatch_id, seq, kind, data, created_at) VALUES (?, ?, 'tool_result', ?, ?)`,
+				did, seq, string(data), ts)
+			require.NoError(t, err)
+		}
+	}
+
+	rawD, err := store.New(w.db).GetDispatch(ctx, next.ID)
+	require.NoError(t, err)
+
+	counted := &countingDBTX{db: w.db}
+	spec, err := handoffSpec(ctx, store.New(counted), rawD, "do many")
+	require.NoError(t, err)
+
+	assert.Contains(t, spec, "[1] worker: Plan: first dispatch.")
+	assert.Contains(t, spec, "d24-r39 ")
+	assert.LessOrEqual(t, counted.itemQueries, 6, "handoff should not query dispatch_items per earlier Dispatch")
 }
