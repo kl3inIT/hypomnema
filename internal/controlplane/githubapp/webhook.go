@@ -147,6 +147,7 @@ type PullRequest struct {
 	Body     string     `json:"body"`
 	HTMLURL  string     `json:"html_url"`
 	State    string     `json:"state"`
+	Draft    bool       `json:"draft"`
 	Merged   bool       `json:"merged"`
 	Labels   []Label    `json:"labels"`
 	User     User       `json:"user"`

@@ -158,7 +158,9 @@ func TestGitHubDraftPullRequestStartsNoReviewUntilReady(t *testing.T) {
 			"pull_request":{"number":%d,"state":"open","draft":%t,"head":{"sha":%q,"ref":%q,
 			"repo":{"full_name":"kl3inIT/hypomnema"}},"base":{"ref":"main"}}}`,
 			action, number, draft, head, branch)
-		w.gh.Push(head)
+		if action != "ready_for_review" {
+			w.gh.Push(head)
+		}
 		w.gh.SetDraft(draft)
 		heads[number] = githost.RequestState{
 			Status: githost.RequestOpen, Draft: draft, Branch: branch, Head: head,

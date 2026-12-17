@@ -78,8 +78,10 @@ func TestEachKindOfHostHasItsOwnWays(t *testing.T) {
 	assert.Equal(t, "gh pr create --draft -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_1",
 		gh.OpenForkCommand(repo, "nhuxuanviet/hypomnema", "main", "hyp/tsk_1"))
 	ghe := Repo{"github.company.example", "kl3inIT/hypomnema"}
-	assert.Equal(t, "gh pr create --draft -R github.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_1",
+	assert.Equal(t,
+		"gh pr create --draft -R github.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_1",
 		gh.OpenForkCommand(ghe, "nhuxuanviet/hypomnema", "main", "hyp/tsk_1"))
+	assert.Equal(t, "gh pr ready <url>", gh.ReadyCommand())
 	assert.Equal(t, "gh pr list --head hyp/tsk_1 --state open", gh.ListCommand(repo, false, "hyp/tsk_1"))
 	assert.Equal(t, "gh pr list -R kl3inIT/hypomnema --head hyp/tsk_1 --state open",
 		gh.ListCommand(repo, true, "hyp/tsk_1"))
@@ -99,6 +101,7 @@ func TestEachKindOfHostHasItsOwnWays(t *testing.T) {
 	assert.Equal(t,
 		"glab mr create --draft --target-project team/platform/api --target-branch develop --source-branch hyp/tsk_1 --yes",
 		gl.OpenForkCommand(own, "contrib/api", "develop", "hyp/tsk_1"))
+	assert.Equal(t, "glab mr update <iid> --ready", gl.ReadyCommand())
 	assert.Equal(t, "glab mr list --source-branch hyp/tsk_1", gl.ListCommand(own, false, "hyp/tsk_1"))
 	assert.Equal(t, "glab mr list -R gitlab.company.example/team/platform/api --source-branch hyp/tsk_1",
 		gl.ListCommand(own, true, "hyp/tsk_1"))

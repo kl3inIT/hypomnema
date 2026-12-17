@@ -52,6 +52,8 @@ type ReviewHead struct {
 	Base  string
 	Title string
 	Body  string
+	// Draft says the pull request is still a draft: no review or pending status starts until ready (issue #2830).
+	Draft bool
 	// Fork says its head is in another repository than its base (issues #2262, #2477).
 	Fork bool
 	// Private says the target repository is private, read from the delivery's repository.private (issue #2477, row 6):
@@ -87,7 +89,7 @@ func (h ReviewHead) workRepo(r githost.Request) string {
 func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request, h ReviewHead) error {
 	head, pr := strings.ToLower(h.SHA), requestURL(githost.GitHub, r)
 	if r.Repo.Host != githost.GitHubHost || r.Repo.Path == "" || r.Number <= 0 || h.Branch == "" ||
-		!fullSHA.MatchString(head) {
+		h.Draft || !fullSHA.MatchString(head) {
 		return nil
 	}
 
@@ -254,7 +256,7 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 
 // queueFollowedGitHubHead covers worker PRs whose webhook was missed or arrived before publish_branch finished.
 func (s *Service) queueFollowedGitHubHead(ctx context.Context, f FollowedRequest, st githost.RequestState) error {
-	if f.Kind != githost.GitHub || st.Status != githost.RequestOpen || !fullSHA.MatchString(f.Head) {
+	if f.Kind != githost.GitHub || st.Status != githost.RequestOpen || st.Draft || !fullSHA.MatchString(f.Head) {
 		return nil
 	}
 
