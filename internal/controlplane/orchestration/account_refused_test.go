@@ -1,10 +1,8 @@
 package orchestration
 
 import (
-	"bytes"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // A Claude account Anthropic refused for good (issue #1763).
@@ -224,27 +223,42 @@ func TestTheAccountRefusedMigrationGoesDownAndUp(t *testing.T) {
 	require.Error(t, err, "a code nobody knows")
 }
 
-// Scenario (issue #2433): a gateway-backed Dispatch settling with CoolingAuth does not try to tell the owner that
-// the synthetic "gateway" account was turned off, so no spurious account_off_untold warning is logged.
-func TestGatewayDispatchAuthCoolingDoesNotLogAccountOffUntold(t *testing.T) {
-	w := roleWorld(t)
+// Scenario (issues #2433, #2813): a gateway-backed Dispatch settling with CoolingAuth does not cool or turn off the
+// synthetic "gateway" account (or any real account) and holds the pinned Task via NotBefore rather than treating
+// "gateway" as a refused worker account.
+func TestGatewayDispatchAuthCoolingDoesNotRefuseOrCoolGateway(t *testing.T) {
+	t.Parallel()
 
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	w := roleWorld(t)
+	ctx := t.Context()
 
 	created := w.tasks(NewTask{Ref: "gw-auth", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 	out := w.schedule().Created
 	require.Len(t, out, 1)
 	d := w.dispatchOf(out[0])
+	require.Equal(t, profilestore.GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
+
 	call := w.begin(d.ID)
 	require.NoError(t, w.finish(call, Outcome{
 		Class:  FailureRateLimited,
 		Result: Result{CoolingCode: CoolingAuth, Summary: "auth refused"},
 	}))
-	assert.Equal(t, TaskReady, w.task(created.ID).Status)
-	assert.NotContains(t, buf.String(), "account_off_untold")
+
+	task := w.task(created.ID)
+	assert.Equal(t, TaskReady, task.Status)
+	require.NotNil(t, task.NotBefore, "a gateway auth failure holds the pinned Task instead of marking gateway refused")
+	assert.Equal(t, t0.Add(RateLimitCooldown), *task.NotBefore)
+
+	_, cooling, err := w.s.AccountCooldown(ctx, "codex", profilestore.GatewayAccountRef)
+	require.NoError(t, err)
+	assert.False(t, cooling, "the gateway cools its own accounts, not the synthetic gateway ref")
+
+	accounts, err := w.s.ListAccounts(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, accounts)
+	for _, a := range accounts {
+		assert.Equal(t, AccountActive, a.Status, "account %s stays active", a.ID)
+	}
 }
 
 // Scenario (issue #2806): open "Account refused" Inbox items created before this change are closed as done once by
@@ -341,7 +355,7 @@ func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, _ := databaseAt(t, 304)
+	db, _ := databaseAt(t, migrationBefore(t, "_close_remaining_refused_account_inbox_items.sql"))
 
 	type seed struct {
 		id, state, title, sourceKind, sourceID, createdByKind, createdBy, assigneeKind, assignee string
@@ -352,13 +366,13 @@ func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
 	for _, r := range []seed{
 		{
 			id: "tdo_refused_open", state: "open", snoozedUntil: int64(9999999999999),
-			title: "Account refused: claude account a@example.com is off",
+			title:      "Account refused: claude account a@example.com is off",
 			sourceKind: "account", sourceID: "claude:acc_1", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_1:1000", idempotencyHash: "account",
 		},
 		{
 			id: "tdo_refused_doing", state: "doing",
-			title: "Account refused: claude account b@example.com is off",
+			title:      "Account refused: claude account b@example.com is off",
 			sourceKind: "account", sourceID: "claude:acc_2", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "bot", assignee: "bot_1",
 			workAttempt: "att_1", workKind: "chat", workID: "cht_1", workBot: "bot_1", workStartedAt: int64(1000),
@@ -366,7 +380,7 @@ func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
 		},
 		{
 			id: "tdo_refused_review", state: "review",
-			title: "Account refused: antigravity account c@example.com is off",
+			title:      "Account refused: antigravity account c@example.com is off",
 			sourceKind: "account", sourceID: "antigravity:acc_3", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "bot", assignee: "bot_1",
 			workAttempt: "att_2", workKind: "run", workID: "run_1", workBot: "bot_1", workStartedAt: int64(2000),
@@ -374,19 +388,19 @@ func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
 		},
 		{
 			id: "tdo_refused_proposed", state: "proposed",
-			title: "Account refused: claude account d@example.com is off",
+			title:      "Account refused: claude account d@example.com is off",
 			sourceKind: "account", sourceID: "claude:acc_4", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_4:4000", idempotencyHash: "account",
 		},
 		{
 			id: "tdo_refused_closed", state: "dropped", closedAt: int64(3500),
-			title: "Account refused: claude account e@example.com is off",
+			title:      "Account refused: claude account e@example.com is off",
 			sourceKind: "account", sourceID: "claude:acc_5", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_5:5000", idempotencyHash: "account",
 		},
 		{
 			id: "tdo_workspace_off_doing", state: "doing",
-			title: "Workspace deactivated by OpenAI: Codex account f@example.com is off",
+			title:      "Workspace deactivated by OpenAI: Codex account f@example.com is off",
 			sourceKind: "account", sourceID: "codex:ws_1", createdByKind: "system", createdBy: "accounts",
 			assigneeKind: "bot", assignee: "bot_1",
 			workAttempt: "att_3", workKind: "chat", workID: "cht_2", workBot: "bot_1", workStartedAt: int64(3000),
@@ -394,7 +408,7 @@ func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
 		},
 		{
 			id: "tdo_unrelated_review", state: "review",
-			title: "Account refused: follow up with support",
+			title:      "Account refused: follow up with support",
 			sourceKind: "owner", sourceID: "", createdByKind: "owner", createdBy: "",
 			assigneeKind: "bot", assignee: "bot_1",
 			workAttempt: "att_4", workKind: "run", workID: "run_2", workBot: "bot_1", workStartedAt: int64(4000),
