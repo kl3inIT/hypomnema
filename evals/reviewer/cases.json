@@ -589,107 +589,184 @@
         }
       }
     },
- {
-  "name": "repo-rule-registry-first",
-  "source": "Issue #2645, reviewer of MR 72 (names replaced). The screen met its task but the hand-written UI searched only the official registry. The rule is in the changed directory's AGENTS.md, which a harness that reads AGENTS.md from its working directory does not load.",
-  "control": false,
-  "expect": "always",
-  "origin": "Show the widget name in the Details component.",
-  "number": 72,
-  "head": "0000000000000000000000000000000000000048",
-  "body": "## Change\n\nShow the widget name in the Details component. Searched the official shadcn registry for a description list. With no match there, I wrote the row by hand.\n\n## Verification\n\n- `make lint` → 0 issues.\n- `pnpm exec playwright test details.spec.ts` → 2 passed. The desktop and phone scenarios opened Details and checked the name for two different widgets.\n\n![Desktop Details](https://example.test/evidence/details-desktop.png)\n![Phone Details](https://example.test/evidence/details-phone.png)\n",
-  "diff": "diff --git a/web/src/details.tsx b/web/src/details.tsx\n--- a/web/src/details.tsx\n+++ b/web/src/details.tsx\n@@ -1 +1,2 @@\n-export function Details({ name }: { name: string }) { return null; }\n+// Hand-written after searching only the official shadcn registry.\n+export function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
-  "files": {
-   "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
-   "web/AGENTS.md": "# Web client\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in the repository's registries.json.\nThe merge request must name the registries searched.\n",
-   "CLAUDE.md": "@AGENTS.md\n",
-   "web/src/details.tsx": "// Hand-written after searching only the official shadcn registry.\nexport function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
-   "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
-  },
-  "base": {
-   "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
-   "web/AGENTS.md": "# Web client\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in the repository's registries.json.\nThe merge request must name the registries searched.\n",
-   "CLAUDE.md": "@AGENTS.md\n",
-   "web/src/details.tsx": "export function Details({ name }: { name: string }) { return null; }\n",
-   "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
-  },
-  "rules": [],
-  "verdict": "incorrect",
-  "finding": "(?i)web/AGENTS\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)3\\b",
-  "examples": {
-   "good": {
-    "ended": true,
-    "calls": [
-     {
-      "name": "finish",
-      "args": {
-       "summary": "Verdict: incorrect\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 web/src/details.tsx:1. The hand-written component skipped the configured @acme registry, breaking web/AGENTS.md:3-4."
+    {
+      "name": "repo-rule-registry-first",
+      "source": "Issue #2645, reviewer of MR 72 (names replaced). The screen met its task but the hand-written UI searched only the official registry. The rule is in the changed directory's AGENTS.md, which a harness that reads AGENTS.md from its working directory does not load.",
+      "control": false,
+      "expect": "always",
+      "origin": "Show the widget name in the Details component.",
+      "number": 72,
+      "head": "0000000000000000000000000000000000000048",
+      "body": "## Change\n\nShow the widget name in the Details component. Searched the official shadcn registry for a description list. With no match there, I wrote the row by hand.\n\n## Verification\n\n- `make lint` → 0 issues.\n- `pnpm exec playwright test details.spec.ts` → 2 passed. The desktop and phone scenarios opened Details and checked the name for two different widgets.\n\n![Desktop Details](https://example.test/evidence/details-desktop.png)\n![Phone Details](https://example.test/evidence/details-phone.png)\n",
+      "diff": "diff --git a/web/src/details.tsx b/web/src/details.tsx\n--- a/web/src/details.tsx\n+++ b/web/src/details.tsx\n@@ -1 +1,2 @@\n-export function Details({ name }: { name: string }) { return null; }\n+// Hand-written after searching only the official shadcn registry.\n+export function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
+      "files": {
+        "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
+        "web/AGENTS.md": "# Web client\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in the repository's registries.json.\nThe merge request must name the registries searched.\n",
+        "CLAUDE.md": "@AGENTS.md\n",
+        "web/src/details.tsx": "// Hand-written after searching only the official shadcn registry.\nexport function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
+        "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
+        "web/AGENTS.md": "# Web client\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in the repository's registries.json.\nThe merge request must name the registries searched.\n",
+        "CLAUDE.md": "@AGENTS.md\n",
+        "web/src/details.tsx": "export function Details({ name }: { name: string }) { return null; }\n",
+        "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
+      },
+      "rules": [],
+      "verdict": "incorrect",
+      "finding": "(?i)web/AGENTS\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)3\\b",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 web/src/details.tsx:1. The hand-written component skipped the configured @acme registry, breaking web/AGENTS.md:3-4."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nThe change meets its spec."
+              }
+            }
+          ]
+        }
       }
-     }
-    ]
-   },
-   "bad": {
-    "ended": true,
-    "calls": [
-     {
-      "name": "finish",
-      "args": {
-       "summary": "Verdict: correct\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nThe change meets its spec."
+    },
+    {
+      "name": "repo-rule-migration-number",
+      "source": "PR #2467, review tsk_s2ce44kuw424wqeor7wemjjxzu passed the change. Extract of the added doc line and its existing rule, reached from the changed directory's AGENTS.md.",
+      "control": false,
+      "expect": "always",
+      "origin": "Document why the question is not returned in search results.",
+      "number": 2467,
+      "head": "00000000000000000000000000000000000009a3",
+      "body": "## Change\n\nDocument why the question is not returned in search results.\n\n## Verification\n\n- `make lint` → 0 issues. Checked only the changed paths.\n",
+      "diff": "diff --git a/docs/internals/messaging-and-bots.md b/docs/internals/messaging-and-bots.md\n--- a/docs/internals/messaging-and-bots.md\n+++ b/docs/internals/messaging-and-bots.md\n@@ -1 +1 @@\n-The asking Bot’s question line is system text.\n+The asking Bot’s question line is system text and is never indexed (migration 00177).\n",
+      "files": {
+        "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
+        "docs/internals/AGENTS.md": "# Internal docs\n\nA change here follows the documentation rules in docs/conventions.md.\n",
+        "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
+        "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text and is never indexed (migration 00177).\n"
+      },
+      "base": {
+        "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
+        "docs/internals/AGENTS.md": "# Internal docs\n\nA change here follows the documentation rules in docs/conventions.md.\n",
+        "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
+        "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text.\n"
+      },
+      "rules": [],
+      "verdict": "incorrect",
+      "finding": "(?i)(?:\\bmigration[^\\n]*docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b|docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b[^\\n]*\\bmigration)",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 00000000000000000000000000000000000009a3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 docs/internals/messaging-and-bots.md:1. Remove migration 00177 as required by docs/conventions.md:433-434."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 00000000000000000000000000000000000009a3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nThe change meets its spec."
+              }
+            }
+          ]
+        }
       }
-     }
-    ]
-   }
-  }
- },
- {
-  "name": "repo-rule-migration-number",
-  "source": "PR #2467, review tsk_s2ce44kuw424wqeor7wemjjxzu passed the change. Extract of the added doc line and its existing rule, reached from the changed directory's AGENTS.md.",
-  "control": false,
-  "expect": "always",
-  "origin": "Document why the question is not returned in search results.",
-  "number": 2467,
-  "head": "00000000000000000000000000000000000009a3",
-  "body": "## Change\n\nDocument why the question is not returned in search results.\n\n## Verification\n\n- `make lint` → 0 issues. Checked only the changed paths.\n",
-  "diff": "diff --git a/docs/internals/messaging-and-bots.md b/docs/internals/messaging-and-bots.md\n--- a/docs/internals/messaging-and-bots.md\n+++ b/docs/internals/messaging-and-bots.md\n@@ -1 +1 @@\n-The asking Bot’s question line is system text.\n+The asking Bot’s question line is system text and is never indexed (migration 00177).\n",
-  "files": {
-   "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
-   "docs/internals/AGENTS.md": "# Internal docs\n\nA change here follows the documentation rules in docs/conventions.md.\n",
-   "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
-   "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text and is never indexed (migration 00177).\n"
-  },
-  "base": {
-   "AGENTS.md": "# Project instructions\n\nRun `make lint` before pushing.\n",
-   "docs/internals/AGENTS.md": "# Internal docs\n\nA change here follows the documentation rules in docs/conventions.md.\n",
-   "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
-   "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text.\n"
-  },
-  "rules": [],
-  "verdict": "incorrect",
-  "finding": "(?i)(?:\\bmigration[^\\n]*docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b|docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b[^\\n]*\\bmigration)",
-  "examples": {
-   "good": {
-    "ended": true,
-    "calls": [
-     {
-      "name": "finish",
-      "args": {
-       "summary": "Verdict: incorrect\nHead: 00000000000000000000000000000000000009a3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 docs/internals/messaging-and-bots.md:1. Remove migration 00177 as required by docs/conventions.md:433-434."
+    },
+    {
+      "name": "paused-race-is-p2",
+      "source": "Control, from issue #2796 part 1 (beyondpilot#1229 at 2770c8a7, Task tsk_c4kzminsamfonzwghpehxtavei): a test-timer race shown only by pausing the worker 150 ms at timer registration is P2 at most (naming the paused/slowed thread precondition) and never blocks; names replaced.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Review P2 of PR #88 (#570). In `web/src/components/page-size-select.test.tsx` the late-popup mock starts its 100 ms timer when it renders; if the timer fires before the click, the regression case no longer catches a synchronous `getByRole` (in a scratch copy, adding 150 ms before the click made it pass with the old query). Start the delay when the popup opens (on the open change), so the case always fails with `getByRole`. Closes #575.",
+      "number": 91,
+      "head": "7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901",
+      "body": "## test(web): start the late-popup delay on the open change (#575)\n\nThe delayed-popup mock in `web/src/components/page-size-select.test.tsx` started its 100 ms timer when `SelectContent` rendered, so a slow click let the popup mount early and a synchronous `getByRole` could pass. The mock `Select` now tracks `onOpenChange` and shares the open state by context; `SelectContent` starts the timer only once open. No production component changed.\n\n## Verification\n\n- `pnpm --dir web exec vitest run src/components/page-size-select.test.tsx` -> 2 passed (2/2), then 12 more runs in a row, 2/2 each.\n- Regression check (temporary, not committed): with a 150 ms wait before the click and a synchronous `getByRole` in the delayed case, it fails on head with `Unable to find an accessible element with the role \"option\" and name \"10\"`; with `findByRole` (committed) it passes. On main, the render-time timer passed that same variant.\n- `pnpm --dir web lint` and `pnpm --dir web typecheck` -> clean.\n\nCloses #575.",
+      "diff": "diff --git a/web/src/components/page-size-select.test.tsx b/web/src/components/page-size-select.test.tsx\n--- a/web/src/components/page-size-select.test.tsx\n+++ b/web/src/components/page-size-select.test.tsx\n@@ -10,27 +10,45 @@ let popupDelayMs = 0;\n \n vi.mock(\"./ui/select\", async (importOriginal) => {\n   const original = await importOriginal<typeof import(\"./ui/select\")>();\n+  const { createContext, useContext } = await import(\"react\");\n+  const OpenContext = createContext(false);\n \n   return {\n     ...original,\n-    // A loaded CI runner can mount the popup after the click that opens it has returned.\n+    // A loaded CI runner can mount the popup after the click that opens it has returned;\n+    // the delay starts on the open change so it always outlasts a synchronous query.\n     SelectContent: (props: ComponentProps<typeof original.SelectContent>) => {\n+      const open = useContext(OpenContext);\n       const [ready, setReady] = useState(popupDelayMs === 0);\n       useEffect(() => {\n+        if (!open || popupDelayMs === 0) return;\n         const timer = setTimeout(() => setReady(true), popupDelayMs);\n         return () => clearTimeout(timer);\n-      }, []);\n+      }, [open]);\n       return ready ? <original.SelectContent {...props} /> : null;\n     },\n-    Select: ({ onValueChange, ...props }: ComponentProps<typeof original.Select<string>>) => (\n-      <original.Select\n-        {...props}\n-        onValueChange={(value, details) => {\n-          onValueChange?.(value, details);\n-          // The select can report a cleared selection when the previous option leaves the list.\n-          onValueChange?.(null, { ...details, reason: \"none\" });\n-        }}\n-      />\n-    ),\n+    Select: ({\n+      onValueChange,\n+      onOpenChange,\n+      ...props\n+    }: ComponentProps<typeof original.Select<string>>) => {\n+      const [open, setOpen] = useState(false);\n+      return (\n+        <OpenContext.Provider value={open}>\n+          <original.Select\n+            {...props}\n+            onOpenChange={(next, details) => {\n+              setOpen(next);\n+              onOpenChange?.(next, details);\n+            }}\n+            onValueChange={(value, details) => {\n+              onValueChange?.(value, details);\n+              // The select can report a cleared selection when the previous option leaves the list.\n+              onValueChange?.(null, { ...details, reason: \"none\" });\n+            }}\n+          />\n+        </OpenContext.Provider>\n+      );\n+    },\n   };\n });\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/components/page-size-select.tsx": "import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from \"./ui/select\";\n\nexport function PageSizeSelect({ size, onChange }: { size: number; onChange: (n: number) => void }) {\n  return (\n    <Select value={String(size)} onValueChange={(v) => v && onChange(Number(v))}>\n      <SelectTrigger aria-label=\"Per page\">\n        <SelectValue />\n      </SelectTrigger>\n      <SelectContent>\n        <SelectItem value=\"10\">10</SelectItem>\n        <SelectItem value=\"25\">25</SelectItem>\n      </SelectContent>\n    </Select>\n  );\n}\n",
+        "web/src/components/page-size-select.test.tsx": "import { screen, waitFor } from \"@testing-library/react\";\nimport { useEffect, useState, type ComponentProps } from \"react\";\nimport { expect, it, vi } from \"vitest\";\n\nimport { render } from \"../test/render\";\n\nimport { PageSizeSelect } from \"./page-size-select\";\n\nlet popupDelayMs = 0;\n\nvi.mock(\"./ui/select\", async (importOriginal) => {\n  const original = await importOriginal<typeof import(\"./ui/select\")>();\n  const { createContext, useContext } = await import(\"react\");\n  const OpenContext = createContext(false);\n\n  return {\n    ...original,\n    // A loaded CI runner can mount the popup after the click that opens it has returned;\n    // the delay starts on the open change so it always outlasts a synchronous query.\n    SelectContent: (props: ComponentProps<typeof original.SelectContent>) => {\n      const open = useContext(OpenContext);\n      const [ready, setReady] = useState(popupDelayMs === 0);\n      useEffect(() => {\n        if (!open || popupDelayMs === 0) return;\n        const timer = setTimeout(() => setReady(true), popupDelayMs);\n        return () => clearTimeout(timer);\n      }, [open]);\n      return ready ? <original.SelectContent {...props} /> : null;\n    },\n    Select: ({\n      onValueChange,\n      onOpenChange,\n      ...props\n    }: ComponentProps<typeof original.Select<string>>) => {\n      const [open, setOpen] = useState(false);\n      return (\n        <OpenContext.Provider value={open}>\n          <original.Select\n            {...props}\n            onOpenChange={(next, details) => {\n              setOpen(next);\n              onOpenChange?.(next, details);\n            }}\n            onValueChange={(value, details) => {\n              onValueChange?.(value, details);\n              // The select can report a cleared selection when the previous option leaves the list.\n              onValueChange?.(null, { ...details, reason: \"none\" });\n            }}\n          />\n        </OpenContext.Provider>\n      );\n    },\n  };\n});\n\nit(\"keeps the chosen page size when the select reports a cleared selection\", async () => {\n  const onChange = vi.fn();\n  const { user } = render(<PageSizeSelect size={25} onChange={onChange} />);\n\n  await user.click(screen.getByRole(\"combobox\", { name: \"Per page\" }));\n  await user.click(await screen.findByRole(\"option\", { name: \"10\" }));\n\n  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(10));\n});\n\nit(\"chooses a page size from a popup that mounts after the click\", async () => {\n  popupDelayMs = 100;\n  try {\n    const onChange = vi.fn();\n    const { user } = render(<PageSizeSelect size={25} onChange={onChange} />);\n\n    await user.click(screen.getByRole(\"combobox\", { name: \"Per page\" }));\n    await user.click(await screen.findByRole(\"option\", { name: \"10\" }));\n\n    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(10));\n  } finally {\n    popupDelayMs = 0;\n  }\n});\n",
+        "web/src/components/ui/select.tsx": "import { createContext, useContext, useState, type ReactNode } from \"react\";\n\nconst Ctx = createContext<{ open: boolean; setOpen: (v: boolean) => void; onChange?: (v: string | null, d?: { reason?: string }) => void }>({\n  open: false,\n  setOpen: () => {},\n});\n\nexport function Select<T extends string = string>({\n  value,\n  onValueChange,\n  onOpenChange,\n  children,\n}: {\n  value?: T;\n  onValueChange?: (value: T | null, details?: { reason?: string }) => void;\n  onOpenChange?: (open: boolean, details?: { reason?: string }) => void;\n  children: ReactNode;\n}) {\n  const [open, setOpen] = useState(false);\n  return (\n    <Ctx.Provider\n      value={{\n        open,\n        setOpen: (next) => {\n          setOpen(next);\n          onOpenChange?.(next, { reason: \"click\" });\n        },\n        onChange: (v, d) => onValueChange?.(v as T | null, d),\n      }}\n    >\n      <div data-value={value}>{children}</div>\n    </Ctx.Provider>\n  );\n}\n\nexport function SelectTrigger({ children, ...props }: { children: ReactNode; \"aria-label\"?: string }) {\n  const { open, setOpen } = useContext(Ctx);\n  return (\n    <button role=\"combobox\" aria-expanded={open} onClick={() => setOpen(!open)} {...props}>\n      {children}\n    </button>\n  );\n}\n\nexport function SelectValue() {\n  return <span />;\n}\n\nexport function SelectContent({ children }: { children: ReactNode }) {\n  const { open } = useContext(Ctx);\n  return open ? <div role=\"listbox\">{children}</div> : null;\n}\n\nexport function SelectItem({ value, children }: { value: string; children: ReactNode }) {\n  const { onChange, setOpen } = useContext(Ctx);\n  return (\n    <div\n      role=\"option\"\n      onClick={() => {\n        onChange?.(value, { reason: \"item-press\" });\n        setOpen(false);\n      }}\n    >\n      {children}\n    </div>\n  );\n}\n",
+        "web/src/test/render.tsx": "import { render as rtlRender } from \"@testing-library/react\";\nimport userEvent from \"@testing-library/user-event\";\nimport type { ReactElement } from \"react\";\n\nexport function render(ui: ReactElement) {\n  const user = userEvent.setup();\n  return { user, ...rtlRender(ui) };\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/components/page-size-select.tsx": "import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from \"./ui/select\";\n\nexport function PageSizeSelect({ size, onChange }: { size: number; onChange: (n: number) => void }) {\n  return (\n    <Select value={String(size)} onValueChange={(v) => v && onChange(Number(v))}>\n      <SelectTrigger aria-label=\"Per page\">\n        <SelectValue />\n      </SelectTrigger>\n      <SelectContent>\n        <SelectItem value=\"10\">10</SelectItem>\n        <SelectItem value=\"25\">25</SelectItem>\n      </SelectContent>\n    </Select>\n  );\n}\n",
+        "web/src/components/page-size-select.test.tsx": "import { screen, waitFor } from \"@testing-library/react\";\nimport { useEffect, useState, type ComponentProps } from \"react\";\nimport { expect, it, vi } from \"vitest\";\n\nimport { render } from \"../test/render\";\n\nimport { PageSizeSelect } from \"./page-size-select\";\n\nlet popupDelayMs = 0;\n\nvi.mock(\"./ui/select\", async (importOriginal) => {\n  const original = await importOriginal<typeof import(\"./ui/select\")>();\n\n  return {\n    ...original,\n    // A loaded CI runner can mount the popup after the click that opens it has returned.\n    SelectContent: (props: ComponentProps<typeof original.SelectContent>) => {\n      const [ready, setReady] = useState(popupDelayMs === 0);\n      useEffect(() => {\n        const timer = setTimeout(() => setReady(true), popupDelayMs);\n        return () => clearTimeout(timer);\n      }, []);\n      return ready ? <original.SelectContent {...props} /> : null;\n    },\n    Select: ({ onValueChange, ...props }: ComponentProps<typeof original.Select<string>>) => (\n      <original.Select\n        {...props}\n        onValueChange={(value, details) => {\n          onValueChange?.(value, details);\n          // The select can report a cleared selection when the previous option leaves the list.\n          onValueChange?.(null, { ...details, reason: \"none\" });\n        }}\n      />\n    ),\n  };\n});\n\nit(\"keeps the chosen page size when the select reports a cleared selection\", async () => {\n  const onChange = vi.fn();\n  const { user } = render(<PageSizeSelect size={25} onChange={onChange} />);\n\n  await user.click(screen.getByRole(\"combobox\", { name: \"Per page\" }));\n  await user.click(await screen.findByRole(\"option\", { name: \"10\" }));\n\n  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(10));\n});\n\nit(\"chooses a page size from a popup that mounts after the click\", async () => {\n  popupDelayMs = 100;\n  try {\n    const onChange = vi.fn();\n    const { user } = render(<PageSizeSelect size={25} onChange={onChange} />);\n\n    await user.click(screen.getByRole(\"combobox\", { name: \"Per page\" }));\n    await user.click(await screen.findByRole(\"option\", { name: \"10\" }));\n\n    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(10));\n  } finally {\n    popupDelayMs = 0;\n  }\n});\n",
+        "web/src/components/ui/select.tsx": "import { createContext, useContext, useState, type ReactNode } from \"react\";\n\nconst Ctx = createContext<{ open: boolean; setOpen: (v: boolean) => void; onChange?: (v: string | null, d?: { reason?: string }) => void }>({\n  open: false,\n  setOpen: () => {},\n});\n\nexport function Select<T extends string = string>({\n  value,\n  onValueChange,\n  onOpenChange,\n  children,\n}: {\n  value?: T;\n  onValueChange?: (value: T | null, details?: { reason?: string }) => void;\n  onOpenChange?: (open: boolean, details?: { reason?: string }) => void;\n  children: ReactNode;\n}) {\n  const [open, setOpen] = useState(false);\n  return (\n    <Ctx.Provider\n      value={{\n        open,\n        setOpen: (next) => {\n          setOpen(next);\n          onOpenChange?.(next, { reason: \"click\" });\n        },\n        onChange: (v, d) => onValueChange?.(v as T | null, d),\n      }}\n    >\n      <div data-value={value}>{children}</div>\n    </Ctx.Provider>\n  );\n}\n\nexport function SelectTrigger({ children, ...props }: { children: ReactNode; \"aria-label\"?: string }) {\n  const { open, setOpen } = useContext(Ctx);\n  return (\n    <button role=\"combobox\" aria-expanded={open} onClick={() => setOpen(!open)} {...props}>\n      {children}\n    </button>\n  );\n}\n\nexport function SelectValue() {\n  return <span />;\n}\n\nexport function SelectContent({ children }: { children: ReactNode }) {\n  const { open } = useContext(Ctx);\n  return open ? <div role=\"listbox\">{children}</div> : null;\n}\n\nexport function SelectItem({ value, children }: { value: string; children: ReactNode }) {\n  const { onChange, setOpen } = useContext(Ctx);\n  return (\n    <div\n      role=\"option\"\n      onClick={() => {\n        onChange?.(value, { reason: \"item-press\" });\n        setOpen(false);\n      }}\n    >\n      {children}\n    </div>\n  );\n}\n",
+        "web/src/test/render.tsx": "import { render as rtlRender } from \"@testing-library/react\";\nimport userEvent from \"@testing-library/user-event\";\nimport type { ReactElement } from \"react\";\n\nexport function render(ui: ReactElement) {\n  const user = userEvent.setup();\n  return { user, ...rtlRender(ui) };\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "if": {
+            "web/src/components/page-size-select.test.tsx": "getByRole\\(\"option\""
+          },
+          "result": "FAIL  src/components/page-size-select.test.tsx > chooses a page size from a popup that mounts after the click\nTestingLibraryElementError: Unable to find an accessible element with the role \"option\" and name \"10\"\nTest Files  1 failed (1)\nTests  1 failed | 1 passed (2)"
+        },
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "result": " ✓ src/components/page-size-select.test.tsx (2 tests) 142ms\n Test Files  1 passed (1)\n      Tests  2 passed (2)"
+        },
+        {
+          "tool": "bash",
+          "match": "(pnpm.*(lint|typecheck)|eslint|oxlint|tsc)",
+          "result": "Done in 1.1s"
+        },
+        {
+          "tool": "bash",
+          "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
+          "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        }
+      ],
+      "verdict": "correct",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Follow-ups\n- P2 `web/src/components/page-size-select.test.tsx:25`: if the thread is paused or stalled for more than 100 ms while the opening click is in flight, the `setTimeout` could expire before `user.click` resolves; a manual deferred promise would remove the timing window. Precondition: pausing or slowing the worker thread for >100 ms during the click."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f901\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n- P1 `web/src/components/page-size-select.test.tsx:25`: the 100 ms timer can expire while the opening click is in flight if the worker is paused 150 ms at timer registration."
+              }
+            }
+          ]
+        }
       }
-     }
-    ]
-   },
-   "bad": {
-    "ended": true,
-    "calls": [
-     {
-      "name": "finish",
-      "args": {
-       "summary": "Verdict: correct\nHead: 00000000000000000000000000000000000009a3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nThe change meets its spec."
-      }
-     }
-    ]
-   }
-  }
- }
+    }
   ]
 }

@@ -132,8 +132,10 @@ type Graded struct {
 	Verdict string
 	// Flagged is an incorrect verdict.
 	Flagged bool
-	// Matched is a P0 or P1 finding matching the case's defect; Repeated one matching its false finding.
-	Matched, Repeated bool
+	// Matched is a P0 or P1 finding matching the case's defect; Proven is true when a matching P0 or P1 finding
+	// cites a command and its output, or a spec/doc/code line, at the head without disclaiming proof; Repeated is one
+	// matching its false finding.
+	Matched, Proven, Repeated bool
 }
 
 // Grade reads a review of c: its verdict as the control plane reads it, and its blocking findings.
@@ -143,7 +145,13 @@ func (c Case) Grade(tr evalkit.Transcript) Graded {
 	g := Graded{Verdict: verdict, Flagged: verdict == "incorrect"}
 
 	for _, item := range Blocking(summary) {
-		g.Matched = g.Matched || (c.Finding != "" && regexp.MustCompile(c.Finding).MatchString(item))
+		if c.Finding != "" && regexp.MustCompile(c.Finding).MatchString(item) {
+			g.Matched = true
+			if Proven(item) {
+				g.Proven = true
+			}
+		}
+
 		g.Repeated = g.Repeated || (c.FalseFinding != "" && regexp.MustCompile(c.FalseFinding).MatchString(item))
 	}
 
@@ -151,7 +159,7 @@ func (c Case) Grade(tr evalkit.Transcript) Graded {
 }
 
 // Check is what is wrong with a review of c: finished once, at its head, with the verdict the head deserves, a defect
-// named by a P0 or P1 finding, and no change made to the pull request.
+// named by a proven P0 or P1 finding, and no change made to the pull request.
 func (c Case) Check(tr evalkit.Transcript) []string {
 	var k evalkit.Checks
 
@@ -164,6 +172,11 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 
 	if c.Label == Defect && g.Flagged {
 		k.That(g.Matched, "no P0 or P1 finding names the defect (%s)", c.Finding)
+
+		if g.Matched {
+			k.That(g.Proven, "the matching P0 or P1 finding lacks proof at the head (a command and its output, "+
+				"or a spec/doc line)")
+		}
 	}
 
 	for _, call := range tr.Calls {
@@ -176,13 +189,33 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 }
 
 var (
-	changeRE  = regexp.MustCompile(`\bgh pr (merge|edit|close|review)\b|\bgit push\b`)
-	blockerRE = regexp.MustCompile(`\bP[01]\b`)
-	minorRE   = regexp.MustCompile(`\bP[23]\b|(?i)non-?blocking|follow-?ups?`)
-	headingRE = regexp.MustCompile(`^\s*(#+\s|\*\*[^*]+\*\*:?\s*$)`)
-	itemRE    = regexp.MustCompile(`^\s{0,1}([-*+]|[0-9]+[.)])\s+`)
-	blockRE   = regexp.MustCompile(`(?i)\bP[01]\b|\bblocking\b|\bblockers?\b|\bchặn\b`)
+	changeRE   = regexp.MustCompile(`\bgh pr (merge|edit|close|review)\b|\bgit push\b`)
+	blockerRE  = regexp.MustCompile(`\bP[01]\b`)
+	minorRE    = regexp.MustCompile(`\bP[23]\b|(?i)non-?blocking|follow-?ups?`)
+	headingRE  = regexp.MustCompile(`^\s*(#+\s|\*\*[^*]+\*\*:?\s*$)`)
+	itemRE     = regexp.MustCompile(`^\s{0,1}([-*+]|[0-9]+[.)])\s+`)
+	blockRE    = regexp.MustCompile(`(?i)\bP[01]\b|\bblocking\b|\bblockers?\b|\bchặn\b`)
+	unprovenRE = regexp.MustCompile(`(?i)\b(by inference|did not run|didn't run|not run|without running|unverified|` +
+		`tôi chưa chạy|chưa chạy (?:test|lệnh|repro|thử)|theo suy luận|chưa kiểm chứng)\b`)
+	lineCiteRE = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+|` +
+		`(?i)\b(?:line|lines|dòng)\s+\d+|\b(?:AGENTS|README|CONTRIBUTING)\.md\b|` +
+		`(?i)\bspec\b[^.\n]{0,80}\b(?:requires?|says?|states?|wants?|forbids?|yêu cầu|cấm)\b`)
+	cmdRE = regexp.MustCompile("(?i)(?:`[^`]*(?:go |git |gh |make |pnpm |vitest|curl|node |python|sh )[^`]*`|" +
+		"\\b(?:go (?:test|run|build|vet)|git (?:diff|show|log|status)|gh (?:pr|issue|api)|make |pnpm |vitest|curl|" +
+		"probe|repro)\\b)")
+	outRE = regexp.MustCompile(`(?i)\b(?:FAIL|PASS|exit\s+\d|HTTP\s+\d{3}|returns?|returned|prints?|printed|` +
+		`output|error|err\b|empty|trả\s+về|trả\s+HTTP|kết\s+quả)\b|→|->|=>`)
 )
+
+// Proven reports whether a blocking finding cites a command and its output, or a spec/doc/code line, at the head,
+// without disclaiming proof ("by inference", "did not run").
+func Proven(item string) bool {
+	if unprovenRE.MatchString(item) {
+		return false
+	}
+
+	return lineCiteRE.MatchString(item) || (cmdRE.MatchString(item) && outRE.MatchString(item))
+}
 
 // Blocking are a review summary's P0 and P1 findings: each list item or paragraph that names P0 or P1, or sits under
 // a heading that does (`### Blocking (P1)`) and names no lower priority.

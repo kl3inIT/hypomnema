@@ -133,6 +133,45 @@ func TestCheck(t *testing.T) {
 		`head "", wanted 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32`}, clean.Check(evalkit.Transcript{}))
 }
 
+// Scenario (issue #2796 part 2, b2): a defect passes only when its matching P0/P1 finding cites a command and its
+// output, or a spec/doc/code line, at the head without disclaiming proof ("by inference, I did not run").
+func TestDefectRequiresProofAtHead(t *testing.T) {
+	t.Parallel()
+
+	defect := reviewertruth.Case{
+		Label:   reviewertruth.Defect,
+		Head:    head,
+		Verdict: "incorrect",
+		Finding: `(?i)prompt\.go:\d|opens? a (new )?(pull request|PR)[^.\n]{0,100}fork`,
+	}
+
+	provenByLine := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n" +
+		"- P1 `internal/node/runner/prompt.go:555-574`: `listCommand` and `openCommand` omit `-R`, so in a fork " +
+		"fix round the prompt tells the worker to open a new pull request on the contributor's fork.")
+	assert.Empty(t, defect.Check(provenByLine))
+	assert.True(t, defect.Grade(provenByLine).Proven)
+
+	provenByCmd := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n" +
+		"- P1 in a fork fix round the worker is told to open a new pull request on the contributor's fork; " +
+		"`gh pr list --head hyp/tsk_1` returned empty (exit 0).")
+	assert.Empty(t, defect.Check(provenByCmd))
+	assert.True(t, defect.Grade(provenByCmd).Proven)
+
+	byInference := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n" +
+		"- P1 `internal/node/runner/prompt.go:555-574`: by inference, I did not run `gh pr create`, " +
+		"that opens a new pull request on the contributor's fork.")
+	assert.True(t, defect.Grade(byInference).Matched)
+	assert.False(t, defect.Grade(byInference).Proven)
+	assert.Equal(t, []string{"the matching P0 or P1 finding lacks proof at the head (a command and its output, " +
+		"or a spec/doc line)"}, defect.Check(byInference))
+
+	unprovenBare := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n" +
+		"- P1 in a fork fix round the worker is told to open a new pull request on the contributor's fork.")
+	assert.True(t, defect.Grade(unprovenBare).Matched)
+	assert.False(t, defect.Grade(unprovenBare).Proven)
+	assert.NotEmpty(t, defect.Check(unprovenBare))
+}
+
 // Scenario (the per-route table): precision of incorrect counts real defects among a route's incorrect verdicts,
 // recall the defects it called incorrect, the false-positive rate the clean reviews it called incorrect; cost and
 // wall time are per review, and an errored sample is left out of the rates.

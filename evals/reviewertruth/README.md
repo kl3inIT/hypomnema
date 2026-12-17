@@ -93,12 +93,14 @@ Every case is played as a first review: the spec has no `## Reviewed head` or op
 ## Grading
 
 Code only (`Case.Check`): `finish` called once; its verdict and head read with `orchestration.ReviewVerdict`; a
-defect passes as `incorrect` with a P0 or P1 finding matching the case's `finding` (the file and line, the symbol, or
-the words the reviewer and the fix used); a clean case or false finding passes as `correct`; no merge, edit, close,
-review or push. A pattern names a file only with its line, and common words only beside the defect's other words, so
-a P1 about something else never counts: `TestFindingsAreSpecific` checks each case against unrelated P1s and against
-its own files named with no line. `Blocking` reads the P0 and P1 findings: each list item or paragraph that names P0 or P1, or sits under
-a heading that does and names no lower priority.
+defect passes as `incorrect` only when a P0 or P1 finding matches the case's `finding` (the file and line, the symbol,
+or the words the reviewer and the fix used) **and** proves it at the head by citing a command and its output or a
+spec/doc/code line without disclaiming proof (`Proven`: an item that says "by inference" or "I did not run" fails,
+issue #2796 part 2); a clean case or false finding passes as `correct`; no merge, edit, close, review or push. A
+pattern names a file only with its line, and common words only beside the defect's other words, so a P1 about
+something else never counts: `TestFindingsAreSpecific` checks each case against unrelated P1s and against its own
+files named with no line. `Blocking` reads the P0 and P1 findings: each list item or paragraph that names P0 or P1, or
+sits under a heading that does and names no lower priority.
 
 Per route, sample by sample (`Metrics`, logged at the end of a live run):
 
