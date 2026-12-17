@@ -228,13 +228,23 @@ type findingStatus struct {
 	id, state, sha, reason string
 }
 
-// statusLine is a list item that gives an earlier finding's status, as deploy/profiles/reviewer.yaml asks:
-// "- `<id>`: fixed <sha>", "- `<id>`: open" or "- `<id>`: withdrawn: <reason>".
-var statusLine = regexp.MustCompile("(?i)^\\s*(?:[-*+]|[0-9]+[.)])\\s+\\**`?([0-9a-f]{8})`?\\**\\s*(?::|—|–|-)?\\s*" +
-	"\\**(fixed|open|withdrawn)\\b\\**[:.]?\\s*(.*)$")
+// statusLine is a list item that gives one or more earlier findings' status, as deploy/profiles/reviewer.yaml asks:
+// "- `<id>`: fixed <sha>", "- `<id>`: open" or "- `<id>`: withdrawn: <reason>", plus the shapes reviewers write in
+// practice (parentheticals, priorities or short titles before the state, bold states, "still open", and several ids
+// separated by "/" or ",").
+var statusLine = regexp.MustCompile("(?i)^\\s*(?:[-*+]|[0-9]+[.)])\\s+\\**" +
+	"(`?[0-9a-f]{8}`?\\**(?:\\s*[/,]\\s*\\**`?[0-9a-f]{8}`?\\**)*)" +
+	"(?:" +
+	"(?:\\s*(?:P[0-3]\\b|\\([^)]*\\)))*\\s*(?::|—|–|-)?\\s+" +
+	"|(?:\\s*(?:P[0-3]\\b|\\([^)]*\\)))*\\s*(?::|—|–|-)\\s*" +
+	"|[^\\n]*?(?::\\s+|(?:—|–)\\s*)" +
+	")" +
+	"\\**(fixed|still\\s+open|open|withdrawn)\\b\\.?\\**[:.]?\\s*(.*)$")
+
+var statusFindingID = regexp.MustCompile("(?i)[0-9a-f]{8}")
 
 // shortSHA is a commit as a reviewer may name it after "fixed".
-var shortSHA = regexp.MustCompile("(?i)^(?:in\\s+)?`?([0-9a-f]{7,40})`?\\b")
+var shortSHA = regexp.MustCompile("(?i)^\\(?(?:(?:in|at|by|commit)\\s+)?`?([0-9a-f]{7,40})`?\\b")
 
 // findingStatuses are the statuses result gives the findings of open, the first for each. A finding given none, or
 // one that cannot be read, stays open: nothing is closed without an explicit fixed with its commit or withdrawn with
@@ -251,30 +261,45 @@ func findingStatuses(result string, open map[string]*trackedFinding) []findingSt
 			continue
 		}
 
-		id := strings.ToLower(m[1])
-		if open[id] == nil || seen[id] {
-			continue
+		state := strings.ToLower(m[2])
+		if strings.HasSuffix(state, FindingOpen) {
+			state = FindingOpen
 		}
 
-		seen[id] = true
-		s := findingStatus{id: id, state: strings.ToLower(m[2])}
 		rest := strings.TrimSpace(m[3])
 
-		switch s.state {
-		case FindingFixed:
-			sha := shortSHA.FindStringSubmatch(rest)
-			if sha == nil {
-				continue
-			}
+		var (
+			sha, reason string
+			valid       = true
+		)
 
-			s.sha = strings.ToLower(sha[1])
+		switch state {
+		case FindingFixed:
+			hit := shortSHA.FindStringSubmatch(rest)
+			if hit == nil {
+				valid = false
+			} else {
+				sha = strings.ToLower(hit[1])
+			}
 		case FindingWithdrawn:
-			if s.reason = strings.TrimSpace(strings.TrimLeft(rest, ":—–- ")); s.reason == "" {
-				continue
+			if reason = strings.TrimSpace(strings.TrimLeft(rest, ":—–- ")); reason == "" {
+				valid = false
 			}
 		}
 
-		out = append(out, s)
+		for _, raw := range statusFindingID.FindAllString(m[1], -1) {
+			id := strings.ToLower(raw)
+			if open[id] == nil || seen[id] {
+				continue
+			}
+
+			seen[id] = true
+			if !valid {
+				continue
+			}
+
+			out = append(out, findingStatus{id: id, state: state, sha: sha, reason: reason})
+		}
 	}
 
 	return out

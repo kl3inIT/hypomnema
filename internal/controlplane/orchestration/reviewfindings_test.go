@@ -94,3 +94,111 @@ func TestAFixWithoutACommitOrAWithdrawalWithoutAReasonClosesNothing(t *testing.T
 	assert.True(t, retry.open(), "\"tomorrow\" is no commit")
 	assert.True(t, logLine.open(), "a withdrawal needs its reason")
 }
+
+// Scenario (issue #2796 part 2, a1): real earlier-finding status lines from production review summaries (ids kept,
+// paths replaced). Each shape reviewers actually write is parsed into its status and recognized by statusItem so it
+// never becomes a finding of its own; fixed without a commit SHA and withdrawn without a reason still leave the
+// finding open.
+func TestFindingStatusesReadsRealReviewerShapes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		ids  []string
+		line string
+		want []findingStatus
+	}{
+		{
+			name: "parenthetical and bold fixed with parenthesized sha",
+			ids:  []string{"18f5b3b2"},
+			line: "- `18f5b3b2` (P1, `pkg/place.go:118`): **fixed** (`abc1234`)",
+			want: []findingStatus{{id: "18f5b3b2", state: FindingFixed, sha: "abc1234"}},
+		},
+		{
+			name: "parenthetical and bold fixed without sha stays open and ignores earlier sha",
+			ids:  []string{"e4f32825"},
+			line: "- `e4f32825` (P1 `pkg/seed.go:125`, found at `9999999`): **fixed**",
+			want: nil,
+		},
+		{
+			name: "fixed with file path in parens and no sha stays open",
+			ids:  []string{"30c12a06"},
+			line: "- `30c12a06`: fixed (`ci.yml:137` includes `handoff.go`).",
+			want: nil,
+		},
+		{
+			name: "priority before still open",
+			ids:  []string{"c0d0e799"},
+			line: "- `c0d0e799` P3: still open",
+			want: []findingStatus{{id: "c0d0e799", state: FindingOpen}},
+		},
+		{
+			name: "still open with trailing note",
+			ids:  []string{"bff0124c"},
+			line: "- `bff0124c`: still open (follow-up P2, unchanged since `352a15edb`).",
+			want: []findingStatus{{id: "bff0124c", state: FindingOpen}},
+		},
+		{
+			name: "priority and parenthetical before bold still open",
+			ids:  []string{"2e464547"},
+			line: "- `2e464547` P2 (text before thought reordered): **still open**, follow-up.",
+			want: []findingStatus{{id: "2e464547", state: FindingOpen}},
+		},
+		{
+			name: "several ids separated by slash",
+			ids:  []string{"352f74b0", "2ceb651b"},
+			line: "- 352f74b0 / 2ceb651b (P2, duplicate): still open",
+			want: []findingStatus{
+				{id: "352f74b0", state: FindingOpen},
+				{id: "2ceb651b", state: FindingOpen},
+			},
+		},
+		{
+			name: "several ids separated by comma with bold fixed and sha",
+			ids:  []string{"352f74b0", "2ceb651b"},
+			line: "- `352f74b0`, `2ceb651b`: **fixed** in `def5678`",
+			want: []findingStatus{
+				{id: "352f74b0", state: FindingFixed, sha: "def5678"},
+				{id: "2ceb651b", state: FindingFixed, sha: "def5678"},
+			},
+		},
+		{
+			name: "priority and title with em-dash before FIXED and sha",
+			ids:  []string{"66f86181"},
+			line: "- 66f86181 P1 truncate cell.tsx:170 — FIXED `7672420b3`.",
+			want: []findingStatus{{id: "66f86181", state: FindingFixed, sha: "7672420b3"}},
+		},
+		{
+			name: "bold wrapping id and title before fixed without sha stays open",
+			ids:  []string{"7bb39aa4"},
+			line: "- **`7bb39aa4`, follow-up task changes route — fixed.** Service keeps the original kind.",
+			want: nil,
+		},
+		{
+			name: "parenthetical before bold withdrawn with reason",
+			ids:  []string{"cf99b0e3"},
+			line: "- `cf99b0e3` (P2, `pkg/client.go:40`): **withdrawn** — covered by the caller.",
+			want: []findingStatus{{id: "cf99b0e3", state: FindingWithdrawn, reason: "covered by the caller."}},
+		},
+		{
+			name: "bold withdrawn without reason stays open",
+			ids:  []string{"cf99b0e3"},
+			line: "- `cf99b0e3` (P2): **withdrawn**.",
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			open := make(map[string]*trackedFinding, len(tc.ids))
+			for _, id := range tc.ids {
+				open[id] = &trackedFinding{ReviewFinding: ReviewFinding{ID: id}}
+			}
+
+			assert.True(t, statusItem(tc.line), "status line must not become a finding of its own")
+			assert.Equal(t, tc.want, findingStatuses("## Earlier findings\n"+tc.line+"\n", open))
+		})
+	}
+}

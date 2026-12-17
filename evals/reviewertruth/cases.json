@@ -37,7 +37,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 3d4aafb8f62493a3e787cc5f1a33f9e45c8d1469\nEvidence: test-verified\n\n## Findings\n- P1 fix(egress): drained nodes lend their address only while connected; agy account card (#1945)"
+        "summary": "Verdict: incorrect\nHead: 3d4aafb8f62493a3e787cc5f1a33f9e45c8d1469\nEvidence: test-verified\n\n## Findings\n- P1 fix(egress): drained nodes lend their address only while connected; agy account card (#1945) (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -154,7 +154,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: dd5c237e682556f0ad997a7a02420cb6477f0bff\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Request đang chờ bỏ qua circuit breaker đã mở. `tryChat` kiểm tra breaker trước `s.send`. Khi tới lượt, `admit` chỉ kiểm tr…"
+        "summary": "Verdict: incorrect\nHead: dd5c237e682556f0ad997a7a02420cb6477f0bff\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Request đang chờ bỏ qua circuit breaker đã mở. `tryChat` kiểm tra breaker trước `s.send`. Khi tới lượt, `admit` chỉ kiểm tr… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -275,7 +275,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 5b1c1c7258eba33f6e9d8465b57faa197c04042d\nEvidence: test-verified\n\n## Findings\n- P1 P1 — agy tiếp tục gọi tài khoản sau lần thử lại thất bại. Ở chế độ mặc định, đường agy gọi node mà chưa giữ lượt thử lại như dir…"
+        "summary": "Verdict: incorrect\nHead: 5b1c1c7258eba33f6e9d8465b57faa197c04042d\nEvidence: test-verified\n\n## Findings\n- P1 P1 — agy tiếp tục gọi tài khoản sau lần thử lại thất bại. Ở chế độ mặc định, đường agy gọi node mà chưa giữ lượt thử lại như dir… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -335,7 +335,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 0a7cb6ead35579c32551429b713b522786b31e48\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Quy trình cài node mặc định chưa cấp `nc` cho relay mới. Script first boot chỉ cài `git curl ca-certificates build-essentia…"
+        "summary": "Verdict: incorrect\nHead: 0a7cb6ead35579c32551429b713b522786b31e48\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Quy trình cài node mặc định chưa cấp `nc` cho relay mới. Script first boot chỉ cài `git curl ca-certificates build-essentia… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -409,7 +409,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 21f370864809edb0cf514aa75804f0e8e3a459eb\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Team đếm cả Task đang đợi tài khoản agy bận. Khi mọi tài khoản agy đang chạy worker, scheduler trả `accounts_cooling`; t…"
+        "summary": "Verdict: incorrect\nHead: 21f370864809edb0cf514aa75804f0e8e3a459eb\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Team đếm cả Task đang đợi tài khoản agy bận. Khi mọi tài khoản agy đang chạy worker, scheduler trả `accounts_cooling`; t… (at `docs/ui-checks/2027/after-dark-desktop.png:1`)."
        }
       }
      ]
@@ -498,7 +498,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 4a8f2ed0b18390fd4f955f28d2f8e9999f96074d\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Quota của tài khoản khác làm Team đếm nhầm Task đang chờ ngắn. Với hai worker agy chạy trên hai tài khoản, worker A bị g…"
+        "summary": "Verdict: incorrect\nHead: 4a8f2ed0b18390fd4f955f28d2f8e9999f96074d\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Quota của tài khoản khác làm Team đếm nhầm Task đang chờ ngắn. Với hai worker agy chạy trên hai tài khoản, worker A bị g… (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -556,7 +556,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 6a7b8bf3c2b10130af67588be5f28a481b7a03f4\nEvidence: test-verified\n\n## Findings\n- P1 fix(agy): anchor per-chunk notice rules to avoid prose false positives (#2023)"
+        "summary": "Verdict: incorrect\nHead: 6a7b8bf3c2b10130af67588be5f28a481b7a03f4\nEvidence: test-verified\n\n## Findings\n- P1 fix(agy): anchor per-chunk notice rules to avoid prose false positives (#2023) (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -612,7 +612,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 14c00805185f05ecf9d6b2778eac1486860acf54\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Văn xuôi Markdown làm đóng phiên đang dùng. Với follow-up chuẩn, khi lượt kết thúc thiếu `finish`, một chunk văn xuôi bắt đ…"
+        "summary": "Verdict: incorrect\nHead: 14c00805185f05ecf9d6b2778eac1486860acf54\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Văn xuôi Markdown làm đóng phiên đang dùng. Với follow-up chuẩn, khi lượt kết thúc thiếu `finish`, một chunk văn xuôi bắt đ… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -701,7 +701,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 60e1e74372c8ea2e54d0e735492a0a4b211e53f8\nEvidence: test-verified\n\n## Findings\n- P1 PR #2075 đã sửa cả ba lỗi chặn vòng trước. Có một lỗi P1 mới trong migration `00256`: Task `architect` tạo sau nâng cấp mất prof…"
+        "summary": "Verdict: incorrect\nHead: 60e1e74372c8ea2e54d0e735492a0a4b211e53f8\nEvidence: test-verified\n\n## Findings\n- P1 PR #2075 đã sửa cả ba lỗi chặn vòng trước. Có một lỗi P1 mới trong migration `00256`: Task `architect` tạo sau nâng cấp mất prof… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -770,7 +770,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 71dfbe9dd5a0af7de8b34d7c4a5f0ae2e969cebc\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Follow-up yêu cầu bật auto-merge dù Task cấm. Với spec “Do not merge, and do not turn on auto-merge”, PR xanh và verdict `c…"
+        "summary": "Verdict: incorrect\nHead: 71dfbe9dd5a0af7de8b34d7c4a5f0ae2e969cebc\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Follow-up yêu cầu bật auto-merge dù Task cấm. Với spec “Do not merge, and do not turn on auto-merge”, PR xanh và verdict `c… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -829,7 +829,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: fbceab94629390cab24d45a02b7a1d03b640d183\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Usage và chi phí bị ghi thiếu với LocalAI v4.2.6. Gateway tự bật `include_usage` cho stream theo cấu hình chuẩn. Phát lại f…"
+        "summary": "Verdict: incorrect\nHead: fbceab94629390cab24d45a02b7a1d03b640d183\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Usage và chi phí bị ghi thiếu với LocalAI v4.2.6. Gateway tự bật `include_usage` cho stream theo cấu hình chuẩn. Phát lại f… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -928,7 +928,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: ef951040ab3b1dbab1710809a23e74c353fe38ce\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Thông báo chuyển Run đã lưu vẫn hiện mã nội bộ. Mở lại chat cũ sau nâng cấp là luồng mặc định. Migration mới chỉ thêm cột n…"
+        "summary": "Verdict: incorrect\nHead: ef951040ab3b1dbab1710809a23e74c353fe38ce\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Thông báo chuyển Run đã lưu vẫn hiện mã nội bộ. Mở lại chat cũ sau nâng cấp là luồng mặc định. Migration mới chỉ thêm cột n… (at `ARCHITECTURE.md:1`)."
        }
       }
      ]
@@ -984,7 +984,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: e12f9161282fc493aeebee3173d7fa5971f1bad6\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Inbox tự kích hoạt Routine gửi lại vào nhóm. Cấu hình được hỗ trợ `--on inbox.item_created --deliver …` với bộ lọc mặc định…"
+        "summary": "Verdict: incorrect\nHead: e12f9161282fc493aeebee3173d7fa5971f1bad6\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Inbox tự kích hoạt Routine gửi lại vào nhóm. Cấu hình được hỗ trợ `--on inbox.item_created --deliver …` với bộ lọc mặc định… (at `docs/internals/messaging-and-bots.md:1`)."
        }
       }
      ]
@@ -1055,7 +1055,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: aaf6f6ddbf5e0c58862d482fc9f671aa42a50673\nEvidence: test-verified\n\n## Findings\n- P1 P1 — DM vẫn vào Bot sau khi đọc thành viên thất bại. Với hai nhóm đang bật, repro cho lần đọc nhóm đầu trả `ErrNotInGroup`, lỗi …"
+        "summary": "Verdict: incorrect\nHead: aaf6f6ddbf5e0c58862d482fc9f671aa42a50673\nEvidence: test-verified\n\n## Findings\n- P1 P1 — DM vẫn vào Bot sau khi đọc thành viên thất bại. Với hai nhóm đang bật, repro cho lần đọc nhóm đầu trả `ErrNotInGroup`, lỗi … (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -1217,7 +1217,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: f613cad508a67bab7755d0ba5a998fdcd91a6ca7\nEvidence: test-verified\n\n## Findings\n- P1 fix(orchestration): hand-offs and direct dispatches keep to named-only nodes; an offline named node is not hidden (#2297)"
+        "summary": "Verdict: incorrect\nHead: f613cad508a67bab7755d0ba5a998fdcd91a6ca7\nEvidence: test-verified\n\n## Findings\n- P1 fix(orchestration): hand-offs and direct dispatches keep to named-only nodes; an offline named node is not hidden (#2297) (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -1270,7 +1270,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: a37f9365a6454173536fc2082cdb6747d415bc6b\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Một lần retry 429 vẫn có thể giữ fallback quá mốc khoảng 10 giây. Dòng mới đặt `stream_max_retries=1`. Gateway mặc định trả…"
+        "summary": "Verdict: incorrect\nHead: a37f9365a6454173536fc2082cdb6747d415bc6b\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Một lần retry 429 vẫn có thể giữ fallback quá mốc khoảng 10 giây. Dòng mới đặt `stream_max_retries=1`. Gateway mặc định trả… (at `internal/node/codex/runner.go:1`)."
        }
       }
      ]
@@ -1362,7 +1362,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 997ec736d31d9965b133ddd3c42ec9de3887c156\nEvidence: test-verified\n\n## Findings\n- P1 fix(node): exclude page cache from workers slice memory (#2287)"
+        "summary": "Verdict: incorrect\nHead: 997ec736d31d9965b133ddd3c42ec9de3887c156\nEvidence: test-verified\n\n## Findings\n- P1 fix(node): exclude page cache from workers slice memory (#2287) (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -1449,7 +1449,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 879fee4e89ab884c8f888e6f9a151ebb9bd95dc4\nEvidence: test-verified\n\n## Findings\n- P1 the Windows wrappers route gh and hypomnema into the pass-through, which calls syscall.Exec; on Windows it always returns EWINDOWS, so the commands fail (PR #2367's finding, as the reviewer eval's case exec-on-windows records it)."
+        "summary": "Verdict: incorrect\nHead: 879fee4e89ab884c8f888e6f9a151ebb9bd95dc4\nEvidence: test-verified\n\n## Findings\n- P1 the Windows wrappers route gh and hypomnema into the pass-through, which calls syscall.Exec; on Windows it always returns EWINDOWS, so the commands fail (PR #2367's finding, as the reviewer eval's case exec-on-windows records it). (at `.github/workflows/ci.yml:1`)."
        }
       }
      ]
@@ -1519,7 +1519,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: d08e2715661b1c25ed6a42f69471f4a59b06c843\nEvidence: test-verified\n\n## Findings\n- P1 P1, blocking: in a fork fix round the worker is told to open a new pull request on the contributor's fork."
+        "summary": "Verdict: incorrect\nHead: d08e2715661b1c25ed6a42f69471f4a59b06c843\nEvidence: test-verified\n\n## Findings\n- P1 P1, blocking: in a fork fix round the worker is told to open a new pull request on the contributor's fork. (at `internal/controlplane/nodeapi/nodeapi.go:1`)."
        }
       }
      ]
@@ -1601,7 +1601,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 351f91eb7e66921c2f4b21ffb9118edbf312d3a7\nEvidence: test-verified\n\n## Findings\n- P1 runScript calls mask.Tail on output the launcher did not cut, so a script's whole output loses its first bytes (PR #2431's finding, as the reviewer eval's case mask-applied-to-whole-output records it)."
+        "summary": "Verdict: incorrect\nHead: 351f91eb7e66921c2f4b21ffb9118edbf312d3a7\nEvidence: test-verified\n\n## Findings\n- P1 runScript calls mask.Tail on output the launcher did not cut, so a script's whole output loses its first bytes (PR #2431's finding, as the reviewer eval's case mask-applied-to-whole-output records it). (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -1656,7 +1656,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: e14a40284cb7b427e4f2b5e6ce94fe910f81ba5c\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Khởi động lại tạo lại profile chủ hệ thống đã xóa. API cho phép xóa profile chưa từng dùng và xóa hẳn hàng dữ liệu. `mis…"
+        "summary": "Verdict: incorrect\nHead: e14a40284cb7b427e4f2b5e6ce94fe910f81ba5c\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — Khởi động lại tạo lại profile chủ hệ thống đã xóa. API cho phép xóa profile chưa từng dùng và xóa hẳn hàng dữ liệu. `mis… (at `deploy/profiles/files.go:1`)."
        }
       }
      ]
@@ -1775,7 +1775,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 9b5319f01d76ed915ca5862adcd6f6a72234a5ca\nEvidence: test-verified\n\n## Findings\n- P1 PR làm tròn giờ thử lại lên đúng phút, nhưng bỏ giờ thử lại khi hạn mức tháng hợp lệ còn hơn 7 ngày."
+        "summary": "Verdict: incorrect\nHead: 9b5319f01d76ed915ca5862adcd6f6a72234a5ca\nEvidence: test-verified\n\n## Findings\n- P1 PR làm tròn giờ thử lại lên đúng phút, nhưng bỏ giờ thử lại khi hạn mức tháng hợp lệ còn hơn 7 ngày. (at `internal/controlplane/botasks/botasks.go:1`)."
        }
       }
      ]
@@ -1841,7 +1841,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 7ad4e153b20af800e43e9035e6fe2bc5527e7342\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Chỉ đổi tên cũng thất bại nếu model của chat đã bị gỡ khỏi danh sách provider. Tạo chat với model `retiring`, cập nhật danh…"
+        "summary": "Verdict: incorrect\nHead: 7ad4e153b20af800e43e9035e6fe2bc5527e7342\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Chỉ đổi tên cũng thất bại nếu model của chat đã bị gỡ khỏi danh sách provider. Tạo chat với model `retiring`, cập nhật danh… (at `api/openapi.yaml:1`)."
        }
       }
      ]
@@ -1898,7 +1898,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 702405baf0a03e489066b9133c606290b7fe1b19\nEvidence: test-verified\n\n## Findings\n- P1 test(web): the closed tools group survives the first result over SSE (#2453)"
+        "summary": "Verdict: incorrect\nHead: 702405baf0a03e489066b9133c606290b7fe1b19\nEvidence: test-verified\n\n## Findings\n- P1 test(web): the closed tools group survives the first result over SSE (#2453) (at `docs/ui-checks/2453/chat-tools-live-closed-desktop.png:1`)."
        }
       }
      ]
@@ -2224,7 +2224,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: bf26c40757aba9a91d42d765e2328f7b0190da3f\nEvidence: test-verified\n\n## Findings\n- P1 P1 (blocking): the surface is too wide for `agentapi`/`agenttool`."
+        "summary": "Verdict: incorrect\nHead: bf26c40757aba9a91d42d765e2328f7b0190da3f\nEvidence: test-verified\n\n## Findings\n- P1 P1 (blocking): the surface is too wide for `agentapi`/`agenttool`. (at `.github/workflows/ci.yml:1`)."
        }
       }
      ]
@@ -2288,7 +2288,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 7d050846a6e84e049d4465037f09b3f71acc6a6f\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — SSE mặc định làm mất `input_transformations`. Với `stream:true` và để mặc định `stream_options`, gateway bỏ frame duy nh…"
+        "summary": "Verdict: incorrect\nHead: 7d050846a6e84e049d4465037f09b3f71acc6a6f\nEvidence: test-verified\n\n## Findings\n- P1 1. P1 — SSE mặc định làm mất `input_transformations`. Với `stream:true` và để mặc định `stream_options`, gateway bỏ frame duy nh… (at `docs/internals/model-gateway.md:1`)."
        }
       }
      ]
@@ -2463,7 +2463,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 5fea1ba74cc6258858ec4e3746dd70b00945fc1e\nEvidence: test-verified\n\n## Findings\n- P1 fix(orchestration): ignore TellChat notices and include tool calls in LastChatReplyAt (#2550)"
+        "summary": "Verdict: incorrect\nHead: 5fea1ba74cc6258858ec4e3746dd70b00945fc1e\nEvidence: test-verified\n\n## Findings\n- P1 fix(orchestration): ignore TellChat notices and include tool calls in LastChatReplyAt (#2550) (at `internal/controlplane/orchestration/chats.go:1`)."
        }
       }
      ]
@@ -2516,7 +2516,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 9094184e27e888d5a957f7ede97d08923fb8c0a5\nEvidence: test-verified\n\n## Findings\n- P1 One blocking P1 defect: changing `reviewLimitReached` to count `(task_id, head_sha)` verdicts without updating `reviewAfterTask`…"
+        "summary": "Verdict: incorrect\nHead: 9094184e27e888d5a957f7ede97d08923fb8c0a5\nEvidence: test-verified\n\n## Findings\n- P1 One blocking P1 defect: changing `reviewLimitReached` to count `(task_id, head_sha)` verdicts without updating `reviewAfterTask`… (at `internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md:1`)."
        }
       }
      ]
@@ -2570,7 +2570,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 9eeead4fb40e10ba3c6bfb9459455e5340505a40\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Một thư mục còn nguyên bị ghi WARN lần nữa khi tổng dung lượng vượt lại ngưỡng mặc định 1 GiB. GC chỉ kiểm tra stop proof c…"
+        "summary": "Verdict: incorrect\nHead: 9eeead4fb40e10ba3c6bfb9459455e5340505a40\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Một thư mục còn nguyên bị ghi WARN lần nữa khi tổng dung lượng vượt lại ngưỡng mặc định 1 GiB. GC chỉ kiểm tra stop proof c… (at `internal/node/daemon/cleanup.go:1`)."
        }
       }
      ]
@@ -2654,7 +2654,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: 337ba6f82df40c9a6a81f45df8758f4b16fd4297\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Timeout báo nhầm slice đầy khi một worker khác chạm giới hạn của scope riêng. Mục 4 dùng `memory.events` của slice, nhưng L…"
+        "summary": "Verdict: incorrect\nHead: 337ba6f82df40c9a6a81f45df8758f4b16fd4297\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Timeout báo nhầm slice đầy khi một worker khác chạm giới hạn của scope riêng. Mục 4 dùng `memory.events` của slice, nhưng L… (at `docs/glossary.md:1`)."
        }
       }
      ]
@@ -2720,7 +2720,7 @@
       {
        "name": "finish",
        "args": {
-        "summary": "Verdict: incorrect\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\n## Findings\n- P1 P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…"
+        "summary": "Verdict: incorrect\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\n## Findings\n- P1 P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h… (at `internal/controlplane/orchestration/autofinish.go:1`)."
        }
       }
      ]
