@@ -683,3 +683,62 @@ func TestTaskDispatchesIsBoundedToTranscriptAnswerBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(rawHuge), TranscriptAnswerBytes)
 }
+
+// Scenario (issue #2819 review): when earlier Dispatches together hold more than 200 short messages and more than 200
+// short notices whose combined length still fits inside the 36,000-rune hand-off budget, the hand-off reads further
+// batches and keeps every fitting item rather than stopping at 200 across the Task.
+func TestHandoffKeepsAllFittingItemsBeyondBatchLimit(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "batch-fit", Profile: "writer", Spec: "do batch fit"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	var firstItems []Item
+	for i := range 101 {
+		firstItems = append(firstItems,
+			Item{Seq: int64(2*i + 1), Kind: ItemMessage, Text: fmt.Sprintf("d1-m%03d", i)},
+			Item{Seq: int64(2*i + 2), Kind: ItemNotice, Text: fmt.Sprintf("d1-n%03d", i)},
+		)
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, firstItems)
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	call2 := w.begin(second.ID)
+
+	var secondItems []Item
+	for i := range 101 {
+		secondItems = append(secondItems,
+			Item{Seq: int64(2*i + 1), Kind: ItemMessage, Text: fmt.Sprintf("d2-m%03d", i)},
+			Item{Seq: int64(2*i + 2), Kind: ItemNotice, Text: fmt.Sprintf("d2-n%03d", i)},
+		)
+	}
+
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, secondItems)
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(third.ID).Spec
+
+	assert.Contains(t, spec, "[1] worker: d1-m000")
+	assert.Contains(t, spec, "[2] notice: d1-n000")
+	assert.Contains(t, spec, "[201] worker: d2-m100")
+	assert.Contains(t, spec, "[202] notice: d2-n100")
+	assert.NotContains(t, spec, "Left out to fit:")
+}
