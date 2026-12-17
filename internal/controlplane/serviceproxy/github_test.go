@@ -71,7 +71,12 @@ func TestWhatGhAsksGitHubIsAnActionOfTheCatalog(t *testing.T) {
 		{http.MethodPut, "api.github.com", "/repos/o/r/pulls/684/merge", "github.pulls.merge"},
 		{http.MethodPatch, "api.github.com", "/repos/o/r/issues/7", "github.issues.write"},
 		{http.MethodPost, "api.github.com", "/repos/o/r/actions/workflows/ci.yml/dispatches", "github.actions.write"},
-		{http.MethodGet, "api.github.com", "/graphql", "github.unlisted"},
+		{http.MethodGet, "api.github.com", "/graphql", "github.other.read"},
+		{http.MethodGet, "api.github.com", "/repos/o/r/search/code", "github.other.read"},
+		{http.MethodHead, "api.github.com", "/repos/o/r/search/code", "github.other.read"},
+		{http.MethodPost, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
+		{http.MethodPatch, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
+		{http.MethodDelete, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
 		{http.MethodGet, "results-receiver.actions.githubusercontent.com", "/rest/runs/10e8/logs", "github.logs"},
 		{http.MethodGet, "productionresultssa6.blob.core.windows.net", "/actions-results/10e8/job/logs.txt",
 			"github.logs"},
@@ -1023,4 +1028,53 @@ func TestAnOwnerNamedWithAHyphenIsResolved(t *testing.T) {
 		nil).Status)
 	assert.Empty(t, w.approvals(""), "nobody is asked")
 	assert.Len(t, w.service.received(), 3)
+}
+
+// Scenario (issue #2820): on api.github.com, an unlisted GET or HEAD is github.other.read and is sent on without
+// asking, while any other unlisted method stays github.unlisted and asks.
+func TestUnlistedGitHubRESTReadsRunAndWritesAsk(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GET and HEAD run as github.other.read", func(t *testing.T) {
+		t.Parallel()
+
+		w, gh := githubWorld(t, 100*time.Millisecond)
+
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			got := gh.do(method, "/repos/o/r/search/code", "", nil)
+			assert.Equal(t, http.StatusOK, got.Status, method)
+		}
+
+		assert.Empty(t, w.approvals(""), "unlisted GET and HEAD ask nobody")
+
+		received := w.service.received()
+		require.Len(t, received, 2)
+		assert.Equal(t, http.MethodGet, received[0].Method)
+		assert.Equal(t, "https://api.github.com/repos/o/r/search/code", received[0].URL)
+		assert.Equal(t, http.MethodHead, received[1].Method)
+		assert.Equal(t, "https://api.github.com/repos/o/r/search/code", received[1].URL)
+		assert.Contains(t, w.logs.String(), "action=github.other.read")
+	})
+
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		t.Run(method+" stays github.unlisted and asks", func(t *testing.T) {
+			t.Parallel()
+
+			w, gh := githubWorld(t, time.Minute)
+			answered := make(chan answer, 1)
+
+			go func() {
+				answered <- gh.do(method, "/repos/o/r/search/code", "application/json", []byte(`{}`))
+			}()
+
+			asked := w.pending()
+			assert.Equal(t, "github.unlisted", asked.Action)
+			assert.Empty(t, w.service.received(), "nothing is sent while the owner has not answered")
+
+			_, err := w.proxy.Decide(t.Context(), asked.ID, false, "")
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusForbidden, (<-answered).Status)
+			assert.Empty(t, w.service.received())
+		})
+	}
 }

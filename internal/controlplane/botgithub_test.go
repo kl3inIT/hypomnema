@@ -306,3 +306,54 @@ func TestABotLimitedToRepositoriesInTwoInstallationsIsRefused(t *testing.T) {
 	assert.Contains(t, body, "different installations")
 	assert.Len(t, w.gh.Requests(), sent, "nothing is sent to GitHub when repositories span two installations")
 }
+
+// Scenario (issue #2820, Refs #2249): a Bot limited to o/a keeps its limit on an unlisted GET to another repository,
+// both by name (/repos/o/b/...) and by id (/repositories/{id}/...).
+func TestABotLimitedToItsRepositoriesKeepsItsLimitOnUnlistedGET(t *testing.T) {
+	t.Parallel()
+
+	t.Run("by name", func(t *testing.T) {
+		t.Parallel()
+
+		w := newRepoWorld(t)
+		bot, chat := w.botChat(limitedTo("o/a"))
+		gh := w.ghOf(chat, bot)
+
+		status, _ := gh.get("repos/o/b/search/code")
+		assert.Equal(t, http.StatusNotFound, status, "GitHub hides o/b from a token limited to o/a")
+		assert.Equal(t, "Bearer "+githubapptest.Token(len(w.gh.Scopes())), w.lastAuth("/repos/o/b/search/code"))
+
+		approvals, err := w.svc.ListApprovals(t.Context(), orchestration.ApprovalFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, approvals, "an unlisted GET asks nobody")
+
+		for _, r := range w.gh.Requests() {
+			assert.NotEqual(t, "Bearer "+connToken, r.Auth, "the Connection's token never reaches GitHub: %s", r.Path)
+		}
+	})
+
+	t.Run("by id", func(t *testing.T) {
+		t.Parallel()
+
+		w := newRepoWorld(t)
+		bot, chat := w.botChat(limitedTo("o/a"))
+		gh := w.ghOf(chat, bot)
+
+		status, body := gh.get(fmt.Sprintf("repositories/%d/search/code", w.gh.RepositoryID("o/b")))
+		assert.Equal(t, http.StatusForbidden, status, "refused lookup answers repository-access error at once")
+		assert.Contains(t, body, "does not have access to repository id")
+
+		lookup := fmt.Sprintf("/repositories/%d", w.gh.RepositoryID("o/b"))
+		require.NotEmpty(t, w.lastAuth(lookup), "the id is looked up with the limited token")
+		assert.Empty(t, w.lastAuth(fmt.Sprintf("/repositories/%d/search/code", w.gh.RepositoryID("o/b"))),
+			"the unlisted GET itself is never sent")
+
+		approvals, err := w.svc.ListApprovals(t.Context(), orchestration.ApprovalFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, approvals, "no approval is recorded when the lookup refuses")
+
+		for _, r := range w.gh.Requests() {
+			assert.NotEqual(t, "Bearer "+connToken, r.Auth, "the Connection's token never reaches GitHub: %s", r.Path)
+		}
+	})
+}
