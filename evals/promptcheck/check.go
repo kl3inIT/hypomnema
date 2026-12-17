@@ -713,12 +713,15 @@ func extractVerificationSection(body string) string {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 
-		// A "# comment" inside a fenced code block is not a heading (CommonMark: a fence closes with
-		// the same character, at least as long as the opening run).
+		// A "# comment" inside a fenced code block is not a heading (CommonMark §4.5: a backtick fence's info
+		// string cannot contain backticks, and a fence closes with the same character, at least as long as the
+		// opening run).
 		if m := fenceRE.FindString(trimmed); m != "" {
 			switch {
 			case fence == "":
-				fence = m
+				if m[0] != '`' || !strings.ContainsRune(trimmed[len(m):], '`') {
+					fence = m
+				}
 			case m[0] == fence[0] && len(m) >= len(fence) && strings.TrimLeft(trimmed, m[:1]) == "":
 				fence = ""
 			}
