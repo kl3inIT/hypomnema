@@ -1099,3 +1099,179 @@ func TestCleanupKeptLogEarlyArrivalAtCapDoesNotEvictExisting(t *testing.T) {
 	assert.Len(t, d.kept.logged, len(existingIDs))
 	assert.Empty(t, keptWarnIDs())
 }
+
+func TestCleanBatchUsesControlPlaneKeepReasonsAndFallsBackForOldControlPlane(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	wtRoot := filepath.Join(root, "worktrees")
+	runID := platform.NewID("run")
+	noRecordTask := platform.NewID("tsk")
+	unsettledTask := platform.NewID("tsk")
+	legacyCPTask := platform.NewID("tsk")
+	for _, taskID := range []string{noRecordTask, unsettledTask, legacyCPTask} {
+		require.NoError(t, os.MkdirAll(filepath.Join(wtRoot, runID, taskID), 0o700))
+	}
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	d := New(Config{
+		WorktreeRoot: wtRoot,
+		Maintenance: &Maintenance{
+			NodeHome:   root,
+			ShimRoot:   filepath.Join(root, "run"),
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	go func() {
+		protected := []string{}
+		for msg := range out {
+			var check nodeproto.CleanupCheck
+			if json.Unmarshal(msg.Payload, &check) != nil {
+				continue
+			}
+			var kept []nodeproto.KeptWorktree
+			for _, p := range check.Paths {
+				switch p.TaskID {
+				case noRecordTask:
+					kept = append(kept, nodeproto.KeptWorktree{WorktreePath: p, Reason: nodeproto.KeepNoRecord})
+				case unsettledTask:
+					kept = append(kept, nodeproto.KeptWorktree{WorktreePath: p, Reason: nodeproto.KeepDispatchNotSettled})
+				case legacyCPTask:
+					// Simulate an older control plane that omits Kept reasons: node falls back to KeepOpenRun.
+				}
+			}
+			acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &protected, Kept: kept}
+		}
+	}()
+	t.Cleanup(func() { close(out) })
+
+	report := d.cleanupPass(ctx, out, acks)
+	assert.ElementsMatch(t, []ReportItem{
+		{Class: ClassWorktree, ID: runID + "/" + noRecordTask, Reason: KeepNoRecord},
+		{Class: ClassWorktree, ID: runID + "/" + unsettledTask, Reason: KeepDispatchNotSettled},
+		{Class: ClassWorktree, ID: runID + "/" + legacyCPTask, Reason: KeepOpenRun},
+	}, report.Kept)
+}
+
+func TestCleanupFailedLogsOnceUntilReasonChanges(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+	dspID := platform.NewID("dsp")
+	tmpDir := filepath.Join(shimRoot, dspID, "tmp")
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	failErr := os.ErrPermission
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return failErr
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	type logEntry struct {
+		Event  string `json:"event"`
+		Class  string `json:"class"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+		Failed int    `json:"failed"`
+	}
+	runSweep := func() (failedLogs []logEntry, summary logEntry) {
+		t.Helper()
+		logBuf.Reset()
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e logEntry
+			require.NoError(t, json.Unmarshal(line, &e))
+			switch e.Event {
+			case "node.cleanup_failed":
+				failedLogs = append(failedLogs, e)
+			case "node.cleanup_report":
+				summary = e
+			}
+		}
+		return failedLogs, summary
+	}
+
+	// Sweep 1: failed item is logged once and counted in the summary.
+	failed, summary := runSweep()
+	require.Len(t, failed, 1)
+	assert.Equal(t, ClassDispatchTemp, failed[0].Class)
+	assert.Equal(t, dspID, failed[0].ID)
+	assert.Equal(t, 1, summary.Failed)
+
+	// Sweep 2: same item and same reason is not logged again, but still counted in the summary.
+	failed, summary = runSweep()
+	assert.Empty(t, failed, "repeated failure with the same reason must not log again")
+	assert.Equal(t, 1, summary.Failed)
+
+	// Sweep 3: when the reason changes, the item is logged again.
+	failErr = errors.New("directory not empty")
+	failed, summary = runSweep()
+	require.Len(t, failed, 1)
+	assert.Equal(t, 1, summary.Failed)
+
+	// Sweep 4: item is removed; its remembered entry is dropped.
+	require.NoError(t, os.RemoveAll(tmpDir))
+	failed, summary = runSweep()
+	assert.Empty(t, failed)
+	assert.Equal(t, 0, summary.Failed)
+
+	// Sweep 5: if it reappears and fails again, it is logged again.
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+	failed, summary = runSweep()
+	require.Len(t, failed, 1)
+	assert.Equal(t, 1, summary.Failed)
+}

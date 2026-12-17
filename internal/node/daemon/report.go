@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // The classes of what a cleanup pass looks at, and the reasons it keeps one. The reasons are Hermes' keep-* words
@@ -32,9 +33,14 @@ const (
 	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
 	ClassLeftovers = "leftovers"
 
-	KeepInUse   = "in-use"
-	KeepOpenRun = "open-run"
-	KeepDirty   = "dirty"
+	KeepInUse              = "in-use"
+	KeepOpenRun            = nodeproto.KeepOpenRun
+	KeepDispatchNotSettled = nodeproto.KeepDispatchNotSettled
+	KeepNoRecord           = nodeproto.KeepNoRecord
+	KeepOtherNode          = nodeproto.KeepOtherNode
+	KeepPathMismatch       = nodeproto.KeepPathMismatch
+	KeepNotAccepted        = nodeproto.KeepNotAccepted
+	KeepDirty              = "dirty"
 	// KeepStopUnproven keeps what an ended Dispatch used, its temp directory, its worktree or the pnpm store, while
 	// its worker's stop is not proven (issue #1705); the report's reason says why after it (stopUnproven).
 	KeepStopUnproven = "stop-unproven"
