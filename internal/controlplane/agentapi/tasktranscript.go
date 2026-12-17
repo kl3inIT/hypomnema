@@ -37,9 +37,10 @@ func taskTranscriptTool(a agent) (agenttool.BrowserTool, bool) {
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"dispatch":{"type":"string","description":"A Dispatch of your task, as the hand-off or the list ` +
 			`names it; leave it out to list them."},` +
-			`"after":{"type":"integer","minimum":0,"description":"Read the items after this seq; 0 when left out."},` +
-			`"limit":{"type":"integer","minimum":1,"maximum":100,"description":"At most this many items; 20 when ` +
-			`left out."},` +
+			`"after":{"type":"integer","minimum":0,"description":"With dispatch, read items after this seq; without ` +
+			`dispatch, pass next_after to page the Dispatch list; 0 when left out."},` +
+			`"limit":{"type":"integer","minimum":1,"maximum":100,"description":"At most this many items or Dispatches; ` +
+			`20 for items or 100 for Dispatches when left out."},` +
 			`"max_chars":{"type":"integer","minimum":1,"maximum":20000,"description":"Cut each item's text at ` +
 			`this many characters; 2000 when left out."}}}`),
 	}, true
