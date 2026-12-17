@@ -1,10 +1,8 @@
 package orchestration
 
 import (
-	"bytes"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // A Claude account Anthropic refused for good (issue #1763).
@@ -224,27 +223,42 @@ func TestTheAccountRefusedMigrationGoesDownAndUp(t *testing.T) {
 	require.Error(t, err, "a code nobody knows")
 }
 
-// Scenario (issue #2433): a gateway-backed Dispatch settling with CoolingAuth does not try to tell the owner that
-// the synthetic "gateway" account was turned off, so no spurious account_off_untold warning is logged.
-func TestGatewayDispatchAuthCoolingDoesNotLogAccountOffUntold(t *testing.T) {
-	w := roleWorld(t)
+// Scenario (issues #2433, #2813): a gateway-backed Dispatch settling with CoolingAuth does not cool or turn off the
+// synthetic "gateway" account (or any real account) and holds the pinned Task via NotBefore rather than treating
+// "gateway" as a refused worker account.
+func TestGatewayDispatchAuthCoolingDoesNotRefuseOrCoolGateway(t *testing.T) {
+	t.Parallel()
 
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	w := roleWorld(t)
+	ctx := t.Context()
 
 	created := w.tasks(NewTask{Ref: "gw-auth", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 	out := w.schedule().Created
 	require.Len(t, out, 1)
 	d := w.dispatchOf(out[0])
+	require.Equal(t, profilestore.GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
+
 	call := w.begin(d.ID)
 	require.NoError(t, w.finish(call, Outcome{
 		Class:  FailureRateLimited,
 		Result: Result{CoolingCode: CoolingAuth, Summary: "auth refused"},
 	}))
-	assert.Equal(t, TaskReady, w.task(created.ID).Status)
-	assert.NotContains(t, buf.String(), "account_off_untold")
+
+	task := w.task(created.ID)
+	assert.Equal(t, TaskReady, task.Status)
+	require.NotNil(t, task.NotBefore, "a gateway auth failure holds the pinned Task instead of marking gateway refused")
+	assert.Equal(t, t0.Add(RateLimitCooldown), *task.NotBefore)
+
+	_, cooling, err := w.s.AccountCooldown(ctx, "codex", profilestore.GatewayAccountRef)
+	require.NoError(t, err)
+	assert.False(t, cooling, "the gateway cools its own accounts, not the synthetic gateway ref")
+
+	accounts, err := w.s.ListAccounts(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, accounts)
+	for _, a := range accounts {
+		assert.Equal(t, AccountActive, a.Status, "account %s stays active", a.ID)
+	}
 }
 
 // Scenario (issue #2806): open "Account refused" Inbox items created before this change are closed as done once by
@@ -331,4 +345,139 @@ func TestTheMigrationClosesOpenRefusedAccountInboxItems(t *testing.T) {
 		assert.Equal(t, 1, kept.Revision, id)
 		assert.Empty(t, kept.Events, id)
 	}
+}
+
+// Scenario (issue #2813): any non-closed "Account refused" Inbox item left after 00303 (in open, doing, review, or
+// proposed, including items with a work attempt or approval_id) is closed as done by the follow-up migration with its
+// work/approval fields cleared, while already-closed refused-account items, deactivated-workspace notices, and
+// unrelated items stay untouched.
+func TestTheMigrationClosesRemainingRefusedAccountInboxItems(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, _ := databaseAt(t, migrationBefore(t, "_close_remaining_refused_account_inbox_items.sql"))
+
+	type seed struct {
+		id, state, title, sourceKind, sourceID, createdByKind, createdBy, assigneeKind, assignee string
+		snoozedUntil, workStartedAt, closedAt                                                    any
+		workAttempt, workKind, workID, workBot, approvalID, idempotencyKey, idempotencyHash      any
+	}
+
+	for _, r := range []seed{
+		{
+			id: "tdo_refused_open", state: "open", snoozedUntil: int64(9999999999999),
+			title:      "Account refused: claude account a@example.com is off",
+			sourceKind: "account", sourceID: "claude:acc_1", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_1:1000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_refused_doing", state: "doing",
+			title:      "Account refused: claude account b@example.com is off",
+			sourceKind: "account", sourceID: "claude:acc_2", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "bot", assignee: "bot_1",
+			workAttempt: "att_1", workKind: "chat", workID: "cht_1", workBot: "bot_1", workStartedAt: int64(1000),
+			idempotencyKey: "hypomnema:account:claude:acc_2:2000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_refused_review", state: "review",
+			title:      "Account refused: antigravity account c@example.com is off",
+			sourceKind: "account", sourceID: "antigravity:acc_3", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "bot", assignee: "bot_1",
+			workAttempt: "att_2", workKind: "run", workID: "run_1", workBot: "bot_1", workStartedAt: int64(2000),
+			approvalID: "apr_1", idempotencyKey: "hypomnema:account:antigravity:acc_3:3000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_refused_proposed", state: "proposed",
+			title:      "Account refused: claude account d@example.com is off",
+			sourceKind: "account", sourceID: "claude:acc_4", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_4:4000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_refused_closed", state: "dropped", closedAt: int64(3500),
+			title:      "Account refused: claude account e@example.com is off",
+			sourceKind: "account", sourceID: "claude:acc_5", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "me", idempotencyKey: "hypomnema:account:claude:acc_5:5000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_workspace_off_doing", state: "doing",
+			title:      "Workspace deactivated by OpenAI: Codex account f@example.com is off",
+			sourceKind: "account", sourceID: "codex:ws_1", createdByKind: "system", createdBy: "accounts",
+			assigneeKind: "bot", assignee: "bot_1",
+			workAttempt: "att_3", workKind: "chat", workID: "cht_2", workBot: "bot_1", workStartedAt: int64(3000),
+			idempotencyKey: "hypomnema:account:codex:ws_1:6000", idempotencyHash: "account",
+		},
+		{
+			id: "tdo_unrelated_review", state: "review",
+			title:      "Account refused: follow up with support",
+			sourceKind: "owner", sourceID: "", createdByKind: "owner", createdBy: "",
+			assigneeKind: "bot", assignee: "bot_1",
+			workAttempt: "att_4", workKind: "run", workID: "run_2", workBot: "bot_1", workStartedAt: int64(4000),
+			approvalID: "apr_2",
+		},
+	} {
+		_, err := db.ExecContext(ctx, `INSERT INTO todos (
+				id, state, snoozed_until, title, source_kind, source_id,
+				created_by_kind, created_by, assignee_kind, assignee,
+				work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id,
+				idempotency_key, idempotency_hash, closed_at, created_at, updated_at
+			) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, 1, 1)`,
+			r.id, r.state, r.snoozedUntil, r.title, r.sourceKind, r.sourceID,
+			r.createdByKind, r.createdBy, r.assigneeKind, r.assignee,
+			r.workAttempt, r.workKind, r.workID, r.workBot, r.workStartedAt, r.approvalID,
+			r.idempotencyKey, r.idempotencyHash, r.closedAt)
+		require.NoError(t, err, r.id)
+	}
+
+	require.NoError(t, Migrate(ctx, db))
+	require.NoError(t, CheckSchema(ctx, db))
+
+	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
+
+	for _, tc := range []struct {
+		id, prevState string
+	}{
+		{"tdo_refused_open", "open"},
+		{"tdo_refused_doing", "doing"},
+		{"tdo_refused_review", "review"},
+		{"tdo_refused_proposed", "proposed"},
+	} {
+		got, err := s.Inbox().Get(ctx, tc.id)
+		require.NoError(t, err, tc.id)
+		assert.Equal(t, inboxstore.Done, got.State, tc.id)
+		assert.Nil(t, got.SnoozedUntil, tc.id)
+		assert.Nil(t, got.Work, tc.id)
+		assert.Empty(t, got.ApprovalID, tc.id)
+		assert.NotNil(t, got.ClosedAt, tc.id)
+		assert.Equal(t, 2, got.Revision, tc.id)
+		require.Len(t, got.Events, 1, tc.id)
+		assert.Equal(t, inboxstore.Actor{Kind: inboxstore.System, ID: "accounts"}, got.Events[0].Actor, tc.id)
+		assert.Equal(t, inboxstore.EventState, got.Events[0].Kind, tc.id)
+		assert.Equal(t, 2, got.Events[0].Revision, tc.id)
+		assert.JSONEq(t, fmt.Sprintf(`{"state":%q}`, tc.prevState), string(got.Events[0].Before), tc.id)
+		assert.JSONEq(t, `{"state":"done","reason":"Refused accounts are shown on the Models page without an Inbox item."}`,
+			string(got.Events[0].After), tc.id)
+	}
+
+	closed, err := s.Inbox().Get(ctx, "tdo_refused_closed")
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Dropped, closed.State)
+	assert.Equal(t, 1, closed.Revision)
+	assert.Empty(t, closed.Events)
+
+	wsOff, err := s.Inbox().Get(ctx, "tdo_workspace_off_doing")
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Doing, wsOff.State)
+	require.NotNil(t, wsOff.Work)
+	assert.Equal(t, "att_3", wsOff.Work.Attempt)
+	assert.Equal(t, 1, wsOff.Revision)
+	assert.Empty(t, wsOff.Events)
+
+	unrelated, err := s.Inbox().Get(ctx, "tdo_unrelated_review")
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Review, unrelated.State)
+	require.NotNil(t, unrelated.Work)
+	assert.Equal(t, "att_4", unrelated.Work.Attempt)
+	assert.Equal(t, "apr_2", unrelated.ApprovalID)
+	assert.Equal(t, 1, unrelated.Revision)
+	assert.Empty(t, unrelated.Events)
 }
