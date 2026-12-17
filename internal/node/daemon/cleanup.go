@@ -283,7 +283,7 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 			return tree.WorktreePath == path && len(tree.Accepted) > 0
 		})
 		if !confirmed {
-			r.kept(ClassWorktree, worktreeID(path), KeepOpenRun)
+			r.kept(ClassWorktree, worktreeID(path), keptWorktreeReason(ack.Kept, path))
 		}
 	}
 	for _, tree := range ack.Worktrees {
@@ -490,6 +490,7 @@ func (d *Daemon) cleanDocker(ctx context.Context, r *CleanupReport) {
 		if ctx.Err() != nil {
 			return
 		}
+		d.kept.markPresent(r.DryRun, ClassDocker, id)
 
 		if live[id] {
 			r.kept(ClassDocker, id, KeepInUse)
@@ -532,6 +533,17 @@ func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
 // worktreeID is a worktree's ids, <run>/<task>, as the record names it.
 func worktreeID(path nodeproto.WorktreePath) string {
 	return path.RunID + "/" + path.TaskID
+}
+
+// keptWorktreeReason returns the reason the control plane gave for not approving path, falling back to KeepOpenRun
+// when talking to an older control plane that omits Kept.
+func keptWorktreeReason(kept []nodeproto.KeptWorktree, path nodeproto.WorktreePath) string {
+	if idx := slices.IndexFunc(kept, func(k nodeproto.KeptWorktree) bool {
+		return k.WorktreePath == path && k.Reason != ""
+	}); idx >= 0 {
+		return kept[idx].Reason
+	}
+	return KeepOpenRun
 }
 
 // whileIdle runs the pnpm store's prune only while no worker is actually running: no Dispatch is live in

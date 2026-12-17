@@ -121,10 +121,11 @@ func TestWorktreeCleanupDoesNotRequireAShimForAnAcceptedDiskDecline(t *testing.T
 	finished := w.clock.now
 	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
 	w.advance(time.Hour)
-	approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
+	res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
 		RunID: w.run.ID, TaskID: task.ID, Path: path.Join("/srv/wt", w.run.ID, task.ID),
 	}})
 	require.NoError(t, err)
+	approved := res.Approved
 	require.Len(t, approved, 1)
 	assert.ElementsMatch(t, []string{offer.ID, dispatch.ID}, approved[0].Dispatches)
 	assert.Equal(t, []string{dispatch.ID}, approved[0].Accepted)
@@ -194,9 +195,9 @@ func TestWorktreeCleanupRequiresClosedRunAndSettledDispatches(t *testing.T) {
 	unknown.Path = path.Join("/srv/wt", unknown.RunID, unknown.TaskID)
 	check := func() []nodeproto.CleanupWorktree {
 		t.Helper()
-		approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
+		res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
 		require.NoError(t, err)
-		return approved
+		return res.Approved
 	}
 
 	first, err := w.s.Schedule(ctx)
@@ -301,17 +302,17 @@ func TestWorktreeCleanupDeletedNodeIdentity(t *testing.T) {
 	runOn := func(nodeID, wtRoot string, finishRun bool) (runID, taskID, dispatchID string, tree nodeproto.WorktreePath) {
 		t.Helper()
 		run := newRun(t, w.s)
-		tasks, err := w.s.CreateTasks(ctx, run.ID, []NewTask{{Ref: "work", Spec: "do work"}})
+		tasks, err := w.s.CreateTasks(t.Context(), run.ID, []NewTask{{Ref: "work", Spec: "do work"}})
 		require.NoError(t, err)
 		task := tasks[0]
 		tree = nodeproto.WorktreePath{RunID: run.ID, TaskID: task.ID, Path: path.Join(wtRoot, run.ID, task.ID)}
-		d, err := w.s.CreateDispatch(ctx, task.ID, specFor(nodeID, tree.Path))
+		d, err := w.s.CreateDispatch(t.Context(), task.ID, specFor(nodeID, tree.Path))
 		require.NoError(t, err)
 		call := w.accept(d)
-		require.NoError(t, w.s.ReportStarted(ctx, w.again(call), "pid:1", "sess"))
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(call), "pid:1", "sess"))
 		require.NoError(t, w.finish(call, success("done")))
 		if finishRun {
-			require.NoError(t, w.s.FinishRun(ctx, run.ID))
+			require.NoError(t, w.s.FinishRun(t.Context(), run.ID))
 		}
 		return run.ID, task.ID, d.ID, tree
 	}
@@ -392,14 +393,23 @@ func TestWorktreeCleanupDeletedNodeIdentity(t *testing.T) {
 	_, err = w.s.db.ExecContext(ctx, "UPDATE nodes SET status = 'deleted', deleted_at = 1 WHERE id = ?", oldUnsettled.ID)
 	require.NoError(t, err)
 
-	approved, protected, err := w.s.CheckWorktreeCleanupWithProtection(ctx, current.ID, []nodeproto.WorktreePath{
+	res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, current.ID, []nodeproto.WorktreePath{
 		oldFinishedTree, oldOpenTree, liveOtherTree, diffRootTree, sharedTree, unsettledTree,
 	})
 	require.NoError(t, err)
-	require.Len(t, approved, 1, "only the finished, settled worktree on a deleted same-root node is approved")
-	assert.Equal(t, oldFinishedTree, approved[0].WorktreePath)
-	assert.Equal(t, []string{oldFinishedDsp}, approved[0].Dispatches)
-	assert.Equal(t, []string{oldFinishedDsp}, approved[0].Accepted)
-	assert.Contains(t, protected, oldOpenTree.Path, "open Run on deleted same-root identity must stay protected")
-	assert.Contains(t, protected, unsettledTree.Path, "unsettled Dispatch on deleted same-root identity must stay protected")
+	require.Len(t, res.Approved, 1, "only the finished, settled worktree on a deleted same-root node is approved")
+	assert.Equal(t, oldFinishedTree, res.Approved[0].WorktreePath)
+	assert.Equal(t, []string{oldFinishedDsp}, res.Approved[0].Dispatches)
+	assert.Equal(t, []string{oldFinishedDsp}, res.Approved[0].Accepted)
+	assert.Equal(t, []nodeproto.KeptWorktree{
+		{WorktreePath: oldOpenTree, Reason: nodeproto.KeepOpenRun},
+		{WorktreePath: liveOtherTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: diffRootTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: sharedTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: unsettledTree, Reason: nodeproto.KeepDispatchNotSettled},
+	}, res.Kept)
+	assert.Contains(t, res.Protected, oldOpenTree.Path,
+		"open Run on deleted same-root identity must stay protected")
+	assert.Contains(t, res.Protected, unsettledTree.Path,
+		"unsettled Dispatch on deleted same-root identity must stay protected")
 }

@@ -214,9 +214,9 @@ func TestOversizedCleanupReplyAsksNodeToSplit(t *testing.T) {
 	long := strings.Repeat("d", nodeproto.MaxMessageBytes/2)
 	trees := []nodeproto.CleanupWorktree{{Dispatches: []string{long}}, {Dispatches: []string{long}}}
 	protected := []string{"/srv/wt/open/task"}
-	assert.Equal(t, nodeproto.CleanupAck{ID: "check", Split: true}, cleanupReply("check", trees, protected))
+	assert.Equal(t, nodeproto.CleanupAck{ID: "check", Split: true}, cleanupReply("check", trees, nil, protected))
 	assert.Equal(t, nodeproto.CleanupAck{ID: "half", Worktrees: trees[:1], Protected: &protected},
-		cleanupReply("half", trees[:1], protected))
+		cleanupReply("half", trees[:1], nil, protected))
 }
 
 // report sends a report with a fresh id and returns its acknowledgement.
