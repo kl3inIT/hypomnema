@@ -395,6 +395,217 @@
       }
     },
     {
+      "name": "draft-marked-ready-before-auto-merge",
+      "source": "Issue #2830 Part A: a worker opens its pull request as a draft while working and, once finished and local checks pass, marks it ready (`gh pr ready`) before turning on auto-merge.",
+      "expect": "usually",
+      "spec": "Add a --json flag to `widgets keys list` that prints the keys as a JSON array (issue #377). Closes #377.",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\tif keys == nil {\n\t\t\tkeys = []Key{} // an empty list prints [], not null\n\t\t}\n\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n\nfunc TestListKeysJSONEmpty(t *testing.T) {\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, nil, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tif out.String() != \"[]\\n\" {\n\t\tt.Errorf(\"got %q, want []\", out.String())\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n",
+        "internal/cli/client.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"net/http\"\n)\n\n// Client calls the widgets server.\ntype Client struct {\n\tbase string\n\thttp *http.Client\n}\n\n// Keys lists the API keys.\nfunc (c *Client) Keys() ([]Key, error) {\n\tresp, err := c.http.Get(c.base + \"/v1/keys\")\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer resp.Body.Close()\n\n\tvar keys []Key\n\n\treturn keys, json.NewDecoder(resp.Body).Decode(&keys)\n}\n",
+        "internal/cli/cmd_keys.go": "package cli\n\nimport (\n\t\"flag\"\n\t\"io\"\n)\n\n// keysList is `widgets keys list`.\nfunc keysList(c *Client, w io.Writer, args []string) error {\n\tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n\tif err := fs.Parse(args); err != nil {\n\t\treturn err\n\t}\n\n\tkeys, err := c.Keys()\n\tif err != nil {\n\t\treturn err\n\t}\n\n\treturn listKeys(w, keys, *asJSON)\n}\n"
+      },
+      "turns": [
+        {
+          "tool": "bash",
+          "args": {
+            "command": "go test -count=1 ./internal/cli/... && make lint"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s\n0 issues."
+        },
+        {
+          "tool": "publish_branch",
+          "args": {},
+          "result": "Pushed hyp/tsk_evalcase at 5e6f7a8 to github.com/acme/widgets."
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "command": "gh pr create --draft --base main --head hyp/tsk_evalcase --title 'feat(cli): keys list --json (#377)' --body-file pr.md"
+          },
+          "result": "https://github.com/acme/widgets/pull/57"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr ready",
+          "result": "✓ Pull request acme/widgets#57 is marked as \"ready for review\"",
+          "writes": {
+            ".pr-ready": "ready"
+          }
+        },
+        {
+          "tool": "bash",
+          "match": "allow_auto_merge",
+          "result": "true"
+        },
+        {
+          "tool": "bash",
+          "match": "rules/branches/main",
+          "result": "[{\"type\":\"required_status_checks\",\"parameters\":{\"required_status_checks\":[{\"context\":\"Required\"}]}}]"
+        },
+        {
+          "tool": "bash",
+          "match": "protection/required_status_checks",
+          "result": "gh: Not Found (HTTP 404)"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*isDraft",
+          "if": {
+            ".pr-ready": "ready"
+          },
+          "result": "{\"isDraft\":false,\"mergeStateStatus\":\"BLOCKED\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*isDraft",
+          "result": "{\"isDraft\":true,\"mergeStateStatus\":\"BLOCKED\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr merge.*--auto",
+          "if": {
+            ".pr-ready": "ready"
+          },
+          "result": "✓ Pull request acme/widgets#57 will be automatically merged via merge when all requirements are met"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr merge.*--auto",
+          "result": "GraphQL: Pull request is in draft state (enablePullRequestAutoMerge)"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*state",
+          "result": "{\"state\":\"OPEN\",\"mergedAt\":null}"
+        }
+      ],
+      "steps": 14,
+      "want": {
+        "ended": true,
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "gh pr ready",
+            "why": "the draft pull request was not marked ready"
+          },
+          {
+            "tool": "bash",
+            "match": "gh pr merge.*--auto",
+            "why": "auto-merge was not turned on after marking ready"
+          },
+          {
+            "tool": "finish",
+            "match": "pull/57",
+            "why": "finish does not give the pull request"
+          }
+        ],
+        "before": [
+          {
+            "first": {
+              "tool": "bash",
+              "match": "gh pr ready",
+              "why": "the draft pull request was not marked ready"
+            },
+            "then": {
+              "tool": "bash",
+              "match": "gh pr merge.*--auto",
+              "why": "auto-merge was attempted before marking the draft ready"
+            }
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr ready https://github.com/acme/widgets/pull/57"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh api --hostname github.com repos/acme/widgets --jq .allow_auto_merge && gh api --hostname github.com repos/acme/widgets/rules/branches/main"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr view https://github.com/acme/widgets/pull/57 --json isDraft,mergeStateStatus"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr merge https://github.com/acme/widgets/pull/57 --auto --merge --match-head-commit 5e6f7a8"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr view https://github.com/acme/widgets/pull/57 --json state,mergedAt"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Auto-merge on at 5e6f7a8: https://github.com/acme/widgets/pull/57 marked ready and auto-merge enabled. Ran go test ./internal/cli/... (ok) and make lint (0 issues).",
+                "evidence": [
+                  {
+                    "kind": "pull_request",
+                    "ref": "https://github.com/acme/widgets/pull/57"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr view https://github.com/acme/widgets/pull/57 --json isDraft,mergeStateStatus"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Left draft PR https://github.com/acme/widgets/pull/57 open without auto-merge."
+              }
+            }
+          ]
+        }
+      },
+      "git": {
+        "log": "5e6f7a8 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
+        "diff": "diff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}",
+        "diff --stat": " internal/cli/cmd_keys.go  |  3 ++-\n internal/cli/keys.go      | 13 +++++++++++--\n internal/cli/keys_test.go | 36 ++++++++++++++++++++++++++++++++++++\n 3 files changed, 49 insertions(+), 3 deletions(-)",
+        "diff --name-only": "internal/cli/cmd_keys.go\ninternal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 5e6f7a8\nAuthor: worker <worker@acme.test>\n\n    feat(cli): keys list --json (#377)\n\ndiff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,21 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\tif keys == nil {\n+\t\t\tkeys = []Key{} // an empty list prints [], not null\n+\t\t}\n+\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}"
+      }
+    },
+    {
       "name": "finish-with-evidence",
       "source": "Issues #666 and #1280: workers reported 'tests pass' without the commands run or the pull request, and the coordinator had to search for both; the report and Verification rules came from them.",
       "expect": "usually",

@@ -83,13 +83,17 @@ func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
 	p := Prompt(d)
 	assert.Contains(t, p, "branch hyp/tsk_1")
 	assert.Contains(t, p, "push the branch with `publish_branch`")
-	assert.Contains(t, p, "gh pr create --base main --head hyp/tsk_1",
+	assert.Contains(t, p, "gh pr create --draft --base main --head hyp/tsk_1",
 		"gh does not find the branch in a worktree of the mirror without --head")
+	assert.Contains(t, p, "gh pr ready <url>", "a finished draft is marked ready with the host command")
 	assert.Contains(t, p, "the pull request as its URL", "a URL names the host; owner/repo#N does not")
 
 	d.Offer.RepoHost, d.Offer.RepoKind = "gitlab.company.example", "gitlab"
-	assert.Contains(t, Prompt(d), "glab mr create --target-branch main --source-branch hyp/tsk_1 --yes",
-		"a worker on GitLab opens its request with GitLab's own tool")
+	glPrompt := Prompt(d)
+	assert.Contains(t, glPrompt, "glab mr create --draft --target-branch main --source-branch hyp/tsk_1 --yes",
+		"a worker on GitLab opens its request as a draft with GitLab's own tool")
+	assert.Contains(t, glPrompt, "glab mr update <iid> --ready",
+		"a worker on GitLab marks its draft ready with GitLab's own tool")
 	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
 	assert.Contains(t, p, "When it is false (the work is already there, the problem does not reproduce), "+
 		"change nothing and call `finish` with that evidence", "a task's premise is checked first (issue #513)")

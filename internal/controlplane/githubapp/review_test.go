@@ -124,3 +124,89 @@ func TestGitHubPullRequestDeliveryQueuesTheStatusForItsHead(t *testing.T) {
 		assert.Equal(t, "reviewer", review.Profile)
 	}
 }
+
+// Scenario (issue #2830 Part A): opening or pushing to a draft pull request starts no cross-vendor review and queues
+// no pending review status; marking it ready (ready_for_review) starts the review gate and, when green, the review.
+func TestGitHubDraftPullRequestStartsNoReviewUntilReady(t *testing.T) {
+	t.Parallel()
+
+	const (
+		workerHead = "bb0eaebac2b5be9cd87746dc05be515f99e96335"
+		ownerHead  = "c0ffee00c2b5be9cd87746dc05be515f99e96335"
+		ownerNext  = "d45b955b0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+	)
+
+	w := newMainApp(t)
+	w.withReviewer()
+	_, run, author := w.succeededTask(1801)
+	workerBranch := "hyp/" + author
+	heads := map[int]githost.RequestState{}
+	posted := map[int]orchestration.ReviewStatus{}
+	host := orchestration.ReviewStatusHost{
+		Read: func(_ context.Context, _ githost.Kind, r githost.Request) (githost.RequestState, error) {
+			return heads[r.Number], nil
+		},
+		Post: func(_ context.Context, status orchestration.ReviewStatus) error {
+			posted[status.Request.Number] = status
+
+			return nil
+		},
+	}
+
+	deliver := func(delivery, action, branch, head string, number int, draft bool) {
+		body := fmt.Sprintf(`{"action":%q,"installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema"},
+			"pull_request":{"number":%d,"state":"open","draft":%t,"head":{"sha":%q,"ref":%q,
+			"repo":{"full_name":"kl3inIT/hypomnema"}},"base":{"ref":"main"}}}`,
+			action, number, draft, head, branch)
+		w.gh.Push(head)
+		w.gh.SetDraft(draft)
+		heads[number] = githost.RequestState{
+			Status: githost.RequestOpen, Draft: draft, Branch: branch, Head: head,
+		}
+		require.Equal(t, http.StatusAccepted, w.deliver("pull_request", delivery, []byte(body)))
+	}
+
+	// Opening and pushing to drafts must neither queue review status nor start outside reviews.
+	deliver("draft-open-worker", "opened", workerBranch, workerHead, 1801, true)
+	deliver("draft-open-owner", "opened", "feat/draft", ownerHead, 1802, true)
+	deliver("draft-push-owner", "synchronize", "feat/draft", ownerNext, 1802, true)
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), host))
+	assert.Empty(t, posted, "draft pull requests queue no review status")
+
+	tasks, err := w.svc.ListTasks(t.Context(), run)
+	require.NoError(t, err)
+	for _, task := range tasks {
+		assert.NotEqual(t, "reviewer", task.Profile, "no reviewer Task for a draft worker PR")
+	}
+
+	// Marking the outside PR ready starts its review and queues its pending status.
+	deliver("ready-owner", "ready_for_review", "feat/draft", ownerNext, 1802, false)
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), host))
+	status, ok := posted[1802]
+	require.True(t, ok, "ready_for_review queues the outside PR's review status")
+	assert.Equal(t, ownerNext, status.Head)
+	assert.Equal(t, githost.StatusPending, status.State)
+	review, err := w.svc.GetTask(t.Context(), status.TaskID)
+	require.NoError(t, err)
+	assert.Equal(t, "reviewer", review.Profile)
+
+	// Marking the worker PR ready queues its pending status and starts review when its checks are green.
+	w.gh.Conclude("SUCCESS")
+	deliver("ready-worker", "ready_for_review", workerBranch, workerHead, 1801, false)
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), host))
+	wStatus, ok := posted[1801]
+	require.True(t, ok, "ready_for_review queues the worker PR's review status")
+	assert.Equal(t, workerHead, wStatus.Head)
+	assert.Equal(t, githost.StatusPending, wStatus.State)
+	assert.Equal(t, author, wStatus.TaskID)
+
+	tasks, err = w.svc.ListTasks(t.Context(), run)
+	require.NoError(t, err)
+	reviewerCount := 0
+	for _, task := range tasks {
+		if task.Profile == "reviewer" {
+			reviewerCount++
+		}
+	}
+	assert.Equal(t, 1, reviewerCount, "ready_for_review on a green worker PR starts its review")
+}
