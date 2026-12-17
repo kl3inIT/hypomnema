@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   push:
     branches: [main]
@@ -22,6 +23,7 @@ jobs:
   # dispatches run every surface. Documentation is pushed straight to main, and ran every check until 2026-11-10.
   changes:
     name: Changes
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     permissions:
@@ -929,7 +931,7 @@ jobs:
   required:
     name: Required
     needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, swift-api-client, macos, windows, windows-node, prompt-eval-check]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:

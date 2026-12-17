@@ -513,14 +513,15 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 		case ev.PullRequest == nil:
 		case ev.Action == "closed":
 			err = a.closed(ctx, ev)
-		case ev.Action == "opened", ev.Action == "synchronize", ev.Action == "reopened":
+		case ev.Action == "opened", ev.Action == "synchronize", ev.Action == "reopened", ev.Action == "ready_for_review":
 			pr := ev.PullRequest
 			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
 
 			if pr.State == "open" {
 				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
 					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title, Body: pr.Body,
-					Fork: pr.Fork(ev.Repo()), Private: ev.Repository.Private, HeadRepo: pr.HeadRepo(),
+					Draft: pr.Draft,
+					Fork:  pr.Fork(ev.Repo()), Private: ev.Repository.Private, HeadRepo: pr.HeadRepo(),
 					Diff:    func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
 					Context: func(ctx context.Context) (orchestration.ReviewContext, error) { return a.ReviewContext(ctx, r) },
 					Current: func(ctx context.Context) (string, error) { return a.currentHead(ctx, r) },
@@ -529,6 +530,10 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 
 			if ev.Action != "opened" {
 				err = errors.Join(err, a.moved(ctx, ev))
+			}
+
+			if ev.Action == "ready_for_review" {
+				err = errors.Join(err, a.reviewIfGreen(ctx, ev, pr.Number))
 			}
 
 			// A reopened pull request is open again for the Runs that took it as closed (issue #1802).

@@ -188,6 +188,9 @@ type Adapter interface {
 	// OpenForkCommand is the command a worker in a fork worktree runs to open a
 	// pull request from forkPath's branch into upstream's base (issue #2376).
 	OpenForkCommand(upstream Repo, forkPath, base, branch string) string
+	// ReadyCommand is the command a worker runs to mark a draft pull request
+	// ready for review once finished and local checks pass (issue #2830).
+	ReadyCommand() string
 	// ListCommand is the command a worker runs to list open pull requests of
 	// branch; when fork is true, it targets upstream instead of the fork origin.
 	ListCommand(upstream Repo, fork bool, branch string) string
@@ -266,9 +269,10 @@ type github struct{}
 func (github) CloneURL(r Repo) string { return "https://" + r.Host + "/" + r.Path + ".git" }
 
 // gh does not find the branch's remote in a worktree of the node's mirror, so
-// --head names it (found with the first real Task, issue #79).
+// --head names it (found with the first real Task, issue #79). Workers open
+// pull requests as drafts and mark them ready once local checks pass (#2830).
 func (github) OpenCommand(base, branch string) string {
-	return "gh pr create --base " + shellWord(base) + " --head " + shellWord(branch)
+	return "gh pr create --draft --base " + shellWord(base) + " --head " + shellWord(branch)
 }
 
 func (github) OpenForkCommand(upstream Repo, forkPath, base, branch string) string {
@@ -277,9 +281,11 @@ func (github) OpenForkCommand(upstream Repo, forkPath, base, branch string) stri
 		head = owner + ":" + branch
 	}
 
-	return "gh pr create -R " + shellWord(ghRepoSpec(upstream)) +
+	return "gh pr create --draft -R " + shellWord(ghRepoSpec(upstream)) +
 		" --base " + shellWord(base) + " --head " + shellWord(head)
 }
+
+func (github) ReadyCommand() string { return "gh pr ready <url>" }
 
 func (github) ListCommand(upstream Repo, fork bool, branch string) string {
 	if fork && upstream.Path != "" {
@@ -379,13 +385,15 @@ type gitlab struct{}
 func (gitlab) CloneURL(r Repo) string { return "https://" + r.Host + "/" + r.Path + ".git" }
 
 func (gitlab) OpenCommand(base, branch string) string {
-	return "glab mr create --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
+	return "glab mr create --draft --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
 }
 
 func (gitlab) OpenForkCommand(upstream Repo, _, base, branch string) string {
-	return "glab mr create --target-project " + shellWord(upstream.Path) +
+	return "glab mr create --draft --target-project " + shellWord(upstream.Path) +
 		" --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
 }
+
+func (gitlab) ReadyCommand() string { return "glab mr update <iid> --ready" }
 
 func (gitlab) ListCommand(upstream Repo, fork bool, branch string) string {
 	if fork && upstream.Path != "" {

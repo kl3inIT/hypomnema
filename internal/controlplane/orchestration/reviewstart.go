@@ -89,7 +89,7 @@ func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	}
 
 	switch {
-	case st.Status != githost.RequestOpen || !fullSHA.MatchString(strings.ToLower(st.Head)):
+	case st.Status != githost.RequestOpen || st.Draft || !fullSHA.MatchString(strings.ToLower(st.Head)):
 		return reviewNotDue
 	case st.Checks == 0 || len(st.Failed) > 0 || len(others(st.Failing)) > 0 || len(others(st.Pending)) > 0:
 		return reviewNotDue
@@ -119,7 +119,7 @@ func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 // to write, decides again in the transaction that writes it, so a pass with nothing to do writes nothing.
 func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost.RequestState) (reviewStart, error) {
 	head := strings.ToLower(st.Head)
-	if f.URL == "" || st.Status != githost.RequestOpen || !fullSHA.MatchString(head) {
+	if f.URL == "" || st.Status != githost.RequestOpen || st.Draft || !fullSHA.MatchString(head) {
 		return reviewNotDue, nil
 	}
 

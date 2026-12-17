@@ -1,6 +1,6 @@
 # Continuous integration
 
-[CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`.
+[CI](../.github/workflows/ci.yml) runs on ready pull requests (`opened`, `synchronize`, `reopened`, `ready_for_review`, skipping drafts; issue #2830), pushes to `main`, and manual dispatches.
 `Changes` skips downstream jobs for changes confined to Markdown or `docs/`.
 On pull requests it reads changed files from the GitHub API without checking out the repository,
 and filters jobs by surface (`go`, `web`, and `web_server`, issue #2209):
@@ -82,7 +82,7 @@ held at the round limit, leaves the status pending and the control plane wakes t
 Hypomnema's CI reader evaluates `Required` and the other CI checks without counting this status. A
 review is not merge authority: merging follows the rules above.
 
-The GitHub App observes PRs when they open, reopen or receive a push. A worker head waits for its review
+The GitHub App observes ready PRs when they open, reopen, receive a push, or become ready for review (`ready_for_review`), skipping drafts (issue #2830). A worker head waits for its review
 as before. A head with no worker association (an outside contributor's from a fork, or a branch the
 owner or his session pushed by hand) gets a reviewer Task of the reviewer role's chain in a Run of its
 own, on open and on each push; a push cancels the review of the older head, and a late delivery of an

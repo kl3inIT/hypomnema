@@ -309,6 +309,10 @@ func openCommand(o nodeproto.Offer, base, branch string) string {
 	return adapter.OpenForkCommand(upstreamRepo(o), o.PushRepo, base, branch)
 }
 
+func readyCommand(o nodeproto.Offer) string {
+	return hostAdapter(o).ReadyCommand()
+}
+
 func hostAdapter(o nodeproto.Offer) githost.Adapter {
 	adapter, ok := githost.For(githost.Kind(o.RepoKind))
 	if !ok {
@@ -414,11 +418,13 @@ func autoMerge(kind, host, path, base, branch string, followed, app, fork bool) 
 		preMergeTarget = fmt.Sprintf("the upstream %s base", base)
 	}
 
-	fmt.Fprintf(&b, "2. Read the pull request with `%s`. A draft (%s) is left open. On a conflict (%s), merge %s "+
+	fmt.Fprintf(&b, "2. Read the pull request with `%s`. Never turn auto-merge on for a draft (%s): if it is still "+
+		"a draft, mark it ready with `%s` once finished and the local checks pass, or leave it open without "+
+		"auto-merge if the task asked to keep it a draft. On a conflict (%s), merge %s "+
 		"into your branch, resolve it keeping the intent of both sides, rerun the checks the merge affects and "+
 		"push; if you cannot tell what one side meant, ask. Then do what the repository's instructions ask right "+
 		"before a merge, such as merging %s and numbering a migration after its last, and push that too.",
-		m.View, m.Draft, m.Conflict, mergeTarget, preMergeTarget)
+		m.View, m.Draft, adapter.ReadyCommand(), m.Conflict, mergeTarget, preMergeTarget)
 
 	if m.Before != "" {
 		fmt.Fprintf(&b, " Before step 3, check that %s.", m.Before)
@@ -616,8 +622,10 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 
 		fmt.Fprintf(&b, "%s is the branch of an earlier Task whose work this Task continues, and of its pull request: "+
 			"commit your work and %s, which updates that pull request. Do not open a new one. Find it with `%s`; "+
-			"if none is open, open one with `%s`.\n",
-			push, publish, listCommand(o, push), openCommand(o, base, push))
+			"if none is open, open a draft with `%s`. Push to it freely while working; when finished and the "+
+			"repository's local checks pass, if it is a draft mark it ready with `%s` (if it is already ready, "+
+			"such as in a fix round, leave it ready — do not convert it back to a draft).\n",
+			push, publish, listCommand(o, push), openCommand(o, base, push), readyCommand(o))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp, isFork(o)))
 	default:
@@ -626,8 +634,10 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 			publish = "push the branch with `publish_branch` (not `git push`, so the Run can prove its PR heads)"
 		}
 
-		fmt.Fprintf(&b, "Commit your work, %s, and open a pull request with `%s`.\n",
-			publish, openCommand(o, base, own))
+		fmt.Fprintf(&b, "Commit your work, %s, and open a draft pull request with `%s`. Push to it freely while "+
+			"working; when finished and the repository's local checks pass, mark it ready with `%s` (a pull request "+
+			"that is already ready stays ready — do not convert it back to a draft).\n",
+			publish, openCommand(o, base, own), readyCommand(o))
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp, isFork(o)))
 	}

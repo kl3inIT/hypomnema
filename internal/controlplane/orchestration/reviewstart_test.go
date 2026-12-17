@@ -190,6 +190,29 @@ func TestAQuickTasksGreenPullRequestGetsNoReviewer(t *testing.T) {
 	assert.Empty(t, w.reviews())
 }
 
+// Scenario (issue #2830 Part A): a draft pull request starts no cross-vendor review even when its checks are green;
+// once marked ready, its review starts as before.
+func TestDraftPullRequestStartsNoReviewUntilReady(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	w.pr = green(firstHead, "")
+	w.pr.Draft = true
+
+	assert.Equal(t, reviewNotDue, reviewDue(w.pr, t0), "a draft pull request is not due for review")
+
+	w.follow()
+	assert.Empty(t, w.reviews(), "no reviewer Task starts while the pull request is a draft")
+
+	w.pr.Draft = false
+	assert.Equal(t, reviewDueNow, reviewDue(w.pr, t0), "once ready, the green pull request is due")
+
+	w.follow()
+	require.Len(t, w.reviews(), 1, "marking ready starts the review")
+	assert.Contains(t, w.reviews()[0].Spec, "Head: "+firstHead)
+}
+
 // Scenario (issue #1801): the author pushes a new head while the review of the old one has not run yet. The newer
 // head supersedes it: the old reviewer Task is canceled and one for the new head is created.
 func TestANewPushSupersedesTheOlderReview(t *testing.T) {

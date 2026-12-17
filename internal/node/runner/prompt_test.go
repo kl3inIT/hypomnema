@@ -83,13 +83,17 @@ func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
 	p := Prompt(d)
 	assert.Contains(t, p, "branch hyp/tsk_1")
 	assert.Contains(t, p, "push the branch with `publish_branch`")
-	assert.Contains(t, p, "gh pr create --base main --head hyp/tsk_1",
+	assert.Contains(t, p, "gh pr create --draft --base main --head hyp/tsk_1",
 		"gh does not find the branch in a worktree of the mirror without --head")
+	assert.Contains(t, p, "gh pr ready <url>", "a finished draft is marked ready with the host command")
 	assert.Contains(t, p, "the pull request as its URL", "a URL names the host; owner/repo#N does not")
 
 	d.Offer.RepoHost, d.Offer.RepoKind = "gitlab.company.example", "gitlab"
-	assert.Contains(t, Prompt(d), "glab mr create --target-branch main --source-branch hyp/tsk_1 --yes",
-		"a worker on GitLab opens its request with GitLab's own tool")
+	glPrompt := Prompt(d)
+	assert.Contains(t, glPrompt, "glab mr create --draft --target-branch main --source-branch hyp/tsk_1 --yes",
+		"a worker on GitLab opens its request as a draft with GitLab's own tool")
+	assert.Contains(t, glPrompt, "glab mr update <iid> --ready",
+		"a worker on GitLab marks its draft ready with GitLab's own tool")
 	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
 	assert.Contains(t, p, "When it is false (the work is already there, the problem does not reproduce), "+
 		"change nothing and call `finish` with that evidence", "a task's premise is checked first (issue #513)")
@@ -369,7 +373,9 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
 			"in the summary's first line what the repository lacks (\"auto-merge is off in the repository's " +
 			"settings\" or \"no required check on main\")",
 		"do not open a gate only to ask whether to merge",
-		"`gh pr view <url> --json isDraft,mergeStateStatus`. A draft (isDraft is true) is left open",
+		"`gh pr view <url> --json isDraft,mergeStateStatus`. Never turn auto-merge on for a draft (isDraft is true): " +
+			"if it is still a draft, mark it ready with `gh pr ready <url>` once finished and the local checks pass, " +
+			"or leave it open without auto-merge if the task asked to keep it a draft.",
 		"On a conflict (mergeStateStatus is DIRTY), merge main into your branch, resolve it keeping the intent " +
 			"of both sides, rerun the checks the merge affects and push",
 		"`gh pr merge <url> --auto --merge --match-head-commit <sha>`, where <sha> is the commit you pushed",
@@ -394,8 +400,10 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
 	assert.Less(t, strings.Index(p, "instructions ask right before a merge"), strings.Index(p, "3. Turn auto-merge on"),
 		"what the repository asks before a merge comes before auto-merge lands the head")
 
-	assert.Less(t, strings.Index(p, "gh pr create"), strings.Index(p, "gh pr merge"),
-		"auto-merge follows the pull request it is for")
+	assert.Less(t, strings.Index(p, "gh pr create --draft"), strings.Index(p, "gh pr ready <url>"),
+		"draft pull request is opened before marking it ready")
+	assert.Less(t, strings.Index(p, "gh pr ready <url>"), strings.Index(p, "gh pr merge"),
+		"auto-merge follows marking the pull request ready")
 	assert.Less(t, strings.Index(p, "gh pr merge"), strings.Index(p, "Task (implementer):"),
 		"the task's own word on merging, after the rules, wins")
 
@@ -493,7 +501,8 @@ func TestPromptOfATaskThatContinuesAnotherBranch(t *testing.T) {
 		"push it with `publish_branch` (not `git push`, so the Run can prove its PR heads), which pushes it to " +
 			"hyp/tsk_old, which updates that pull request. Do not open a new one.",
 		"Find it with `gh pr list --head hyp/tsk_old --state open`",
-		"if none is open, open one with `gh pr create --base main --head hyp/tsk_old`",
+		"if none is open, open a draft with `gh pr create --draft --base main --head hyp/tsk_old`",
+		"if it is already ready, such as in a fix round, leave it ready",
 	} {
 		assert.Contains(t, p, want)
 	}
@@ -522,25 +531,25 @@ func TestPromptOfAForkContinuationTargetsUpstreamRepo(t *testing.T) {
 	for _, want := range []string{
 		"a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_1, started from hyp/tsk_5h23.",
 		"Find it with `gh pr list -R kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`",
-		"if none is open, open one with `gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`",
+		"if none is open, open a draft with `gh pr create --draft -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`",
 	} {
 		assert.Contains(t, p, want)
 	}
 	assert.NotContains(t, p, "`gh pr list --head ")
-	assert.NotContains(t, p, "`gh pr create --base ")
+	assert.NotContains(t, p, "`gh pr create --draft --base ")
 
 	d.Offer.RepoHost = "ghe.company.example"
 	p = Prompt(d)
 	assert.Contains(t, p,
 		"`gh pr list -R ghe.company.example/kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`")
 	assert.Contains(t, p,
-		"`gh pr create -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
+		"`gh pr create --draft -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
 
 	d.Offer.RepoHost = "github.com"
 	d.Offer.PushRepo = "KL3INIT/hypomnema"
 	p = Prompt(d)
 	assert.Contains(t, p, "`gh pr list --head hyp/tsk_5h23 --state open`")
-	assert.Contains(t, p, "`gh pr create --base main --head hyp/tsk_5h23`")
+	assert.Contains(t, p, "`gh pr create --draft --base main --head hyp/tsk_5h23`")
 }
 
 // Scenario (issue #690, case b): stacked work. The Task starts from its parent's branch and opens its pull request
@@ -556,12 +565,12 @@ func TestPromptOfAStackedTask(t *testing.T) {
 
 	assert.Contains(t, p, "on branch hyp/tsk_1, started from hyp/tsk_parent.")
 	assert.Contains(t, p, "push the branch with `publish_branch`")
-	assert.Contains(t, p, "open a pull request with `gh pr create --base hyp/tsk_parent --head hyp/tsk_1`")
+	assert.Contains(t, p, "open a draft pull request with `gh pr create --draft --base hyp/tsk_parent --head hyp/tsk_1`")
 	assert.Contains(t, p, "repos/kl3inIT/second-bite/rules/branches/hyp/tsk_parent",
 		"auto-merge is checked against the branch it merges into")
 
 	d.Offer.PRBase = ""
-	assert.Contains(t, Prompt(d), "`gh pr create --base main --head hyp/tsk_1`", "or the Run's base")
+	assert.Contains(t, Prompt(d), "`gh pr create --draft --base main --head hyp/tsk_1`", "or the Run's base")
 }
 
 // Scenario (issue #1262): the offer is the owner's GitHub App's. The worker waits for its pull request's CI
@@ -674,7 +683,7 @@ func TestPromptForkUpstreamBaseAndGitLabCommands(t *testing.T) {
 		"GitHub fork conflict step fetches and merges the upstream base")
 	assert.Contains(t, ghPrompt, "not `origin/main`, which is the fork's")
 	assert.Contains(t, ghPrompt, "gh pr list -R kl3inIT/hypomnema --head hyp/tsk_fork --state open")
-	assert.Contains(t, ghPrompt, "gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_fork")
+	assert.Contains(t, ghPrompt, "gh pr create --draft -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_fork")
 
 	glFork := offered()
 	glFork.Offer.RepoKind, glFork.Offer.RepoHost = "gitlab", "gitlab.company.example"
@@ -688,7 +697,7 @@ func TestPromptForkUpstreamBaseAndGitLabCommands(t *testing.T) {
 		"GitLab fork conflict step fetches and merges the upstream base")
 	assert.Contains(t, glPrompt, "glab mr list -R gitlab.company.example/team/platform/api --source-branch fix/mr-12")
 	assert.Contains(t, glPrompt,
-		"glab mr create --target-project team/platform/api --target-branch develop --source-branch fix/mr-12 --yes")
+		"glab mr create --draft --target-project team/platform/api --target-branch develop --source-branch fix/mr-12 --yes")
 }
 
 // Scenario (issue #2400): a worker with a model gateway key is told it can call other gateway models with the same key
