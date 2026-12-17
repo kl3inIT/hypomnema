@@ -13,13 +13,21 @@ SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq > @after O
 SELECT * FROM dispatch_items WHERE dispatch_id = @dispatch_id AND seq < @before ORDER BY seq DESC LIMIT @lim;
 
 -- name: ListEarlierDispatchMessages :many
--- Messages of earlier Dispatches of the Task, newest first, bounded for hand-off selection (issues #689, #2819).
+-- Messages of earlier Dispatches of the Task, newest first, paged by (cursor_dispatch_id, cursor_seq) for
+-- hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id for the first batch.
 SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
 JOIN dispatches d ON d.task_id = p.task_id
 JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN dispatches c ON c.id = @cursor_dispatch_id
 WHERE d.id = @id AND p.declined_low_disk = 0
   AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < @cursor_seq)
+  )
   AND i.kind = 'message'
 ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
 LIMIT @lim;
@@ -59,14 +67,22 @@ ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
 LIMIT 1;
 
 -- name: ListEarlierNonMessageDispatchItems :many
--- Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, bounded for hand-off selection
--- (issues #689, #2819).
+-- Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, paged by
+-- (cursor_dispatch_id, cursor_seq) for hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id
+-- for the first batch.
 SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
 JOIN dispatches d ON d.task_id = p.task_id
 JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN dispatches c ON c.id = @cursor_dispatch_id
 WHERE d.id = @id AND p.declined_low_disk = 0
   AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < @cursor_seq)
+  )
   AND i.kind NOT IN ('reasoning', 'message')
 ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
 LIMIT @lim;

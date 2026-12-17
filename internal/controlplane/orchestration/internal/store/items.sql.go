@@ -226,21 +226,36 @@ SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
 JOIN dispatches d ON d.task_id = p.task_id
 JOIN dispatch_items i ON i.dispatch_id = p.id
-WHERE d.id = ?1 AND p.declined_low_disk = 0
+LEFT JOIN dispatches c ON c.id = ?1
+WHERE d.id = ?2 AND p.declined_low_disk = 0
   AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < ?3)
+  )
   AND i.kind = 'message'
 ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
-LIMIT ?2
+LIMIT ?4
 `
 
 type ListEarlierDispatchMessagesParams struct {
-	ID  string
-	Lim int64
+	CursorDispatchID string
+	ID               string
+	CursorSeq        int64
+	Lim              int64
 }
 
-// Messages of earlier Dispatches of the Task, newest first, bounded for hand-off selection (issues #689, #2819).
+// Messages of earlier Dispatches of the Task, newest first, paged by (cursor_dispatch_id, cursor_seq) for
+// hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id for the first batch.
 func (q *Queries) ListEarlierDispatchMessages(ctx context.Context, arg ListEarlierDispatchMessagesParams) ([]DispatchItem, error) {
-	rows, err := q.db.QueryContext(ctx, listEarlierDispatchMessages, arg.ID, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, listEarlierDispatchMessages,
+		arg.CursorDispatchID,
+		arg.ID,
+		arg.CursorSeq,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -273,22 +288,37 @@ SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
 JOIN dispatches d ON d.task_id = p.task_id
 JOIN dispatch_items i ON i.dispatch_id = p.id
-WHERE d.id = ?1 AND p.declined_low_disk = 0
+LEFT JOIN dispatches c ON c.id = ?1
+WHERE d.id = ?2 AND p.declined_low_disk = 0
   AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < ?3)
+  )
   AND i.kind NOT IN ('reasoning', 'message')
 ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
-LIMIT ?2
+LIMIT ?4
 `
 
 type ListEarlierNonMessageDispatchItemsParams struct {
-	ID  string
-	Lim int64
+	CursorDispatchID string
+	ID               string
+	CursorSeq        int64
+	Lim              int64
 }
 
-// Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, bounded for hand-off selection
-// (issues #689, #2819).
+// Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, paged by
+// (cursor_dispatch_id, cursor_seq) for hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id
+// for the first batch.
 func (q *Queries) ListEarlierNonMessageDispatchItems(ctx context.Context, arg ListEarlierNonMessageDispatchItemsParams) ([]DispatchItem, error) {
-	rows, err := q.db.QueryContext(ctx, listEarlierNonMessageDispatchItems, arg.ID, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, listEarlierNonMessageDispatchItems,
+		arg.CursorDispatchID,
+		arg.ID,
+		arg.CursorSeq,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

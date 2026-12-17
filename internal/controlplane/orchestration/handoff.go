@@ -194,9 +194,32 @@ func loadEarlierHandoffDispatches(ctx context.Context, q *store.Queries, dispatc
 		takeRow(msgs[i])
 	}
 
-	if left >= minHandoffItemRunes {
+	for len(msgs) == handoffMessageLimit && left >= minHandoffMessageRunes {
+		last := msgs[len(msgs)-1]
+
+		msgs, err = q.ListEarlierDispatchMessages(ctx, store.ListEarlierDispatchMessagesParams{
+			ID: dispatchID, CursorDispatchID: last.DispatchID, CursorSeq: last.Seq, Lim: handoffMessageLimit,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading earlier messages before %s: %w", dispatchID, err)
+		}
+
+		for _, row := range msgs {
+			if left < minHandoffMessageRunes {
+				break
+			}
+
+			takeRow(row)
+		}
+	}
+
+	var cursorDispatchID string
+
+	var cursorSeq int64
+
+	for left >= minHandoffItemRunes {
 		rows, err := q.ListEarlierNonMessageDispatchItems(ctx, store.ListEarlierNonMessageDispatchItemsParams{
-			ID: dispatchID, Lim: handoffRecentLimit,
+			ID: dispatchID, CursorDispatchID: cursorDispatchID, CursorSeq: cursorSeq, Lim: handoffRecentLimit,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("reading earlier items before %s: %w", dispatchID, err)
@@ -209,6 +232,13 @@ func loadEarlierHandoffDispatches(ctx context.Context, q *store.Queries, dispatc
 
 			takeRow(row)
 		}
+
+		if len(rows) < handoffRecentLimit {
+			break
+		}
+
+		last := rows[len(rows)-1]
+		cursorDispatchID, cursorSeq = last.DispatchID, last.Seq
 	}
 
 	for i, p := range prev {

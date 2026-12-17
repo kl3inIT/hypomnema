@@ -593,8 +593,22 @@ func TestHandoffBoundsQueriesAcrossManyEarlierDispatches(t *testing.T) {
 			did, first.TaskID, first.ConversationID, first.NodeID, first.Model, ts, ts, ts)
 		require.NoError(t, err)
 
+		// Put one fitting tool result at seq 1 of the newest Dispatch so the 36,000-rune budget fills down below
+		// minHandoffItemRunes within the first batch and reading stops before scanning older Dispatches.
+		seqOffset := int64(1)
+		if i == 24 {
+			seqOffset = 2
+
+			data, mErr := json.Marshal(Item{Text: strings.Repeat("y", 942)})
+			require.NoError(t, mErr)
+			_, err = w.db.ExecContext(ctx,
+				`INSERT INTO dispatch_items (dispatch_id, seq, kind, data, created_at) VALUES (?, 1, 'tool_result', ?, ?)`,
+				did, string(data), ts)
+			require.NoError(t, err)
+		}
+
 		for j := range 40 {
-			seq := int64(j + 1)
+			seq := int64(j) + seqOffset
 			data, mErr := json.Marshal(Item{Text: fmt.Sprintf("d%d-r%d ", i, j) + strings.Repeat("x", 1500)})
 			require.NoError(t, mErr)
 			_, err = w.db.ExecContext(ctx,
