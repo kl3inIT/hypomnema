@@ -66,17 +66,14 @@ func (s *Server) taskTranscriptCall(w http.ResponseWriter, r *http.Request, a ag
 	var out any
 
 	if args.Dispatch == "" {
-		list, err := s.store.TaskDispatches(r.Context(), a.dispatchID)
+		page, err := s.store.TaskDispatches(r.Context(), a.dispatchID, args.After, args.Limit)
 		if err != nil {
 			s.fail(w, r, err)
 
 			return
 		}
 
-		out = map[string]any{
-			"dispatches": list,
-			"hint":       "Read one with its dispatch; after 0 reads from its start.",
-		}
+		out = page
 	} else {
 		page, err := s.store.TaskTranscript(r.Context(), a.dispatchID, args.Dispatch, args.After, args.Limit,
 			args.MaxChars)

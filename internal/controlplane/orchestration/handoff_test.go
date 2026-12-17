@@ -250,14 +250,15 @@ func TestTaskTranscriptReadsOnlyTheCallersTask(t *testing.T) {
 
 	second := w.dispatchOf(w.schedule().Created[0])
 
-	list, err := w.s.TaskDispatches(ctx, second.ID)
+	listPage, err := w.s.TaskDispatches(ctx, second.ID, 0, 0)
 	require.NoError(t, err)
-	require.Len(t, list, 2)
-	assert.Equal(t, first.ID, list[0].ID)
-	assert.Equal(t, int64(31), list[0].Items, "reasoning is not counted")
-	assert.False(t, list[0].You)
-	assert.True(t, list[1].You)
-	assert.True(t, list[1].Handoff)
+	require.Len(t, listPage.Dispatches, 2)
+	assert.False(t, listPage.HasMore)
+	assert.Equal(t, first.ID, listPage.Dispatches[0].ID)
+	assert.Equal(t, int64(31), listPage.Dispatches[0].Items, "reasoning is not counted")
+	assert.False(t, listPage.Dispatches[0].You)
+	assert.True(t, listPage.Dispatches[1].You)
+	assert.True(t, listPage.Dispatches[1].Handoff)
 
 	page, err := w.s.TaskTranscript(ctx, second.ID, first.ID, 0, 10, 0)
 	require.NoError(t, err)
@@ -640,14 +641,45 @@ func TestTaskDispatchesIsBoundedToTranscriptAnswerBytes(t *testing.T) {
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 
-	_, err := w.s.TaskDispatches(canceled, first.ID)
+	_, err := w.s.TaskDispatches(canceled, first.ID, 0, 0)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNotFound)
 
-	list, err := w.s.TaskDispatches(ctx, first.ID)
-	require.NoError(t, err)
+	var seen []string
 
-	raw, err := json.Marshal(list)
+	after := int64(0)
+	pages := 0
+
+	for {
+		page, err := w.s.TaskDispatches(ctx, first.ID, after, 0)
+		require.NoError(t, err)
+
+		raw, err := json.Marshal(page)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+
+		for _, d := range page.Dispatches {
+			seen = append(seen, d.ID)
+		}
+
+		pages++
+		if !page.HasMore {
+			break
+		}
+
+		assert.Contains(t, page.Hint, "next_after")
+		require.Greater(t, page.NextAfter, after)
+		after = page.NextAfter
+	}
+
+	assert.Greater(t, pages, 1, "301 dispatches should page under TranscriptAnswerBytes / TranscriptPageMax")
+	assert.Len(t, seen, 301, "every Dispatch of the Task is reached by paging")
+	assert.Equal(t, first.ID, seen[0])
+	assert.Equal(t, "dsp_list_0299", seen[len(seen)-1])
+
+	// Also bound a single entry with an oversized Model label.
+	huge := TranscriptDispatchPageOf([]TranscriptDispatch{{ID: "dsp_big", Model: strings.Repeat("m", 40_000)}}, 0, 0)
+	rawHuge, err := json.Marshal(huge)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+	assert.LessOrEqual(t, len(rawHuge), TranscriptAnswerBytes)
 }

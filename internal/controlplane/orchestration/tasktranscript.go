@@ -38,6 +38,15 @@ type TranscriptDispatch struct {
 	You       bool   `json:"you,omitempty"`
 }
 
+// TranscriptDispatchPage is one page of a Task's Dispatches, oldest first, bounded to TranscriptAnswerBytes.
+// NextAfter is the count of Dispatches returned so far: pass it as after while HasMore is true to read on.
+type TranscriptDispatchPage struct {
+	Dispatches []TranscriptDispatch `json:"dispatches"`
+	NextAfter  int64                `json:"next_after,omitempty"`
+	HasMore    bool                 `json:"has_more"`
+	Hint       string               `json:"hint,omitempty"`
+}
+
 // TranscriptEntry is an item of a transcript as task_transcript gives it. Chars is the length of a text that was
 // cut: a tool's result keeps its end, any other item its start.
 type TranscriptEntry struct {
@@ -57,29 +66,114 @@ type TranscriptPage struct {
 	HasMore   bool              `json:"has_more"`
 }
 
-// TaskDispatches lists the Dispatches of the caller's Task, oldest first, the caller's own marked.
-func (s *Service) TaskDispatches(ctx context.Context, caller string) ([]TranscriptDispatch, error) {
+// TaskDispatches lists one page of the Dispatches of the caller's Task, oldest first, the caller's own marked,
+// bounded to TranscriptAnswerBytes (issues #689, #2819). Pass next_after as after while has_more is true to read on.
+func (s *Service) TaskDispatches(ctx context.Context, caller string, after int64, limit int,
+) (TranscriptDispatchPage, error) {
 	q := s.read()
 
 	d, err := q.GetDispatch(ctx, caller)
 	if err != nil {
-		return nil, notFound(err, "dispatch", caller)
+		return TranscriptDispatchPage{}, notFound(err, "dispatch", caller)
 	}
 
 	rows, err := q.TranscriptsOfTask(ctx, d.TaskID)
 	if err != nil {
-		return nil, fmt.Errorf("listing the dispatches of %s: %w", d.TaskID, err)
+		return TranscriptDispatchPage{}, fmt.Errorf("listing the dispatches of %s: %w", d.TaskID, err)
 	}
 
-	out := make([]TranscriptDispatch, 0, len(rows))
+	all := make([]TranscriptDispatch, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, TranscriptDispatch{
+		all = append(all, TranscriptDispatch{
 			ID: r.ID, Status: r.Status, Model: r.Model.String, Handoff: r.Handoff == 1, Items: r.Items,
 			CreatedAt: millis(r.CreatedAt).UTC().Format(time.RFC3339), You: r.ID == caller,
 		})
 	}
 
-	return out, nil
+	return TranscriptDispatchPageOf(all, after, limit), nil
+}
+
+const (
+	dispatchListHintDone = "Read one with its dispatch; after 0 reads from its start."
+	dispatchListHintMore = "More Dispatches follow: call again with after set to next_after while has_more is true, " +
+		"or read one with its dispatch."
+)
+
+// TranscriptDispatchPageOf is one page of Dispatches, oldest first, starting after the given count, at most limit
+// (default TranscriptPageMax) and bounded to TranscriptAnswerBytes.
+func TranscriptDispatchPageOf(dispatches []TranscriptDispatch, after int64, limit int) TranscriptDispatchPage {
+	if after < 0 {
+		after = 0
+	}
+
+	if limit <= 0 {
+		limit = TranscriptPageMax
+	}
+
+	limit = min(limit, TranscriptPageMax)
+
+	page := TranscriptDispatchPage{
+		Dispatches: []TranscriptDispatch{},
+		Hint:       dispatchListHintDone,
+	}
+
+	if after >= int64(len(dispatches)) {
+		return page
+	}
+
+	// Reserve overhead for the wrapper JSON including the longer Hint, has_more, and next_after.
+	size := len(dispatchListHintMore) + 120
+
+	for _, d := range dispatches[after:] {
+		if len(page.Dispatches) == limit {
+			page.HasMore = true
+
+			break
+		}
+
+		entry, raw, ok := boundedTranscriptDispatch(d, len(page.Dispatches) == 0, TranscriptAnswerBytes-size-1)
+		if !ok {
+			continue
+		}
+
+		if len(page.Dispatches) > 0 && size+len(raw)+1 > TranscriptAnswerBytes {
+			page.HasMore = true
+
+			break
+		}
+
+		size += len(raw) + 1
+		page.Dispatches = append(page.Dispatches, entry)
+		page.NextAfter = after + int64(len(page.Dispatches))
+	}
+
+	if page.HasMore {
+		page.Hint = dispatchListHintMore
+	}
+
+	return page
+}
+
+func boundedTranscriptDispatch(d TranscriptDispatch, shrinkToFit bool, byteBudget int,
+) (TranscriptDispatch, []byte, bool) {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return TranscriptDispatch{}, nil, false
+	}
+
+	if !shrinkToFit || len(raw) <= byteBudget {
+		return d, raw, true
+	}
+
+	if r := []rune(d.Model); len(r) > 64 {
+		d.Model = string(r[:64]) + "…"
+		raw, err = json.Marshal(d)
+		if err != nil {
+			return TranscriptDispatch{}, nil, false
+		}
+	}
+
+	return d, raw, true
 }
 
 // TaskTranscript reads a page of the transcript of a Dispatch of the caller's Task: the items after a seq, at most
