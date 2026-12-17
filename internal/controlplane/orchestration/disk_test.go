@@ -121,10 +121,11 @@ func TestWorktreeCleanupDoesNotRequireAShimForAnAcceptedDiskDecline(t *testing.T
 	finished := w.clock.now
 	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
 	w.advance(time.Hour)
-	approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
+	res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
 		RunID: w.run.ID, TaskID: task.ID, Path: path.Join("/srv/wt", w.run.ID, task.ID),
 	}})
 	require.NoError(t, err)
+	approved := res.Approved
 	require.Len(t, approved, 1)
 	assert.ElementsMatch(t, []string{offer.ID, dispatch.ID}, approved[0].Dispatches)
 	assert.Equal(t, []string{dispatch.ID}, approved[0].Accepted)
@@ -194,9 +195,9 @@ func TestWorktreeCleanupRequiresClosedRunAndSettledDispatches(t *testing.T) {
 	unknown.Path = path.Join("/srv/wt", unknown.RunID, unknown.TaskID)
 	check := func() []nodeproto.CleanupWorktree {
 		t.Helper()
-		approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
+		res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
 		require.NoError(t, err)
-		return approved
+		return res.Approved
 	}
 
 	first, err := w.s.Schedule(ctx)
@@ -274,4 +275,141 @@ func TestBlockedNodeIsToldOncePerEpisodeAndOnRecovery(t *testing.T) {
 	again := report(1<<30, true)
 	require.NotNil(t, again)
 	assert.False(t, again.Recovered)
+}
+
+func TestWorktreeCleanupDeletedNodeIdentity(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.s.newID = platform.NewID
+	ctx := t.Context()
+
+	const root = "/srv/wt"
+	// Current node registered later on the same machine with the same worktree root.
+	current, _, err := w.s.AddNode(ctx, "aioffice-new", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, current.ID, Hello{
+		WorktreeRoot: root, Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+
+	specFor := func(nodeID, worktree string) DispatchSpec {
+		s := w.spec()
+		s.NodeID = nodeID
+		s.Worktree = worktree
+		return s
+	}
+
+	// Helper to run one Task to completion on a given node and optionally finish/cancel its Run.
+	runOn := func(nodeID, wtRoot string, finishRun bool) (runID, taskID, dispatchID string, tree nodeproto.WorktreePath) {
+		t.Helper()
+		run := newRun(t, w.s)
+		tasks, err := w.s.CreateTasks(t.Context(), run.ID, []NewTask{{Ref: "work", Spec: "do work"}})
+		require.NoError(t, err)
+		task := tasks[0]
+		tree = nodeproto.WorktreePath{RunID: run.ID, TaskID: task.ID, Path: path.Join(wtRoot, run.ID, task.ID)}
+		d, err := w.s.CreateDispatch(t.Context(), task.ID, specFor(nodeID, tree.Path))
+		require.NoError(t, err)
+		call := w.accept(d)
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(call), "pid:1", "sess"))
+		require.NoError(t, w.finish(call, success("done")))
+		if finishRun {
+			require.NoError(t, w.s.FinishRun(t.Context(), run.ID))
+		}
+		return run.ID, task.ID, d.ID, tree
+	}
+
+	// 1. Earlier node deleted, same worktree root, finished Run, settled Dispatch -> approved.
+	oldSame, _, err := w.s.AddNode(ctx, "aioffice-old", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, oldSame.ID, Hello{
+		WorktreeRoot: root, Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+	_, _, oldFinishedDsp, oldFinishedTree := runOn(oldSame.ID, root, true)
+	// 2. Earlier node deleted, same worktree root, OPEN Run -> not approved AND protected.
+	_, _, _, oldOpenTree := runOn(oldSame.ID, root, false)
+	require.NoError(t, w.s.RemoveNode(ctx, oldSame.ID))
+
+	// 3. Non-deleted other node with the same worktree root, finished Run -> never approved.
+	liveOther, _, err := w.s.AddNode(ctx, "other-live", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, liveOther.ID, Hello{
+		WorktreeRoot: root, Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+	_, _, _, liveOtherTree := runOn(liveOther.ID, root, true)
+
+	// 4. Deleted node with a different worktree root -> never approved.
+	oldDiffRoot, _, err := w.s.AddNode(ctx, "old-diff-root", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, oldDiffRoot.ID, Hello{
+		WorktreeRoot: "/other/wt", Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+	_, _, _, diffRootTree := runOn(oldDiffRoot.ID, root, true)
+	require.NoError(t, w.s.RemoveNode(ctx, oldDiffRoot.ID))
+
+	// 5. Path held by BOTH a deleted node (same root) and a non-deleted other node -> never approved.
+	oldShared, _, err := w.s.AddNode(ctx, "old-shared", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, oldShared.ID, Hello{
+		WorktreeRoot: root, Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+	sharedRun := newRun(t, w.s)
+	sharedTasks, err := w.s.CreateTasks(ctx, sharedRun.ID, []NewTask{{Ref: "shared", Spec: "ran on two nodes"}})
+	require.NoError(t, err)
+	sharedTask := sharedTasks[0]
+	sharedTree := nodeproto.WorktreePath{
+		RunID: sharedRun.ID, TaskID: sharedTask.ID, Path: path.Join(root, sharedRun.ID, sharedTask.ID),
+	}
+	d1, err := w.s.CreateDispatch(ctx, sharedTask.ID, specFor(oldShared.ID, sharedTree.Path))
+	require.NoError(t, err)
+	c1 := w.accept(d1)
+	require.NoError(t, w.s.ReportStarted(ctx, w.again(c1), "pid:1", "sess1"))
+	require.NoError(t, w.finish(c1, Outcome{Class: FailureWorkerError}))
+	w.advance(BackoffBase)
+	w.alive(liveOther)
+	d2, err := w.s.CreateDispatch(ctx, sharedTask.ID, specFor(liveOther.ID, sharedTree.Path))
+	require.NoError(t, err)
+	c2 := w.accept(d2)
+	require.NoError(t, w.s.ReportStarted(ctx, w.again(c2), "pid:2", "sess2"))
+	require.NoError(t, w.finish(c2, success("done")))
+	require.NoError(t, w.s.FinishRun(ctx, sharedRun.ID))
+	require.NoError(t, w.s.RemoveNode(ctx, oldShared.ID))
+
+	// 6. Deleted node with same root, canceled Run, UNSETTLED Dispatch -> not approved AND protected.
+	oldUnsettled, _, err := w.s.AddNode(ctx, "old-unsettled", 2)
+	require.NoError(t, err)
+	require.NoError(t, w.s.NodeHello(ctx, oldUnsettled.ID, Hello{
+		WorktreeRoot: root, Runtimes: []RuntimeInfo{{Runtime: "claude"}},
+	}))
+	unsettledRun := newRun(t, w.s)
+	unsettledTasks, err := w.s.CreateTasks(ctx, unsettledRun.ID, []NewTask{{Ref: "unsettled", Spec: "stopping"}})
+	require.NoError(t, err)
+	unsettledTask := unsettledTasks[0]
+	unsettledTree := nodeproto.WorktreePath{
+		RunID: unsettledRun.ID, TaskID: unsettledTask.ID, Path: path.Join(root, unsettledRun.ID, unsettledTask.ID),
+	}
+	du, err := w.s.CreateDispatch(ctx, unsettledTask.ID, specFor(oldUnsettled.ID, unsettledTree.Path))
+	require.NoError(t, err)
+	w.accept(du)
+	require.NoError(t, w.s.CancelRun(ctx, unsettledRun.ID, AddressOwner))
+	_, err = w.s.db.ExecContext(ctx, "UPDATE nodes SET status = 'deleted', deleted_at = 1 WHERE id = ?", oldUnsettled.ID)
+	require.NoError(t, err)
+
+	res, err := w.s.CheckWorktreeCleanupWithProtection(ctx, current.ID, []nodeproto.WorktreePath{
+		oldFinishedTree, oldOpenTree, liveOtherTree, diffRootTree, sharedTree, unsettledTree,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Approved, 1, "only the finished, settled worktree on a deleted same-root node is approved")
+	assert.Equal(t, oldFinishedTree, res.Approved[0].WorktreePath)
+	assert.Equal(t, []string{oldFinishedDsp}, res.Approved[0].Dispatches)
+	assert.Equal(t, []string{oldFinishedDsp}, res.Approved[0].Accepted)
+	assert.Equal(t, []nodeproto.KeptWorktree{
+		{WorktreePath: oldOpenTree, Reason: nodeproto.KeepOpenRun},
+		{WorktreePath: liveOtherTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: diffRootTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: sharedTree, Reason: nodeproto.KeepOtherNode},
+		{WorktreePath: unsettledTree, Reason: nodeproto.KeepDispatchNotSettled},
+	}, res.Kept)
+	assert.Contains(t, res.Protected, oldOpenTree.Path,
+		"open Run on deleted same-root identity must stay protected")
+	assert.Contains(t, res.Protected, unsettledTree.Path,
+		"unsettled Dispatch on deleted same-root identity must stay protected")
 }

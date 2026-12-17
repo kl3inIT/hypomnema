@@ -1733,13 +1733,23 @@ func (q *Queries) PreviousDispatchOfTask(ctx context.Context, id string) (Dispat
 }
 
 const protectedWorktrees = `-- name: ProtectedWorktrees :many
-SELECT DISTINCT c.worktree FROM conversations c JOIN tasks t ON t.id = c.task_id JOIN runs r ON r.id = t.run_id
-WHERE c.node_id = ?1 AND (r.status = 'open' OR EXISTS (
-  SELECT 1 FROM dispatches d WHERE d.conversation_id = c.id AND d.settled_at IS NULL))
+SELECT DISTINCT c.worktree
+FROM conversations c
+JOIN nodes n ON n.id = c.node_id
+JOIN tasks t ON t.id = c.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE (c.node_id = ?1 OR (n.status = 'deleted' AND n.worktree_root = ?2))
+  AND (r.status = 'open' OR EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.conversation_id = c.id AND d.settled_at IS NULL))
 `
 
-func (q *Queries) ProtectedWorktrees(ctx context.Context, nodeID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, protectedWorktrees, nodeID)
+type ProtectedWorktreesParams struct {
+	NodeID       string
+	WorktreeRoot sql.NullString
+}
+
+func (q *Queries) ProtectedWorktrees(ctx context.Context, arg ProtectedWorktreesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, protectedWorktrees, arg.NodeID, arg.WorktreeRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -2400,6 +2410,71 @@ func (q *Queries) WorktreeDispatches(ctx context.Context, arg WorktreeDispatches
 			&i.RunStatus,
 			&i.RunFinishedAt,
 			&i.Repo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const worktreeDispatchesByPath = `-- name: WorktreeDispatchesByPath :many
+SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, t.status AS task_status,
+       r.id AS run_id, r.status AS run_status, r.finished_at AS run_finished_at, r.repo,
+       n.status AS node_status, n.worktree_root AS node_worktree_root
+FROM conversations c
+JOIN nodes n ON n.id = c.node_id
+JOIN dispatches d ON d.conversation_id = c.id
+JOIN tasks t ON c.task_id = t.id
+JOIN runs r ON t.run_id = r.id
+WHERE c.worktree = ?1
+`
+
+type WorktreeDispatchesByPathRow struct {
+	ID               string
+	Status           string
+	AcceptedAt       sql.NullInt64
+	SettledAt        sql.NullInt64
+	DeclinedLowDisk  int64
+	TaskID           string
+	TaskStatus       string
+	RunID            string
+	RunStatus        string
+	RunFinishedAt    sql.NullInt64
+	Repo             sql.NullString
+	NodeStatus       string
+	NodeWorktreeRoot sql.NullString
+}
+
+func (q *Queries) WorktreeDispatchesByPath(ctx context.Context, worktree string) ([]WorktreeDispatchesByPathRow, error) {
+	rows, err := q.db.QueryContext(ctx, worktreeDispatchesByPath, worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorktreeDispatchesByPathRow{}
+	for rows.Next() {
+		var i WorktreeDispatchesByPathRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.AcceptedAt,
+			&i.SettledAt,
+			&i.DeclinedLowDisk,
+			&i.TaskID,
+			&i.TaskStatus,
+			&i.RunID,
+			&i.RunStatus,
+			&i.RunFinishedAt,
+			&i.Repo,
+			&i.NodeStatus,
+			&i.NodeWorktreeRoot,
 		); err != nil {
 			return nil, err
 		}

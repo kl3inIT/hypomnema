@@ -145,7 +145,17 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a
   protected set, never follows symlinks or crosses mounts, makes read-only cache directories writable on open handles
   (`fchmod`) before unlinking, keeps open Runs, and runs `git worktree remove` inside a filesystem sandbox
-  (Landlock / `sandbox-exec`) while holding the worktree and mirror locks. A dirty/untracked checkout is kept until
+  (Landlock / `sandbox-exec`) while holding the worktree and mirror locks. When a machine is re-registered under a new
+  node ID with the same worktree root, a candidate path with no Conversation on the current node is still approved if
+  every Conversation for that exact path belongs to a `deleted` node with the same worktree root, all of its Dispatches
+  are settled, and its Run is finished or canceled; `ProtectedWorktrees` protects open Runs and unsettled Dispatches of
+  deleted same-root identities too, and a path held by any non-deleted other node is never approved (issue #2577). The
+  node's own stop-proof gate (`worktreeStopped`) still checks every approved Dispatch on disk. For every unapproved
+  candidate, the control plane returns the real keep reason in `CleanupAck.Kept` (`open-run`, `dispatch-not-settled`,
+  `no-record`, `other-node`, `path-mismatch`, `not-accepted`), falling back to `open-run` when talking to an older
+  control plane; local keep reasons remain `in-use`, `dirty`, and `stop-unproven`. Both `stop-unproven` keeps and
+  failed removals (`node.cleanup_failed`) are logged once per `(class, id, reason)` until the reason changes or the
+  folder disappears (issues #2577, #2582). A dirty/untracked checkout is kept until
   its Task has ended and its Run finished 7 days ago; then its changes (tracked and untracked, ignored files left out,
   Codex's caps on large untracked files and directories) are saved as `<nodeHome>/worktree-snapshots/<run>/<task>.patch`
   (`git apply` on HEAD of `hyp/<task>`), through a scratch index and object directory, and only then removed with

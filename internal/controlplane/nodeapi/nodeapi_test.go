@@ -214,9 +214,9 @@ func TestOversizedCleanupReplyAsksNodeToSplit(t *testing.T) {
 	long := strings.Repeat("d", nodeproto.MaxMessageBytes/2)
 	trees := []nodeproto.CleanupWorktree{{Dispatches: []string{long}}, {Dispatches: []string{long}}}
 	protected := []string{"/srv/wt/open/task"}
-	assert.Equal(t, nodeproto.CleanupAck{ID: "check", Split: true}, cleanupReply("check", trees, protected))
+	assert.Equal(t, nodeproto.CleanupAck{ID: "check", Split: true}, cleanupReply("check", trees, nil, protected))
 	assert.Equal(t, nodeproto.CleanupAck{ID: "half", Worktrees: trees[:1], Protected: &protected},
-		cleanupReply("half", trees[:1], protected))
+		cleanupReply("half", trees[:1], nil, protected))
 }
 
 // report sends a report with a fresh id and returns its acknowledgement.
@@ -2059,4 +2059,113 @@ func TestForkOfferPrefersForkHostTokenThenFallsBackToUpstream(t *testing.T) {
 			assert.Equal(t, tc.wantAsk, asked)
 		})
 	}
+}
+
+func TestCleanupAckReportsRealKeepReasons(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	p := newPlane(t)
+
+	const root = "/srv/wt"
+	code, _ := p.hello(p.token)
+	require.Equal(t, http.StatusOK, code)
+
+	// 1. Open Run on this node -> KeepOpenRun.
+	openRun, err := p.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "open", CreatedBy: "owner", Repo: "kl3inIT/second-bite",
+	})
+	require.NoError(t, err)
+	openTask, err := p.svc.CreateTasks(ctx, openRun.ID, []orchestration.NewTask{
+		{Ref: "open", Profile: "implementer", Spec: "stay open"},
+	})
+	require.NoError(t, err)
+	openTree := nodeproto.WorktreePath{
+		RunID: openRun.ID, TaskID: openTask[0].ID, Path: root + "/" + openRun.ID + "/" + openTask[0].ID,
+	}
+	dOpen, err := p.svc.CreateDispatch(ctx, openTask[0].ID, orchestration.DispatchSpec{
+		NodeID: p.node.ID, Worktree: openTree.Path, Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
+	})
+	require.NoError(t, err)
+	_, err = p.svc.AcceptDispatch(ctx, orchestration.NodeCall{
+		DispatchID: dOpen.ID, NodeID: p.node.ID, RequestID: "req_open_accept",
+	})
+	require.NoError(t, err)
+
+	// 2. Canceled Run on this node with unsettled Dispatch -> KeepDispatchNotSettled.
+	unsettledRun, err := p.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "canceled", CreatedBy: "owner", Repo: "kl3inIT/second-bite",
+	})
+	require.NoError(t, err)
+	unsettledTask, err := p.svc.CreateTasks(ctx, unsettledRun.ID, []orchestration.NewTask{
+		{Ref: "stop", Profile: "implementer", Spec: "stopping"},
+	})
+	require.NoError(t, err)
+	unsettledTree := nodeproto.WorktreePath{
+		RunID: unsettledRun.ID, TaskID: unsettledTask[0].ID, Path: root + "/" + unsettledRun.ID + "/" + unsettledTask[0].ID,
+	}
+	dUnsettled, err := p.svc.CreateDispatch(ctx, unsettledTask[0].ID, orchestration.DispatchSpec{
+		NodeID: p.node.ID, Worktree: unsettledTree.Path, Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
+	})
+	require.NoError(t, err)
+	_, err = p.svc.AcceptDispatch(ctx, orchestration.NodeCall{
+		DispatchID: dUnsettled.ID, NodeID: p.node.ID, RequestID: "req_unsettled_accept",
+	})
+	require.NoError(t, err)
+	require.NoError(t, p.svc.CancelRun(ctx, unsettledRun.ID, orchestration.AddressOwner))
+
+	// 3. Unknown path with no Conversation anywhere -> KeepNoRecord.
+	noRecordTree := nodeproto.WorktreePath{
+		RunID: platform.NewID("run"), TaskID: platform.NewID("tsk"),
+	}
+	noRecordTree.Path = root + "/" + noRecordTree.RunID + "/" + noRecordTree.TaskID
+
+	// 4. Path held by a non-deleted other node -> KeepOtherNode.
+	otherNode, _, err := p.svc.AddNode(ctx, "node_other", 2)
+	require.NoError(t, err)
+	require.NoError(t, p.svc.NodeHello(ctx, otherNode.ID, orchestration.Hello{
+		WorktreeRoot: root, Runtimes: []orchestration.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude"}},
+	}))
+	otherRun, err := p.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "other", CreatedBy: "owner", Repo: "kl3inIT/second-bite",
+	})
+	require.NoError(t, err)
+	otherTask, err := p.svc.CreateTasks(ctx, otherRun.ID, []orchestration.NewTask{
+		{Ref: "other", Profile: "implementer", Spec: "on other node"},
+	})
+	require.NoError(t, err)
+	otherTree := nodeproto.WorktreePath{
+		RunID: otherRun.ID, TaskID: otherTask[0].ID, Path: root + "/" + otherRun.ID + "/" + otherTask[0].ID,
+	}
+	dOther, err := p.svc.CreateDispatch(ctx, otherTask[0].ID, orchestration.DispatchSpec{
+		NodeID: otherNode.ID, Worktree: otherTree.Path, Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
+	})
+	require.NoError(t, err)
+	accOther, err := p.svc.AcceptDispatch(ctx, orchestration.NodeCall{
+		DispatchID: dOther.ID, NodeID: otherNode.ID, RequestID: "req_other_accept",
+	})
+	require.NoError(t, err)
+	require.NoError(t, p.svc.ReportStarted(ctx, orchestration.NodeCall{
+		DispatchID: dOther.ID, NodeID: otherNode.ID, Epoch: accOther.Epoch, RequestID: "req_other_start",
+	}, "pid:1", "sess"))
+	require.NoError(t, p.svc.ReportFinished(ctx, orchestration.NodeCall{
+		DispatchID: dOther.ID, NodeID: otherNode.ID, Epoch: accOther.Epoch, RequestID: "req_other_fin",
+	}, orchestration.Outcome{Result: orchestration.Result{Summary: "done"}}))
+	require.NoError(t, p.svc.FinishRun(ctx, otherRun.ID))
+
+	conn := p.connect()
+	p.send(conn, nodeproto.TypeCleanupCheck, nodeproto.CleanupCheck{
+		ID:    "cln_reasons",
+		Paths: []nodeproto.WorktreePath{openTree, unsettledTree, noRecordTree, otherTree},
+	})
+
+	var ack nodeproto.CleanupAck
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeCleanupAck).Payload, &ack))
+	require.Equal(t, "cln_reasons", ack.ID)
+	assert.Empty(t, ack.Worktrees)
+	assert.Equal(t, []nodeproto.KeptWorktree{
+		{WorktreePath: openTree, Reason: nodeproto.KeepOpenRun},
+		{WorktreePath: unsettledTree, Reason: nodeproto.KeepDispatchNotSettled},
+		{WorktreePath: noRecordTree, Reason: nodeproto.KeepNoRecord},
+		{WorktreePath: otherTree, Reason: nodeproto.KeepOtherNode},
+	}, ack.Kept)
 }

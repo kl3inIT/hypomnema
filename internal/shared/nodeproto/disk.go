@@ -50,9 +50,24 @@ type CleanupWorktree struct {
 	RunEndedAt int64  `json:"run_ended_at,omitempty"`
 }
 
+const (
+	KeepOpenRun            = "open-run"
+	KeepDispatchNotSettled = "dispatch-not-settled"
+	KeepNoRecord           = "no-record"
+	KeepOtherNode          = "other-node"
+	KeepPathMismatch       = "path-mismatch"
+	KeepNotAccepted        = "not-accepted"
+)
+
+type KeptWorktree struct {
+	WorktreePath
+	Reason string `json:"reason"`
+}
+
 type CleanupAck struct {
 	ID        string            `json:"id"`
 	Worktrees []CleanupWorktree `json:"worktrees"`
+	Kept      []KeptWorktree    `json:"kept,omitempty"`
 	Protected *[]string         `json:"protected,omitempty"`
 	Split     bool              `json:"split,omitempty"`
 }

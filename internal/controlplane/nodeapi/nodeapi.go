@@ -1175,12 +1175,12 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 			})
 		}
 
-		worktrees, protected, err := c.srv.svc.CheckWorktreeCleanupWithProtection(ctx, c.nodeID, check.Paths)
+		res, err := c.srv.svc.CheckWorktreeCleanupWithProtection(ctx, c.nodeID, check.Paths)
 		if err != nil {
 			c.srv.logger.WarnContext(ctx, "could not check worktree cleanup", slog.Any("error", err))
 			return c.send(ctx, nodeproto.TypeCleanupAck, nodeproto.CleanupAck{ID: check.ID})
 		}
-		return c.send(ctx, nodeproto.TypeCleanupAck, cleanupReply(check.ID, worktrees, protected))
+		return c.send(ctx, nodeproto.TypeCleanupAck, cleanupReply(check.ID, res.Approved, res.Kept, res.Protected))
 	case nodeproto.TypeItems:
 		var b nodeproto.Items
 		if err := json.Unmarshal(msg.Payload, &b); err != nil || b.DispatchID == "" {
@@ -1198,8 +1198,10 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 	}
 }
 
-func cleanupReply(id string, worktrees []nodeproto.CleanupWorktree, protected []string) nodeproto.CleanupAck {
-	ack := nodeproto.CleanupAck{ID: id, Worktrees: worktrees, Protected: &protected}
+func cleanupReply(id string, worktrees []nodeproto.CleanupWorktree, kept []nodeproto.KeptWorktree,
+	protected []string,
+) nodeproto.CleanupAck {
+	ack := nodeproto.CleanupAck{ID: id, Worktrees: worktrees, Kept: kept, Protected: &protected}
 	msg, err := nodeproto.Encode(nodeproto.TypeCleanupAck, ack)
 	if err != nil {
 		return nodeproto.CleanupAck{ID: id}

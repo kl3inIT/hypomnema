@@ -97,14 +97,30 @@ FROM conversations c JOIN dispatches d ON d.conversation_id = c.id
 JOIN tasks t ON c.task_id = t.id JOIN runs r ON t.run_id = r.id
 WHERE c.node_id = @node_id AND c.worktree = @worktree;
 
+-- name: WorktreeDispatchesByPath :many
+SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, t.status AS task_status,
+       r.id AS run_id, r.status AS run_status, r.finished_at AS run_finished_at, r.repo,
+       n.status AS node_status, n.worktree_root AS node_worktree_root
+FROM conversations c
+JOIN nodes n ON n.id = c.node_id
+JOIN dispatches d ON d.conversation_id = c.id
+JOIN tasks t ON c.task_id = t.id
+JOIN runs r ON t.run_id = r.id
+WHERE c.worktree = @worktree;
+
 -- name: ConversationHadAnotherAccept :one
 SELECT EXISTS (SELECT 1 FROM dispatches
 WHERE conversation_id = @conversation_id AND id != @id AND accepted_at IS NOT NULL AND declined_low_disk = 0);
 
 -- name: ProtectedWorktrees :many
-SELECT DISTINCT c.worktree FROM conversations c JOIN tasks t ON t.id = c.task_id JOIN runs r ON r.id = t.run_id
-WHERE c.node_id = @node_id AND (r.status = 'open' OR EXISTS (
-  SELECT 1 FROM dispatches d WHERE d.conversation_id = c.id AND d.settled_at IS NULL));
+SELECT DISTINCT c.worktree
+FROM conversations c
+JOIN nodes n ON n.id = c.node_id
+JOIN tasks t ON t.id = c.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE (c.node_id = @node_id OR (n.status = 'deleted' AND n.worktree_root = @worktree_root))
+  AND (r.status = 'open' OR EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.conversation_id = c.id AND d.settled_at IS NULL));
 
 -- name: AcceptDispatch :execrows
 UPDATE dispatches

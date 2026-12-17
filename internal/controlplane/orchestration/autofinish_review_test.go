@@ -72,12 +72,12 @@ func incorrectAt(head string) string {
 func (w *world) worktreeRemovable(t *testing.T, run, task string) bool {
 	t.Helper()
 
-	approved, _, err := w.s.CheckWorktreeCleanupWithProtection(t.Context(), w.node.ID, []nodeproto.WorktreePath{{
+	res, err := w.s.CheckWorktreeCleanupWithProtection(t.Context(), w.node.ID, []nodeproto.WorktreePath{{
 		RunID: run, TaskID: task, Path: path.Join("/srv/wt", run, task),
 	}})
 	require.NoError(t, err)
 
-	return len(approved) == 1
+	return len(res.Approved) == 1
 }
 
 // reviewIn runs the reviewer Task in its own worktree, as the scheduler places it, until it succeeds with summary.
