@@ -73,7 +73,8 @@ func (a Action) Default() string {
 
 // unlisted is the action of a request to an Integration's host that matches
 // none of its actions. It always asks, whatever the owner set (Onyx: "a
-// request to a built-in App that matches no action asks").
+// request to a built-in App that matches no action asks"), except on GitHub's
+// REST API host where an unlisted GET or HEAD is github.other.read (issue #2820).
 func unlisted(integration string) Action {
 	return Action{
 		ID: integration + ".unlisted", Service: "Other", Name: "Something this list does not name",
