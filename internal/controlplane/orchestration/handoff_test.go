@@ -643,7 +643,7 @@ func TestTaskDispatchesIsBoundedToTranscriptAnswerBytes(t *testing.T) {
 
 	_, err := w.s.TaskDispatches(canceled, first.ID, 0, 0)
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrNotFound)
+	require.NotErrorIs(t, err, ErrNotFound)
 
 	var seen []string
 
