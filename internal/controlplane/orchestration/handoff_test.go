@@ -822,7 +822,7 @@ func TestLatestEarlierFileChangeAvoidsCorrelatedScan(t *testing.T) {
 
 	rows, err := w.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+capDB.queries[0], second.ID)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { assert.NoError(t, rows.Close()) }()
 
 	var plan []string
 	for rows.Next() {
