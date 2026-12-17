@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"encoding/json"
 	"flag"
 	"os"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/evals/worker"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 var opts *evalkit.Options
@@ -439,4 +441,26 @@ func TestTranscriptAnswerAllowsCurrentDispatch(t *testing.T) {
 	got := c.Defaults("task_transcript", map[string]any{"dispatch": "dsp_evalcase"})
 	assert.Contains(t, got, `"dispatch":"dsp_evalcase"`)
 	assert.NotContains(t, got, "not a Dispatch of your Task")
+}
+
+// Scenario (issue #2819 review): the eval stand-in for task_transcript paginates the Dispatch list the same way
+// orchestration.TranscriptDispatchPageOf does.
+func TestTranscriptAnswerPaginatesDispatchList(t *testing.T) {
+	t.Parallel()
+
+	c := worker.Case{Handoff: []worker.HandoffDispatch{{ID: "dsp_prev"}}}
+
+	var page1 orchestration.TranscriptDispatchPage
+	require.NoError(t, json.Unmarshal([]byte(c.Defaults("task_transcript", map[string]any{"limit": float64(1)})), &page1))
+	require.Len(t, page1.Dispatches, 1)
+	assert.Equal(t, "dsp_prev", page1.Dispatches[0].ID)
+	assert.True(t, page1.HasMore)
+	assert.Equal(t, int64(1), page1.NextAfter)
+
+	var page2 orchestration.TranscriptDispatchPage
+	require.NoError(t, json.Unmarshal([]byte(c.Defaults("task_transcript",
+		map[string]any{"after": float64(page1.NextAfter), "limit": float64(1)})), &page2))
+	require.Len(t, page2.Dispatches, 1)
+	assert.Equal(t, "dsp_evalcase", page2.Dispatches[0].ID)
+	assert.False(t, page2.HasMore)
 }
