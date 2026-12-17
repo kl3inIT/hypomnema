@@ -409,6 +409,18 @@ func TestHasEvalResult(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "inline triple-backtick code span before Verification does not open a fence",
+			body: "## Why\n\n```inline `code` ```\n\n## Verification\n\n" +
+				"| Eval | Model | Before | After |\n|---|---|---|---|\n| reviewer | Opus | 8/9 | 9/9 |\n",
+			want: true,
+		},
+		{
+			name: "inline triple-backtick code span inside Verification does not swallow Risks",
+			body: "## Verification\n\n```inline `code` ```\n\n## Risks\n" +
+				"See `evals/results/worker-2026-12-09.json`.\n",
+			want: false,
+		},
+		{
 			name: "missing Verification section fails",
 			body: "## Why\nChanged prompt.\n\n## What changed\n" +
 				"| Eval | Model | Before | After |\n|---|---|---|---|\n| reviewer | Opus | 8/9 | 9/9 |\n",
