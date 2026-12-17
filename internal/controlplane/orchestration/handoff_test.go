@@ -756,3 +756,107 @@ func TestHandoffKeepsAllFittingItemsBeyondBatchLimit(t *testing.T) {
 	assert.Contains(t, spec, "[202] notice: d2-n100")
 	assert.NotContains(t, spec, "Left out to fit:")
 }
+
+type queryCaptureDBTX struct {
+	db      store.DBTX
+	queries []string
+}
+
+func (c *queryCaptureDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return c.db.ExecContext(ctx, query, args...)
+}
+
+func (c *queryCaptureDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	return c.db.PrepareContext(ctx, query)
+}
+
+func (c *queryCaptureDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	c.queries = append(c.queries, query)
+
+	return c.db.QueryContext(ctx, query, args...)
+}
+
+func (c *queryCaptureDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	c.queries = append(c.queries, query)
+
+	return c.db.QueryRowContext(ctx, query, args...)
+}
+
+// Scenario (issue #2819 review): LatestEarlierFileChange must not use a correlated subquery over dispatch_items per
+// failed file-changing tool call (which is O(N^2) on Dispatches with many failed Edits) while still ignoring failed
+// calls only within the same Dispatch.
+func TestLatestEarlierFileChangeAvoidsCorrelatedScan(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "failed-edits", Profile: "writer", Spec: "do failed edits"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	items1 := make([]Item, 0, 200)
+	for i := range 100 {
+		cid := fmt.Sprintf("e-%d", i)
+		items1 = append(items1,
+			Item{Seq: int64(2*i + 1), Kind: ItemToolCall, CallID: cid, Tool: "Edit", Input: json.RawMessage(`{"path":"a.go"}`)},
+			Item{Seq: int64(2*i + 2), Kind: ItemToolResult, CallID: cid, Failed: true, Text: "old_string not found"},
+		)
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items1)
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	w.advance(time.Minute)
+	w.alive(w.node)
+	second := w.dispatchOf(w.schedule().Created[0])
+
+	capDB := &queryCaptureDBTX{db: w.db}
+	_, err = store.New(capDB).LatestEarlierFileChange(ctx, second.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Len(t, capDB.queries, 1)
+
+	rows, err := w.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+capDB.queries[0], second.ID)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var plan []string
+	for rows.Next() {
+		var (
+			id, parent, notused int
+			detail              string
+		)
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+
+	planText := strings.Join(plan, "\n")
+	assert.NotContains(t, planText, "CORRELATED SCALAR SUBQUERY",
+		"LatestEarlierFileChange should avoid per-call correlated scans:\n%s", planText)
+
+	// A successful Edit in an earlier Dispatch with the same call_id as a failed Edit in a different Dispatch is kept.
+	call2 := w.begin(second.ID)
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, []Item{
+		{Seq: 1, Kind: ItemToolCall, CallID: "e-0", Tool: "Edit", Input: json.RawMessage(`{"path":"b.go"}`)},
+		{Seq: 2, Kind: ItemToolResult, CallID: "e-0", Failed: false, Text: "ok"},
+	})
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	got, err := store.New(w.db).LatestEarlierFileChange(ctx, third.ID)
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, got.DispatchID)
+	assert.Equal(t, int64(1), got.Seq)
+}
