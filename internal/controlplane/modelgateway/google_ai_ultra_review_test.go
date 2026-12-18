@@ -189,7 +189,7 @@ func TestGoogleAIUltraPropagationRetriesRunOut(t *testing.T) {
 	assert.True(t, until.IsZero(), "propagation clears by itself: the account is not cooled")
 }
 
-func TestGoogleAIUltraCoolsTheAccountAfterThe503RetriesRunOut(t *testing.T) {
+func TestGoogleAIUltraCoolsTheModelAfterThe503RetriesRunOut(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -202,15 +202,20 @@ func TestGoogleAIUltraCoolsTheAccountAfterThe503RetriesRunOut(t *testing.T) {
 	accts := newUltraAccounts("acc_1")
 	gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
 
-	// The only account rests, so the gateway says so, as for every provider's accounts.
+	// The only account rests for this model, so the gateway says so without cooling the whole account.
 	res := postChat(t, gw, askUltra)
 	require.Equal(t, http.StatusTooManyRequests, res.Code)
 	assert.Contains(t, res.Body.String(), `"cooling_code":"overloaded"`)
 	assert.Len(t, auths(), 3, "two retries, as admitted requests are charged")
 
-	until, code := accts.cooledUntil("acc_1")
-	assert.True(t, until.After(now))
-	assert.Equal(t, modelgateway.CoolingOverloaded, code)
+	until, _ := accts.cooledUntil("acc_1")
+	assert.True(t, until.IsZero(), "503 overload rests the model only, not the whole account")
+
+	// Next call for the same model is refused locally without hitting upstream again.
+	res2 := postChat(t, gw, askUltra)
+	require.Equal(t, http.StatusTooManyRequests, res2.Code)
+	assert.Contains(t, res2.Body.String(), `"cooling_code":"overloaded"`)
+	assert.Len(t, auths(), 3)
 }
 
 // Google asks clients to wait up to 60 minutes for an answer (opencode google-ai-plan.ts:140-141): an answer whose
