@@ -6836,9 +6836,9 @@ export type ProfileOwn = {
    */
   available?: boolean;
   /**
-   * Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
+   * Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; every account of the runtime needs a new sign-in; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
    */
-  unavailable_reason?: 'no_node' | 'no_account' | 'accounts_cooling' | 'needs_gateway';
+  unavailable_reason?: 'no_node' | 'no_account' | 'accounts_cooling' | 'login_required' | 'needs_gateway';
   /**
    * With `accounts_cooling`, when the first account is free again.
    */

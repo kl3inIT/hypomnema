@@ -2325,6 +2325,7 @@ func (e PhoneSyncStage) Valid() bool {
 // Defines values for ProfileUnavailableReason.
 const (
 	ProfileUnavailableReasonAccountsCooling ProfileUnavailableReason = "accounts_cooling"
+	ProfileUnavailableReasonLoginRequired   ProfileUnavailableReason = "login_required"
 	ProfileUnavailableReasonNeedsGateway    ProfileUnavailableReason = "needs_gateway"
 	ProfileUnavailableReasonNoAccount       ProfileUnavailableReason = "no_account"
 	ProfileUnavailableReasonNoNode          ProfileUnavailableReason = "no_node"
@@ -2334,6 +2335,8 @@ const (
 func (e ProfileUnavailableReason) Valid() bool {
 	switch e {
 	case ProfileUnavailableReasonAccountsCooling:
+		return true
+	case ProfileUnavailableReasonLoginRequired:
 		return true
 	case ProfileUnavailableReasonNeedsGateway:
 		return true
@@ -2349,6 +2352,7 @@ func (e ProfileUnavailableReason) Valid() bool {
 // Defines values for ProfileOwnUnavailableReason.
 const (
 	ProfileOwnUnavailableReasonAccountsCooling ProfileOwnUnavailableReason = "accounts_cooling"
+	ProfileOwnUnavailableReasonLoginRequired   ProfileOwnUnavailableReason = "login_required"
 	ProfileOwnUnavailableReasonNeedsGateway    ProfileOwnUnavailableReason = "needs_gateway"
 	ProfileOwnUnavailableReasonNoAccount       ProfileOwnUnavailableReason = "no_account"
 	ProfileOwnUnavailableReasonNoNode          ProfileOwnUnavailableReason = "no_node"
@@ -2358,6 +2362,8 @@ const (
 func (e ProfileOwnUnavailableReason) Valid() bool {
 	switch e {
 	case ProfileOwnUnavailableReasonAccountsCooling:
+		return true
+	case ProfileOwnUnavailableReasonLoginRequired:
 		return true
 	case ProfileOwnUnavailableReasonNeedsGateway:
 		return true
@@ -9544,13 +9550,13 @@ type Profile struct {
 	// ToolsOff The Hypomnema tools the agent never gets, each a name or a family; it wins over tools.
 	ToolsOff []string `json:"tools_off"`
 
-	// UnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
+	// UnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; every account of the runtime needs a new sign-in; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
 	UnavailableReason *ProfileUnavailableReason `json:"unavailable_reason,omitempty"`
 	Version           int                       `json:"version"`
 	VersionId         string                    `json:"version_id"`
 }
 
-// ProfileUnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
+// ProfileUnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; every account of the runtime needs a new sign-in; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
 type ProfileUnavailableReason string
 
 // ProfileList defines model for ProfileList.
@@ -9582,13 +9588,13 @@ type ProfileOwn struct {
 	Runtime            string `json:"runtime"`
 	Source             string `json:"source"`
 
-	// UnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
+	// UnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; every account of the runtime needs a new sign-in; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
 	UnavailableReason *ProfileOwnUnavailableReason `json:"unavailable_reason,omitempty"`
 	Version           int                          `json:"version"`
 	VersionId         string                       `json:"version_id"`
 }
 
-// ProfileOwnUnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
+// ProfileOwnUnavailableReason Why no worker can start, when `available` is false: no connected, active node has the CLI; the runtime has no active account on a node; every account of the runtime cools down; every account of the runtime needs a new sign-in; or the profile is Claude Code's and names neither a subscription nor a provider of kind `model_gateway`: a Claude Code worker runs only through the gateway.
 type ProfileOwnUnavailableReason string
 
 // Provider defines model for Provider.

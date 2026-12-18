@@ -239,7 +239,8 @@ func TestProfileAvailabilityForLoginRequiredAccounts(t *testing.T) {
 		markAccountLoginRequired(t, v, accounts[0])
 
 		resets := t0.Add(48 * time.Hour)
-		require.NoError(t, w.s.CoolAccount(t.Context(), "antigravity", accounts[1].ID, resets, CoolingUsageLimit, "weekly limit"))
+		err := w.s.CoolAccount(t.Context(), "antigravity", accounts[1].ID, resets, CoolingUsageLimit, "weekly limit")
+		require.NoError(t, err)
 
 		got, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
 		require.NoError(t, err)

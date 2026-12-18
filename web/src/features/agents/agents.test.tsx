@@ -209,6 +209,11 @@ test("a card says what the agent runs on and whether it can run now", async () =
       unavailable_reason: "no_node",
     }),
     profile("reviewer", { available: false, unavailable_reason: "needs_gateway" }),
+    profile("agy-implementer", {
+      runtime: "agy",
+      available: false,
+      unavailable_reason: "login_required",
+    }),
   ])
   open("/settings/agents")
 
@@ -224,15 +229,19 @@ test("a card says what the agent runs on and whether it can run now", async () =
     "Claude Code runs only through the model gateway",
   )
   expect(await agent("reviewer")).toHaveTextContent("Runtime default")
+  const agy = await agent("agy-implementer")
+  expect(agy).toHaveTextContent("Needs sign-in")
+  expect(agy).toHaveTextContent("Antigravity CLI accounts need a new sign-in")
+  expect(agy).not.toHaveTextContent("wait until")
 
   await userEvent.click(screen.getByRole("button", { name: "View" }))
   const statuses = await screen.findAllByRole("menuitemradio")
   expect(statuses.map((item) => item.textContent)).toEqual([
     "All agents",
     "Can run (1)",
-    "Cannot run (2)",
+    "Cannot run (3)",
   ])
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Cannot run (2)" }))
+  await userEvent.click(screen.getByRole("menuitemradio", { name: "Cannot run (3)" }))
   expect(screen.queryByRole("article", { name: "implementer" })).toBeNull()
   expect(await agent("reviewer")).toBeVisible()
   expect(window.localStorage.getItem("hypomnema.agents.status")).toBe("cannot")

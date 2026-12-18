@@ -665,11 +665,15 @@ func (p *placement) availability(runtime string, gateway bool, accounts string, 
 		return profilestore.Availability{Reason: ReasonNoAccount}
 	}
 
+	if p.allLoginRequired(runtime) {
+		return profilestore.Availability{Reason: ReasonLoginRequired}
+	}
+
 	var first int64
 
 	kind, _ := accountsOf(runtime)
 	for k, until := range p.cooling {
-		if k[0] == kind && p.checkAccountKnown(runtime, k[1]) && (first == 0 || until < first) {
+		if k[0] == kind && p.checkAccountKnown(runtime, k[1]) && !p.loginRequired[k[1]] && (first == 0 || until < first) {
 			first = until
 		}
 	}
