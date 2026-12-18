@@ -415,7 +415,8 @@ func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
 
 		// Meanwhile account A hits usage_limit and account B runs agyWorkersPerAccount workers.
-		quotaHit := w.tasks(NewTask{Ref: "quota", Kind: "narrow", Spec: "work"})[0]
+		// Pinned so quotaHit itself is held by not_before rather than handing off to account B (#2859).
+		quotaHit := w.tasks(NewTask{Ref: "quota", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "work"})[0]
 		quotaCreated := w.schedule().Created
 		require.Len(t, quotaCreated, 1)
 		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(quotaCreated[0]).ConversationID).AccountRef)
