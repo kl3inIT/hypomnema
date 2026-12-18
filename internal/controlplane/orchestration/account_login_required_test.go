@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
@@ -204,4 +205,63 @@ func TestWithdrawOfferFallsToNextEntryWithoutFailure(t *testing.T) {
 	require.Len(t, next, 1, "wait: %s", w.task(task.ID).WaitingReason)
 	assert.Equal(t, "claude-subscription/claude-opus-5-5", w.dispatchOf(next[0]).Model)
 	assert.Zero(t, w.task(task.ID).FailureCount)
+}
+
+// Scenario (issue #2734 item 1): profile availability reports login_required with no cooling-until time when every
+// account of its runtime needs a new sign-in, and never lets a login-required account's synthetic 24h rest leak into
+// AvailableAt when a sibling account is cooling or busy.
+func TestProfileAvailabilityForLoginRequiredAccounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("all accounts login required reports login_required without At and recovers on sign-in", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 1)
+		v := seedAccountSecrets(t, w, accounts)
+		markAccountLoginRequired(t, v, accounts[0])
+
+		got, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
+		require.NoError(t, err)
+		assert.Equal(t, &profilestore.Availability{Reason: ReasonLoginRequired}, got.Availability)
+
+		resignInAccount(t, v, accounts[0])
+
+		got, err = w.s.Profiles().GetProfile(t.Context(), "agy-worker")
+		require.NoError(t, err)
+		assert.Equal(t, &profilestore.Availability{Available: true}, got.Availability)
+	})
+
+	t.Run("login-required sibling does not mask a later real cooldown", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 2)
+		v := seedAccountSecrets(t, w, accounts)
+		markAccountLoginRequired(t, v, accounts[0])
+
+		resets := t0.Add(48 * time.Hour)
+		require.NoError(t, w.s.CoolAccount(t.Context(), "antigravity", accounts[1].ID, resets, CoolingUsageLimit, "weekly limit"))
+
+		got, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
+		require.NoError(t, err)
+		assert.Equal(t, &profilestore.Availability{Reason: ReasonAccountsCooling, At: &resets}, got.Availability)
+	})
+
+	t.Run("login-required sibling does not give a cooling time when the usable account is busy", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 2)
+		v := seedAccountSecrets(t, w, accounts)
+		markAccountLoginRequired(t, v, accounts[0])
+
+		w.tasks(
+			NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
+			NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
+			NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+		)
+		require.Len(t, w.schedule().Created, 3)
+
+		got, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
+		require.NoError(t, err)
+		assert.Equal(t, &profilestore.Availability{Reason: ReasonAccountsCooling}, got.Availability)
+	})
 }
