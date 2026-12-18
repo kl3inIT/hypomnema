@@ -39,9 +39,9 @@ const (
 )
 
 var (
-	// githubRepositoryPath is /repositories/{id} and what follows it; an id is a positive integer.
-	githubRepositoryPath = regexp.MustCompile(`^/repositories/([1-9][0-9]{0,18})(/.*)?$`)
-	githubNamePart       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	// githubRepositoryIDDigits is a canonical positive GitHub repository id (1 to 19 digits, no leading zero).
+	githubRepositoryIDDigits = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+	githubNamePart           = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 // githubPathPart is whether an owner's or a repository's name GitHub gave can stand as one segment of a /repos path.
@@ -49,14 +49,39 @@ func githubPathPart(part string) bool {
 	return githubNamePart.MatchString(part) && part != "." && part != ".."
 }
 
-// githubRepositoryID reads a path of the form /repositories/{id}[/rest]: the id, and the rest as it was escaped.
+// githubRepositoryID reads a path of the form /repositories/{id}[/rest]: the canonical positive id (percent-decoded
+// and without leading zeros, as GitHub resolves it; issue #2824), and the rest as it was escaped.
 func githubRepositoryID(escapedPath string) (id, rest string, ok bool) {
-	m := githubRepositoryPath.FindStringSubmatch(escapedPath)
-	if m == nil {
+	if !strings.HasPrefix(escapedPath, "/") {
 		return "", "", false
 	}
 
-	return m[1], m[2], true
+	first, afterFirst, hasSecond := strings.Cut(escapedPath[1:], "/")
+	if !hasSecond {
+		return "", "", false
+	}
+
+	decodedFirst, err := url.PathUnescape(first)
+	if err != nil || decodedFirst != "repositories" {
+		return "", "", false
+	}
+
+	rawID, afterID, hasRest := strings.Cut(afterFirst, "/")
+	decodedID, err := url.PathUnescape(rawID)
+	if err != nil {
+		return "", "", false
+	}
+
+	canonicalID := strings.TrimLeft(decodedID, "0")
+	if !githubRepositoryIDDigits.MatchString(canonicalID) {
+		return "", "", false
+	}
+
+	if hasRest {
+		rest = "/" + afterID
+	}
+
+	return canonicalID, rest, true
 }
 
 // repositoryNames are the owner/name of repository ids, learned through a Connection, each kept until a time.
@@ -340,7 +365,7 @@ func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string
 		}
 	}
 
-	// The address is GitHub's own, with the id read as the number githubRepositoryPath let through.
+	// The address is GitHub's own, with the id read as the number githubRepositoryID let through.
 	n, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
 		return "", 0, "the id is not a number"
