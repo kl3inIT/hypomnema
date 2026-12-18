@@ -428,6 +428,8 @@ type Store struct {
 	mainBot string
 	// onCreated is called best-effort after a new Inbox item is committed (issue #1983).
 	onCreated OnCreated
+	// ownerZone is the owner's IANA time zone for system items due today (issue #2833); always valid, defaulting to UTC.
+	ownerZone *time.Location
 }
 
 // WithOnCreated registers a best-effort callback invoked after a new Inbox item is committed (issue #1983).
@@ -453,7 +455,32 @@ func (s *Store) WithSent(sent Sent) *Store {
 // New returns the Store over the orchestration database. signal is the root's, called after each commit as for
 // every other write.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, signal func()) *Store {
-	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal, ownerZone: time.UTC}
+}
+
+// WithOwnerZone sets the owner's IANA time zone for system Inbox items due today (issue #2833).
+// Nil, time.Local, or an unloadable zone name falls back to time.UTC.
+func (s *Store) WithOwnerZone(loc *time.Location) *Store {
+	if loc == nil || loc == time.Local {
+		s.ownerZone = time.UTC
+
+		return s
+	}
+
+	name := loc.String()
+	if name == "" || name == "Local" {
+		s.ownerZone = time.UTC
+
+		return s
+	}
+
+	if loaded, err := time.LoadLocation(name); err == nil {
+		s.ownerZone = loaded
+	} else {
+		s.ownerZone = time.UTC
+	}
+
+	return s
 }
 
 // WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).

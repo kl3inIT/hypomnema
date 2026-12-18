@@ -38,6 +38,8 @@ type Service struct {
 	random func() float64
 	// roleChainMax bounds a role's chain (WithRoleChainMax).
 	roleChainMax int
+	// ownerZone is the owner's IANA time zone for system Inbox items due today (issue #2833).
+	ownerZone *time.Location
 	// notify wakes event readers after each commit.
 	notify     *notifier
 	signalOrch func()
@@ -133,6 +135,12 @@ func WithRoleChainMax(n int) ServiceOption {
 	return func(s *Service) { s.roleChainMax = n }
 }
 
+// WithOwnerZone sets the owner's IANA time zone for system Inbox items due today (issue #2833).
+// Nil or time.Local falls back to time.UTC.
+func WithOwnerZone(loc *time.Location) ServiceOption {
+	return func(s *Service) { s.ownerZone = loc }
+}
+
 // WithReadDB gives the Service a separate read-only pool for WAL concurrency
 // (issue #1895). Nil falls back to the writer database.
 func WithReadDB(db *sql.DB) ServiceOption {
@@ -203,7 +211,8 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
 	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
-		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated)
+		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated).
+		WithOwnerZone(s.ownerZone)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
 		WithPlacement(profilePlacement{s}).WithRoleChainMax(s.roleChainMax)
 	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)

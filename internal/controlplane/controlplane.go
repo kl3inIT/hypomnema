@@ -375,10 +375,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return err
 	}
 
+	// The owner's time zone (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC), shared by Look around (issue #1811)
+	// and system Inbox items due today (issue #2833).
+	ownerZone, err := orchestration.LookZone(cfg.BrowserTimeZone, nil)
+	if err != nil {
+		ownerZone = time.UTC
+	}
+
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
 		orchestration.WithReadDB(readDB), orchestration.WithRoleChainMax(cfg.RoleChainMax),
+		orchestration.WithOwnerZone(ownerZone),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
@@ -643,14 +651,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Look around (issue #1811): a few times a day, each Bot whose look is on reads what waits on the owner, has the
 	// explorer role's chain group and word it with no tool, and suggests up to five next steps in his Inbox. Its
 	// hours are read in the Bot's zone, else the control plane's (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC).
-	lookZone, err := orchestration.LookZone(cfg.BrowserTimeZone, nil)
-	if err != nil {
-		lookZone = time.UTC
-	}
-
 	prFollower := tokens.pullRequests(cfg.PublicURL, logger)
 	looks := lookaround.New(svc, lookaround.Config{
-		Models: gatewayServer, Keys: gw.gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: lookZone,
+		Models: gatewayServer, Keys: gw.gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: ownerZone,
 		Logger: logger,
 	})
 	agents.WithGitSSHKey(sshKey.Pair)

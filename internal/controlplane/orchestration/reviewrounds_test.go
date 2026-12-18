@@ -150,7 +150,11 @@ func TestAtTheReviewRoundLimitNoFixRoundIsCreated(t *testing.T) {
 
 	items, err := w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
 	require.NoError(t, err)
-	assert.Len(t, items, 1, "the owner's review limit item only")
+	require.Len(t, items, 1, "the owner's review limit item only")
+	assert.Equal(t, "Review limit reached: kl3inIT/hypomnema#1760", items[0].Title)
+	assert.Equal(t, "date", items[0].DueKind)
+	assert.Equal(t, w.clock.Now().UTC().Format(time.DateOnly), items[0].DueDate.String)
+	assert.Equal(t, "UTC", items[0].DueZone.String)
 }
 
 // Scenario (issue #2091): the coordinator sent the fix round itself before the control plane read the head. A Task of

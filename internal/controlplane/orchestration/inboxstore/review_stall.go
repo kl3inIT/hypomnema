@@ -5,10 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
+
+const reviewStallTitlePrefix = "Review limit reached"
 
 var reviewStallActor = Actor{Kind: System, ID: "review-stall"}
 
@@ -46,10 +52,16 @@ func (s *Store) AddReviewStallTx(ctx context.Context, q *store.Queries, now int6
 		notes += "\n\n" + report
 	}
 
+	due, err := s.todayDue(now)
+	if err != nil {
+		return "", fmt.Errorf("computing the review stall due date: %w", err)
+	}
+
 	id := s.newID("tdo")
 	if err := q.InsertTodo(ctx, store.InsertTodoParams{
-		ID: id, Title: "Review limit reached", Notes: notes, DueKind: DueNone, AssigneeKind: Me, State: Open,
-		SourceKind: source, SourceID: sourceID, SourceRef: ref,
+		ID: id, Title: reviewStallTitle(pr), Notes: notes,
+		DueKind: due.kind, DueDate: due.date, DueZone: due.zone, DueAt: due.at, OverdueAt: due.overdueAt,
+		AssigneeKind: Me, State: Open, SourceKind: source, SourceID: sourceID, SourceRef: ref,
 		CreatedByKind: reviewStallActor.Kind, CreatedBy: reviewStallActor.ID, Now: now,
 	}); err != nil {
 		return "", fmt.Errorf("adding the review stall to-do: %w", err)
@@ -125,4 +137,57 @@ func appendReviewReport(t *Todo, report string) {
 	if report != "" {
 		t.Notes += "\n\n" + report
 	}
+}
+
+// reviewStallTitle names the pull request in the Inbox item's title (issue #2833):
+// "Review limit reached: owner/repo#N" for GitHub, "Review limit reached: group/proj!N" for GitLab,
+// or the base title plus the URL's tail when the URL cannot be parsed, kept within MaxTitle runes.
+func reviewStallTitle(pr string) string {
+	pr = strings.TrimSpace(pr)
+	if pr == "" {
+		return reviewStallTitlePrefix
+	}
+
+	var label string
+	if req, ok := githost.ParseRequest(pr, func(string) (githost.Kind, bool) { return githost.GitHub, true }); ok {
+		label = fmt.Sprintf("%s#%d", req.Repo.Path, req.Number)
+	} else if req, ok := githost.ParseRequest(pr, func(string) (githost.Kind, bool) { return githost.GitLab, true }); ok {
+		label = fmt.Sprintf("%s!%d", req.Repo.Path, req.Number)
+	} else {
+		label = urlTail(pr)
+	}
+
+	if label == "" {
+		return reviewStallTitlePrefix
+	}
+
+	prefix := reviewStallTitlePrefix + ": "
+	budget := MaxTitle - utf8.RuneCountInString(prefix)
+	if utf8.RuneCountInString(label) > budget {
+		runes := []rune(label)
+		label = string(runes[len(runes)-budget:])
+	}
+
+	return prefix + label
+}
+
+func urlTail(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		if tail := strings.Trim(u.Path, "/"); tail != "" {
+			return tail
+		}
+	}
+
+	return raw
+}
+
+func (s *Store) todayDue(now int64) (dueColumns, error) {
+	loc := s.ownerZone
+	if loc == nil {
+		loc = time.UTC
+	}
+
+	date := time.UnixMilli(now).In(loc).Format(time.DateOnly)
+
+	return dueRow(Due{Kind: DueDate, Date: date, Zone: loc.String()})
 }
