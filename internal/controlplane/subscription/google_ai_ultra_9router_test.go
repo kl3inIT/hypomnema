@@ -20,12 +20,13 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
-// TestGoogleAIUltra9RouterSignInAlwaysConsentsAndDerivesNonce pins 9router-go's
-// authorize contract (internal/handlers/oauth/google_ai_plan.go:103-140 at
-// 9939a93f): fresh consent is always requested (Google issues a refresh token
-// only with prompt=consent), the OIDC nonce is derived deterministically from
-// the PKCE challenge, and ClientSecret is optional.
-func TestGoogleAIUltra9RouterSignInAlwaysConsentsAndDerivesNonce(t *testing.T) {
+// TestGoogleAIUltra9RouterSignInConditionalConsentAndDerivesNonce pins
+// conditional re-consent (decolua/9router google-ai-plan.js:65,77-80,94-102,
+// issue #2546): an ordinary sign-in omits prompt and login_hint; a required or
+// forced re-consent sets prompt=consent plus login_hint when email is known;
+// the OIDC nonce is derived from the PKCE challenge; and ClientSecret is
+// optional.
+func TestGoogleAIUltra9RouterSignInConditionalConsentAndDerivesNonce(t *testing.T) {
 	t.Parallel()
 
 	clock := &fakeClock{now: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
@@ -34,6 +35,7 @@ func TestGoogleAIUltra9RouterSignInAlwaysConsentsAndDerivesNonce(t *testing.T) {
 		// ClientSecret intentionally empty: 9router-go requires only ClientID.
 	}, clock)
 
+	// 1. Ordinary sign-in has no prompt=consent and no login_hint.
 	attempt, err := vendor.Begin(t.Context())
 	require.NoError(t, err)
 
@@ -42,7 +44,8 @@ func TestGoogleAIUltra9RouterSignInAlwaysConsentsAndDerivesNonce(t *testing.T) {
 	q := parsed.Query()
 
 	assert.Equal(t, "offline", q.Get("access_type"))
-	assert.Equal(t, "consent", q.Get("prompt"), "fresh consent is always required so Google issues a refresh token")
+	assert.Empty(t, q.Get("prompt"), "ordinary sign-in must not force prompt=consent")
+	assert.Empty(t, q.Get("login_hint"), "ordinary sign-in must not set login_hint")
 	assert.Equal(t, "S256", q.Get("code_challenge_method"))
 
 	challenge := q.Get("code_challenge")
@@ -51,6 +54,138 @@ func TestGoogleAIUltra9RouterSignInAlwaysConsentsAndDerivesNonce(t *testing.T) {
 	sum := sha256.Sum256([]byte("nonce:" + challenge))
 	wantNonce := base64.RawURLEncoding.EncodeToString(sum[:])
 	assert.Equal(t, wantNonce, q.Get("nonce"), "OIDC nonce must be base64url(sha256(\"nonce:\"+challenge))")
+
+	// 2. Forced re-consent sets prompt=consent and login_hint when email is known.
+	forced, err := vendor.BeginReconsent(t.Context(), "ultra@example.com")
+	require.NoError(t, err)
+
+	forcedURL, err := url.Parse(forced.URL)
+	require.NoError(t, err)
+	fq := forcedURL.Query()
+	assert.Equal(t, "consent", fq.Get("prompt"))
+	assert.Equal(t, "ultra@example.com", fq.Get("login_hint"))
+
+	forcedNoEmail, err := vendor.BeginReconsent(t.Context(), "")
+	require.NoError(t, err)
+
+	forcedNoEmailURL, err := url.Parse(forcedNoEmail.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "consent", forcedNoEmailURL.Query().Get("prompt"))
+	assert.Empty(t, forcedNoEmailURL.Query().Get("login_hint"))
+}
+
+// TestGoogleAIUltra9RouterReconsentSetsLoginHintOnMissingRefreshOrScope pins
+// decolua/9router google-ai-plan.js:65,77-80,94-102: when Google omits
+// refresh_token or the peruserquota scope, the next Begin sends prompt=consent
+// plus login_hint from the verified ID token, and clears both after success.
+func TestGoogleAIUltra9RouterReconsentSetsLoginHintOnMissingRefreshOrScope(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		firstRefresh string
+		firstScope   string
+		wantErr      string
+	}{
+		{
+			name:         "missing refresh token",
+			firstRefresh: "",
+			firstScope:   "openid email profile " + subscription.GoogleAIUltraQuotaScope,
+			wantErr:      "no refresh token",
+		},
+		{
+			name:         "missing peruserquota scope",
+			firstRefresh: "rt-without-scope",
+			firstScope:   "openid email profile",
+			wantErr:      "peruserquota",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := 0
+			google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !assert.NoError(t, r.ParseForm()) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				if r.PostForm.Get("grant_type") == "refresh_token" {
+					_, _ = w.Write([]byte(`{"access_token":"verified-access","refresh_token":"rt-ok","expires_in":3600}`))
+					return
+				}
+
+				calls++
+				challengeSum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+				challenge := base64.RawURLEncoding.EncodeToString(challengeSum[:])
+				nonceSum := sha256.Sum256([]byte("nonce:" + challenge))
+				nonce := base64.RawURLEncoding.EncodeToString(nonceSum[:])
+
+				idToken := makeUnsignedTestJWT(t, map[string]any{
+					"iss":   "https://accounts.google.com",
+					"aud":   ultraTestClientID,
+					"sub":   "google-user-reconsent",
+					"email": "reconsent@example.com",
+					"exp":   time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC).Unix(),
+					"nonce": nonce,
+				})
+
+				resp := map[string]any{
+					"access_token": "exchange-access",
+					"id_token":     idToken,
+					"expires_in":   3600,
+				}
+				if calls == 1 {
+					resp["refresh_token"] = tc.firstRefresh
+					resp["scope"] = tc.firstScope
+				} else {
+					resp["refresh_token"] = "rt-ok"
+					resp["scope"] = "openid email profile " + subscription.GoogleAIUltraQuotaScope
+				}
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer google.Close()
+
+			w := newUltraWorld(t, subscription.GoogleAIUltraOptions{
+				ClientID: ultraTestClientID,
+				TokenURL: google.URL + "/token",
+			})
+			w.clock.now = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+			// Attempt 1: ordinary sign-in (no prompt, no login_hint) -> fails.
+			a1, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
+			require.NoError(t, err)
+			q1, err := url.Parse(a1.URL)
+			require.NoError(t, err)
+			assert.Empty(t, q1.Query().Get("prompt"))
+			assert.Empty(t, q1.Query().Get("login_hint"))
+
+			p1 := q1.Query().Get("redirect_uri") + "?code=c1&state=" + q1.Query().Get("state")
+			_, err = w.subs.Complete(t.Context(), a1, p1, "Ultra")
+			require.ErrorContains(t, err, tc.wantErr)
+
+			// Attempt 2: required re-consent carries prompt=consent and login_hint.
+			a2, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
+			require.NoError(t, err)
+			q2, err := url.Parse(a2.URL)
+			require.NoError(t, err)
+			assert.Equal(t, "consent", q2.Query().Get("prompt"))
+			assert.Equal(t, "reconsent@example.com", q2.Query().Get("login_hint"))
+
+			p2 := q2.Query().Get("redirect_uri") + "?code=c2&state=" + q2.Query().Get("state")
+			_, err = w.subs.Complete(t.Context(), a2, p2, "Ultra")
+			require.NoError(t, err)
+
+			// Attempt 3: after success, both prompt and login_hint are cleared.
+			a3, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
+			require.NoError(t, err)
+			q3, err := url.Parse(a3.URL)
+			require.NoError(t, err)
+			assert.Empty(t, q3.Query().Get("prompt"))
+			assert.Empty(t, q3.Query().Get("login_hint"))
+		})
+	}
 }
 
 // TestGoogleAIUltra9RouterSignInVerificationRefresh pins 9router-go's 39dbe3ac

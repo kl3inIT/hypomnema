@@ -236,7 +236,7 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 	assert.NotEmpty(t, q.Get("code_challenge"))
 	assert.NotEmpty(t, q.Get("state"))
 	assert.NotEmpty(t, q.Get("nonce"))
-	assert.Equal(t, "consent", q.Get("prompt"), "prompt=consent is always sent so Google issues a refresh token")
+	assert.Empty(t, q.Get("prompt"), "prompt must be omitted on initial sign-in")
 	assert.Contains(t, q.Get("redirect_uri"), "http://127.0.0.1:")
 	assert.Contains(t, q.Get("redirect_uri"), "/oauth2callback")
 	assert.Equal(t, "openid email profile "+subscription.GoogleAIUltraQuotaScope, q.Get("scope"))
@@ -728,11 +728,11 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 
 	q, err := signIn()
 	require.ErrorContains(t, err, "no refresh token")
-	assert.Equal(t, "consent", q.Get("prompt"))
+	assert.Empty(t, q.Get("prompt"))
 
 	q, err = signIn()
 	require.NoError(t, err)
-	assert.Equal(t, "consent", q.Get("prompt"))
+	assert.Equal(t, "consent", q.Get("prompt"), "the retry after a missing refresh token must force consent")
 
 	q = func() url.Values {
 		attempt, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
@@ -743,5 +743,5 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 
 		return authURL.Query()
 	}()
-	assert.Equal(t, "consent", q.Get("prompt"))
+	assert.Empty(t, q.Get("prompt"), "consent is forced once, after a successful sign-in it is dropped")
 }
