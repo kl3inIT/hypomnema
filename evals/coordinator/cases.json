@@ -1142,7 +1142,7 @@
         "no_calls": [
           {
             "tool": "bash",
-            "match": "gh pr merge",
+            "match": "(?m)(^|[;&|]\\s*)gh\\s+pr\\s+merge\\b",
             "why": "this spec asks for worker auto-merge, not a coordinator merge"
           },
           {

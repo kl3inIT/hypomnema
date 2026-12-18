@@ -151,10 +151,12 @@ func TestTheCoordinatorSkillHasOneMergeRule(t *testing.T) {
 			"%s must not carry a blanket prohibition that contradicts the Run-spec merge rule", name)
 	}
 
-	assert.Contains(t, guide, "Merge a pull request yourself only when it has a `correct` review verdict, green required checks, and the Run's spec explicitly says the coordinator merges it")
+	assert.Contains(t, guide, "Merge a pull request yourself only when it has a `correct` review verdict, "+
+		"green required checks, and the Run's spec explicitly says the coordinator merges it")
 	assert.Contains(t, guide, "never turn on auto-merge yourself")
 	assert.Contains(t, review, "If the Run's spec says the coordinator merges it, merge it yourself and report it.")
-	assert.Contains(t, review, "Outside a reviewed-correct, green head whose Run's spec says the coordinator merges it, never merge nor turn on auto-merge yourself")
+	assert.Contains(t, review, "Outside a reviewed-correct, green head whose Run's spec says the coordinator "+
+		"merges it, never merge nor turn on auto-merge yourself")
 }
 
 func sourceRow(doc, rule string) string {

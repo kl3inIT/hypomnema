@@ -202,8 +202,8 @@ In a Bot chat, on a wake-up:
   request and the command that reads the findings. For a pull request it follows, the control plane takes the next
   step itself (issue #2091): after an incorrect verdict below the round limit it creates the fix round, a Task
   continuing the author's with the findings; after a correct one with green checks and auto-merge off it asks the
-  author to turn auto-merge on. A `review_round` wake then says what it did, to know, not to act; act only on what
-  that wake says was refused. The verdict and PR state in the wake
+  author to turn auto-merge on. A `review_round` wake then says what it did, to know, not to act; act only when
+  that wake says something was refused or the pull request is ready to merge. The verdict and PR state in the wake
   are a snapshot, not permission to merge. If a Task has already been added, do not repeat it. A Run stalled after
   review is not ready to finish merely because its Tasks ended. While another Task of the Run is unfinished, a
   review's end comes as a plain Task wake: read its verdict with `tasks show` before acting.
@@ -310,9 +310,11 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   `review` reference.
 - `failed` or `blocked`: load the `recovery` reference before acting.
 - Report a failed, blocked or canceled Task as exactly that, with what is left.
-- Never merge a pull request, nor turn on its auto-merge: the worker that made it does, or the owner. A worker that
-  could not turn auto-merge on says what the repository lacks (no required check, auto-merge off in its settings);
-  report that to the owner, who changes the setting or merges.
+- Merge a pull request yourself only when it has a `correct` review verdict, green required checks, and the Run's spec
+  explicitly says the coordinator merges it (and report it); never turn on auto-merge yourself. Otherwise the worker
+  that made it turns auto-merge on (or a Task continuing the author when the author cannot), or the owner merges: a
+  worker that could not turn auto-merge on says what the repository lacks (no required check, auto-merge off in its
+  settings); report that to the owner, who changes the setting or merges.
 - On a GitHub PR handoff, including one recovered after a worker failed, run `gh reconcile-replacement <new-url> <run-id>`
   through Hypomnema's GitHub launcher. If the Task spec explicitly says which PR it replaces, pass that PR's number
   after the Run id. The command also recognizes a `Replaces #n` or `Supersedes #n` line in the new body. Both
