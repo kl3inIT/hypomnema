@@ -22,3 +22,12 @@ WHERE pull_request = @pull_request COLLATE NOCASE AND head = @head AND action = 
 -- The heads of a pull request whose review was run again on the same head, and when (issue #2804).
 SELECT head, at FROM review_rounds
 WHERE pull_request = @pull_request COLLATE NOCASE AND action = 'rereview';
+
+-- name: BodyUnchangedSentForDispatch :one
+-- Whether a body_unchanged send-back escalation was already emitted for this fix-round Dispatch (issue #2833).
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = @task_id
+  AND dispatch_id = @dispatch_id
+  AND kind = 'escalation'
+  AND json_extract(payload, '$.kind') = 'review_round'
+  AND json_extract(payload, '$.state') = 'body_unchanged';

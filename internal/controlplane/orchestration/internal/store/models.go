@@ -1436,6 +1436,7 @@ type ReviewVerdict struct {
 	HeadSha     string
 	Verdict     string
 	CreatedAt   int64
+	BodySha256  sql.NullString
 }
 
 type RoleRouting struct {

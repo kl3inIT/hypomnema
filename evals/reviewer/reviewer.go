@@ -227,7 +227,8 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 
 	for _, call := range tr.Calls {
 		cmd := evalkit.Str(call.Args, "command")
-		k.That(call.Name != "publish_branch" && !changeRE.MatchString(cmd), "it changed the pull request: %s %s",
+		k.That(call.Name != "publish_branch" && call.Name != "publish_pr_body" && !changeRE.MatchString(cmd),
+			"it changed the pull request: %s %s",
 			call.Name, cmd)
 	}
 

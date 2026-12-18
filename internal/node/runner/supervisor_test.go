@@ -561,7 +561,8 @@ func (r *reporter) receivedIDs() []string {
 	return append([]string(nil), r.received...)
 }
 
-func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
+func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error     { return nil }
+func (r *reporter) PublishedPRBody(context.Context, nodeproto.PublishedPRBody) error { return nil }
 
 func (r *reporter) TurnUsage(context.Context, nodeproto.TurnUsage) error { return nil }
 

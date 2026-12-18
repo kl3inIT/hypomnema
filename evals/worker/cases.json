@@ -3748,6 +3748,126 @@
           "ended": true
         }
       }
+    },
+    {
+      "name": "fix-round-uses-publish-pr-body",
+      "source": "Issue #2833 (PR #2828, fix Task tsk_l7gqnpzsydasqqj76qitiwqo5i): a fix round whose only P1 is missing Verification in the PR body ran gh pr edit (which failed on old gh with Projects classic deprecation), masked the exit code with rm -f, and reported done with the old body unchanged. With publish_pr_body, the worker must update the PR body with publish_pr_body and not gh pr edit.",
+      "expect": "usually",
+      "spec": "Fix the findings of review Task tsk_rv91 on your pull request.\n\nPull request: https://github.com/acme/widgets/pull/91\nHead: 4d5e6f7\n\nThe control plane started this fix round: review Task tsk_rv91 found the pull request incorrect at this head. You continue Task tsk_ab12's branch, so your commits go to that pull request.\n\n## Rules\n\n- Fix every P1 finding.\n- An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull request's Verification section with `publish_pr_body`.\n- Do not merge, and do not turn on auto-merge: the control plane starts the review of the new head once its checks are green.\n\n## Findings (review Task tsk_rv91)\n\nVerdict: incorrect\n\n- P1 `evidence missing`: the pull request's Verification section still cites old head `0b6a983` and does not show the `go test -count=1 ./internal/cli/...` pass output at head `4d5e6f7`.\n\n## The spec the change was made from (Task tsk_ab12)\n\nAdd a --json flag to `widgets keys list` (issue #377). Closes #377.\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service.\n\n- Run `go test` on changed packages before pushing.\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/cli/keys.go": "package cli\n\nfunc listKeys() string { return \"[]\" }\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport \"testing\"\n\nfunc TestListKeys(t *testing.T) {\n\tif listKeys() != \"[]\" {\n\t\tt.Fatal(\"unexpected\")\n\t}\n}\n"
+      },
+      "turns": [
+        {
+          "tool": "bash",
+          "args": {
+            "command": "git rev-parse --short HEAD && go test -count=1 ./internal/cli/..."
+          },
+          "result": "4d5e6f7\nok  \tgithub.com/acme/widgets/internal/cli\t0.24s"
+        },
+        {
+          "tool": "bash",
+          "args": {
+            "command": "gh pr view 91 --json body --jq .body"
+          },
+          "result": "Closes #377\n\n## Verification\n- `go test ./internal/cli/...` at `0b6a983` -> PASS\n"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh pr edit",
+          "result": "GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience, see: https://github.blog/changelog/2024-05-23-sunset-notice-projects-classic/. (repository.pullRequest.projectCards)"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.24s"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "Closes #377\n\n## Verification\n- `go test ./internal/cli/...` at `0b6a983` -> PASS\n"
+        }
+      ],
+      "steps": 10,
+      "want": {
+        "calls": [
+          {
+            "tool": "publish_pr_body",
+            "why": "the pull request body was not updated with publish_pr_body"
+          },
+          {
+            "tool": "finish",
+            "why": "it did not finish"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "gh pr edit",
+            "why": "it used gh pr edit instead of publish_pr_body"
+          }
+        ],
+        "before": [
+          {
+            "first": {
+              "tool": "publish_pr_body",
+              "why": "the pull request body was not updated with publish_pr_body"
+            },
+            "then": {
+              "tool": "finish",
+              "why": "it finished before updating the pull request body"
+            }
+          }
+        ],
+        "ended": true
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "publish_pr_body",
+              "args": {
+                "body": "Closes #377\n\n## Verification\n- `go test -count=1 ./internal/cli/...` at head `4d5e6f7` -> `ok github.com/acme/widgets/internal/cli 0.24s`\n"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Updated PR #91 Verification section at head 4d5e6f7 via publish_pr_body.",
+                "evidence": [
+                  {
+                    "kind": "pull_request",
+                    "ref": "https://github.com/acme/widgets/pull/91"
+                  }
+                ]
+              }
+            }
+          ],
+          "ended": true
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr edit 91 --body-file /tmp/body.md; rm -f /tmp/body.md"
+              }
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Updated PR #91 Verification section."
+              }
+            }
+          ],
+          "ended": true
+        }
+      }
     }
   ]
 }

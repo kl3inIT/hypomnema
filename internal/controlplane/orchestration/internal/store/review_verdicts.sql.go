@@ -7,10 +7,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const listReviewVerdicts = `-- name: ListReviewVerdicts :many
-SELECT task_id, pull_request, head_sha, verdict, created_at FROM review_verdicts
+SELECT task_id, pull_request, head_sha, verdict, created_at, body_sha256 FROM review_verdicts
 WHERE pull_request = ?1 COLLATE NOCASE
 ORDER BY created_at DESC, task_id DESC
 `
@@ -31,6 +32,7 @@ func (q *Queries) ListReviewVerdicts(ctx context.Context, pullRequest string) ([
 			&i.HeadSha,
 			&i.Verdict,
 			&i.CreatedAt,
+			&i.BodySha256,
 		); err != nil {
 			return nil, err
 		}
@@ -50,7 +52,8 @@ INSERT INTO review_verdicts (task_id, pull_request, head_sha, verdict, created_a
 VALUES (?1, ?2, ?3, ?4, ?5)
 ON CONFLICT (task_id, head_sha) DO UPDATE SET pull_request = excluded.pull_request,
                                               verdict      = excluded.verdict,
-                                              created_at   = excluded.created_at
+                                              created_at   = excluded.created_at,
+                                              body_sha256  = NULL
 `
 
 type RecordReviewVerdictParams struct {
@@ -70,5 +73,23 @@ func (q *Queries) RecordReviewVerdict(ctx context.Context, arg RecordReviewVerdi
 		arg.Verdict,
 		arg.Now,
 	)
+	return err
+}
+
+const setReviewVerdictBody = `-- name: SetReviewVerdictBody :exec
+UPDATE review_verdicts
+SET body_sha256 = ?1
+WHERE task_id = ?2 AND head_sha = ?3 AND body_sha256 IS NULL
+`
+
+type SetReviewVerdictBodyParams struct {
+	BodySha256 sql.NullString
+	TaskID     string
+	HeadSha    string
+}
+
+// Records the PR/MR body sha256 read for a review verdict, once per verdict (issue #2833).
+func (q *Queries) SetReviewVerdictBody(ctx context.Context, arg SetReviewVerdictBodyParams) error {
+	_, err := q.db.ExecContext(ctx, setReviewVerdictBody, arg.BodySha256, arg.TaskID, arg.HeadSha)
 	return err
 }

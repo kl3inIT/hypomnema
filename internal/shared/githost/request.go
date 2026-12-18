@@ -80,6 +80,10 @@ type RequestState struct {
 	// opened, RFC 3339 in UTC; "" when unknown (issue #2278).
 	Author    string
 	CreatedAt string
+	// BodySHA256 is the lowercase hex SHA-256 of the CRLF-normalized pull/merge request body, and UpdatedAt is when
+	// the request was last updated (RFC 3339); empty when not present in the host's response (issue #2833).
+	BodySHA256 string
+	UpdatedAt  string
 }
 
 // ErrNoRequest says a branch has no open pull request (yet).
@@ -362,6 +366,8 @@ const githubRequestGraphQL = `query(
       headRepository { nameWithOwner }
       baseRefName
       createdAt
+      updatedAt
+      body
       author { login }
       mergeCommit { oid }
       autoMergeRequest { enabledAt }
@@ -483,8 +489,10 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 					HeadRepository *struct {
 						NameWithOwner string `json:"nameWithOwner"`
 					} `json:"headRepository"`
-					BaseRefName string `json:"baseRefName"`
-					CreatedAt   string `json:"createdAt"`
+					BaseRefName string  `json:"baseRefName"`
+					CreatedAt   string  `json:"createdAt"`
+					UpdatedAt   string  `json:"updatedAt"`
+					Body        *string `json:"body"`
 					Author      *struct {
 						Login string `json:"login"`
 					} `json:"author"`
@@ -544,6 +552,10 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 	state := RequestState{
 		Draft: pr.IsDraft, Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
 		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName, CreatedAt: pr.CreatedAt,
+		UpdatedAt: pr.UpdatedAt,
+	}
+	if pr.Body != nil {
+		state.BodySHA256 = BodySHA256(*pr.Body)
 	}
 	if pr.Author != nil {
 		state.Author = pr.Author.Login
@@ -811,15 +823,17 @@ func newestRuns(checks []githubCheck) []githubCheck {
 
 func gitlabRequestState(body []byte) (RequestState, error) {
 	var mr struct {
-		State          string `json:"state"`
-		Draft          bool   `json:"draft"`
-		WorkInProgress bool   `json:"work_in_progress"`
-		HasConflicts   bool   `json:"has_conflicts"`
-		SHA            string `json:"sha"`
-		SourceBranch   string `json:"source_branch"`
-		TargetBranch   string `json:"target_branch"`
-		AutoMerge      bool   `json:"merge_when_pipeline_succeeds"`
-		CreatedAt      string `json:"created_at"`
+		State          string  `json:"state"`
+		Draft          bool    `json:"draft"`
+		WorkInProgress bool    `json:"work_in_progress"`
+		HasConflicts   bool    `json:"has_conflicts"`
+		SHA            string  `json:"sha"`
+		SourceBranch   string  `json:"source_branch"`
+		TargetBranch   string  `json:"target_branch"`
+		AutoMerge      bool    `json:"merge_when_pipeline_succeeds"`
+		CreatedAt      string  `json:"created_at"`
+		UpdatedAt      string  `json:"updated_at"`
+		Description    *string `json:"description"`
 		Author         *struct {
 			Username string `json:"username"`
 		} `json:"author"`
@@ -836,7 +850,10 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 
 	state := RequestState{
 		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
-		Base: mr.TargetBranch, Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt,
+		Base: mr.TargetBranch, Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt, UpdatedAt: mr.UpdatedAt,
+	}
+	if mr.Description != nil {
+		state.BodySHA256 = BodySHA256(*mr.Description)
 	}
 	if mr.Author != nil {
 		state.Author = mr.Author.Username

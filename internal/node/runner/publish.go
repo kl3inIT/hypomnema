@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +22,21 @@ import (
 
 func canPublish(o nodeproto.Offer) bool {
 	return o.Repo != "" && o.RepoHost == githost.GitHubHost && !isReadOnlyOffer(o)
+}
+
+func canPublishPRBody(o nodeproto.Offer) bool {
+	if o.Repo == "" || o.RepoHost == "" || isReadOnlyOffer(o) {
+		return false
+	}
+
+	switch githost.Kind(o.RepoKind) {
+	case githost.GitLab:
+		return o.RepoToken != ""
+	case githost.GitHub:
+		return true
+	default:
+		return o.RepoHost == githost.GitHubHost
+	}
 }
 
 // pushBranch is the branch the Task's commits go to: the branch of the Task it continues, else its own (issue #690).
@@ -172,4 +190,157 @@ func (s *Supervisor) publishBranch(ctx context.Context, w *Worker) (string, erro
 		return "", fmt.Errorf("pushed %s but could not queue its push evidence: %w", branch, err)
 	}
 	return "Pushed " + branch + " at " + sha + ".", nil
+}
+
+const maxPRBodyBytes = 1 << 20
+
+func (s *Supervisor) httpClient() *http.Client {
+	if s.HTTP != nil {
+		return s.HTTP
+	}
+
+	return &http.Client{Timeout: time.Minute}
+}
+
+func (s *Supervisor) relayPublishPRBody(ctx context.Context, w *Worker) {
+	if !canPublishPRBody(w.offer) {
+		return
+	}
+
+	dir := bridge.Dir(w.dir)
+	requests, err := bridge.PRBodyRequests(dir)
+	if err != nil {
+		w.Report(ctx, err)
+		return
+	}
+
+	for _, id := range requests {
+		if ctx.Err() != nil {
+			return
+		}
+
+		result, done, err := bridge.PublishedPRBody(dir, id)
+		if err != nil {
+			w.Report(ctx, err)
+			continue
+		}
+
+		if !done {
+			req, readErr := bridge.ReadPRBodyRequest(dir, id)
+			var message string
+			if readErr != nil {
+				err = readErr
+			} else {
+				message, err = s.publishPRBody(ctx, w, req)
+			}
+
+			result = bridge.PublishResult{Message: message, Failed: err != nil}
+			if err != nil {
+				result.Message = err.Error()
+			}
+		}
+
+		w.Report(ctx, bridge.CompletePublishPRBody(dir, id, result))
+	}
+}
+
+func (s *Supervisor) publishPRBody(ctx context.Context, w *Worker, req bridge.PRBodyRequest) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	o := w.offer
+
+	body := req.Body
+	if strings.TrimSpace(req.Path) != "" {
+		var err error
+		body, err = readWorktreeBodyFile(o.Worktree, req.Path)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	kind := githost.Kind(o.RepoKind)
+	if kind == "" && o.RepoHost == githost.GitHubHost {
+		kind = githost.GitHub
+	}
+
+	token := o.RepoToken
+	if o.GitHubApp {
+		var err error
+		token, err = (githubapp.Client{URL: s.URL, Key: o.AgentKey, HTTP: s.httpClient()}).Token(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	if token == "" {
+		return "", fmt.Errorf("cannot update pull request body on %s: no credentials are available for this Dispatch",
+			o.RepoHost)
+	}
+
+	res, err := githost.UpdateRequestBody(
+		ctx, s.httpClient(), kind,
+		githost.Repo{Host: o.RepoHost, Path: o.Repo},
+		targetRepo(o), pushBranch(o), body, token,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	if err := w.r.PublishedPRBody(ctx, nodeproto.PublishedPRBody{
+		PullRequest: res.URL,
+		SHA256:      res.SHA256,
+		UpdatedAt:   res.UpdatedAt,
+	}); err != nil {
+		return "", fmt.Errorf("updated %s body but could not queue its evidence: %w", res.URL, err)
+	}
+
+	if res.UpdatedAt != "" {
+		return fmt.Sprintf("Updated %s body (sha256: %s, updated_at: %s).", res.URL, res.SHA256, res.UpdatedAt), nil
+	}
+
+	return fmt.Sprintf("Updated %s body (sha256: %s).", res.URL, res.SHA256), nil
+}
+
+func readWorktreeBodyFile(worktreeDir, relOrAbs string) (string, error) {
+	if worktreeDir == "" {
+		return "", errors.New("no worktree is set for this Dispatch")
+	}
+
+	root, err := filepath.EvalSymlinks(worktreeDir)
+	if err != nil {
+		return "", fmt.Errorf("resolving worktree: %w", err)
+	}
+
+	target := relOrAbs
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", relOrAbs, err)
+	}
+
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("path %q must be inside the worktree", relOrAbs)
+	}
+
+	f, err := os.Open(resolved)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close() //nolint:errcheck // read-only file
+
+	data, err := io.ReadAll(io.LimitReader(f, maxPRBodyBytes+1))
+	if err != nil {
+		return "", err
+	}
+
+	if len(data) > maxPRBodyBytes {
+		return "", fmt.Errorf("pull request body file %q exceeds %d bytes", relOrAbs, maxPRBodyBytes)
+	}
+
+	return string(data), nil
 }

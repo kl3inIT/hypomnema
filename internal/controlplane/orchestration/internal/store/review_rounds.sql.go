@@ -10,6 +10,28 @@ import (
 	"database/sql"
 )
 
+const bodyUnchangedSentForDispatch = `-- name: BodyUnchangedSentForDispatch :one
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = ?1
+  AND dispatch_id = ?2
+  AND kind = 'escalation'
+  AND json_extract(payload, '$.kind') = 'review_round'
+  AND json_extract(payload, '$.state') = 'body_unchanged'
+`
+
+type BodyUnchangedSentForDispatchParams struct {
+	TaskID     sql.NullString
+	DispatchID sql.NullString
+}
+
+// Whether a body_unchanged send-back escalation was already emitted for this fix-round Dispatch (issue #2833).
+func (q *Queries) BodyUnchangedSentForDispatch(ctx context.Context, arg BodyUnchangedSentForDispatchParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, bodyUnchangedSentForDispatch, arg.TaskID, arg.DispatchID)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const fixRoundTaskOf = `-- name: FixRoundTaskOf :one
 SELECT COALESCE(fix_task_id, '') AS fix_task_id FROM review_rounds
 WHERE pull_request = ?1 COLLATE NOCASE AND head = ?2 AND action = 'fix_round'

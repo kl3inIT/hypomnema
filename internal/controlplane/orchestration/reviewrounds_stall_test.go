@@ -83,6 +83,11 @@ func TestFixRoundWithoutPushGetsOneSameHeadRereview(t *testing.T) {
 
 		w.advance(time.Minute)
 		_, c := w.start(fixes[0].ID)
+		require.NoError(t, w.s.RecordPublishedPRBody(t.Context(), w.again(c), PublishedPRBody{
+			PullRequest: startedPR,
+			SHA256:      githost.BodySHA256(answer),
+			UpdatedAt:   "2026-11-07T09:01:00Z",
+		}))
 		require.NoError(t, w.finish(c, withPR(success(answer), startedPR)))
 
 		return fixes[0]
@@ -414,6 +419,11 @@ func TestFixRoundWithoutPushRereviewsOnConflictingUnchangedHead(t *testing.T) {
 
 	w.advance(time.Minute)
 	_, c := w.start(fixes[0].ID)
+	require.NoError(t, w.s.RecordPublishedPRBody(t.Context(), w.again(c), PublishedPRBody{
+		PullRequest: startedPR,
+		SHA256:      githost.BodySHA256("Updated Verification section; no push."),
+		UpdatedAt:   "2026-11-07T09:01:00Z",
+	}))
 	require.NoError(t, w.finish(c, withPR(success("Updated Verification section; no push."), startedPR)))
 
 	// Base moved while fixing Verification, so the unchanged head now conflicts.

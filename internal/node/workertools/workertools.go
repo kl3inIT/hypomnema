@@ -103,6 +103,28 @@ func (s *server) config() toolsmcp.Config {
 					"inputSchema": map[string]any{"type": "object", "additionalProperties": false},
 				})
 			}
+			if bridge.PublishPRBodyEnabled(s.dir) {
+				listed = append(listed, map[string]any{
+					"name": "publish_pr_body",
+					"description": "Update the pull request's body through the node's REST API, verify the read-back, " +
+						"and record its sha256 and updated_at on this Dispatch. Pass either body (the full new markdown) " +
+						"or path (a file inside the worktree). Use this instead of `gh pr edit`.",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"body": map[string]any{
+								"type":        "string",
+								"description": "The full new pull request body.",
+							},
+							"path": map[string]any{
+								"type":        "string",
+								"description": "Path to a file inside the worktree containing the full new pull request body.",
+							},
+						},
+						"additionalProperties": false,
+					},
+				})
+			}
 			if s.agent == nil {
 				return listed, nil
 			}
@@ -229,6 +251,8 @@ func (s *server) call(ctx context.Context, c toolsmcp.Call) (any, error) {
 		return s.finish(c.Arguments)
 	case "publish_branch":
 		return s.publishBranch(ctx)
+	case "publish_pr_body":
+		return s.publishPRBody(ctx, c.Arguments)
 	default:
 		// The phone's tools are named device_* (issue #417) and video_* (issue #817); generate_image's files are read and written here
 		// (issue #492), show_artifact's read here (issue #536); any other tool is one the control plane lists for the worker (issue #536): it knows which
@@ -301,6 +325,52 @@ func (s *server) publishBranch(ctx context.Context) (any, error) {
 		if err == nil && done {
 			return toolsmcp.Text(result.Message, result.Failed), nil
 		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-poll.C:
+		}
+	}
+}
+
+func (s *server) publishPRBody(ctx context.Context, raw json.RawMessage) (any, error) {
+	if !bridge.PublishPRBodyEnabled(s.dir) {
+		return nil, errors.New("publish_pr_body is not available for this Task")
+	}
+
+	var in struct {
+		Body string `json:"body"`
+		Path string `json:"path"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, fmt.Errorf("invalid publish_pr_body arguments: %w", err)
+		}
+	}
+
+	hasBody := strings.TrimSpace(in.Body) != ""
+	hasPath := strings.TrimSpace(in.Path) != ""
+	if hasBody == hasPath {
+		return nil, errors.New("publish_pr_body requires exactly one of body or path")
+	}
+
+	id, err := bridge.RequestPublishPRBody(s.dir, bridge.PRBodyRequest{Body: in.Body, Path: in.Path})
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+
+	poll := time.NewTicker(s.poll)
+	defer poll.Stop()
+
+	for {
+		result, done, err := bridge.PublishedPRBody(s.dir, id)
+		if err == nil && done {
+			return toolsmcp.Text(result.Message, result.Failed), nil
+		}
+
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

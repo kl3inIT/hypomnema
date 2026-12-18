@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -158,7 +159,9 @@ type Supervisor struct {
 	LoopGuard LoopGuardConfig
 	// OnLoopNotice is optionally called when the tool-loop guard emits a warn or halt ItemNotice.
 	OnLoopNotice func(dispatchID string, item nodeproto.Item)
-	Logger       *slog.Logger
+	// HTTP is the client used for node-side host REST calls (such as publish_pr_body); nil uses a default client.
+	HTTP   *http.Client
+	Logger *slog.Logger
 
 	mu   sync.Mutex
 	jobs map[string]*Worker

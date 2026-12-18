@@ -372,6 +372,22 @@ FROM tasks t JOIN dispatches d ON d.task_id = t.id JOIN dispatch_effects e ON e.
 WHERE t.run_id = @run_id AND e.kind = 'git_push' AND e.phase = 'done' AND e.payload IS NOT NULL
 ORDER BY branch, sha;
 
+-- name: RecordPublishedPRBody :exec
+INSERT INTO dispatch_effects (dispatch_id, seq, kind, ref, phase, payload, created_at, updated_at)
+SELECT @dispatch_id, (SELECT coalesce(max(seq), 0) + 1 FROM dispatch_effects WHERE dispatch_id = @dispatch_id),
+       'pr_body_update', @pull_request, 'done', @payload, @now, @now
+WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects WHERE dispatch_id = @dispatch_id
+                  AND kind = 'pr_body_update' AND ref = @pull_request AND phase = 'done' AND payload = @payload);
+
+-- name: LatestPublishedPRBodyOfTask :one
+SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload
+FROM dispatches d
+JOIN dispatch_effects e ON e.dispatch_id = d.id
+WHERE d.task_id = @task_id AND e.kind = 'pr_body_update' AND e.phase = 'done' AND e.payload IS NOT NULL
+  AND e.ref = @pull_request COLLATE NOCASE
+ORDER BY e.updated_at DESC, d.created_at DESC, e.seq DESC
+LIMIT 1;
+
 -- name: UpsertCooldown :exec
 INSERT INTO account_cooldowns (runtime, account_ref, until, code, reason)
 VALUES (@runtime, @account_ref, @until, @code, @reason)

@@ -532,6 +532,12 @@ func (w *Worker) PublishedHead(ctx context.Context, head nodeproto.PublishedHead
 	return err
 }
 
+// PublishedPRBody records a verified pull or merge request body update sent to the Git host by the node.
+func (w *Worker) PublishedPRBody(ctx context.Context, body nodeproto.PublishedPRBody) error {
+	_, err := w.report(ctx, nodeproto.ReportPublishedPRBody, body)
+	return err
+}
+
 // TurnUsage reports a turn's usage as it ends (issue #2118), under the report id TurnUsageReportID derives from the
 // turn: reported again after a restart, it is the same report, and the control plane records it once.
 func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error {
