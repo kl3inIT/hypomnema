@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 package googleinteractions
 
 import (
@@ -60,23 +62,37 @@ const (
 	DefaultBurstRetryAfter = 15 * time.Second
 )
 
-// Retry schedules recommended by Google's partner docs and references:
-//   - PermissionPropagationDelays: 403 propagation retries (omp google-interactions.ts:323).
-//   - TransientRetryDelays: 503/504 retries, max 2 because admitted requests are charged
-//     (omp google-interactions.ts:325, opencode google-ai-plan.ts:223-233).
+// Retry schedules from 9router-go (google_ai_plan.go:61,86) and partner docs:
+//   - PermissionPropagationDelays: 403 propagation retries (4 attempts).
+//   - TransientRetryDelays: 503/504 retries, max 2 because admitted requests are charged.
 var (
 	PermissionPropagationDelays = []time.Duration{
 		2 * time.Second,
 		4 * time.Second,
 		8 * time.Second,
 		15 * time.Second,
-		30 * time.Second,
 	}
 	TransientRetryDelays = []time.Duration{
 		2 * time.Second,
 		4 * time.Second,
 	}
 )
+
+const planDisplayName = "Google AI Ultra plan"
+
+// googleRPCStatus maps google.rpc status names carried in Interactions error
+// events to HTTP status codes (9router-go google_ai_plan.go:112-122).
+var googleRPCStatus = map[string]int{
+	"INVALID_ARGUMENT":    http.StatusBadRequest,
+	"FAILED_PRECONDITION": http.StatusBadRequest,
+	"UNAUTHENTICATED":     http.StatusUnauthorized,
+	"PERMISSION_DENIED":   http.StatusForbidden,
+	"NOT_FOUND":           http.StatusNotFound,
+	"RESOURCE_EXHAUSTED":  http.StatusTooManyRequests,
+	"INTERNAL":            http.StatusInternalServerError,
+	"UNAVAILABLE":         http.StatusServiceUnavailable,
+	"DEADLINE_EXCEEDED":   http.StatusGatewayTimeout,
+}
 
 // Failure is a classified error from a refused HTTP request or an in-stream SSE error frame.
 type Failure struct {
@@ -93,7 +109,7 @@ type Failure struct {
 var (
 	permissionPropagationPattern = regexp.MustCompile(`(?i)\bpropagation of the new permission may take a few minutes\b`)
 	allowanceTextPattern         = regexp.MustCompile(
-		`(?i)\breached (?:your monthly|today's)\b[^\n]*?\b(?:allowance|limit)\b`,
+		`(?i)\bb?reached (?:your monthly|today's)\b[^\n]*?\b(?:allowance|limit)\b`,
 	)
 	sanitizedQuotaPattern = regexp.MustCompile(
 		`(?i)\brate limit exceeded(?: for model \S+)? \((?:limit: (\d+) )?(?:tokens|requests|usage|allowance) per (?:month|day)\)`,
@@ -173,8 +189,10 @@ func ClassifyErrorAt(status int, headers http.Header, body []byte, modelID strin
 		switch {
 		case unsupportedLocationPattern.MatchString(detail):
 			f.Class = ClassUnsupportedLocation
+			f.Message = "Gemini API access isn't available in your region (" + detail + ")"
 		case notSupportedQuotaPattern.MatchString(detail):
 			f.Class = ClassModelUnsupported
+			f.Message = "This model or feature isn't available on the " + planDisplayName + ". Switch to another Gemini model."
 		}
 	case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		f.Class = ClassTransient
@@ -197,10 +215,12 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 	sanitized := sanitizedQuotaPattern.FindStringSubmatch(detail)
 	upgradeOnly := upgradeTierPattern.MatchString(detail) && !retryInWordPattern.MatchString(detail) && !hasWait
 
-	// 1. Zero-quota / not-on-plan: fail fast, do not cool account.
+	// 1. Zero-quota / not-on-plan: fail fast with 400, do not cool account (9router-go google_ai_plan.go:1136-1138).
 	if (len(sanitized) > 1 && sanitized[1] == "0") ||
 		(!allowanceText && ((parsed.hasQuotaVal && parsed.quotaVal == 0) || upgradeOnly)) {
 		f.Class = ClassQuotaUnavailable
+		f.Status = http.StatusBadRequest
+		f.Message = "This model or feature isn't available on the " + planDisplayName + ". Switch to another Gemini model."
 		f.Retryable = false
 		f.CoolAccount = false
 		f.RetryAfter = 0
@@ -214,10 +234,13 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 		f.Class = ClassQuotaAllowance
 		f.Retryable = false
 		f.CoolAccount = true
+		f.Message = "You've reached your monthly " + planDisplayName +
+			" allowance in third-party apps. Every plan model shares it."
 
 		// Ignore short default Retry-After (< 300s) for allowance exhaustion.
 		if hasWait && wait >= MinResetCountdown {
 			f.RetryAfter = wait
+			f.Message += " It resets in about " + wait.String() + "."
 		}
 
 		return
@@ -227,6 +250,7 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 	f.Class = ClassQuotaBurst
 	f.Retryable = true
 	f.CoolAccount = false
+	f.Message = "Google is limiting requests right now: " + detail
 
 	if hasWait && wait > 0 {
 		f.RetryAfter = wait
@@ -239,14 +263,19 @@ func classify403(f *Failure, parsed parsedError, detail string) {
 	switch {
 	case permissionPropagationPattern.MatchString(detail):
 		f.Class = ClassPermissionPropagation
+		f.Status = http.StatusServiceUnavailable
+		f.Message = "Google is still enabling the " + planDisplayName + " for this account. Try again in a minute."
 		f.Retryable = true
 		f.RetryAfter = PermissionPropagationDelays[0]
 	case parsed.reason == "SERVICE_DISABLED" || clientNotAuthorizedPattern.MatchString(detail):
 		f.Class = ClassClientKillSwitch
 	case parsed.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || insufficientScopesPattern.MatchString(detail):
 		f.Class = ClassScopeReconsent
+		f.Message = "The " + planDisplayName +
+			" access was not granted for this Google account. Reconnect and approve access."
 	default:
 		f.Class = ClassPlanIneligible
+		f.Message = "This Google account doesn't have an eligible " + planDisplayName + " (https://ai.dev/ultra)."
 	}
 }
 
@@ -507,6 +536,8 @@ func parseStreamError(raw json.RawMessage) *Failure {
 	status := http.StatusBadGateway
 	if parsed.numericCode >= 400 && parsed.numericCode <= 599 {
 		status = parsed.numericCode
+	} else if mapped, ok := googleRPCStatus[parsed.code]; ok {
+		status = mapped
 	}
 
 	msg := strings.TrimSpace(parsed.message)

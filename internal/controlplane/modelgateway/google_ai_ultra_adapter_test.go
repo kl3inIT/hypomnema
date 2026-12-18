@@ -174,7 +174,7 @@ func newGoogleAIUltraGateway(
 	_, err = orch.Profiles().ApplyProvider(t.Context(), "google-ai-ultra-subscription",
 		"name: google-ai-ultra-subscription\n"+
 			"kind: "+profilestore.ProviderGoogleAIUltraSubscription+"\n"+
-			"models: [gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-3.5-flash-lite]\n")
+			"models: [gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-3.5-flash-lite, gemini-flash-lite-latest]\n")
 	require.NoError(t, err)
 
 	svc := modelgateway.New(db, clock, platform.NewID,
@@ -581,7 +581,7 @@ func TestGoogleAIUltra429ThreeWayAndAccountWideCooldown(t *testing.T) {
 		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
 
 		res := postChat(t, gw, `{"model":"ultra-hydrogen","messages":[{"role":"user","content":"Hi"}]}`)
-		require.Equal(t, http.StatusTooManyRequests, res.Code)
+		require.Equal(t, http.StatusBadRequest, res.Code)
 		assert.Contains(t, res.Body.String(), "quota_unavailable")
 
 		until1, _ := accts.cooledUntil("acc_1")

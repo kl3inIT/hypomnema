@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 package googleinteractions
 
 import (
@@ -129,10 +131,11 @@ type sseEvent struct {
 	Delta       *streamedDelta `json:"delta"`
 	Usage       *rawUsage      `json:"usage"`
 	Interaction *struct {
-		ID     string    `json:"id"`
-		Model  string    `json:"model"`
-		Status string    `json:"status"`
-		Usage  *rawUsage `json:"usage"`
+		ID     string          `json:"id"`
+		Model  string          `json:"model"`
+		Status string          `json:"status"`
+		Usage  *rawUsage       `json:"usage"`
+		Error  json.RawMessage `json:"error"`
 		Errors []struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -232,9 +235,10 @@ func (s *Stream) Event(data []byte) [][]byte {
 	case "interaction.completed":
 		return s.handleCompleted(ev)
 	case "error":
+		out := s.closeAll()
 		s.failure = parseStreamError(ev.Error)
 
-		return nil
+		return out
 	default:
 		return nil
 	}
@@ -532,8 +536,14 @@ func (s *Stream) handleCompleted(ev sseEvent) [][]byte {
 	case "incomplete":
 		s.finish = "length"
 	default:
+		if len(ev.Interaction.Error) > 0 && string(ev.Interaction.Error) != "null" {
+			s.failure = parseStreamError(ev.Interaction.Error)
+			return nil
+		}
+
 		msg := fmt.Sprintf("interaction ended with status %s", ev.Interaction.Status)
 		code := "upstream_error"
+		status := http.StatusBadGateway
 
 		var msgs []string
 		for _, e := range ev.Interaction.Errors {
@@ -543,6 +553,9 @@ func (s *Stream) handleCompleted(ev sseEvent) [][]byte {
 
 			if code == "upstream_error" && strings.TrimSpace(e.Code) != "" {
 				code = strings.TrimSpace(e.Code)
+				if mapped, ok := googleRPCStatus[code]; ok {
+					status = mapped
+				}
 			}
 		}
 
@@ -551,7 +564,7 @@ func (s *Stream) handleCompleted(ev sseEvent) [][]byte {
 		}
 
 		s.failure = &Failure{
-			Status:  http.StatusBadGateway,
+			Status:  status,
 			Code:    code,
 			Message: msg,
 			Class:   ClassUpstream,

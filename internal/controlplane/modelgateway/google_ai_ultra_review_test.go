@@ -180,8 +180,8 @@ func TestGoogleAIUltraPropagationRetriesRunOut(t *testing.T) {
 	gw := newGoogleAIUltraGateway(t, platform.SystemClock{}, backend, accts)
 
 	res := postChat(t, gw, askUltra)
-	require.Equal(t, http.StatusForbidden, res.Code)
-	assert.Contains(t, res.Body.String(), "Propagation of the new permission")
+	require.Equal(t, http.StatusServiceUnavailable, res.Code)
+	assert.Contains(t, res.Body.String(), "still enabling the Google AI Ultra plan")
 	// The first call and one per shortened delay (newGoogleAIUltraGateway gives two).
 	assert.Len(t, auths(), 3)
 

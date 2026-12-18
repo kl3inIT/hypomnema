@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 package subscription
 
 import (
@@ -12,7 +14,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,7 +64,7 @@ const (
 	// googleAIUltraDefaultRedirect is a loopback /oauth2callback address.
 	// Nothing listens there; the owner copies the final URL and pastes it back.
 	googleAIUltraDefaultRedirect = "http://127.0.0.1:51122/oauth2callback"
-	googleAIUltraDefaultUA       = "hypomnema/0.1.0"
+	googleAIUltraDefaultUA       = "opencode/2.5.1"
 
 	// googleAIUltraLoginTimeout matches omp/pi's 10-minute callback timeout
 	// (room for the consent screen and a plan upgrade checkout).
@@ -81,19 +85,20 @@ type googleAIUltraModelSpec struct {
 	displayName string
 }
 
-// googleAIUltraCatalog is the fixed 4-model roster served on the per-user quota
-// scope (models.list returns 403 on this scope; omp/pi/opencode).
+// googleAIUltraCatalog is the fixed 5-model roster served on the per-user quota
+// scope (models.list returns 403 on this scope; 9router-go registry_models.go).
 var googleAIUltraCatalog = []googleAIUltraModelSpec{
 	{id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite"},
 	{id: "gemini-4-carbon", displayName: "Gemini 4 Carbon"},
 	{id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen"},
 	{id: "gemini-4-neon", displayName: "Gemini 4 Neon"},
+	{id: "gemini-flash-lite-latest", displayName: "Gemini Flash-Lite Latest"},
 }
 
-// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID and
-// ClientSecret must be supplied by the control plane environment (no third-party
-// OAuth client is hardcoded, as in pi). Endpoint URLs default to Google's and
-// are overridden only in tests.
+// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID must be
+// supplied by the control plane environment; ClientSecret is optional and
+// omitted from token requests when empty (no third-party OAuth client is
+// hardcoded). Endpoint URLs default to Google's and are overridden only in tests.
 type GoogleAIUltraOptions struct {
 	ClientID     string
 	ClientSecret string
@@ -112,9 +117,16 @@ type GoogleAIUltra struct {
 	clock       platform.Clock
 	clockOffset atomic.Int64 // seconds to add to local clock after Date-header skew retry
 
-	// forceConsent is set when Google omitted a refresh token, so the next
-	// sign-in sends prompt=consent (omp google-ai-ultra.ts:342-346,370).
-	forceConsent atomic.Bool
+	// reconsent tracks whether the next sign-in must send prompt=consent (and
+	// optional login_hint) because Google omitted a refresh token or the
+	// peruserquota scope (decolua/9router google-ai-plan.js:65,77-80,94-102; #2546).
+	reconsentMu sync.Mutex
+	reconsent   googleAIUltraReconsent
+}
+
+type googleAIUltraReconsent struct {
+	required bool
+	email    string
 }
 
 // NewGoogleAIUltra returns the Vendor for Google AI Ultra.
@@ -185,22 +197,37 @@ func (g *GoogleAIUltra) Identify(_ context.Context, tokens vault.Payload) (Ident
 
 // Begin implements Vendor: Desktop OAuth with loopback /oauth2callback, PKCE
 // S256, state, and OIDC nonce. The owner opens URL in a browser and pastes the
-// final callback URL back to Complete.
-func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
+// final callback URL back to Complete. Sends prompt=consent (plus login_hint
+// when known) only when re-consent is required (decolua/9router
+// google-ai-plan.js:65,77-80; #2546).
+func (g *GoogleAIUltra) Begin(ctx context.Context) (*Attempt, error) {
+	return g.begin(ctx, false, "")
+}
+
+// BeginReconsent starts a sign-in that forces prompt=consent, setting
+// login_hint when loginHint (or the remembered re-consent email) is non-empty
+// (decolua/9router google-ai-plan.js:65,77-80).
+func (g *GoogleAIUltra) BeginReconsent(ctx context.Context, loginHint string) (*Attempt, error) {
+	return g.begin(ctx, true, loginHint)
+}
+
+func (g *GoogleAIUltra) begin(_ context.Context, forceConsent bool, loginHint string) (*Attempt, error) {
 	if err := g.checkClientConfigured(); err != nil {
 		return nil, err
 	}
 
 	verifier := base64.RawURLEncoding.EncodeToString(randomBytes(32))
-	challenge := sha256.Sum256([]byte(verifier))
+	challengeSum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(challengeSum[:])
 	state := base64.RawURLEncoding.EncodeToString(randomBytes(32))
-	nonce := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	nonceSum := sha256.Sum256([]byte("nonce:" + challenge))
+	nonce := base64.RawURLEncoding.EncodeToString(nonceSum[:])
 	started := g.clock.Now()
 
 	query := url.Values{
 		"access_type":           {"offline"},
 		"client_id":             {g.opt.ClientID},
-		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
+		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"nonce":                 {nonce},
 		"redirect_uri":          {g.opt.RedirectURI},
@@ -209,8 +236,16 @@ func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
 		"state":                 {state},
 	}
 
-	if g.forceConsent.Load() {
+	g.reconsentMu.Lock()
+	rc := g.reconsent
+	g.reconsentMu.Unlock()
+
+	if rc.required || forceConsent {
 		query.Set("prompt", "consent")
+
+		if hint := firstNonEmpty(strings.TrimSpace(loginHint), rc.email); hint != "" {
+			query.Set("login_hint", hint)
+		}
 	}
 
 	return &Attempt{
@@ -276,7 +311,9 @@ func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce 
 		"code_verifier": {verifier},
 		"redirect_uri":  {g.opt.RedirectURI},
 		"client_id":     {g.opt.ClientID},
-		"client_secret": {g.opt.ClientSecret},
+	}
+	if g.opt.ClientSecret != "" {
+		form.Set("client_secret", g.opt.ClientSecret)
 	}
 
 	status, body, _, err := g.postForm(ctx, g.opt.TokenURL, form, proof)
@@ -293,38 +330,48 @@ func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce 
 		return Login{}, errors.New("exchanging the code for tokens: the answer lacks an access token")
 	}
 
+	claims, idErr := g.verifyIDToken(tokens.IDToken, nonce)
+
 	if tokens.RefreshToken == "" {
-		g.forceConsent.Store(true)
+		g.setReconsent(true, claims.Email)
 
 		return Login{}, errors.New(
 			"google gave no refresh token; sign in again and Google will ask for consent",
 		)
 	}
 
-	g.forceConsent.Store(false)
-
 	if !slices.Contains(strings.Fields(tokens.Scope), GoogleAIUltraQuotaScope) {
+		g.setReconsent(true, claims.Email)
+
 		return Login{}, errors.New("google did not grant the generative-language.peruserquota scope")
 	}
 
-	claims, err := g.verifyIDToken(tokens.IDToken, nonce)
-	if err != nil {
-		return Login{}, err
+	if idErr != nil {
+		return Login{}, idErr
 	}
+
+	g.setReconsent(false, "")
 
 	dpopKeyJSON, err := MarshalDPoPPrivateJWK(privJWK)
 	if err != nil {
 		return Login{}, err
 	}
 
-	payload := vault.Payload{
+	initial := vault.Payload{
 		vault.KeyAccessToken:  tokens.AccessToken,
 		vault.KeyRefreshToken: tokens.RefreshToken,
 		vault.KeyIDToken:      tokens.IDToken,
 		vault.KeyDPoPKey:      dpopKeyJSON,
 	}
 	if tokens.Scope != "" {
-		payload[vault.KeyScope] = tokens.Scope
+		initial[vault.KeyScope] = tokens.Scope
+	}
+
+	// Verify the DPoP binding immediately so a bad key or refused proof fails at
+	// sign-in rather than an hour into the first request (9router-go 9939a93f).
+	verified, err := g.Refresh(ctx, initial)
+	if err != nil {
+		return Login{}, fmt.Errorf("google sign-in check failed (token refresh): %w", err)
 	}
 
 	return Login{
@@ -332,10 +379,7 @@ func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce 
 			ExternalID: claims.Sub,
 			Email:      claims.Email,
 		},
-		Tokens: vault.Refreshed{
-			Payload:              payload,
-			AccessTokenExpiresAt: g.expiry(tokens.ExpiresIn),
-		},
+		Tokens: verified,
 	}, nil
 }
 
@@ -415,7 +459,9 @@ func (g *GoogleAIUltra) Refresh(ctx context.Context, current vault.Payload) (vau
 			"grant_type":    {"refresh_token"},
 			"refresh_token": {current[vault.KeyRefreshToken]},
 			"client_id":     {g.opt.ClientID},
-			"client_secret": {g.opt.ClientSecret},
+		}
+		if g.opt.ClientSecret != "" {
+			form.Set("client_secret", g.opt.ClientSecret)
 		}
 
 		status, body, header, err := g.postForm(ctx, g.opt.TokenURL, form, proof)
@@ -423,15 +469,16 @@ func (g *GoogleAIUltra) Refresh(ctx context.Context, current vault.Payload) (vau
 			return vault.Refreshed{}, fmt.Errorf("refreshing the tokens: %w", err)
 		}
 
-		respNonce := header.Get("DPoP-Nonce")
+		respNonce := strings.TrimSpace(header.Get("DPoP-Nonce"))
+		prevNonce := nonce
 		if respNonce != "" {
 			nonce = respNonce
 		}
 
 		if status == http.StatusOK {
 			var tokens googleAIUltraTokenResponse
-			if err := json.Unmarshal(body, &tokens); err != nil || tokens.AccessToken == "" {
-				return vault.Refreshed{}, errors.New("refreshing the tokens: the answer lacks an access token")
+			if err := json.Unmarshal(body, &tokens); err != nil || tokens.AccessToken == "" || tokens.ExpiresIn <= 0 {
+				return vault.Refreshed{}, errors.New("refreshing the tokens: the answer lacks a valid access token")
 			}
 
 			payload := vault.Payload{
@@ -458,7 +505,8 @@ func (g *GoogleAIUltra) Refresh(ctx context.Context, current vault.Payload) (vau
 		}
 
 		code := errorCode(body)
-		if status == http.StatusBadRequest && code == "use_dpop_nonce" && respNonce != "" && !nonceRetried {
+		if status == http.StatusBadRequest && code == "use_dpop_nonce" &&
+			respNonce != "" && respNonce != prevNonce && !nonceRetried {
 			nonceRetried = true
 			continue
 		}
@@ -502,9 +550,9 @@ func (g *GoogleAIUltra) Revoke(ctx context.Context, refreshToken string) error {
 	return nil
 }
 
-// Models implements ModelLister: returns the fixed 4-model Google AI Ultra
+// Models implements ModelLister: returns the fixed 5-model Google AI Ultra
 // catalog (1M context / 65536 max output) enriched with remaining quota from
-// GET /v1alpha/models/{model}:getUsagePerUserQuota (omp usage/google-ai-ultra.ts).
+// GET /v1alpha/models/{model}:getUsagePerUserQuota (9router-go usage_google_ai_plan.go).
 func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel, error) {
 	models := make([]ServedModel, 0, len(googleAIUltraCatalog))
 
@@ -517,7 +565,7 @@ func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel,
 			Output:      googleAIUltraMaxOutput,
 		}
 
-		if remaining, resetsAt, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
+		if remaining, resetsAt, _, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
 			model.Remaining = remaining
 			model.ResetsAt = resetsAt
 		}
@@ -529,34 +577,54 @@ func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel,
 }
 
 // Limits implements LimitReader: polls :getUsagePerUserQuota for the shared
-// monthly Google AI Ultra allowance (omp usage/google-ai-ultra.ts:12-14,56-68).
+// monthly Google AI Ultra allowance (9router-go usage_google_ai_plan.go).
 func (g *GoogleAIUltra) Limits(ctx context.Context, token Token) ([]Window, error) {
+	if strings.TrimSpace(token.AccessToken) == "" {
+		return nil, errors.New("google ai ultra access token not available")
+	}
+
+	badStatus := 0
+
 	for _, spec := range googleAIUltraCatalog {
-		if remaining, resetsAt, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
+		remaining, resetsAt, status, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id)
+		if ok {
 			return []Window{{
 				Name:        WindowMonth,
 				UsedPercent: math.Round((1-remaining)*1000) / 10,
 				ResetsAt:    resetsAt,
 			}}, nil
 		}
+
+		if status != 0 && (status == http.StatusUnauthorized || badStatus == 0) {
+			badStatus = status
+		}
 	}
 
-	return nil, errors.New("reading Google AI Ultra allowance: no model returned quota")
+	switch badStatus {
+	case http.StatusUnauthorized:
+		return nil, errors.New("google ai ultra authentication failed: reconnect the account")
+	case http.StatusForbidden:
+		return nil, errors.New("this Google account doesn't have an eligible Google AI Ultra plan")
+	case 0:
+		return nil, errors.New("google ai ultra returned no quota data")
+	default:
+		return nil, fmt.Errorf("google ai ultra quota error (%d)", badStatus)
+	}
 }
 
 type googleAIUltraQuotaResponse struct {
 	QuotaItems []struct {
-		Type                string   `json:"type"`
-		ResetTime           string   `json:"resetTime"`
-		RemainingPercentage *float64 `json:"remainingPercentage"`
+		Type                string `json:"type"`
+		ResetTime           string `json:"resetTime"`
+		RemainingPercentage any    `json:"remainingPercentage"`
 	} `json:"quotaItems"`
 }
 
 func (g *GoogleAIUltra) fetchModelQuota(
 	ctx context.Context, accessToken, modelID string,
-) (remaining float64, resetsAt time.Time, ok bool) {
-	if accessToken == "" {
-		return -1, time.Time{}, false
+) (remaining float64, resetsAt time.Time, status int, ok bool) {
+	if strings.TrimSpace(accessToken) == "" {
+		return -1, time.Time{}, 0, false
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, limitsTimeout)
@@ -566,7 +634,7 @@ func (g *GoogleAIUltra) fetchModelQuota(
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return -1, time.Time{}, false
+		return -1, time.Time{}, 0, false
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -575,23 +643,23 @@ func (g *GoogleAIUltra) fetchModelQuota(
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return -1, time.Time{}, false
+		return -1, time.Time{}, 0, false
 	}
 	defer resp.Body.Close() //nolint:errcheck // read only
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLimitsBytes))
-		return -1, time.Time{}, false
+		return -1, time.Time{}, resp.StatusCode, false
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLimitsBytes))
 	if err != nil {
-		return -1, time.Time{}, false
+		return -1, time.Time{}, 0, false
 	}
 
 	var parsed googleAIUltraQuotaResponse
 	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.QuotaItems) == 0 {
-		return -1, time.Time{}, false
+		return -1, time.Time{}, 0, false
 	}
 
 	// Pick the TOKENS item if present, else the first item; proto3 JSON omits
@@ -604,20 +672,46 @@ func (g *GoogleAIUltra) fetchModelQuota(
 		}
 	}
 
-	pct := 0.0
-	if chosen.RemainingPercentage != nil && !math.IsNaN(*chosen.RemainingPercentage) &&
-		!math.IsInf(*chosen.RemainingPercentage, 0) {
-		pct = *chosen.RemainingPercentage
-	}
-
+	pct := parseQuotaPercent(chosen.RemainingPercentage)
 	frac := math.Max(0, math.Min(1, pct/100.0))
 
-	return frac, parseResetRFC3339(chosen.ResetTime), true
+	return frac, parseResetRFC3339(chosen.ResetTime), http.StatusOK, true
+}
+
+func parseQuotaPercent(v any) float64 {
+	var f float64
+	switch n := v.(type) {
+	case float64:
+		f = n
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		if err != nil {
+			return 0
+		}
+		f = parsed
+	default:
+		return 0
+	}
+
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+
+	return f
+}
+
+func (g *GoogleAIUltra) setReconsent(required bool, email string) {
+	g.reconsentMu.Lock()
+	g.reconsent = googleAIUltraReconsent{
+		required: required,
+		email:    strings.TrimSpace(email),
+	}
+	g.reconsentMu.Unlock()
 }
 
 func (g *GoogleAIUltra) checkClientConfigured() error {
-	if g.opt.ClientID == "" || g.opt.ClientSecret == "" {
-		return errors.New("google ai ultra OAuth client_id and client_secret are not configured")
+	if strings.TrimSpace(g.opt.ClientID) == "" {
+		return errors.New("google ai ultra OAuth client_id is not configured")
 	}
 
 	return nil
