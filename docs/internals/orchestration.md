@@ -111,7 +111,8 @@ worker itself.
 - **A login the vendor refused rests its account until the owner signs in again** (issue #2724). The vault's
   login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes `loadPlacement` treat the account as
   cooling with code `auth` and `checkAccount` refuse it; a new sign-in writes a new secret version and clears the mark.
-  When every worker account is marked, the Task waits as `login_required`. An agy offer whose account gives no token
+  When every worker account is marked, profile availability and the waiting Task report `login_required` (with no
+  cooling-until time). An agy offer whose account gives no token
   pair is taken back (`WithdrawOffer`, nodeapi `push`): the Dispatch expires with no failure counted, the account rests
   `NoCredentialsCooldown`, and placement chooses another account or the next chain entry.
 - **Placement by measured load (`load.go`, issue #2287 part 5).** Beside the declared-request fit and the 1 GiB

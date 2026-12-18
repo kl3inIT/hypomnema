@@ -1329,3 +1329,35 @@ for (const theme of ["light", "dark"] as const) {
     )
   })
 }
+
+// Scenario (issue #2734 item 1): an agent whose runtime accounts all need a new sign-in shows "Needs sign-in" with
+// no cooling-until time, on both desktop (1440x900) and phone (390x844).
+test("an agent whose accounts need a new sign-in shows Needs sign-in with no cooling time", async ({
+  page,
+}, info) => {
+  const phone = info.project.name === "phone"
+  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  await fakeServer(page, [
+    profile("agy-worker", {
+      description: "Runs tasks under Antigravity CLI when its account is signed in.",
+      runtime: "agy",
+      model: "gemini-3-flash",
+      provider: "antigravity-subscription",
+      effort: "medium",
+      available: false,
+      unavailable_reason: "login_required",
+      created_at: hours(4),
+    }),
+  ])
+
+  await page.goto("/settings/agents")
+  const card = page.getByRole("article", { name: "agy-worker" })
+  await expect(card).toContainText("Needs sign-in")
+  await expect(card).toContainText("Antigravity CLI accounts need a new sign-in")
+  await expect(card).not.toContainText("wait until")
+  await card.scrollIntoViewIfNeeded()
+  await shot(page, "agents-2734-login-required")
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+})

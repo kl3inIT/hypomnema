@@ -76,6 +76,12 @@ export function standing(profile: Profile): Standing | null {
           ? `${runtime} accounts wait until ${clock.format(new Date(profile.available_at))}`
           : `${runtime} accounts wait for their limit`,
       }
+    case "login_required":
+      return {
+        tone: "warn",
+        short: "Needs sign-in",
+        text: `${runtime} accounts need a new sign-in`,
+      }
     default:
       return { tone: "warn", short: "Cannot run", text: "Cannot run now" }
   }
