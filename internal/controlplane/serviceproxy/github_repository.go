@@ -49,24 +49,17 @@ func githubPathPart(part string) bool {
 	return githubNamePart.MatchString(part) && part != "." && part != ".."
 }
 
-// githubRepositoryID reads a path of the form /repositories/{id}[/rest]: the canonical positive id (percent-decoded
-// and without leading zeros, as GitHub resolves it; issue #2824), and the rest as it was escaped.
+// githubRepositoryID reads a path of the form /repositories/{id}[/rest] whose id segment percent-decodes to digits
+// with a positive canonical value (leading zeros stripped), keeping the rest escaped (issue #2824). Other
+// /repositories/… shapes that GitHub may coerce (such as trailing non-digits or whitespace) are excluded from
+// github.other.read in githubAction and stay github.unlisted (fail closed).
 func githubRepositoryID(escapedPath string) (id, rest string, ok bool) {
-	if !strings.HasPrefix(escapedPath, "/") {
+	afterPrefix, ok := strings.CutPrefix(escapedPath, "/repositories/")
+	if !ok {
 		return "", "", false
 	}
 
-	first, afterFirst, hasSecond := strings.Cut(escapedPath[1:], "/")
-	if !hasSecond {
-		return "", "", false
-	}
-
-	decodedFirst, err := url.PathUnescape(first)
-	if err != nil || decodedFirst != "repositories" {
-		return "", "", false
-	}
-
-	rawID, afterID, hasRest := strings.Cut(afterFirst, "/")
+	rawID, afterID, hasRest := strings.Cut(afterPrefix, "/")
 	decodedID, err := url.PathUnescape(rawID)
 	if err != nil {
 		return "", "", false

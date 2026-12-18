@@ -441,8 +441,9 @@ func githubCatalogOf(d githubDeclaration) Catalog {
 
 // githubAction is the action a request to GitHub is. A log's download is matched on its host's path alone (its
 // storage account's number changes); a POST to /graphql by every operation in its body. On api.github.com, an
-// unlisted GET or HEAD (other than /repositories/{id}[/…], which decideRequest resolves to its /repos form first)
-// is github.other.read (issue #2820); any other unlisted method stays github.unlisted and asks.
+// unlisted GET or HEAD (other than /repositories/…, which decideRequest resolves by id when canonical or leaves
+// github.unlisted) is github.other.read (issues #2820, #2824); any other unlisted method stays github.unlisted and
+// asks.
 func githubAction(c Catalog, req *http.Request, body []byte, host string) Action {
 	path := req.URL.EscapedPath()
 
@@ -456,7 +457,7 @@ func githubAction(c Catalog, req *http.Request, body []byte, host string) Action
 	matched := c.Match(req.Method, host, path)
 	if host == githubAPI && matched.ID == unlisted(c.Integration).ID &&
 		(req.Method == http.MethodGet || req.Method == http.MethodHead) {
-		if _, _, byID := githubRepositoryID(path); !byID {
+		if !strings.HasPrefix(path, "/repositories/") {
 			if read, ok := c.Action("github." + githubOther.key + "." + githubRead); ok {
 				return read
 			}
