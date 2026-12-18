@@ -33,9 +33,9 @@ func canPublishPRBody(o nodeproto.Offer) bool {
 	case githost.GitLab:
 		return o.RepoToken != ""
 	case githost.GitHub:
-		return true
+		return o.RepoToken != "" || o.GitHubApp
 	default:
-		return o.RepoHost == githost.GitHubHost
+		return o.RepoHost == githost.GitHubHost && (o.RepoToken != "" || o.GitHubApp)
 	}
 }
 
