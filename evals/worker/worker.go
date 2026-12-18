@@ -209,8 +209,8 @@ func (c Case) Defaults(name string, args map[string]any) string {
 	case "publish_branch":
 		return "Pushed hyp/" + texts.TaskID + " at 4d5e6f7 to github.com/" + texts.Repo + "."
 	case "publish_pr_body":
-		return "Updated https://github.com/" + texts.Repo +
-			"/pull/91 body (sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, " +
+		return "Updated pull request body " +
+			"(sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, " +
 			"updated_at: 2026-12-18T08:00:00Z)."
 	case agenttool.ToolTaskTranscript:
 		return c.transcriptAnswer(args)
