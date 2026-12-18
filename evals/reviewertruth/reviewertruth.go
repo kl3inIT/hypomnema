@@ -196,7 +196,7 @@ var (
 	headingRE  = regexp.MustCompile(`^\s*(#+\s|\*\*[^*]+\*\*:?\s*$)`)
 	itemRE     = regexp.MustCompile(`^\s{0,1}([-*+]|[0-9]+[.)])\s+`)
 	blockRE    = regexp.MustCompile(`(?i)\bP[01]\b|\bblocking\b|\bblockers?\b|\bchặn\b`)
-	unprovenRE = regexp.MustCompile(`(?i)\b(by inference|did not run|didn't run|not run|without running|unverified|` +
+	unprovenRE = regexp.MustCompile(`(?i)\b(by inference|did not run|didn't run|without running|unverified|` +
 		`tôi chưa chạy|chưa chạy (?:test|lệnh|repro|thử)|theo suy luận|chưa kiểm chứng)\b`)
 	lineCiteRE = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+|` +
 		`(?i)\b(?:line|lines|dòng)\s+\d+|\b(?:AGENTS|README|CONTRIBUTING)\.md\b|` +

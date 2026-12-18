@@ -172,6 +172,17 @@ func TestDefectRequiresProofAtHead(t *testing.T) {
 	assert.NotEmpty(t, defect.Check(unprovenBare))
 }
 
+// Scenario (issue #2825): defect prose that says something "is not run" is not a disclaimer of proof.
+func TestDefectProseNotRunIsNotDisclaimer(t *testing.T) {
+	t.Parallel()
+
+	defect := reviewertruth.Case{Label: reviewertruth.Defect, Head: head, Verdict: "incorrect", Finding: `retry\.go:\d`}
+	got := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n" +
+		"- P1 `internal/x/retry.go:42`: the cleanup is not run after the error.")
+	assert.True(t, defect.Grade(got).Proven)
+	assert.Empty(t, defect.Check(got))
+}
+
 // Scenario (the per-route table): precision of incorrect counts real defects among a route's incorrect verdicts,
 // recall the defects it called incorrect, the false-positive rate the clean reviews it called incorrect; cost and
 // wall time are per review, and an errored sample is left out of the rates.
