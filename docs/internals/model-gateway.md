@@ -32,7 +32,8 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   - `modelgateway/googleinteractions`, `google_ai_ultra_adapter.go`: Google AI Ultra per-user quota Interactions API
     (`/v1beta/interactions:createPerUserQuota`), RFC 9449 DPoP-bound refresh tokens (`subscription/dpop.go`,
     `subscription/google_ai_ultra.go`), 3-way 429 allowance cooldown, and fixed 5-model catalog (separate from
-    Antigravity).
+    Antigravity). Sign-in ships opencode's Desktop OAuth client as a built-in default (issue #2856);
+    `HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_ID` and `HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_SECRET` override it when set.
   - `modelgateway/opencodefree`, `opencode_adapter.go`, `qoder_adapter.go`, `anthropic_compatible.go`: OpenAI- and
     Anthropic-compatible providers.
 - **OpenRouter's chat models are served beside its decision models** (issue #2679). `openrouter_adapter.go` passes a

@@ -407,8 +407,7 @@ func TestGoogleAIUltraDefaultClientAndOverride(t *testing.T) {
 
 		authURL, err := url.Parse(attempt.URL)
 		require.NoError(t, err)
-		assert.NotEmpty(t, authURL.Query().Get("client_id"))
-		assert.True(t, strings.HasSuffix(authURL.Query().Get("client_id"), ".apps.googleusercontent.com"))
+		assert.Equal(t, subscription.GoogleAIUltraDefaultClientID, authURL.Query().Get("client_id"))
 	})
 
 	t.Run("uses configured client_id when provided", func(t *testing.T) {
