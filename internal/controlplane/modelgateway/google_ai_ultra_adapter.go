@@ -194,7 +194,7 @@ func (s *Server) googleAIUltraAttempt(
 
 		failure := googleinteractions.ClassifyErrorAt(resp.StatusCode, resp.Header, body, model, s.svc.clock.Now())
 
-		// 403 permission propagation: retry in-place [2s, 4s, 8s, 15s, 30s] (omp google-interactions.ts:323).
+		// 403 permission propagation: retry in-place [2s, 4s, 8s, 15s] (9router-go google_ai_plan.go:61,86).
 		if failure.Class == googleinteractions.ClassPermissionPropagation &&
 			propTry < len(s.googleAIUltra.propagationDelays) {
 			delay := s.googleAIUltra.propagationDelays[propTry]

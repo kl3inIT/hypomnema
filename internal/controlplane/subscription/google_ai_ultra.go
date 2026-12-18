@@ -95,10 +95,10 @@ var googleAIUltraCatalog = []googleAIUltraModelSpec{
 	{id: "gemini-flash-lite-latest", displayName: "Gemini Flash-Lite Latest"},
 }
 
-// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID and
-// ClientSecret must be supplied by the control plane environment (no third-party
-// OAuth client is hardcoded, as in pi). Endpoint URLs default to Google's and
-// are overridden only in tests.
+// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID must be
+// supplied by the control plane environment; ClientSecret is optional and
+// omitted from token requests when empty (no third-party OAuth client is
+// hardcoded). Endpoint URLs default to Google's and are overridden only in tests.
 type GoogleAIUltraOptions struct {
 	ClientID     string
 	ClientSecret string
@@ -550,9 +550,9 @@ func (g *GoogleAIUltra) Revoke(ctx context.Context, refreshToken string) error {
 	return nil
 }
 
-// Models implements ModelLister: returns the fixed 4-model Google AI Ultra
+// Models implements ModelLister: returns the fixed 5-model Google AI Ultra
 // catalog (1M context / 65536 max output) enriched with remaining quota from
-// GET /v1alpha/models/{model}:getUsagePerUserQuota (omp usage/google-ai-ultra.ts).
+// GET /v1alpha/models/{model}:getUsagePerUserQuota (9router-go usage_google_ai_plan.go).
 func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel, error) {
 	models := make([]ServedModel, 0, len(googleAIUltraCatalog))
 
