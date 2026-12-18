@@ -52,8 +52,9 @@ func PRBodyRequests(dir string) ([]string, error) {
 
 	var requests []string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "request-") && entry.Type().IsRegular() {
-			requests = append(requests, entry.Name())
+		name := entry.Name()
+		if strings.HasPrefix(name, "request-") && !strings.HasSuffix(name, ".tmp") && entry.Type().IsRegular() {
+			requests = append(requests, name)
 		}
 	}
 

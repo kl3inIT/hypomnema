@@ -59,18 +59,26 @@ func startClient(t *testing.T, dir string) *client {
 	s := &server{dir: dir, poll: 10 * time.Millisecond, progress: 30 * time.Millisecond}
 	s.agent, s.worktree = agentOf(dir)
 
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan struct{})
 
 	go func() {
 		defer close(done)
 
-		_ = toolsmcp.Serve(context.WithoutCancel(t.Context()), inR, outW, s.config())
+		_ = toolsmcp.Serve(ctx, inR, outW, s.config())
 		_ = outW.Close()
 	}()
 
 	t.Cleanup(func() {
+		if t.Failed() {
+			cancel()
+			_ = outR.Close()
+		}
+
 		_ = inW.Close()
 		<-done
+		cancel()
+		_ = outR.Close()
 	})
 
 	sc := bufio.NewScanner(outR)
