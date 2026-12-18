@@ -796,10 +796,11 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 			str("review_task"), str("review_task"))
 	case reviewRoundReady:
 		return fmt.Sprintf("Review Task %s found %s correct with its checks green, auto-merge is off, and its author "+
-			"task %s ended %s. The control plane asked nothing of it: the pull request is ready to merge. Merge it as "+
-			"this Run's spec says (or turn on auto-merge with a Task continuing task %s, if the spec permits it), and "+
-			"keep the Run open: hypomnema tasks show %s --json", str("review_task"), at, e.TaskID.String,
-			str("author_status"), e.TaskID.String, e.TaskID.String)
+			"task %s ended %s. The control plane asked nothing of it: the pull request is ready to merge. Follow this "+
+			"Run's spec: merge it yourself if the spec says the coordinator merges it, else create a Task with "+
+			"\"continues\": %q to turn on auto-merge if the spec permits it, or report it for the owner to merge; "+
+			"keep the Run open until it merges: hypomnema tasks show %s --json", str("review_task"), at,
+			e.TaskID.String, str("author_status"), e.TaskID.String, e.TaskID.String)
 	}
 
 	if str("state") == reviewRoundFix {

@@ -245,6 +245,9 @@ func TestCorrectGreenHeadWithCanceledOrFailedAuthorWakesCoordinatorOnce(t *testi
 			wakes := undeliveredWakes(t, w.world, w.chat)
 			require.Len(t, wakes, 1, "one ready-to-merge wake")
 			assert.Contains(t, wakes[0], "ready to merge")
+			assert.Contains(t, wakes[0], "merge it yourself if the spec says the coordinator merges it")
+			assert.Contains(t, wakes[0], "continues")
+			assert.Contains(t, wakes[0], "owner")
 			assert.Contains(t, wakes[0], review.ID)
 			assert.Contains(t, wakes[0], startedPR)
 
