@@ -1,6 +1,7 @@
 package agentapi_test
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 )
 
 // Scenario (issues #2752, #2773, owner 2026-12-14 and 2026-12-15): a full Routine's script runs no model, so no
@@ -257,4 +259,106 @@ func TestAFullRoutinesScriptSendAsksInItsOwnRun(t *testing.T) {
 	got = <-secondDone
 	assert.True(t, got.isError, got.text)
 	assert.Len(t, w.whatsapp.sent, 1)
+}
+
+// Scenario (issue #2765): a full Routine's script (a script Routine's run or a full prompt Routine's check) obeys
+// its Bot's tool switches (tools_off, preset, tools) as the Bot's pi does: a tool turned off on the Bot is neither
+// listed nor reachable by its script, and the phone stays off unless the Bot turns it on.
+func TestAFullRoutinesScriptObeysItsBotsToolSwitches(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	phone := &sharedPhone{}
+	w := newWorldWith(t, 0, func(s *agentapi.Server) { s.WithDevice(phone) })
+
+	integration := "zalo"
+	w.connect(orchestration.Connection{
+		Integration: integration, Label: "me", Account: "Owner", Secret: "conn-" + integration + "-me",
+	})
+	_, _, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	noSend, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:        "no-send",
+		Connections: orchestration.AllowList{Limited: true, Names: []string{"zalo:me"}},
+		AgentSpec:   orchestration.AgentSpec{ToolsOff: []string{agenttool.ToolZaloSend}},
+	})
+	require.NoError(t, err)
+
+	reportOnly, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:        "report-only",
+		Connections: orchestration.AllowList{Limited: true, Names: []string{"zalo:me"}},
+		AgentSpec:   orchestration.AgentSpec{Preset: agenttool.PresetReport},
+	})
+	require.NoError(t, err)
+
+	withPhone, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:      "with-phone",
+		AgentSpec: orchestration.AgentSpec{Tools: []string{"phone"}},
+	})
+	require.NoError(t, err)
+
+	tokenOf := func(bot string, spec routinestore.RoutineSpec) string {
+		t.Helper()
+
+		spec.Bot, spec.Script, spec.ScriptText, spec.EveryMinutes = bot, "sync.sh", "#!/bin/sh\n", 60
+		routine, err := w.svc.Routines().PutRoutine(ctx, spec, routinestore.RoutineAuthor{})
+		require.NoError(t, err)
+		_, err = w.svc.RunRoutineNow(ctx, routine.ID)
+		require.NoError(t, err)
+		key, err := w.svc.AddRoutineToken(ctx, "pi", routine.ID)
+		require.NoError(t, err)
+
+		return key
+	}
+
+	// Both a script Routine's run and a full prompt Routine's check obey tools_off.
+	for _, tc := range []struct {
+		name string
+		spec routinestore.RoutineSpec
+	}{
+		{"script routine", routinestore.RoutineSpec{Name: "sync", Kind: routinestore.RoutineScript}},
+		{"full prompt check", routinestore.RoutineSpec{
+			Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage.",
+		}},
+	} {
+		key := tokenOf(noSend.ID, tc.spec)
+		listed := toolNames(w.tools(key))
+		assert.Contains(t, listed, agenttool.ToolZaloMessages, "%s keeps tools not turned off", tc.name)
+		assert.NotContains(t, listed, agenttool.ToolZaloSend, "%s omits tools_off", tc.name)
+
+		status, text, isError := w.use(key, agenttool.ToolZaloMessages, `{"chat":"120363@g.us"}`)
+		require.Equal(t, http.StatusOK, status, "%s: %s", tc.name, text)
+		assert.False(t, isError, "%s: %s", tc.name, text)
+
+		status, _, _ = w.use(key, agenttool.ToolZaloSend, `{"chat":"120363@g.us","text":"Hello"}`)
+		assert.Equal(t, http.StatusNotFound, status, "%s refuses tools_off", tc.name)
+
+		// Default preset keeps phone off, as for the Bot's pi.
+		assert.NotContains(t, w.listedOn(agenttool.PathDeviceTools, key), devicetool.Screen,
+			"%s omits phone when the Bot has phone off", tc.name)
+		status, _ = w.call(http.MethodPost, agenttool.PathDeviceCall, key,
+			agenttool.BrowserCall{Tool: devicetool.Screen, Arguments: json.RawMessage(`{}`)})
+		assert.Equal(t, http.StatusNotFound, status, "%s refuses phone when the Bot has phone off", tc.name)
+	}
+
+	assert.Empty(t, w.judge.asked, "switched-off sends never reach the approval judge")
+	assert.Empty(t, w.whatsapp.sent)
+	assert.Empty(t, phone.calls)
+
+	// A restricted preset also applies to a full Routine's script.
+	reportKey := tokenOf(reportOnly.ID, routinestore.RoutineSpec{Name: "report", Kind: routinestore.RoutineScript})
+	reportListed := toolNames(w.tools(reportKey))
+	assert.NotContains(t, reportListed, agenttool.ToolZaloMessages)
+	assert.NotContains(t, reportListed, agenttool.ToolZaloSend)
+	status, _, _ := w.use(reportKey, agenttool.ToolZaloMessages, `{"chat":"120363@g.us"}`)
+	assert.Equal(t, http.StatusNotFound, status)
+
+	// Turning phone on for the Bot turns it on for its script Routine too.
+	phoneKey := tokenOf(withPhone.ID, routinestore.RoutineSpec{Name: "phone-sync", Kind: routinestore.RoutineScript})
+	assert.Contains(t, w.listedOn(agenttool.PathDeviceTools, phoneKey), devicetool.Screen)
+	status, _ = w.call(http.MethodPost, agenttool.PathDeviceCall, phoneKey,
+		agenttool.BrowserCall{Tool: devicetool.Screen, Arguments: json.RawMessage(`{}`)})
+	assert.Equal(t, http.StatusOK, status)
+	assert.Len(t, phone.calls, 1)
 }
