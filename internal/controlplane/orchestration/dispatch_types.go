@@ -367,6 +367,9 @@ const (
 	// (issue #2091, reviewrounds.go), or, on a conflicting or red head with auto-merge off, created a Task continuing
 	// its author (ci_fix, issue #2370); once per head and step.
 	EscalationReviewRound EscalationKind = "review_round"
+	// EscalationReviewStatus: a correct review's deferred coordinator wake emitted once its hypomnema/review status
+	// was posted, recorded as unpostable, or failed to post (issue #2837).
+	EscalationReviewStatus EscalationKind = "review_status"
 )
 
 // Reasons a Task is unplaceable.

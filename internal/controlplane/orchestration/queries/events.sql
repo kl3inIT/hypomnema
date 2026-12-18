@@ -21,6 +21,13 @@ SELECT CAST(coalesce((
     ORDER BY e.seq DESC LIMIT 1
 ), '{}') AS TEXT) AS payload;
 
+-- name: LatestTaskSucceededEvent :one
+SELECT CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.task_id = @task_id AND e.kind = 'task.status' AND json_extract(e.payload, '$.to') = 'succeeded'
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload;
+
 -- name: ListLatestTaskEventsOfOpenRuns :many
 SELECT r.id AS run_id, CAST(coalesce((
     SELECT e.payload FROM events e

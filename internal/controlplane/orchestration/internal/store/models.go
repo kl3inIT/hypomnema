@@ -1422,6 +1422,7 @@ type ReviewStatus struct {
 	QueuedAt    int64
 	DoneAt      sql.NullInt64
 	Outcome     sql.NullString
+	WokenAt     sql.NullInt64
 }
 
 type ReviewSuperseded struct {

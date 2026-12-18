@@ -1489,6 +1489,9 @@ func wakeText(e store.Event) string {
 	case EventTaskStatus:
 		switch to := str("to"); to {
 		case "succeeded", "failed", "blocked", "canceled":
+			if p["review_status_pending"] == true {
+				return ""
+			}
 			if review, ok := p["review"].(map[string]any); ok {
 				return reviewWakeText(e, review, str("review_inbox_item"))
 			}
@@ -1519,6 +1522,8 @@ func wakeText(e store.Event) string {
 			return reviewRefusedWakeText(e, p)
 		case EscalationReviewRound:
 			return reviewRoundWakeText(e, p)
+		case EscalationReviewStatus:
+			return reviewStatusWakeText(e, p)
 		case EscalationQuestionReminder:
 			if str("reason") == questionUnanswered {
 				return unansweredQuestionWakeText(e)
@@ -1613,6 +1618,54 @@ func reviewWakeText(e store.Event, review map[string]any, item string) string {
 		"%s Read the findings: hypomnema tasks show %s --json",
 		e.TaskID.String, e.RunID.String, review["verdict"], review["pull_request"], review["mergeable"],
 		review["merge_state"], review["checks"], action, e.TaskID.String)
+}
+
+// reviewStatusWakeText is the deferred wake emitted once a correct verdict's hypomnema/review status was posted,
+// recorded as unpostable, or failed to post (issue #2837).
+func reviewStatusWakeText(e store.Event, p map[string]any) string {
+	str := func(k string) string { v, _ := p[k].(string); return v }
+
+	var base string
+	if review, ok := p["review"].(map[string]any); ok {
+		base = reviewWakeText(e, review, "")
+	} else {
+		base = fmt.Sprintf("Task %s of run %s is succeeded: hypomnema tasks show %s --json",
+			e.TaskID.String, e.RunID.String, e.TaskID.String)
+	}
+
+	note := reviewStatusNote(str("outcome"), str("error"), str("head"))
+	if note == "" {
+		return base
+	}
+
+	return base + " " + note
+}
+
+func reviewStatusNote(outcome, errText, head string) string {
+	h := short(head)
+	if errText != "" {
+		return fmt.Sprintf("Note: hypomnema/review status at %s could not be posted (%s); "+
+			"the control plane will keep retrying.", h, errText)
+	}
+
+	switch outcome {
+	case statusPosted, "":
+		return ""
+	case statusClosed:
+		return fmt.Sprintf("Note: hypomnema/review status at %s was not posted "+
+			"because the pull request is no longer open.", h)
+	case statusMoved:
+		return fmt.Sprintf("Note: hypomnema/review status at %s was not posted because the pull request head moved.", h)
+	case statusUnfollowed:
+		return fmt.Sprintf("Note: hypomnema/review status at %s was not posted "+
+			"(review status disabled or repository has no token).", h)
+	case statusExpired:
+		return fmt.Sprintf("Note: hypomnema/review status at %s expired before it could be posted.", h)
+	case statusSuperseded:
+		return fmt.Sprintf("Note: hypomnema/review status at %s was superseded.", h)
+	default:
+		return fmt.Sprintf("Note: hypomnema/review status at %s was not posted (%s).", h, outcome)
+	}
 }
 
 // BotChatHistoryMessage is one earlier owner or coordinator message preceding a sampled Bot chat turn (issue #2214).
