@@ -67,7 +67,10 @@ func TestGoogleAIUltra9RouterSignInVerificationRefresh(t *testing.T) {
 	)
 
 	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		if !assert.NoError(t, r.ParseForm()) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		forms = append(forms, r.PostForm)
 		proofs = append(proofs, r.Header.Get("DPoP"))
 
@@ -75,8 +78,10 @@ func TestGoogleAIUltra9RouterSignInVerificationRefresh(t *testing.T) {
 		w.Header().Set("DPoP-Nonce", "endpoint-nonce")
 
 		if r.PostForm.Get("grant_type") == "refresh_token" {
-			_, _ = w.Write([]byte(`{"access_token":"verified-access","refresh_token":"rotated-refresh","expires_in":3600,"scope":"` +
-				subscription.GoogleAIUltraQuotaScope + `"}`))
+			_, _ = w.Write([]byte(
+				`{"access_token":"verified-access","refresh_token":"rotated-refresh","expires_in":3600,"scope":"` +
+					subscription.GoogleAIUltraQuotaScope + `"}`,
+			))
 			return
 		}
 
@@ -116,7 +121,8 @@ func TestGoogleAIUltra9RouterSignInVerificationRefresh(t *testing.T) {
 	require.NoError(t, err)
 	q := parsed.Query()
 
-	acct, err := w.subs.Complete(t.Context(), attempt, q.Get("redirect_uri")+"?code=auth-code-xyz&state="+q.Get("state"), "Ultra")
+	pasted := q.Get("redirect_uri") + "?code=auth-code-xyz&state=" + q.Get("state")
+	acct, err := w.subs.Complete(t.Context(), attempt, pasted, "Ultra")
 	require.NoError(t, err)
 
 	require.Len(t, forms, 2, "sign-in must make two token requests: authorization_code exchange then verification refresh")
@@ -198,7 +204,7 @@ func TestGoogleAIUltra9RouterRefreshNonceUnchangedAndExpiresIn(t *testing.T) {
 }
 
 // TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors pins 9router-go's
-// plan usage behaviour (internal/handlers/dashboard/usage_google_ai_plan.go at
+// plan usage behavior (internal/handlers/dashboard/usage_google_ai_plan.go at
 // 3954d169): 5 models including gemini-flash-lite-latest, opencode/2.5.1
 // default User-Agent, string remainingPercentage parsing, and 401/403 messages.
 func TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors(t *testing.T) {
@@ -214,7 +220,9 @@ func TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors(t *testing.T) {
 			seenUA = r.Header.Get("User-Agent")
 			if strings.HasSuffix(r.URL.Path, "/gemini-flash-lite-latest:getUsagePerUserQuota") {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"quotaItems":[{"type":"TOKENS","remainingPercentage":"75","resetTime":"2026-12-31T00:00:00Z"}]}`))
+				_, _ = w.Write([]byte(
+					`{"quotaItems":[{"type":"TOKENS","remainingPercentage":"75","resetTime":"2026-12-31T00:00:00Z"}]}`,
+				))
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
@@ -244,8 +252,8 @@ func TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors(t *testing.T) {
 			status int
 			want   string
 		}{
-			{http.StatusUnauthorized, "Google AI Ultra authentication failed. Reconnect the account."},
-			{http.StatusForbidden, "This Google account doesn't have an eligible Google AI Ultra plan."},
+			{http.StatusUnauthorized, "authentication failed: reconnect the account"},
+			{http.StatusForbidden, "doesn't have an eligible Google AI Ultra plan"},
 		} {
 			google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
@@ -260,4 +268,34 @@ func TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		}
 	})
+}
+
+// TestGoogleAIUltra9RouterDPoPVerifyProof pins 9router-go's VerifyProof helper
+// (internal/proxy/oauth/dpop.go:252-268, dpop_test.go:77-79,122-125 at 9939a93f).
+func TestGoogleAIUltra9RouterDPoPVerifyProof(t *testing.T) {
+	t.Parallel()
+
+	key, privJWK, err := subscription.GenerateDPoPKey()
+	require.NoError(t, err)
+
+	proof, err := subscription.SignDPoPProof(key, subscription.DPoPClaims{
+		HTM:   http.MethodPost,
+		HTU:   "https://oauth2.googleapis.com/token",
+		JTI:   "jti-verify",
+		IAT:   1700000000,
+		Nonce: "nonce-1",
+	})
+	require.NoError(t, err)
+	require.NoError(t, key.VerifyProof(proof))
+
+	raw, err := subscription.MarshalDPoPPrivateJWK(privJWK)
+	require.NoError(t, err)
+	reloaded, err := subscription.ParseDPoPPrivateJWK(raw)
+	require.NoError(t, err)
+	require.NoError(t, reloaded.VerifyProof(proof))
+
+	other, _, err := subscription.GenerateDPoPKey()
+	require.NoError(t, err)
+	require.Error(t, other.VerifyProof(proof))
+	require.Error(t, key.VerifyProof("not.a.valid.jwt"))
 }

@@ -129,7 +129,10 @@ func Test9RouterStreamRPCStatusAndCompletedSingularError(t *testing.T) {
 	t.Run("interaction.completed reads singular interaction.error", func(t *testing.T) {
 		t.Parallel()
 		s := NewStream("chatcmpl-3", 1700000000, "gemini-4-hydrogen", nil)
-		_ = s.Event([]byte(`{"event_type":"interaction.completed","interaction":{"status":"failed","error":{"code":"UNAVAILABLE","message":"backend down"}}}`))
+		_ = s.Event([]byte(
+			`{"event_type":"interaction.completed","interaction":{"status":"failed",` +
+				`"error":{"code":"UNAVAILABLE","message":"backend down"}}}`,
+		))
 		require.NotNil(t, s.Failed())
 		assert.Equal(t, http.StatusServiceUnavailable, s.Failed().Status)
 		assert.Equal(t, "backend down", s.Failed().Message)
@@ -166,9 +169,10 @@ func Test9RouterErrorClassificationAndRetryLadder(t *testing.T) {
 			wantSubstr: "reached your monthly Google AI Ultra plan allowance",
 		},
 		{
-			name:       "zero quota returns 400",
-			status:     http.StatusTooManyRequests,
-			body:       `{"error":{"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"PerDay","quotaValue":"0"}]}]}}`,
+			name:   "zero quota returns 400",
+			status: http.StatusTooManyRequests,
+			body: `{"error":{"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure",` +
+				`"violations":[{"quotaId":"PerDay","quotaValue":"0"}]}]}}`,
 			wantClass:  ClassQuotaUnavailable,
 			wantStatus: http.StatusBadRequest,
 			wantSubstr: "isn't available on the Google AI Ultra plan",

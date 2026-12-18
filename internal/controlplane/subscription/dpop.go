@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 package subscription
 
 import (
@@ -10,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
+	"strings"
 )
 
 // DPoP (RFC 9449) proofs for token endpoints that bind OAuth refresh tokens to
@@ -215,6 +219,33 @@ func SignDPoPProof(key *DPoPKey, claims DPoPClaims) (string, error) {
 	s.FillBytes(sig[dpopCoordinateBytes:])
 
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig[:]), nil
+}
+
+// VerifyProof checks a proof's ES256 R||S signature against the key's public half.
+func (k *DPoPKey) VerifyProof(proof string) error {
+	if k == nil || k.priv == nil {
+		return errors.New("verifying DPoP proof: nil key")
+	}
+
+	parts := strings.Split(proof, ".")
+	if len(parts) != 3 {
+		return fmt.Errorf("dpop proof has %d segments, want 3", len(parts))
+	}
+
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != dpopSignatureBytes {
+		return errors.New("dpop proof signature is not a 64-byte R||S value")
+	}
+
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	r := new(big.Int).SetBytes(sig[:dpopCoordinateBytes])
+	s := new(big.Int).SetBytes(sig[dpopCoordinateBytes:])
+
+	if !ecdsa.Verify(&k.priv.PublicKey, digest[:], r, s) {
+		return errors.New("dpop proof signature does not verify")
+	}
+
+	return nil
 }
 
 // DPoPCodeJTI returns the deterministic jti for a Google AI Ultra authorization

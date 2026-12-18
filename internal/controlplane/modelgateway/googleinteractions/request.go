@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 // Package googleinteractions translates between OpenAI Chat Completions format
 // and Google's Interactions API (`POST /v1beta/interactions:createPerUserQuota`)
 // used by Google AI Ultra per-user quota subscriptions. It is pure and holds no
@@ -34,6 +36,9 @@ const (
 	// function call whose turn has no valid thought signature
 	// (omp google-interactions.ts:52, pi google-interactions.ts:246, opencode google-interactions.ts:34).
 	SkipSignature = "skip_thought_signature_validator"
+	// packedSignaturePrefix is 9router-go's per-call packed thought signature
+	// format: "gaip1:<thought,thought>:<own>" (9router-go google_ai_plan.go:70).
+	packedSignaturePrefix = "gaip1:"
 	// ReasoningDetailFormat tags signed Interactions thought steps inside OpenAI
 	// Chat Completions `reasoning_details` entries so pi and omp preserve them
 	// verbatim across turns while filtering out other vendors' reasoning entries.
@@ -168,6 +173,8 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	if strings.TrimSpace(opt.Model) == "" {
 		return Request{}, errors.New("upstream model is required")
 	}
+
+	opt.Model = strings.TrimPrefix(strings.TrimSpace(opt.Model), "models/")
 
 	names := buildSentNames(in)
 	steps, systemPrompts := convertSteps(in, opt.Model, names, opt.Signatures)
@@ -320,6 +327,30 @@ func appendAssistantSteps(
 		steps = append(steps, thoughtStep)
 	}
 
+	// Unpack any gaip1:<thought,thought>:<own> packed signatures carried on tool
+	// calls so signed thoughts lead the turn (thought -> model_output -> function_call)
+	// as 9router-go's gaipContentsToSteps does (google_ai_plan.go:353-380).
+	unpackedOwn := make([]string, len(msg.ToolCalls))
+	for j, call := range msg.ToolCalls {
+		rawSig := call.ThoughtSignature
+		if rawSig == "" && call.ExtraContent != nil && call.ExtraContent.Google != nil {
+			rawSig = call.ExtraContent.Google.ThoughtSignature
+		}
+
+		if strings.HasPrefix(rawSig, packedSignaturePrefix) {
+			packedThoughts, own := unpackThoughtSignature(rawSig)
+			for _, t := range packedThoughts {
+				signed = true
+				steps = append(steps, object{
+					"type":      "thought",
+					"signature": t,
+				})
+			}
+
+			unpackedOwn[j] = own
+		}
+	}
+
 	if text := allText(msg.Content); strings.TrimSpace(text) != "" {
 		steps = append(steps, object{
 			"type":    "model_output",
@@ -343,7 +374,11 @@ func appendAssistantSteps(
 			"arguments": parseArguments(call.Function.Arguments),
 		}
 
-		sig := resolveCallSignature(model, call, signatures, signed)
+		sig := unpackedOwn[j]
+		if sig == "" {
+			sig = resolveCallSignature(model, call, signatures, signed)
+		}
+
 		if sig != "" {
 			step["signature"] = sig
 			signed = true
@@ -359,6 +394,29 @@ func appendAssistantSteps(
 	}
 
 	return steps, open
+}
+
+func unpackThoughtSignature(sig string) (thoughts []string, own string) {
+	if !strings.HasPrefix(sig, packedSignaturePrefix) {
+		if IsValidThoughtSignature(sig) {
+			return nil, sig
+		}
+
+		return nil, ""
+	}
+
+	thoughtList, ownPart, _ := strings.Cut(strings.TrimPrefix(sig, packedSignaturePrefix), ":")
+	for _, t := range strings.Split(thoughtList, ",") {
+		if t != SkipSignature && IsValidThoughtSignature(t) {
+			thoughts = append(thoughts, t)
+		}
+	}
+
+	if ownPart != SkipSignature && IsValidThoughtSignature(ownPart) {
+		own = ownPart
+	}
+
+	return thoughts, own
 }
 
 func resolveCallSignature(
@@ -618,12 +676,65 @@ func userContent(raw json.RawMessage) []object {
 			continue
 		}
 
-		if mime, data, ok := extractInlineImage(part); ok {
-			out = append(out, object{"type": "image", "mime_type": mime, "data": data})
+		if media, ok := extractMediaPart(part); ok {
+			out = append(out, media)
 		}
 	}
 
 	return out
+}
+
+// mediaKind maps a MIME type to an Interactions media kind: image, audio and
+// video keep their kind; everything else becomes document (9router-go
+// google_ai_plan.go:259-272).
+func mediaKind(mimeType string) (kind, resolvedMime string) {
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	prefix, _, _ := strings.Cut(mimeType, "/")
+	switch prefix {
+	case "image", "audio", "video":
+		return prefix, mimeType
+	default:
+		return "document", mimeType
+	}
+}
+
+func extractMediaPart(part map[string]json.RawMessage) (object, bool) {
+	if mime, data, ok := extractInlineImage(part); ok {
+		kind, resolvedMime := mediaKind(mime)
+		return object{"type": kind, "mime_type": resolvedMime, "data": data}, true
+	}
+
+	var pType string
+	if json.Unmarshal(part["type"], &pType) != nil {
+		return nil, false
+	}
+
+	switch pType {
+	case "image", "audio", "video", "document", "file":
+		var m, d, u string
+		_ = json.Unmarshal(part["mime_type"], &m)
+		_ = json.Unmarshal(part["data"], &d)
+		_ = json.Unmarshal(part["uri"], &u)
+
+		if d == "" && u == "" {
+			return nil, false
+		}
+
+		kind, resolvedMime := mediaKind(m)
+		out := object{"type": kind, "mime_type": resolvedMime}
+		if d != "" {
+			out["data"] = d
+		} else {
+			out["uri"] = u
+		}
+
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // toolResultValue returns a plain string when a tool result contains only text,

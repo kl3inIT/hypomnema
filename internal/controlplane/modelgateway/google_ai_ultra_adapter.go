@@ -1,3 +1,5 @@
+// Ported from 9router-go (https://github.com/luqman-v1/9router-go), MIT License. Copyright (c) 2024-2026 decolua and contributors. Copyright (c) 2026 Luqmanul Hakim.
+
 package modelgateway
 
 import (
@@ -39,7 +41,7 @@ const (
 	// googleAIUltraTimeout is the 60-minute request timeout Google requires
 	// clients to allow for Interactions API calls (opencode google-ai-plan.ts:140-141).
 	googleAIUltraTimeout   = 60 * time.Minute
-	googleAIUltraDefaultUA = "hypomnema/0.1.0"
+	googleAIUltraDefaultUA = "opencode/2.5.1"
 
 	googleAIUltraContextWindow int64 = 1_048_576
 	googleAIUltraMaxOutput     int64 = googleinteractions.MaxOutputTokens
@@ -51,9 +53,8 @@ type googleAIUltraModelSpec struct {
 	efforts []string
 }
 
-// googleAIUltraCatalog is the fixed 4-model roster for Google AI Ultra
-// (omp providers/google-ai-ultra.kdl, pi catalog/providers/google-ai-ultra.ts,
-// opencode google-ai-plan.ts).
+// googleAIUltraCatalog is the fixed 5-model roster for Google AI Ultra
+// (9router-go registry_models.go:166-167, caps_tables.go:701-719).
 var googleAIUltraCatalog = map[string]googleAIUltraModelSpec{
 	"gemini-4-hydrogen": {
 		window:  googleAIUltraContextWindow,
@@ -71,6 +72,11 @@ var googleAIUltraCatalog = map[string]googleAIUltraModelSpec{
 		efforts: []string{"low", "medium", "high"},
 	},
 	"gemini-3.5-flash-lite": {
+		window:  googleAIUltraContextWindow,
+		output:  googleAIUltraMaxOutput,
+		efforts: []string{"minimal", "low", "medium", "high"},
+	},
+	"gemini-flash-lite-latest": {
 		window:  googleAIUltraContextWindow,
 		output:  googleAIUltraMaxOutput,
 		efforts: []string{"minimal", "low", "medium", "high"},
@@ -297,9 +303,9 @@ func (s *Server) googleAIUltraRefused(
 
 	switch f.Class {
 	case googleinteractions.ClassQuotaUnavailable:
-		// Zero quota / not-on-plan: fail fast, do NOT cool the account.
+		// Zero quota / not-on-plan: fail fast with 400, do NOT cool the account (9router-go google_ai_plan.go:1136-1138).
 		return nil, &accountRetryStopError{
-			resp: openAIRequestScopedError(http.StatusTooManyRequests, "quota_unavailable", f.Message),
+			resp: openAIRequestScopedError(http.StatusBadRequest, "quota_unavailable", f.Message),
 		}
 
 	case googleinteractions.ClassQuotaAllowance:
@@ -355,6 +361,10 @@ func (s *Server) googleAIUltraRefused(
 
 	case googleinteractions.ClassUnsupportedLocation, googleinteractions.ClassModelUnsupported:
 		return openAIRequestScopedError(http.StatusBadRequest, string(f.Class), f.Message), nil
+
+	case googleinteractions.ClassPermissionPropagation:
+		// Still provisioning after retries exhausted: transient 503, not an account problem (9router-go google_ai_plan.go:1153-1156).
+		return openAIError(http.StatusServiceUnavailable, typeServer, "permission_propagation", f.Message, 0), nil
 
 	case googleinteractions.ClassTransient:
 		s.cool(ctx, googleAIUltraRuntime, token, f.Status, false, time.Time{}, CoolingOverloaded, f.Message)

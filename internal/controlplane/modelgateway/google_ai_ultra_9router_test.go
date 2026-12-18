@@ -80,7 +80,7 @@ func TestGoogleAIUltra9RouterDefaultUAAndUpfrontError(t *testing.T) {
 		})
 	server.Register(mux)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions",
 		strings.NewReader(`{"model":"ultra-hydrogen","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -88,10 +88,11 @@ func TestGoogleAIUltra9RouterDefaultUAAndUpfrontError(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 
 	assert.Equal(t, "opencode/2.5.1", seenHeader.Get("User-Agent"))
-	assert.Empty(t, seenHeader.Get("x-goog-api-key"))
-	assert.Empty(t, seenHeader.Get("x-goog-user-project"))
+	assert.Empty(t, seenHeader.Get("X-Goog-Api-Key"))
+	assert.Empty(t, seenHeader.Get("X-Goog-User-Project"))
 	assert.Empty(t, seenHeader.Get("DPoP"))
-	assert.Equal(t, http.StatusForbidden, rec.Code, "upfront PERMISSION_DENIED error event must return HTTP 403, got %d: %s", rec.Code, rec.Body.String())
+	assert.Equal(t, http.StatusForbidden, rec.Code,
+		"upfront PERMISSION_DENIED error event must return HTTP 403, got %d: %s", rec.Code, rec.Body.String())
 }
 
 // TestGoogleAIUltra9RouterExhaustedPropagationAndZeroQuotaStatuses pins
@@ -106,14 +107,16 @@ func TestGoogleAIUltra9RouterExhaustedPropagationAndZeroQuotaStatuses(t *testing
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(w, `{"error":{"code":429,"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"PerDay","quotaValue":"0"}]}]}}`)
+			_, _ = io.WriteString(w,
+				`{"error":{"code":429,"message":"Quota exceeded","details":[{"@type":`+
+					`"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"PerDay","quotaValue":"0"}]}]}}`)
 		}))
 		defer backend.Close()
 
 		clock := ultraClock{t: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
 		gw := newGoogleAIUltraGateway(t, clock, backend, newUltraAccounts("acc-u1"))
 
-		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions",
 			strings.NewReader(`{"model":"ultra-hydrogen","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+gw.key)
 		req.Header.Set("Content-Type", "application/json")
@@ -129,14 +132,15 @@ func TestGoogleAIUltra9RouterExhaustedPropagationAndZeroQuotaStatuses(t *testing
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, `{"error":{"code":403,"message":"Propagation of the new permission may take a few minutes"}}`)
+			_, _ = io.WriteString(w,
+				`{"error":{"code":403,"message":"Propagation of the new permission may take a few minutes"}}`)
 		}))
 		defer backend.Close()
 
 		clock := ultraClock{t: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
 		gw := newGoogleAIUltraGateway(t, clock, backend, newUltraAccounts("acc-u2"))
 
-		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions",
 			strings.NewReader(`{"model":"ultra-hydrogen","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+gw.key)
 		req.Header.Set("Content-Type", "application/json")

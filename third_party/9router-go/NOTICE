@@ -43,4 +43,32 @@ https://github.com/luqman-v1/9router-go at d3ca164c72e29cf07980e2d01aa0d9767298c
 - internal/node/agy/agy_test.go and testdata/fakeagy: the test cases and the scripted agy, from internal/acp/agy/*_test.go.
 - internal/controlplane/modelgateway/agy_adapter.go: the chunks and the statuses, from internal/proxy/executor/agy_acp.go.
 
+What is ported from it for issue #2850 (Google AI Ultra / google-ai-plan), from
+https://github.com/luqman-v1/9router-go at 9939a93fdc16be623189e9935d8f261c4d7ef1a2 and
+3954d16990f121befec698337231adbca7a8c8d0:
+
+- internal/controlplane/subscription/dpop.go: DPoP proof verification (VerifyProof), from
+  internal/proxy/oauth/dpop.go.
+- internal/controlplane/subscription/google_ai_ultra.go: always-on prompt=consent, challenge-derived OIDC nonce,
+  optional client_secret, post-exchange verification refresh, refresh nonce/expires_in guards, 5-model catalog
+  including gemini-flash-lite-latest, opencode/2.5.1 default User-Agent, and plan usage parsing/errors, from
+  internal/handlers/oauth/google_ai_plan.go, internal/proxy/oauth/google_ai_plan.go, and
+  internal/handlers/dashboard/usage_google_ai_plan.go.
+- internal/controlplane/modelgateway/googleinteractions/request.go, stream.go, errors.go: models/ prefix stripping,
+  multimodal media parts (image/audio/video/document with data or uri), gaip1: packed thought signature replay,
+  singular interaction.error and google.rpc status mapping, 4-attempt permission propagation ladder, and error
+  classification/messages, from internal/proxy/executor/google_ai_plan.go.
+- internal/controlplane/modelgateway/google_ai_ultra_adapter.go: opencode/2.5.1 default User-Agent,
+  gemini-flash-lite-latest catalog entry and capabilities, and HTTP 400/503 status mapping, from
+  internal/proxy/executor/google_ai_plan.go, internal/providers/registry_models.go, and
+  internal/providers/caps_tables.go.
+- internal/controlplane/orchestration/migrations/00307_google_ai_ultra_flash_lite_latest.sql: gemini-flash-lite-latest
+  model seed, from internal/providers/registry_models.go.
+- internal/controlplane/subscription/google_ai_ultra_9router_test.go,
+  internal/controlplane/modelgateway/googleinteractions/google_ai_plan_9router_test.go, and
+  internal/controlplane/modelgateway/google_ai_ultra_9router_test.go: unit tests ported from
+  internal/proxy/oauth/dpop_test.go, internal/proxy/oauth/google_ai_plan_test.go,
+  internal/handlers/oauth/google_ai_plan_test.go, internal/handlers/dashboard/usage_google_ai_plan_test.go,
+  internal/proxy/executor/google_ai_plan_test.go, and internal/providers/google_ai_plan_test.go.
+
 Files changed by Hypomnema are Hypomnema's; the notice above says what each was ported from.

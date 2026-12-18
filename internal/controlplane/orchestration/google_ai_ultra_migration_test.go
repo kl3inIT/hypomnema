@@ -31,5 +31,6 @@ func TestGoogleAIUltraProviderSeedMigration(t *testing.T) {
 		"gemini-4-neon",
 		"gemini-4-carbon",
 		"gemini-3.5-flash-lite",
+		"gemini-flash-lite-latest",
 	}, p.Models)
 }

@@ -145,11 +145,6 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 		wantHTU := tokenURL
 		tokenEndpointMu.Unlock()
 
-		assert.Equal(t, http.MethodPost, payload["htm"])
-		assert.Equal(t, wantHTU, payload["htu"])
-		assert.Equal(t, subscription.DPoPCodeJTI(seenCode), payload["jti"])
-		assert.NotContains(t, payload, "nonce", "code exchange proof must not include nonce")
-
 		if !assert.NoError(t, r.ParseForm()) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -157,9 +152,32 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 
 		mu.Lock()
 		seenProofs = append(seenProofs, proof)
-		seenForm = r.PostForm
+		if seenForm == nil {
+			seenForm = r.PostForm
+		}
 		nonce := expectedNonce
 		mu.Unlock()
+
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			assert.Equal(t, http.MethodPost, payload["htm"])
+			assert.Equal(t, wantHTU, payload["htu"])
+			assert.NotEmpty(t, payload["jti"])
+
+			w.Header().Set("DPoP-Nonce", "refresh-nonce-1")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "at-verified",
+				"refresh_token": "rt-initial",
+				"scope":         "openid email profile " + subscription.GoogleAIUltraQuotaScope,
+				"expires_in":    3600,
+			})
+			return
+		}
+
+		assert.Equal(t, http.MethodPost, payload["htm"])
+		assert.Equal(t, wantHTU, payload["htu"])
+		assert.Equal(t, subscription.DPoPCodeJTI(seenCode), payload["jti"])
+		assert.NotContains(t, payload, "nonce", "code exchange proof must not include nonce")
 
 		// Verify PKCE S256 verifier matches challenge.
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
@@ -174,7 +192,6 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 			"email": "ultra@example.com",
 		})
 
-		// Code exchange may return DPoP-Nonce; client must NOT store it for refresh.
 		w.Header().Set("DPoP-Nonce", "exchange-only-nonce")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -219,7 +236,7 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 	assert.NotEmpty(t, q.Get("code_challenge"))
 	assert.NotEmpty(t, q.Get("state"))
 	assert.NotEmpty(t, q.Get("nonce"))
-	assert.Empty(t, q.Get("prompt"), "prompt must be omitted on initial sign-in")
+	assert.Equal(t, "consent", q.Get("prompt"), "prompt=consent is always sent so Google issues a refresh token")
 	assert.Contains(t, q.Get("redirect_uri"), "http://127.0.0.1:")
 	assert.Contains(t, q.Get("redirect_uri"), "/oauth2callback")
 	assert.Equal(t, "openid email profile "+subscription.GoogleAIUltraQuotaScope, q.Get("scope"))
@@ -238,7 +255,7 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 	assert.Equal(t, t0.Add(time.Hour), *acct.AccessTokenExpiresAt)
 
 	mu.Lock()
-	assert.Len(t, seenProofs, 1)
+	assert.Len(t, seenProofs, 2)
 	assert.Equal(t, "authorization_code", seenForm.Get("grant_type"))
 	assert.Equal(t, ultraTestClientID, seenForm.Get("client_id"))
 	assert.Equal(t, ultraTestClientSecret, seenForm.Get("client_secret"))
@@ -249,10 +266,10 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 
 	opened, err := w.vault.Open(t.Context(), secretName)
 	require.NoError(t, err)
-	assert.Equal(t, "at-initial", opened.Payload[vault.KeyAccessToken])
+	assert.Equal(t, "at-verified", opened.Payload[vault.KeyAccessToken])
 	assert.Equal(t, "rt-initial", opened.Payload[vault.KeyRefreshToken])
 	assert.NotEmpty(t, opened.Payload[vault.KeyDPoPKey])
-	assert.Empty(t, opened.Payload[vault.KeyDPoPNonce], "code-exchange DPoP-Nonce must not be persisted")
+	assert.Equal(t, "refresh-nonce-1", opened.Payload[vault.KeyDPoPNonce])
 
 	// Identify reads subject & email from stored id_token.
 	ident, err := w.vendor.Identify(t.Context(), opened.Payload)
@@ -603,6 +620,8 @@ func TestGoogleAIUltraModelsFixedRosterAndUsagePolling(t *testing.T) {
 					{"type": "TOKENS", "resetTime": resetStr, "remainingPercentage": 42.5},
 				},
 			})
+		case "/v1alpha/models/gemini-flash-lite-latest:getUsagePerUserQuota":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Fatalf("unexpected path %q", r.URL.Path)
 		}
@@ -618,7 +637,7 @@ func TestGoogleAIUltraModelsFixedRosterAndUsagePolling(t *testing.T) {
 
 	models, err := v.Models(t.Context(), subscription.Token{AccessToken: "at-live"})
 	require.NoError(t, err)
-	require.Len(t, models, 4)
+	require.Len(t, models, 5)
 
 	byName := map[string]subscription.ServedModel{}
 	for _, m := range models {
@@ -709,11 +728,11 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 
 	q, err := signIn()
 	require.ErrorContains(t, err, "no refresh token")
-	assert.Empty(t, q.Get("prompt"))
+	assert.Equal(t, "consent", q.Get("prompt"))
 
 	q, err = signIn()
 	require.NoError(t, err)
-	assert.Equal(t, "consent", q.Get("prompt"), "the retry after a missing refresh token must force consent")
+	assert.Equal(t, "consent", q.Get("prompt"))
 
 	q = func() url.Values {
 		attempt, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
@@ -724,5 +743,5 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 
 		return authURL.Query()
 	}()
-	assert.Empty(t, q.Get("prompt"), "consent is forced once, after a successful sign-in it is dropped")
+	assert.Equal(t, "consent", q.Get("prompt"))
 }
