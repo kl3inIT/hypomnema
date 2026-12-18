@@ -88,10 +88,11 @@ func reviewStatusEnabled(ctx context.Context, q *store.Queries, kind githost.Kin
 }
 
 // queueVerdictStatus queues the status of a verdict on head, replacing what that head had; an abbreviated head is
-// not queued.
-func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string) error {
+// not queued. It reports whether a status was queued.
+func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string,
+) (bool, error) {
 	if !fullSHA.MatchString(head) {
-		return nil
+		return false, nil
 	}
 
 	kind := githost.GitHub
@@ -104,21 +105,21 @@ func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID
 	}); ok {
 		enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if !enabled {
-			return nil
+			return false, nil
 		}
 	}
 
 	if err := q.QueueReviewVerdictStatus(ctx, store.QueueReviewVerdictStatusParams{
 		PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Reason: verdict, Now: now,
 	}); err != nil {
-		return fmt.Errorf("queueing the review status of %s: %w", pr, err)
+		return false, fmt.Errorf("queueing the review status of %s: %w", pr, err)
 	}
 
-	return nil
+	return true, nil
 }
 
 // keepNoReview keeps a quick Task that succeeded with a repository, so its pull request gets success "no review
@@ -351,14 +352,27 @@ func (s *Service) PostReviewStatuses(ctx context.Context, host ReviewStatusHost)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("posting the review status of %s: %w", row.PullRequest, err))
 
+			if wakeErr := s.emitReviewStatusErrorWake(ctx, row, err.Error()); wakeErr != nil {
+				errs = append(errs, fmt.Errorf("waking for the review status of %s: %w", row.PullRequest, wakeErr))
+			}
+
 			continue
 		}
 
 		err = s.write(ctx, func(q *store.Queries, now int64) error {
-			return q.FinishReviewStatus(ctx, store.FinishReviewStatusParams{
+			n, err := q.FinishReviewStatus(ctx, store.FinishReviewStatusParams{
 				Now: sql.NullInt64{Int64: now, Valid: true}, Outcome: nullString(outcome), PullRequest: row.PullRequest,
 				HeadSha: row.HeadSha, TaskID: row.TaskID, QueuedAt: row.QueuedAt, Reason: row.Reason,
 			})
+			if err != nil {
+				return err
+			}
+
+			if n == 0 {
+				return nil
+			}
+
+			return emitReviewStatusWakeTx(ctx, q, now, row, outcome, "")
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("keeping the review status of %s: %w", row.PullRequest, err))
@@ -366,6 +380,97 @@ func (s *Service) PostReviewStatuses(ctx context.Context, host ReviewStatusHost)
 	}
 
 	return errors.Join(errs...)
+}
+
+// emitReviewStatusErrorWake wakes the coordinator once when posting a correct review's status fails with an error,
+// while leaving the queued row open to retry on later passes (issue #2837).
+func (s *Service) emitReviewStatusErrorWake(ctx context.Context, row store.ReviewStatus, postErr string) error {
+	if row.Reason != "correct" || !row.TaskID.Valid {
+		return nil
+	}
+
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		cur, err := q.ReviewStatusOfHead(ctx, store.ReviewStatusOfHeadParams{
+			PullRequest: row.PullRequest, HeadSha: row.HeadSha,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("reading the review status of %s: %w", row.PullRequest, err)
+		}
+
+		if cur.DoneAt.Valid || cur.TaskID != row.TaskID || cur.QueuedAt != row.QueuedAt || cur.Reason != row.Reason {
+			return nil
+		}
+
+		return emitReviewStatusWakeTx(ctx, q, now, row, "", postErr)
+	})
+}
+
+// emitReviewStatusWakeTx emits the deferred wake for a correct review after PostReviewStatuses finishes or fails
+// posting its commit status (issue #2837).
+func emitReviewStatusWakeTx(ctx context.Context, q *store.Queries, now int64, row store.ReviewStatus,
+	outcome, postErr string,
+) error {
+	if row.Reason != "correct" || !row.TaskID.Valid {
+		return nil
+	}
+
+	checkOutcome := ""
+	if outcome == statusPosted {
+		checkOutcome = statusPosted
+	}
+
+	woken, err := q.HasReviewStatusWake(ctx, store.HasReviewStatusWakeParams{
+		TaskID: row.TaskID.String, HeadSha: row.HeadSha, QueuedAt: row.QueuedAt, Outcome: checkOutcome,
+	})
+	if err != nil {
+		return fmt.Errorf("checking the review status wake of %s: %w", row.TaskID.String, err)
+	}
+
+	if woken {
+		return nil
+	}
+
+	task, err := q.GetTask(ctx, row.TaskID.String)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading the review task %s: %w", row.TaskID.String, err)
+	}
+
+	run, err := q.GetRun(ctx, task.RunID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading the review run %s: %w", task.RunID, err)
+	}
+
+	if RunStatus(run.Status) != RunOpen {
+		return nil
+	}
+
+	payload := map[string]any{
+		"kind":         string(EscalationReviewStatus),
+		"pull_request": row.PullRequest,
+		"head":         row.HeadSha,
+		"queued_at":    row.QueuedAt,
+		"outcome":      outcome,
+		"review":       reviewSnapshot(task.ID, row.PullRequest, row.Reason, task.Result.String),
+	}
+	if postErr != "" {
+		payload["error"] = postErr
+	}
+
+	return emit(ctx, q, now, event{
+		kind: EventEscalation, run: task.RunID, task: task.ID, payload: payload,
+	})
 }
 
 // postReviewStatus reads row's pull request and posts its status, and says what became of it.

@@ -367,6 +367,9 @@ const (
 	// (issue #2091, reviewrounds.go), or, on a conflicting or red head with auto-merge off, created a Task continuing
 	// its author (ci_fix, issue #2370); once per head and step.
 	EscalationReviewRound EscalationKind = "review_round"
+	// EscalationReviewStatus: a correct review's queued commit status was posted, found unpostable, or failed to post
+	// (issue #2837, reviewstatus.go); wakes the coordinator after the status pass instead of before.
+	EscalationReviewStatus EscalationKind = "review_status"
 )
 
 // Reasons a Task is unplaceable.

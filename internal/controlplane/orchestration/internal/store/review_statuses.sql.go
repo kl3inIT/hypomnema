@@ -49,7 +49,7 @@ func (q *Queries) EndNoReviewRequest(ctx context.Context, arg EndNoReviewRequest
 	return err
 }
 
-const finishReviewStatus = `-- name: FinishReviewStatus :exec
+const finishReviewStatus = `-- name: FinishReviewStatus :execrows
 UPDATE review_statuses
 SET done_at = ?1,
     outcome = ?2
@@ -72,8 +72,8 @@ type FinishReviewStatusParams struct {
 }
 
 // Only the row as it was read: a verdict queued meanwhile waits to be posted.
-func (q *Queries) FinishReviewStatus(ctx context.Context, arg FinishReviewStatusParams) error {
-	_, err := q.db.ExecContext(ctx, finishReviewStatus,
+func (q *Queries) FinishReviewStatus(ctx context.Context, arg FinishReviewStatusParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishReviewStatus,
 		arg.Now,
 		arg.Outcome,
 		arg.PullRequest,
@@ -82,7 +82,42 @@ func (q *Queries) FinishReviewStatus(ctx context.Context, arg FinishReviewStatus
 		arg.QueuedAt,
 		arg.Reason,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const hasReviewStatusWake = `-- name: HasReviewStatusWake :one
+SELECT EXISTS (
+    SELECT 1 FROM events
+    WHERE task_id = CAST(?1 AS TEXT)
+      AND kind = 'escalation'
+      AND json_extract(payload, '$.kind') = 'review_status'
+      AND json_extract(payload, '$.head') = CAST(?2 AS TEXT)
+      AND json_extract(payload, '$.queued_at') = CAST(?3 AS INTEGER)
+      AND (CAST(?4 AS TEXT) = '' OR json_extract(payload, '$.outcome') = CAST(?4 AS TEXT))
+) AS woken
+`
+
+type HasReviewStatusWakeParams struct {
+	TaskID   string
+	HeadSha  string
+	QueuedAt int64
+	Outcome  string
+}
+
+// Whether a review_status wake has already been emitted for this queued verdict status (and with @outcome when non-empty).
+func (q *Queries) HasReviewStatusWake(ctx context.Context, arg HasReviewStatusWakeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasReviewStatusWake,
+		arg.TaskID,
+		arg.HeadSha,
+		arg.QueuedAt,
+		arg.Outcome,
+	)
+	var woken bool
+	err := row.Scan(&woken)
+	return woken, err
 }
 
 const keepNoReviewRequest = `-- name: KeepNoReviewRequest :exec

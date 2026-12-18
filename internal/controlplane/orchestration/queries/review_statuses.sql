@@ -74,7 +74,7 @@ SELECT * FROM review_statuses
 WHERE done_at IS NULL
 ORDER BY queued_at, pull_request, head_sha;
 
--- name: FinishReviewStatus :exec
+-- name: FinishReviewStatus :execrows
 -- Only the row as it was read: a verdict queued meanwhile waits to be posted.
 UPDATE review_statuses
 SET done_at = @now,
@@ -85,6 +85,18 @@ WHERE pull_request = @pull_request
   AND queued_at = @queued_at
   AND reason = @reason
   AND done_at IS NULL;
+
+-- name: HasReviewStatusWake :one
+-- Whether a review_status wake has already been emitted for this queued verdict status (and with @outcome when non-empty).
+SELECT EXISTS (
+    SELECT 1 FROM events
+    WHERE task_id = CAST(@task_id AS TEXT)
+      AND kind = 'escalation'
+      AND json_extract(payload, '$.kind') = 'review_status'
+      AND json_extract(payload, '$.head') = CAST(@head_sha AS TEXT)
+      AND json_extract(payload, '$.queued_at') = CAST(@queued_at AS INTEGER)
+      AND (CAST(@outcome AS TEXT) = '' OR json_extract(payload, '$.outcome') = CAST(@outcome AS TEXT))
+) AS woken;
 
 -- name: KeepNoReviewRequest :exec
 -- A Task that succeeds again (after a follow-up) is looked up again from now.
