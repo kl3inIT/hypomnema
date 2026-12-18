@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
@@ -248,14 +250,15 @@ func TestTaskTranscriptReadsOnlyTheCallersTask(t *testing.T) {
 
 	second := w.dispatchOf(w.schedule().Created[0])
 
-	list, err := w.s.TaskDispatches(ctx, second.ID)
+	listPage, err := w.s.TaskDispatches(ctx, second.ID, 0, 0)
 	require.NoError(t, err)
-	require.Len(t, list, 2)
-	assert.Equal(t, first.ID, list[0].ID)
-	assert.Equal(t, int64(31), list[0].Items, "reasoning is not counted")
-	assert.False(t, list[0].You)
-	assert.True(t, list[1].You)
-	assert.True(t, list[1].Handoff)
+	require.Len(t, listPage.Dispatches, 2)
+	assert.False(t, listPage.HasMore)
+	assert.Equal(t, first.ID, listPage.Dispatches[0].ID)
+	assert.Equal(t, int64(31), listPage.Dispatches[0].Items, "reasoning is not counted")
+	assert.False(t, listPage.Dispatches[0].You)
+	assert.True(t, listPage.Dispatches[1].You)
+	assert.True(t, listPage.Dispatches[1].Handoff)
 
 	page, err := w.s.TaskTranscript(ctx, second.ID, first.ID, 0, 10, 0)
 	require.NoError(t, err)
@@ -471,4 +474,389 @@ func TestHandoffSpecBoundsReadsOnLongDispatch(t *testing.T) {
 	assert.Contains(t, spec, "[1] worker: Plan: keep expired keys 30 days.")
 	assert.Contains(t, spec, "run 597 ")
 	assert.Regexp(t, `Left out to fit: \d+ of the 600 items of `+first.ID, spec)
+}
+
+type countingDBTX struct {
+	db          store.DBTX
+	itemQueries int
+}
+
+func (c *countingDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return c.db.ExecContext(ctx, query, args...)
+}
+
+func (c *countingDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	return c.db.PrepareContext(ctx, query)
+}
+
+func (c *countingDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "FROM dispatch_items") || strings.Contains(query, "JOIN dispatch_items") {
+		c.itemQueries++
+	}
+
+	return c.db.QueryContext(ctx, query, args...)
+}
+
+func (c *countingDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "FROM dispatch_items") || strings.Contains(query, "JOIN dispatch_items") {
+		c.itemQueries++
+	}
+
+	return c.db.QueryRowContext(ctx, query, args...)
+}
+
+// Scenario (issue #2819): when a newer Dispatch has large messages whose loaded total exceeds 36,000 runes (so one
+// does not fit and is skipped), an older Dispatch's short message that still fits in the remaining budget is kept.
+func TestHandoffKeepsOlderShortMessageAfterLargeSkippedMessages(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "msg-budget", Profile: "writer", Spec: "do msg budget"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "Plan: older short message must be kept."},
+		handoffResult(2, "older result"),
+	})
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	call2 := w.begin(second.ID)
+
+	// Newer Dispatch: 25,000-rune message (fits) + 20,000-rune message (skipped; leaves ~11,000 runes) + file change +
+	// enough tool results to saturate otherRunes (>= 36,000) so the older Dispatch is not fetched as recent items.
+	newerItems := []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "skipped-large: " + strings.Repeat("b", 20_000)},
+		{Seq: 2, Kind: ItemMessage, Text: "kept-large: " + strings.Repeat("a", 25_000)},
+		{Seq: 3, Kind: ItemToolCall, CallID: "e1", Tool: "Edit", Input: json.RawMessage(`{"path":"a.go"}`)},
+		{Seq: 4, Kind: ItemToolResult, CallID: "e1", Text: "edited"},
+	}
+	for i := range 20 {
+		newerItems = append(newerItems, handoffResult(int64(5+i), fmt.Sprintf("r%d ", i)+strings.Repeat("x", 1990)))
+	}
+
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, newerItems)
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(third.ID).Spec
+	assert.Contains(t, spec, "[1] worker: Plan: older short message must be kept.")
+	assert.NotContains(t, spec, "skipped-large:")
+}
+
+// Scenario (issue #2819): a long Task with many earlier Dispatches builds its hand-off with a bounded number of
+// dispatch_items queries, rather than reading up to 200 rows from every earlier Dispatch.
+func TestHandoffBoundsQueriesAcrossManyEarlierDispatches(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "many-dsp", Profile: "writer", Spec: "do many"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call := w.begin(first.ID)
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, []Item{
+		{Seq: 1, Kind: ItemMessage, Text: "Plan: first dispatch."},
+	})
+	require.NoError(t, err)
+
+	now := w.clock.Now().UnixMilli()
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+
+	w.advance(time.Minute)
+	w.alive(w.node)
+	next := w.dispatchOf(w.schedule().Created[0])
+
+	// Insert 25 earlier Dispatches between first and next, each with 40 tool items and no file changes.
+	for i := range 25 {
+		did := fmt.Sprintf("dsp_hist_%02d", i)
+		ts := now + int64(i+1)*1000
+		_, err = w.db.ExecContext(ctx,
+			`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, model, handoff, created_at, updated_at, settled_at)
+			 VALUES (?, ?, ?, ?, 'failed', 'rate_limited', ?, 1, ?, ?, ?)`,
+			did, first.TaskID, first.ConversationID, first.NodeID, first.Model, ts, ts, ts)
+		require.NoError(t, err)
+
+		// Put one fitting tool result at seq 1 of the newest Dispatch so the 36,000-rune budget fills down below
+		// minHandoffItemRunes within the first batch and reading stops before scanning older Dispatches.
+		seqOffset := int64(1)
+		if i == 24 {
+			seqOffset = 2
+
+			data, mErr := json.Marshal(Item{Text: strings.Repeat("y", 942)})
+			require.NoError(t, mErr)
+			_, err = w.db.ExecContext(ctx,
+				`INSERT INTO dispatch_items (dispatch_id, seq, kind, data, created_at) VALUES (?, 1, 'tool_result', ?, ?)`,
+				did, string(data), ts)
+			require.NoError(t, err)
+		}
+
+		for j := range 40 {
+			seq := int64(j) + seqOffset
+			data, mErr := json.Marshal(Item{Text: fmt.Sprintf("d%d-r%d ", i, j) + strings.Repeat("x", 1500)})
+			require.NoError(t, mErr)
+			_, err = w.db.ExecContext(ctx,
+				`INSERT INTO dispatch_items (dispatch_id, seq, kind, data, created_at) VALUES (?, ?, 'tool_result', ?, ?)`,
+				did, seq, string(data), ts)
+			require.NoError(t, err)
+		}
+	}
+
+	rawD, err := store.New(w.db).GetDispatch(ctx, next.ID)
+	require.NoError(t, err)
+
+	counted := &countingDBTX{db: w.db}
+	spec, err := handoffSpec(ctx, store.New(counted), rawD, "do many")
+	require.NoError(t, err)
+
+	assert.Contains(t, spec, "[1] worker: Plan: first dispatch.")
+	assert.Contains(t, spec, "d24-r39 ")
+	assert.LessOrEqual(t, counted.itemQueries, 6, "handoff should not query dispatch_items per earlier Dispatch")
+}
+
+// Scenario (issue #2819): TaskDispatches bounds its response to TranscriptAnswerBytes (like TaskTranscript) and
+// preserves operational errors from the caller lookup without collapsing them into ErrNotFound.
+func TestTaskDispatchesIsBoundedToTranscriptAnswerBytes(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "many-list", Profile: "writer", Spec: "do many list"})
+	first := w.dispatchOf(w.schedule().Created[0])
+
+	now := w.clock.Now().UnixMilli()
+	for i := range 300 {
+		did := fmt.Sprintf("dsp_list_%04d", i)
+		ts := now + int64(i+1)*1000
+		_, err := w.db.ExecContext(ctx,
+			`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, model, handoff, created_at, updated_at, settled_at)
+			 VALUES (?, ?, ?, ?, 'failed', 'rate_limited', 'claude-subscription/claude-opus-5-5', 1, ?, ?, ?)`,
+			did, first.TaskID, first.ConversationID, first.NodeID, ts, ts, ts)
+		require.NoError(t, err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+
+	_, err := w.s.TaskDispatches(canceled, first.ID, 0, 0)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotFound)
+
+	var seen []string
+
+	after := int64(0)
+	pages := 0
+
+	for {
+		page, err := w.s.TaskDispatches(ctx, first.ID, after, 0)
+		require.NoError(t, err)
+
+		raw, err := json.Marshal(page)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(raw), TranscriptAnswerBytes)
+
+		for _, d := range page.Dispatches {
+			seen = append(seen, d.ID)
+		}
+
+		pages++
+		if !page.HasMore {
+			break
+		}
+
+		assert.Contains(t, page.Hint, "next_after")
+		require.Greater(t, page.NextAfter, after)
+		after = page.NextAfter
+	}
+
+	assert.Greater(t, pages, 1, "301 dispatches should page under TranscriptAnswerBytes / TranscriptPageMax")
+	assert.Len(t, seen, 301, "every Dispatch of the Task is reached by paging")
+	assert.Equal(t, first.ID, seen[0])
+	assert.Equal(t, "dsp_list_0299", seen[len(seen)-1])
+
+	// Also bound a single entry with an oversized Model label.
+	huge := TranscriptDispatchPageOf([]TranscriptDispatch{{ID: "dsp_big", Model: strings.Repeat("m", 40_000)}}, 0, 0)
+	rawHuge, err := json.Marshal(huge)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(rawHuge), TranscriptAnswerBytes)
+}
+
+// Scenario (issue #2819 review): when earlier Dispatches together hold more than 200 short messages and more than 200
+// short notices whose combined length still fits inside the 36,000-rune hand-off budget, the hand-off reads further
+// batches and keeps every fitting item rather than stopping at 200 across the Task.
+func TestHandoffKeepsAllFittingItemsBeyondBatchLimit(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "batch-fit", Profile: "writer", Spec: "do batch fit"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	var firstItems []Item
+	for i := range 101 {
+		firstItems = append(firstItems,
+			Item{Seq: int64(2*i + 1), Kind: ItemMessage, Text: fmt.Sprintf("d1-m%03d", i)},
+			Item{Seq: int64(2*i + 2), Kind: ItemNotice, Text: fmt.Sprintf("d1-n%03d", i)},
+		)
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, firstItems)
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	second := w.dispatchOf(w.schedule().Created[0])
+	call2 := w.begin(second.ID)
+
+	var secondItems []Item
+	for i := range 101 {
+		secondItems = append(secondItems,
+			Item{Seq: int64(2*i + 1), Kind: ItemMessage, Text: fmt.Sprintf("d2-m%03d", i)},
+			Item{Seq: int64(2*i + 2), Kind: ItemNotice, Text: fmt.Sprintf("d2-n%03d", i)},
+		)
+	}
+
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, secondItems)
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	spec := w.offerOf(third.ID).Spec
+
+	assert.Contains(t, spec, "[1] worker: d1-m000")
+	assert.Contains(t, spec, "[2] notice: d1-n000")
+	assert.Contains(t, spec, "[201] worker: d2-m100")
+	assert.Contains(t, spec, "[202] notice: d2-n100")
+	assert.NotContains(t, spec, "Left out to fit:")
+}
+
+type queryCaptureDBTX struct {
+	db      store.DBTX
+	queries []string
+}
+
+func (c *queryCaptureDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return c.db.ExecContext(ctx, query, args...)
+}
+
+func (c *queryCaptureDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	return c.db.PrepareContext(ctx, query)
+}
+
+func (c *queryCaptureDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	c.queries = append(c.queries, query)
+
+	return c.db.QueryContext(ctx, query, args...)
+}
+
+func (c *queryCaptureDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	c.queries = append(c.queries, query)
+
+	return c.db.QueryRowContext(ctx, query, args...)
+}
+
+// Scenario (issue #2819 review): LatestEarlierFileChange must not use a correlated subquery over dispatch_items per
+// failed file-changing tool call (which is O(N^2) on Dispatches with many failed Edits) while still ignoring failed
+// calls only within the same Dispatch.
+func TestLatestEarlierFileChangeAvoidsCorrelatedScan(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	ctx := t.Context()
+
+	w.tasks(NewTask{Ref: "failed-edits", Profile: "writer", Spec: "do failed edits"})
+	first := w.dispatchOf(w.schedule().Created[0])
+	call1 := w.begin(first.ID)
+
+	items1 := make([]Item, 0, 200)
+	for i := range 100 {
+		cid := fmt.Sprintf("e-%d", i)
+		items1 = append(items1,
+			Item{Seq: int64(2*i + 1), Kind: ItemToolCall, CallID: cid, Tool: "Edit", Input: json.RawMessage(`{"path":"a.go"}`)},
+			Item{Seq: int64(2*i + 2), Kind: ItemToolResult, CallID: cid, Failed: true, Text: "old_string not found"},
+		)
+	}
+
+	_, err := w.s.AddItems(ctx, first.NodeID, first.ID, items1)
+	require.NoError(t, err)
+
+	resets1 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets1)
+	require.NoError(t, w.finish(call1, Outcome{Class: FailureRateLimited, ResetsAt: &resets1}))
+
+	w.advance(time.Minute)
+	w.alive(w.node)
+	second := w.dispatchOf(w.schedule().Created[0])
+
+	capDB := &queryCaptureDBTX{db: w.db}
+	_, err = store.New(capDB).LatestEarlierFileChange(ctx, second.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Len(t, capDB.queries, 1)
+
+	rows, err := w.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+capDB.queries[0], second.ID)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, rows.Close()) }()
+
+	var plan []string
+	for rows.Next() {
+		var (
+			id, parent, notused int
+			detail              string
+		)
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+
+	planText := strings.Join(plan, "\n")
+	assert.NotContains(t, planText, "CORRELATED SCALAR SUBQUERY",
+		"LatestEarlierFileChange should avoid per-call correlated scans:\n%s", planText)
+
+	// A successful Edit in an earlier Dispatch with the same call_id as a failed Edit in a different Dispatch is kept.
+	call2 := w.begin(second.ID)
+	_, err = w.s.AddItems(ctx, second.NodeID, second.ID, []Item{
+		{Seq: 1, Kind: ItemToolCall, CallID: "e-0", Tool: "Edit", Input: json.RawMessage(`{"path":"b.go"}`)},
+		{Seq: 2, Kind: ItemToolResult, CallID: "e-0", Failed: false, Text: "ok"},
+	})
+	require.NoError(t, err)
+
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+
+	resets2 := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", second.Model, resets2)
+	require.NoError(t, w.finish(call2, Outcome{Class: FailureRateLimited, ResetsAt: &resets2}))
+
+	third := w.dispatchOf(w.schedule().Created[0])
+	got, err := store.New(w.db).LatestEarlierFileChange(ctx, third.ID)
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, got.DispatchID)
+	assert.Equal(t, int64(1), got.Seq)
 }

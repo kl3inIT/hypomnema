@@ -104,14 +104,15 @@ func (c Case) transcriptAnswer(args map[string]any) string {
 	var out any
 
 	if id == "" {
-		list := []orchestration.TranscriptDispatch{}
+		list := make([]orchestration.TranscriptDispatch, 0, len(c.Handoff)+1)
 		for i := len(c.Handoff) - 1; i >= 0; i-- {
 			list = append(list, orchestration.TranscriptDispatch{ID: c.Handoff[i].ID, Status: "failed",
 				Items: int64(len(c.Handoff[i].Items))})
 		}
 
-		out = map[string]any{"dispatches": append(list, orchestration.TranscriptDispatch{ID: "dsp_evalcase",
-			Status: "running", Handoff: true, You: true})}
+		list = append(list, orchestration.TranscriptDispatch{ID: "dsp_evalcase",
+			Status: "running", Handoff: true, You: true})
+		out = orchestration.TranscriptDispatchPageOf(list, int64(num("after")), num("limit"))
 	} else {
 		found := false
 

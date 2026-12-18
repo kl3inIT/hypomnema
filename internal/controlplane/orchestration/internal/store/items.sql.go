@@ -76,6 +76,82 @@ func (q *Queries) LastDispatchItemSeq(ctx context.Context, dispatchID string) (i
 	return seq, err
 }
 
+const latestEarlierDispatchItemByKind = `-- name: LatestEarlierDispatchItemByKind :one
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+WHERE d.id = ?1 AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind = ?2
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT 1
+`
+
+type LatestEarlierDispatchItemByKindParams struct {
+	ID   string
+	Kind string
+}
+
+// The newest item of one kind across earlier Dispatches of the Task (issues #689, #2819).
+func (q *Queries) LatestEarlierDispatchItemByKind(ctx context.Context, arg LatestEarlierDispatchItemByKindParams) (DispatchItem, error) {
+	row := q.db.QueryRowContext(ctx, latestEarlierDispatchItemByKind, arg.ID, arg.Kind)
+	var i DispatchItem
+	err := row.Scan(
+		&i.DispatchID,
+		&i.Seq,
+		&i.Kind,
+		&i.Data,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const latestEarlierFileChange = `-- name: LatestEarlierFileChange :one
+WITH failed_calls AS (
+    SELECT DISTINCT r.dispatch_id, json_extract(r.data, '$.call_id') AS call_id
+    FROM dispatches p
+    JOIN dispatches d ON d.task_id = p.task_id
+    JOIN dispatch_items r ON r.dispatch_id = p.id
+    WHERE d.id = ?1 AND p.declined_low_disk = 0
+      AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+      AND r.kind = 'tool_result'
+      AND json_valid(r.data)
+      AND coalesce(json_extract(r.data, '$.failed'), 0) <> 0
+      AND coalesce(json_extract(r.data, '$.call_id'), '') <> ''
+)
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN failed_calls f
+  ON f.dispatch_id = i.dispatch_id
+ AND f.call_id = json_extract(i.data, '$.call_id')
+WHERE d.id = ?1 AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND i.kind = 'tool_call'
+  AND json_valid(i.data)
+  AND lower(coalesce(json_extract(i.data, '$.tool'), '')) IN ('write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'patch')
+  AND f.dispatch_id IS NULL
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT 1
+`
+
+// The newest successful file-changing tool call across earlier Dispatches of the Task (issues #689, #2819).
+// Materializing failed (dispatch_id, call_id) once avoids O(N^2) correlated scans when a Dispatch has many failed edits.
+func (q *Queries) LatestEarlierFileChange(ctx context.Context, id string) (DispatchItem, error) {
+	row := q.db.QueryRowContext(ctx, latestEarlierFileChange, id)
+	var i DispatchItem
+	err := row.Scan(
+		&i.DispatchID,
+		&i.Seq,
+		&i.Kind,
+		&i.Data,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listDispatchItemsAfter = `-- name: ListDispatchItemsAfter :many
 SELECT dispatch_id, seq, kind, data, created_at FROM dispatch_items WHERE dispatch_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3
 `
@@ -154,19 +230,41 @@ func (q *Queries) ListDispatchItemsBefore(ctx context.Context, arg ListDispatchI
 	return items, nil
 }
 
-const listRecentDispatchMessages = `-- name: ListRecentDispatchMessages :many
-SELECT dispatch_id, seq, kind, data, created_at FROM dispatch_items
-WHERE dispatch_id = ?1 AND kind = 'message'
-ORDER BY seq DESC LIMIT ?2
+const listEarlierDispatchMessages = `-- name: ListEarlierDispatchMessages :many
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN dispatches c ON c.id = ?1
+WHERE d.id = ?2 AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < ?3)
+  )
+  AND i.kind = 'message'
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT ?4
 `
 
-type ListRecentDispatchMessagesParams struct {
-	DispatchID string
-	Lim        int64
+type ListEarlierDispatchMessagesParams struct {
+	CursorDispatchID string
+	ID               string
+	CursorSeq        int64
+	Lim              int64
 }
 
-func (q *Queries) ListRecentDispatchMessages(ctx context.Context, arg ListRecentDispatchMessagesParams) ([]DispatchItem, error) {
-	rows, err := q.db.QueryContext(ctx, listRecentDispatchMessages, arg.DispatchID, arg.Lim)
+// Messages of earlier Dispatches of the Task, newest first, paged by (cursor_dispatch_id, cursor_seq) for
+// hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id for the first batch.
+func (q *Queries) ListEarlierDispatchMessages(ctx context.Context, arg ListEarlierDispatchMessagesParams) ([]DispatchItem, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierDispatchMessages,
+		arg.CursorDispatchID,
+		arg.ID,
+		arg.CursorSeq,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -194,19 +292,42 @@ func (q *Queries) ListRecentDispatchMessages(ctx context.Context, arg ListRecent
 	return items, nil
 }
 
-const listRecentNonReasoningDispatchItems = `-- name: ListRecentNonReasoningDispatchItems :many
-SELECT dispatch_id, seq, kind, data, created_at FROM dispatch_items
-WHERE dispatch_id = ?1 AND kind <> 'reasoning'
-ORDER BY seq DESC LIMIT ?2
+const listEarlierNonMessageDispatchItems = `-- name: ListEarlierNonMessageDispatchItems :many
+SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
+FROM dispatches p
+JOIN dispatches d ON d.task_id = p.task_id
+JOIN dispatch_items i ON i.dispatch_id = p.id
+LEFT JOIN dispatches c ON c.id = ?1
+WHERE d.id = ?2 AND p.declined_low_disk = 0
+  AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+  AND (
+      c.id IS NULL
+      OR p.created_at < c.created_at
+      OR (p.created_at = c.created_at AND p.rowid < c.rowid)
+      OR (p.created_at = c.created_at AND p.rowid = c.rowid AND i.seq < ?3)
+  )
+  AND i.kind NOT IN ('reasoning', 'message')
+ORDER BY p.created_at DESC, p.rowid DESC, i.seq DESC
+LIMIT ?4
 `
 
-type ListRecentNonReasoningDispatchItemsParams struct {
-	DispatchID string
-	Lim        int64
+type ListEarlierNonMessageDispatchItemsParams struct {
+	CursorDispatchID string
+	ID               string
+	CursorSeq        int64
+	Lim              int64
 }
 
-func (q *Queries) ListRecentNonReasoningDispatchItems(ctx context.Context, arg ListRecentNonReasoningDispatchItemsParams) ([]DispatchItem, error) {
-	rows, err := q.db.QueryContext(ctx, listRecentNonReasoningDispatchItems, arg.DispatchID, arg.Lim)
+// Non-reasoning, non-message items of earlier Dispatches of the Task, newest first, paged by
+// (cursor_dispatch_id, cursor_seq) for hand-off selection (issues #689, #2819). Pass empty cursor_dispatch_id
+// for the first batch.
+func (q *Queries) ListEarlierNonMessageDispatchItems(ctx context.Context, arg ListEarlierNonMessageDispatchItemsParams) ([]DispatchItem, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierNonMessageDispatchItems,
+		arg.CursorDispatchID,
+		arg.ID,
+		arg.CursorSeq,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

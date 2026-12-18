@@ -3,7 +3,9 @@ package orchestration
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -29,11 +31,13 @@ import (
 // characters as before; a worker's message is kept whole, as t3code keeps a
 // message intact or leaves it out (selectHistory, :299).
 const (
-	handoffLineRunes    = 400
-	handoffResultRunes  = 2_000
-	handoffRunes        = 36_000
-	handoffRecentLimit  = 200
-	handoffMessageLimit = 200
+	handoffLineRunes       = 400
+	handoffResultRunes     = 2_000
+	handoffRunes           = 36_000
+	handoffRecentLimit     = 200
+	handoffMessageLimit    = 200
+	minHandoffItemRunes    = len("[1] tool :") + 1
+	minHandoffMessageRunes = len("[1] worker: ") + 1
 )
 
 // handoffIntro and handoffRules are what the worker that takes over is told,
@@ -98,98 +102,169 @@ func handoffSpec(ctx context.Context, q *store.Queries, d store.Dispatch, spec s
 		return "", fmt.Errorf("reading the dispatches before %s: %w", d.ID, err)
 	}
 
-	earlier := make([]HandoffDispatch, 0, len(prev))
-	msgRunes, otherRunes := 0, 0
-	haveResult, haveFileChange := false, false
-
-	for _, p := range prev {
-		hd := HandoffDispatch{ID: p.ID, Total: int(p.Items)}
-		if p.Items == 0 {
-			earlier = append(earlier, hd)
-
-			continue
-		}
-
-		seen := make(map[int64]Item)
-		needRecent := otherRunes < handoffRunes || !haveResult || !haveFileChange
-
-		var recentCount int64
-		if needRecent {
-			rows, err := q.ListRecentNonReasoningDispatchItems(ctx, store.ListRecentNonReasoningDispatchItemsParams{
-				DispatchID: p.ID, Lim: handoffRecentLimit,
-			})
-			if err != nil {
-				return "", fmt.Errorf("reading the transcript of %s: %w", p.ID, err)
-			}
-
-			recentCount = int64(len(rows))
-			for _, row := range rows {
-				seen[row.Seq] = itemOf(row)
-			}
-		}
-
-		if msgRunes < handoffRunes && recentCount < p.Items {
-			rows, err := q.ListRecentDispatchMessages(ctx, store.ListRecentDispatchMessagesParams{
-				DispatchID: p.ID, Lim: handoffMessageLimit,
-			})
-			if err != nil {
-				return "", fmt.Errorf("reading the messages of %s: %w", p.ID, err)
-			}
-
-			for _, row := range rows {
-				if _, ok := seen[row.Seq]; !ok {
-					seen[row.Seq] = itemOf(row)
-				}
-			}
-		}
-
-		if len(seen) > 0 {
-			items := make([]Item, 0, len(seen))
-			failed := failedCallIDs(seen)
-
-			for _, it := range seen {
-				items = append(items, it)
-				cost := utf8.RuneCountInString(transcriptLine(it)) + 1
-
-				switch it.Kind {
-				case ItemMessage:
-					msgRunes += cost
-				case ItemToolResult:
-					haveResult = true
-					otherRunes += cost
-				default:
-					if changesFiles(it) && !failed[it.CallID] {
-						haveFileChange = true
-					}
-
-					otherRunes += cost
-				}
-			}
-
-			slices.SortFunc(items, func(a, b Item) int { return cmp.Compare(a.Seq, b.Seq) })
-			hd.Items = items
-		}
-
-		earlier = append(earlier, hd)
+	earlier, err := loadEarlierHandoffDispatches(ctx, q, d.ID, prev)
+	if err != nil {
+		return "", err
 	}
 
 	return handoffSpecText(spec, earlier, switches.Allows(agenttool.ToolTaskTranscript)), nil
 }
 
-func failedCallIDs(items map[int64]Item) map[string]bool {
-	var failed map[string]bool
+type handoffItemKey struct {
+	dispatch string
+	seq      int64
+}
 
-	for _, it := range items {
-		if it.Kind == ItemToolResult && it.Failed && it.CallID != "" {
-			if failed == nil {
-				failed = make(map[string]bool)
-			}
+// loadEarlierHandoffDispatches loads only what the 36,000-rune budget can select across all earlier Dispatches
+// (issues #689, #2819): the priority slots (newest message, newest tool result, newest successful file change), then
+// messages newest first, then other non-reasoning items newest first while remaining budget allows. Tracking the
+// remaining selected budget (not raw loaded message runes) ensures a skipped oversized message never hides an older
+// short message that fits, and cross-dispatch bounded queries keep reads O(1) in the number of earlier Dispatches.
+func loadEarlierHandoffDispatches(ctx context.Context, q *store.Queries, dispatchID string,
+	prev []store.EarlierDispatchesOfTaskRow,
+) ([]HandoffDispatch, error) {
+	earlier := make([]HandoffDispatch, len(prev))
+	anyItems := false
 
-			failed[it.CallID] = true
+	for i, p := range prev {
+		earlier[i] = HandoffDispatch{ID: p.ID, Total: int(p.Items)}
+		if p.Items > 0 {
+			anyItems = true
 		}
 	}
 
-	return failed
+	if !anyItems {
+		return earlier, nil
+	}
+
+	msgs, err := q.ListEarlierDispatchMessages(ctx, store.ListEarlierDispatchMessagesParams{
+		ID: dispatchID, Lim: handoffMessageLimit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading earlier messages before %s: %w", dispatchID, err)
+	}
+
+	latestResult, hasResult, err := latestEarlierItem(func() (store.DispatchItem, error) {
+		return q.LatestEarlierDispatchItemByKind(ctx, store.LatestEarlierDispatchItemByKindParams{
+			ID: dispatchID, Kind: string(ItemToolResult),
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading latest tool result before %s: %w", dispatchID, err)
+	}
+
+	latestChange, hasChange, err := latestEarlierItem(func() (store.DispatchItem, error) {
+		return q.LatestEarlierFileChange(ctx, dispatchID)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading latest file change before %s: %w", dispatchID, err)
+	}
+
+	taken := make(map[handoffItemKey]bool)
+	byDispatch := make(map[string][]Item)
+	left := handoffRunes
+
+	takeRow := func(row store.DispatchItem) {
+		key := handoffItemKey{dispatch: row.DispatchID, seq: row.Seq}
+		if taken[key] {
+			return
+		}
+
+		it := itemOf(row)
+		if cost := utf8.RuneCountInString(transcriptLine(it)) + 1; cost <= left {
+			taken[key] = true
+			left -= cost
+			byDispatch[row.DispatchID] = append(byDispatch[row.DispatchID], it)
+		}
+	}
+
+	if len(msgs) > 0 {
+		takeRow(msgs[0])
+	}
+
+	if hasResult {
+		takeRow(latestResult)
+	}
+
+	if hasChange {
+		takeRow(latestChange)
+	}
+
+	for i := 1; i < len(msgs) && left >= minHandoffMessageRunes; i++ {
+		takeRow(msgs[i])
+	}
+
+	for len(msgs) == handoffMessageLimit && left >= minHandoffMessageRunes {
+		last := msgs[len(msgs)-1]
+
+		msgs, err = q.ListEarlierDispatchMessages(ctx, store.ListEarlierDispatchMessagesParams{
+			ID: dispatchID, CursorDispatchID: last.DispatchID, CursorSeq: last.Seq, Lim: handoffMessageLimit,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading earlier messages before %s: %w", dispatchID, err)
+		}
+
+		for _, row := range msgs {
+			if left < minHandoffMessageRunes {
+				break
+			}
+
+			takeRow(row)
+		}
+	}
+
+	var cursorDispatchID string
+
+	var cursorSeq int64
+
+	for left >= minHandoffItemRunes {
+		rows, err := q.ListEarlierNonMessageDispatchItems(ctx, store.ListEarlierNonMessageDispatchItemsParams{
+			ID: dispatchID, CursorDispatchID: cursorDispatchID, CursorSeq: cursorSeq, Lim: handoffRecentLimit,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading earlier items before %s: %w", dispatchID, err)
+		}
+
+		for _, row := range rows {
+			if left < minHandoffItemRunes {
+				break
+			}
+
+			takeRow(row)
+		}
+
+		if len(rows) < handoffRecentLimit {
+			break
+		}
+
+		last := rows[len(rows)-1]
+		cursorDispatchID, cursorSeq = last.DispatchID, last.Seq
+	}
+
+	for i, p := range prev {
+		items := byDispatch[p.ID]
+		if len(items) == 0 {
+			continue
+		}
+
+		slices.SortFunc(items, func(a, b Item) int { return cmp.Compare(a.Seq, b.Seq) })
+		earlier[i].Items = items
+	}
+
+	return earlier, nil
+}
+
+func latestEarlierItem(fetch func() (store.DispatchItem, error)) (store.DispatchItem, bool, error) {
+	row, err := fetch()
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.DispatchItem{}, false, nil
+	}
+
+	if err != nil {
+		return store.DispatchItem{}, false, err
+	}
+
+	return row, true, nil
 }
 
 // HandoffDispatch is an earlier Dispatch of a Task as a hand-off reads it: its

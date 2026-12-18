@@ -37,9 +37,10 @@ func taskTranscriptTool(a agent) (agenttool.BrowserTool, bool) {
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"dispatch":{"type":"string","description":"A Dispatch of your task, as the hand-off or the list ` +
 			`names it; leave it out to list them."},` +
-			`"after":{"type":"integer","minimum":0,"description":"Read the items after this seq; 0 when left out."},` +
-			`"limit":{"type":"integer","minimum":1,"maximum":100,"description":"At most this many items; 20 when ` +
-			`left out."},` +
+			`"after":{"type":"integer","minimum":0,"description":"With dispatch, read items after this seq; without ` +
+			`dispatch, pass next_after to page the Dispatch list; 0 when left out."},` +
+			`"limit":{"type":"integer","minimum":1,"maximum":100,"description":"At most this many items or Dispatches; ` +
+			`20 for items or 100 for Dispatches when left out."},` +
 			`"max_chars":{"type":"integer","minimum":1,"maximum":20000,"description":"Cut each item's text at ` +
 			`this many characters; 2000 when left out."}}}`),
 	}, true
@@ -66,17 +67,14 @@ func (s *Server) taskTranscriptCall(w http.ResponseWriter, r *http.Request, a ag
 	var out any
 
 	if args.Dispatch == "" {
-		list, err := s.store.TaskDispatches(r.Context(), a.dispatchID)
+		page, err := s.store.TaskDispatches(r.Context(), a.dispatchID, args.After, args.Limit)
 		if err != nil {
 			s.fail(w, r, err)
 
 			return
 		}
 
-		out = map[string]any{
-			"dispatches": list,
-			"hint":       "Read one with its dispatch; after 0 reads from its start.",
-		}
+		out = page
 	} else {
 		page, err := s.store.TaskTranscript(r.Context(), a.dispatchID, args.Dispatch, args.After, args.Limit,
 			args.MaxChars)
