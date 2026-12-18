@@ -74,6 +74,9 @@ func TestWhatGhAsksGitHubIsAnActionOfTheCatalog(t *testing.T) {
 		{http.MethodGet, "api.github.com", "/graphql", "github.other.read"},
 		{http.MethodGet, "api.github.com", "/repos/o/r/search/code", "github.other.read"},
 		{http.MethodHead, "api.github.com", "/repos/o/r/search/code", "github.other.read"},
+		{http.MethodGet, "api.github.com", "/repositories/0123abc/contents/README.md", "github.unlisted"},
+		{http.MethodGet, "api.github.com", "/repositories/%30123%20/contents/README.md", "github.unlisted"},
+		{http.MethodHead, "api.github.com", "/repositories/12x/pulls", "github.unlisted"},
 		{http.MethodPost, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
 		{http.MethodPatch, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
 		{http.MethodDelete, "api.github.com", "/repos/o/r/search/code", "github.unlisted"},
@@ -1100,7 +1103,6 @@ func TestNonCanonicalRepositoryIDPathsStillEnforceRepoActionPolicy(t *testing.T)
 		{"percent-encoded id", "/repositories/%31%32%33/contents/README.md"},
 		{"mixed encoding with leading zero", "/repositories/0%312%33/contents/README.md"},
 		{"percent-encoded leading zero", "/repositories/%30123/contents/README.md"},
-		{"percent-encoded prefix and id", "/%72epositories/0%3123/contents/README.md"},
 	}
 
 	for _, tc := range paths {
@@ -1165,4 +1167,34 @@ func TestNonCanonicalRepositoryIDPathsStillEnforceRepoActionPolicy(t *testing.T)
 		require.Len(t, received, 1)
 		assert.Equal(t, "https://api.github.com/repositories/42", received[0].URL)
 	})
+
+	// Non-digit /repositories/<id> forms that GitHub still coerces (trailing characters or whitespace) are never
+	// promoted to github.other.read; they stay github.unlisted and ask (fail closed).
+	for _, tc := range []struct {
+		name, path string
+	}{
+		{"trailing characters", "/repositories/0123abc/contents/README.md"},
+		{"percent-encoded trailing whitespace", "/repositories/%30123%20/contents/README.md"},
+	} {
+		t.Run("non-digit stays github.unlisted/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w, gh := githubWorld(t, time.Minute)
+			w.answering(answer123)
+			require.NoError(t, w.svc.SetActionPolicy(t.Context(), serviceproxy.GitHubID, "default",
+				"github.contents.read", orchestration.PolicyNever))
+
+			answered := make(chan answer, 1)
+
+			go func() { answered <- gh.do(http.MethodGet, tc.path, "", nil) }()
+
+			asked := w.pending()
+			assert.Equal(t, "github.unlisted", asked.Action)
+
+			_, err := w.proxy.Decide(t.Context(), asked.ID, false, "")
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusForbidden, (<-answered).Status)
+			assert.Empty(t, w.service.received(), "nothing reaches GitHub before approval")
+		})
+	}
 }

@@ -36,7 +36,8 @@ func TestRepositoryNamesAreKeptForAWhileAndBounded(t *testing.T) {
 }
 
 // Scenario (issues #802, #2824): /repositories/{id} and what follows it is read as a canonical positive repository
-// id, including leading-zero and percent-encoded forms that GitHub resolves.
+// id, including leading-zero and percent-encoded digit forms. A percent-encoded "repositories" prefix is not matched
+// because GitHub returns 404 for it.
 func TestARepositorysIDIsReadFromItsPathOnly(t *testing.T) {
 	t.Parallel()
 
@@ -48,7 +49,6 @@ func TestARepositorysIDIsReadFromItsPathOnly(t *testing.T) {
 		"/repositories/%31%32%33/contents/README.md":  {"123", "/contents/README.md"},
 		"/repositories/0%312%33/contents/README.md":   {"123", "/contents/README.md"},
 		"/repositories/%30123/contents/README.md":     {"123", "/contents/README.md"},
-		"/%72epositories/0%3123/contents/README.md":   {"123", "/contents/README.md"},
 	} {
 		id, rest, ok := githubRepositoryID(path)
 		assert.True(t, ok, path)
@@ -56,7 +56,9 @@ func TestARepositorysIDIsReadFromItsPathOnly(t *testing.T) {
 	}
 
 	for _, path := range []string{"/repositories", "/repositories/", "/repositories/0/pulls", "/repositories/00/pulls",
-		"/repositories/%30/pulls", "/repositories/x/pulls", "/repositories/12x/pulls", "/repos/o/r",
+		"/repositories/%30/pulls", "/repositories/x/pulls", "/repositories/12x/pulls",
+		"/repositories/0123abc/contents/README.md", "/repositories/%30123%20/contents/README.md",
+		"/%72epositories/0%3123/contents/README.md", "/repos/o/r",
 		"/repositories/12345678901234567890/pulls"} {
 		_, _, ok := githubRepositoryID(path)
 		assert.False(t, ok, path)
