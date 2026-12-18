@@ -62,7 +62,7 @@ https://github.com/luqman-v1/9router-go at 9939a93fdc16be623189e9935d8f261c4d7ef
   gemini-flash-lite-latest catalog entry and capabilities, and HTTP 400/503 status mapping, from
   internal/proxy/executor/google_ai_plan.go, internal/providers/registry_models.go, and
   internal/providers/caps_tables.go.
-- internal/controlplane/orchestration/migrations/00307_google_ai_ultra_flash_lite_latest.sql: gemini-flash-lite-latest
+- internal/controlplane/orchestration/migrations/00308_google_ai_ultra_flash_lite_latest.sql: gemini-flash-lite-latest
   model seed, from internal/providers/registry_models.go.
 - internal/controlplane/subscription/google_ai_ultra_9router_test.go,
   internal/controlplane/modelgateway/googleinteractions/google_ai_plan_9router_test.go, and
