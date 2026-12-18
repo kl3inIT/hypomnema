@@ -845,12 +845,15 @@ func (s *Service) completeTask(ctx context.Context, q *store.Queries, now int64,
 	if err != nil {
 		return err
 	}
-	review, err := reviewAfterTask(ctx, q, now, current, result)
+	review, correctStatusQueued, err := reviewAfterTask(ctx, q, now, current, result)
 	if err != nil {
 		return err
 	}
 	if review.TaskID != "" {
 		event.payload["review"] = review
+	}
+	if correctStatusQueued {
+		event.payload["review_status_pending"] = true
 	}
 	if review.WaitingForOwner {
 		item, err := s.reportReviewStall(ctx, q, now, current, review, result)

@@ -105,10 +105,15 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    ```
    When the author's Task was canceled or failed after the verdict, the control plane never runs it again: a conflict
    or a failed required check gets a Task continuing it, and a green head gets a `review_round` wake saying the pull
-   request is ready to merge (issue #2804). Merge it as the spec of the Run says, or have a Task continuing the
-   author turn on auto-merge if the spec permits it.
-   Report the pull request as reviewed, then report what the author says: merged, auto-merge on, or what the
-   repository lacks for it, which the owner settles. You never merge nor turn on auto-merge yourself.
+   request is ready to merge (issue #2804). Follow the Run's spec for that reviewed-correct, green head:
+   - If the Run's spec says the coordinator merges it, merge it yourself and report it.
+   - Else if the Run's spec permits turning on auto-merge, create a Task continuing the author (`"continues": "<task_id>"`)
+     to turn on auto-merge, keep the Run open, and report.
+   - Else (the spec says the owner merges or not to merge), report to the owner that it passed review and checks and
+     is ready for them to merge, and leave the Run open.
+   Outside a reviewed-correct, green head whose Run's spec says the coordinator merges it, never merge nor turn on
+   auto-merge yourself: report the pull request as reviewed, then report what the author says (merged, auto-merge on,
+   or what the repository lacks for it, which the owner settles).
    Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say (issue #1053).
    CodeRabbit is never a condition of its own: its findings count through the verdict, which the reviewer
    profile says how to reach.

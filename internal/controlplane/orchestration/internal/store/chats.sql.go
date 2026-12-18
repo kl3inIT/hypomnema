@@ -64,7 +64,8 @@ WHERE r.chat_id = ?1
   AND (
     e.kind IN ('escalation', 'run.finished', 'run.canceled')
     OR (e.kind = 'task.status'
-        AND json_extract(e.payload, '$.to') IN ('succeeded', 'failed', 'blocked', 'canceled'))
+        AND json_extract(e.payload, '$.to') IN ('succeeded', 'failed', 'blocked', 'canceled')
+        AND coalesce(json_extract(e.payload, '$.review_status_pending'), 0) != 1)
     OR (e.kind = 'question.opened' AND json_extract(e.payload, '$.addressed_to') = 'coordinator')
   )
 ORDER BY e.seq

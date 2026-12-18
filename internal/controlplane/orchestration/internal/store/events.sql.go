@@ -1103,6 +1103,29 @@ func (q *Queries) ReviewEscalationOf(ctx context.Context, arg ReviewEscalationOf
 	return n, err
 }
 
+const reviewStatusSucceededEvent = `-- name: ReviewStatusSucceededEvent :one
+SELECT CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.task_id = ?1 AND e.kind = 'task.status'
+      AND json_extract(e.payload, '$.to') = 'succeeded'
+      AND json_extract(e.payload, '$.review_status_pending') = 1
+      AND e.created_at = ?2
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload
+`
+
+type ReviewStatusSucceededEventParams struct {
+	TaskID   sql.NullString
+	QueuedAt int64
+}
+
+func (q *Queries) ReviewStatusSucceededEvent(ctx context.Context, arg ReviewStatusSucceededEventParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, reviewStatusSucceededEvent, arg.TaskID, arg.QueuedAt)
+	var payload string
+	err := row.Scan(&payload)
+	return payload, err
+}
+
 const unreadablePullRequestURLsOfRun = `-- name: UnreadablePullRequestURLsOfRun :many
 SELECT CAST(min(l.url) AS TEXT) AS url FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id

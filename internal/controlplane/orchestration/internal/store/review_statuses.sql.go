@@ -136,6 +136,42 @@ func (q *Queries) LookedUpNoReviewRequest(ctx context.Context, arg LookedUpNoRev
 	return err
 }
 
+const markReviewStatusWoken = `-- name: MarkReviewStatusWoken :execrows
+UPDATE review_statuses
+SET woken_at = ?1
+WHERE pull_request = ?2
+  AND head_sha = ?3
+  AND task_id IS ?4
+  AND queued_at = ?5
+  AND reason = ?6
+  AND woken_at IS NULL
+`
+
+type MarkReviewStatusWokenParams struct {
+	Now         sql.NullInt64
+	PullRequest string
+	HeadSha     string
+	TaskID      sql.NullString
+	QueuedAt    int64
+	Reason      string
+}
+
+// Latches the deferred coordinator wake for a correct verdict so it fires once (issue #2837).
+func (q *Queries) MarkReviewStatusWoken(ctx context.Context, arg MarkReviewStatusWokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markReviewStatusWoken,
+		arg.Now,
+		arg.PullRequest,
+		arg.HeadSha,
+		arg.TaskID,
+		arg.QueuedAt,
+		arg.Reason,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const noteNoReviewRequest = `-- name: NoteNoReviewRequest :exec
 UPDATE no_review_requests
 SET pull_request = ?1
@@ -255,7 +291,8 @@ ON CONFLICT (pull_request, head_sha) DO UPDATE SET task_id   = excluded.task_id,
                                                    reason    = excluded.reason,
                                                    queued_at = excluded.queued_at,
                                                    done_at   = NULL,
-                                                   outcome   = NULL
+                                                   outcome   = NULL,
+                                                   woken_at  = NULL
 `
 
 type QueueReviewVerdictStatusParams struct {
@@ -316,7 +353,7 @@ func (q *Queries) RequeueMovedReviewStatus(ctx context.Context, arg RequeueMoved
 }
 
 const reviewStatusOfHead = `-- name: ReviewStatusOfHead :one
-SELECT pull_request, head_sha, task_id, reason, queued_at, done_at, outcome FROM review_statuses
+SELECT pull_request, head_sha, task_id, reason, queued_at, done_at, outcome, woken_at FROM review_statuses
 WHERE pull_request = ?1 AND head_sha = ?2
 `
 
@@ -336,6 +373,7 @@ func (q *Queries) ReviewStatusOfHead(ctx context.Context, arg ReviewStatusOfHead
 		&i.QueuedAt,
 		&i.DoneAt,
 		&i.Outcome,
+		&i.WokenAt,
 	)
 	return i, err
 }
@@ -458,7 +496,7 @@ func (q *Queries) TaskThatPushed(ctx context.Context, arg TaskThatPushedParams) 
 }
 
 const waitingReviewStatuses = `-- name: WaitingReviewStatuses :many
-SELECT pull_request, head_sha, task_id, reason, queued_at, done_at, outcome FROM review_statuses
+SELECT pull_request, head_sha, task_id, reason, queued_at, done_at, outcome, woken_at FROM review_statuses
 WHERE done_at IS NULL
 ORDER BY queued_at, pull_request, head_sha
 `
@@ -480,6 +518,7 @@ func (q *Queries) WaitingReviewStatuses(ctx context.Context) ([]ReviewStatus, er
 			&i.QueuedAt,
 			&i.DoneAt,
 			&i.Outcome,
+			&i.WokenAt,
 		); err != nil {
 			return nil, err
 		}

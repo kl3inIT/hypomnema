@@ -193,31 +193,32 @@ func reviewValue(result, field string, allowed ...string) string {
 }
 
 func reviewAfterTask(ctx context.Context, q *store.Queries, now int64, task store.Task, result string,
-) (ReviewStall, error) {
+) (ReviewStall, bool, error) {
 	review, err := reviewReport(ctx, q, task, result)
 	if err != nil || review.PullRequest == "" {
-		return ReviewStall{}, err
+		return ReviewStall{}, false, err
 	}
-	if err := recordReviewVerdict(ctx, q, now, task.ID, review.PullRequest, result); err != nil {
-		return ReviewStall{}, err
+	correctStatusQueued, err := recordReviewVerdict(ctx, q, now, task.ID, review.PullRequest, result)
+	if err != nil {
+		return ReviewStall{}, false, err
 	}
 
 	run, err := q.GetRun(ctx, task.RunID)
 	if err != nil {
-		return ReviewStall{}, fmt.Errorf("reading review run: %w", err)
+		return ReviewStall{}, false, fmt.Errorf("reading review run: %w", err)
 	}
 	if run.Status != string(RunOpen) {
-		return ReviewStall{}, nil
+		return ReviewStall{}, correctStatusQueued, nil
 	}
 
 	tasks, err := q.ListTasksByRun(ctx, task.RunID)
 	if err != nil {
-		return ReviewStall{}, fmt.Errorf("reading review rounds: %w", err)
+		return ReviewStall{}, false, fmt.Errorf("reading review rounds: %w", err)
 	}
 
 	for _, candidate := range tasks {
 		if !TaskStatus(candidate.Status).terminal() {
-			return ReviewStall{}, nil
+			return ReviewStall{}, correctStatusQueued, nil
 		}
 	}
 
@@ -225,23 +226,23 @@ func reviewAfterTask(ctx context.Context, q *store.Queries, now int64, task stor
 	if review.Verdict == "incorrect" {
 		verdicts, err := q.ListReviewVerdicts(ctx, review.PullRequest)
 		if err != nil {
-			return ReviewStall{}, fmt.Errorf("reading the review verdicts of %s: %w", review.PullRequest, err)
+			return ReviewStall{}, false, fmt.Errorf("reading the review verdicts of %s: %w", review.PullRequest, err)
 		}
 
 		reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
 		if err != nil {
-			return ReviewStall{}, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+			return ReviewStall{}, false, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
 		}
 
 		rounds, err := completedReviewRounds(ctx, q, review.PullRequest, verdicts, reviewers)
 		if err != nil {
-			return ReviewStall{}, err
+			return ReviewStall{}, false, err
 		}
 
 		review.WaitingForOwner = len(rounds) >= maxReviewRounds
 	}
 
-	return review, nil
+	return review, correctStatusQueued, nil
 }
 
 type reviewRound struct {
@@ -463,21 +464,25 @@ func sameCommit(a, b string) bool {
 // recordReviewVerdict keeps the verdict of a succeeded review Task with the head it names. pstack keeps a verdict
 // per patch (skills/poteto-mode/playbooks/shipping.md:7) and drops a result that does not record its SHAs
 // (skills/swarm/SKILL.md:37), so a summary without a readable verdict or "Head:" records nothing (issue #953).
-func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskID, pr, result string) error {
+func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskID, pr, result string) (bool, error) {
 	verdict := reviewWord(result, "Verdict")
 	head := reviewHead(result)
 	if head == "" || (verdict != "correct" && verdict != "incorrect" && verdict != "blocked") {
-		return nil
+		return false, nil
 	}
 	if err := q.RecordReviewVerdict(ctx, store.RecordReviewVerdictParams{
 		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now,
 	}); err != nil {
-		return fmt.Errorf("recording the review verdict: %w", err)
+		return false, fmt.Errorf("recording the review verdict: %w", err)
 	}
 	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
-		return err
+		return false, err
 	}
-	return queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
+	queued, err := queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
+	if err != nil {
+		return false, err
+	}
+	return queued && verdict == "correct", nil
 }
 
 // reviewedHead checks a new review Task against the verdicts its pull request already has, in any Run. A head gets

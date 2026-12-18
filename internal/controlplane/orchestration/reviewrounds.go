@@ -237,6 +237,13 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
+	if action == reviewRoundReady {
+		waiting, err := correctReviewStatusPending(ctx, q, f.URL, head)
+		if err != nil || waiting {
+			return reviewRoundPlanned{}, err
+		}
+	}
+
 	if action != reviewRoundBodyUnchanged {
 		taken, err := q.ReviewRoundTaken(ctx, store.ReviewRoundTakenParams{PullRequest: f.URL, Head: head, Action: action})
 		if err != nil || taken > 0 {
@@ -272,6 +279,20 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 	}
 
 	return plan, nil
+}
+
+// correctReviewStatusPending reports whether a queued correct-verdict review status for (pr, head) has not finished
+// posting yet (issue #2837). Until it has, ready_to_merge must not tell the coordinator to merge.
+func correctReviewStatusPending(ctx context.Context, q *store.Queries, pr, head string) (bool, error) {
+	row, err := q.ReviewStatusOfHead(ctx, store.ReviewStatusOfHeadParams{PullRequest: pr, HeadSha: head})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading the review status of %s at %s: %w", pr, short(head), err)
+	}
+
+	return row.Reason == "correct" && !row.DoneAt.Valid, nil
 }
 
 // stillEndedAuthor reports whether f's Task, of an open Run, still ended failed or canceled, inside the transaction
@@ -796,10 +817,11 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 			str("review_task"), str("review_task"))
 	case reviewRoundReady:
 		return fmt.Sprintf("Review Task %s found %s correct with its checks green, auto-merge is off, and its author "+
-			"task %s ended %s. The control plane asked nothing of it: the pull request is ready to merge. Merge it as "+
-			"this Run's spec says (or turn on auto-merge with a Task continuing task %s, if the spec permits it), and "+
-			"keep the Run open: hypomnema tasks show %s --json", str("review_task"), at, e.TaskID.String,
-			str("author_status"), e.TaskID.String, e.TaskID.String)
+			"task %s ended %s. The control plane asked nothing of it: the pull request is ready to merge. Follow this "+
+			"Run's spec: merge it yourself if the spec says the coordinator merges it, else create a Task with "+
+			"\"continues\": %q to turn on auto-merge if the spec permits it, or report it for the owner to merge; "+
+			"keep the Run open until it merges: hypomnema tasks show %s --json", str("review_task"), at,
+			e.TaskID.String, str("author_status"), e.TaskID.String, e.TaskID.String)
 	}
 
 	if str("state") == reviewRoundFix {

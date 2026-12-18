@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -232,6 +233,10 @@ func TestCorrectGreenHeadWithCanceledOrFailedAuthorWakesCoordinatorOnce(t *testi
 				assert.Equal(t, TaskFailed, w.task(author.ID).Status)
 			}
 
+			// Post the queued correct review status before the follower pass emits ready_to_merge (issue #2837).
+			h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: firstHead}}
+			require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
+
 			w.drainWakes()
 			w.follow()
 
@@ -245,6 +250,9 @@ func TestCorrectGreenHeadWithCanceledOrFailedAuthorWakesCoordinatorOnce(t *testi
 			wakes := undeliveredWakes(t, w.world, w.chat)
 			require.Len(t, wakes, 1, "one ready-to-merge wake")
 			assert.Contains(t, wakes[0], "ready to merge")
+			assert.Contains(t, wakes[0], "merge it yourself if the spec says the coordinator merges it")
+			assert.Contains(t, wakes[0], "continues")
+			assert.Contains(t, wakes[0], "owner")
 			assert.Contains(t, wakes[0], review.ID)
 			assert.Contains(t, wakes[0], startedPR)
 
@@ -281,6 +289,102 @@ func TestCorrectGreenHeadWithCanceledOrFailedAuthorWakesCoordinatorOnce(t *testi
 	})
 }
 
+// Scenario (issue #2837, PR #2849 review): when the author Task ended canceled or failed after a correct verdict,
+// the ready_to_merge wake must wait until hypomnema/review = success is posted (and keep waiting while posting
+// fails), so the coordinator is never told to merge before the status posts. When review_status is off for the
+// repository, ready_to_merge wakes immediately.
+func TestEndedAuthorReadyToMergeWaitsForReviewStatusPost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("holds ready_to_merge until review status posts", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newReviewWorld(t)
+		reviewNode := w.enableCrossVendorReviewer()
+		author := w.author("narrow", "Add the push retry guard.\n\nDo not merge and do not turn on auto-merge.")
+		w.pr = green(firstHead, "")
+		w.pr.Branch = TaskPushBranch(author.ID, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 1)
+		review := reviews[0]
+		w.advance(time.Minute)
+		w.finishCrossVendorReview(reviewNode, review.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+
+		_, err := w.s.FollowUpTask(ctx, author.ID, AddressCoordinator, "Check one more thing.")
+		require.NoError(t, err)
+		require.NoError(t, w.s.CancelTask(ctx, author.ID, AddressCoordinator))
+
+		w.drainWakes()
+		w.follow()
+		assert.Empty(t, undeliveredWakes(t, w.world, w.chat),
+			"ready_to_merge must not wake before hypomnema/review is posted")
+
+		// A failing status post wakes with the error, not ready_to_merge, and leaves ready_to_merge waiting.
+		h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: firstHead}}
+		failing := h.host()
+		failing.Post = func(context.Context, ReviewStatus) error {
+			return errors.New("github 503 service unavailable")
+		}
+		require.Error(t, w.s.PostReviewStatuses(ctx, failing))
+		errWakes := undeliveredWakes(t, w.world, w.chat)
+		require.Len(t, errWakes, 1)
+		assert.Contains(t, errWakes[0], "github 503 service unavailable")
+		assert.NotContains(t, errWakes[0], "ready to merge")
+
+		w.drainWakes()
+		w.follow()
+		assert.Empty(t, undeliveredWakes(t, w.world, w.chat),
+			"ready_to_merge must keep waiting while review status post has not succeeded")
+
+		// Once PostReviewStatuses succeeds, the next follower pass emits ready_to_merge.
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+		require.Len(t, h.posted, 1)
+		assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+		assert.Equal(t, firstHead, h.posted[0].Head)
+
+		w.follow()
+		wakes := undeliveredWakes(t, w.world, w.chat)
+		require.Len(t, wakes, 1, "one ready-to-merge wake after status posts")
+		assert.Contains(t, wakes[0], "ready to merge")
+		assert.Contains(t, wakes[0], review.ID)
+		assert.Contains(t, wakes[0], startedPR)
+	})
+
+	t.Run("wakes immediately when review_status is disabled", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newReviewWorld(t)
+		_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false), nil)
+		require.NoError(t, err)
+		reviewNode := w.enableCrossVendorReviewer()
+		author := w.author("narrow", "Add the push retry guard.\n\nDo not merge and do not turn on auto-merge.")
+		w.pr = green(firstHead, "")
+		w.pr.Branch = TaskPushBranch(author.ID, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 1)
+		review := reviews[0]
+		w.advance(time.Minute)
+		w.finishCrossVendorReview(reviewNode, review.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+
+		_, err = w.s.FollowUpTask(ctx, author.ID, AddressCoordinator, "Check one more thing.")
+		require.NoError(t, err)
+		require.NoError(t, w.s.CancelTask(ctx, author.ID, AddressCoordinator))
+
+		w.drainWakes()
+		w.follow()
+		wakes := undeliveredWakes(t, w.world, w.chat)
+		require.Len(t, wakes, 1, "disabled review_status emits ready_to_merge immediately")
+		assert.Contains(t, wakes[0], "ready to merge")
+		assert.Contains(t, wakes[0], review.ID)
+	})
+}
+
 // Scenario (issue #2804, vmap-cdp !204 later conflicting with main): after a correct verdict and a canceled author,
 // the pull request later conflicts with its base. The control plane creates one ci_fix Task continuing the canceled
 // author (without re-running the canceled author itself), and never doubles it on a second read or restart.
@@ -303,7 +407,10 @@ func TestConflictingHeadAfterCorrectVerdictWithCanceledAuthorGetsCIFixTask(t *te
 	require.NoError(t, err)
 	require.NoError(t, w.s.CancelTask(t.Context(), author.ID, AddressCoordinator))
 
-	// First pass while green wakes the coordinator once that it is ready to merge.
+	// Post the queued correct review status, then first pass while green wakes the coordinator once that it is ready
+	// to merge (issue #2837).
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: firstHead}}
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
 	w.drainWakes()
 	w.follow()
 	require.Len(t, undeliveredWakes(t, w.world, w.chat), 1)

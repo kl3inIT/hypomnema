@@ -88,10 +88,12 @@ func reviewStatusEnabled(ctx context.Context, q *store.Queries, kind githost.Kin
 }
 
 // queueVerdictStatus queues the status of a verdict on head, replacing what that head had; an abbreviated head is
-// not queued.
-func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string) error {
+// not queued. It reports whether a status row was queued.
+func queueVerdictStatus(
+	ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string,
+) (bool, error) {
 	if !fullSHA.MatchString(head) {
-		return nil
+		return false, nil
 	}
 
 	kind := githost.GitHub
@@ -104,21 +106,21 @@ func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID
 	}); ok {
 		enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if !enabled {
-			return nil
+			return false, nil
 		}
 	}
 
 	if err := q.QueueReviewVerdictStatus(ctx, store.QueueReviewVerdictStatusParams{
 		PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Reason: verdict, Now: now,
 	}); err != nil {
-		return fmt.Errorf("queueing the review status of %s: %w", pr, err)
+		return false, fmt.Errorf("queueing the review status of %s: %w", pr, err)
 	}
 
-	return nil
+	return true, nil
 }
 
 // keepNoReview keeps a quick Task that succeeded with a repository, so its pull request gets success "no review
@@ -351,14 +353,31 @@ func (s *Service) PostReviewStatuses(ctx context.Context, host ReviewStatusHost)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("posting the review status of %s: %w", row.PullRequest, err))
 
+			if row.Reason == "correct" && row.TaskID.Valid && !row.WokenAt.Valid {
+				wakeErr := s.write(ctx, func(q *store.Queries, now int64) error {
+					return s.wakeForCorrectReviewStatus(ctx, q, now, row, "", err.Error())
+				})
+				if wakeErr != nil {
+					errs = append(errs, fmt.Errorf("waking for the review status of %s: %w", row.PullRequest, wakeErr))
+				}
+			}
+
 			continue
 		}
 
 		err = s.write(ctx, func(q *store.Queries, now int64) error {
-			return q.FinishReviewStatus(ctx, store.FinishReviewStatusParams{
+			if err := q.FinishReviewStatus(ctx, store.FinishReviewStatusParams{
 				Now: sql.NullInt64{Int64: now, Valid: true}, Outcome: nullString(outcome), PullRequest: row.PullRequest,
 				HeadSha: row.HeadSha, TaskID: row.TaskID, QueuedAt: row.QueuedAt, Reason: row.Reason,
-			})
+			}); err != nil {
+				return err
+			}
+
+			if row.Reason == "correct" && row.TaskID.Valid && !row.WokenAt.Valid {
+				return s.wakeForCorrectReviewStatus(ctx, q, now, row, outcome, "")
+			}
+
+			return nil
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("keeping the review status of %s: %w", row.PullRequest, err))
@@ -366,6 +385,58 @@ func (s *Service) PostReviewStatuses(ctx context.Context, host ReviewStatusHost)
 	}
 
 	return errors.Join(errs...)
+}
+
+// wakeForCorrectReviewStatus latches woken_at on row and emits the deferred coordinator wake once (issue #2837).
+func (s *Service) wakeForCorrectReviewStatus(ctx context.Context, q *store.Queries, now int64,
+	row store.ReviewStatus, outcome, errText string,
+) error {
+	n, err := q.MarkReviewStatusWoken(ctx, store.MarkReviewStatusWokenParams{
+		Now: sql.NullInt64{Int64: now, Valid: true}, PullRequest: row.PullRequest,
+		HeadSha: row.HeadSha, TaskID: row.TaskID, QueuedAt: row.QueuedAt, Reason: row.Reason,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+
+	task, err := q.GetTask(ctx, row.TaskID.String)
+	if err != nil {
+		return notFound(err, "task", row.TaskID.String)
+	}
+
+	raw, err := q.ReviewStatusSucceededEvent(ctx, store.ReviewStatusSucceededEventParams{
+		TaskID: nullString(task.ID), QueuedAt: row.QueuedAt,
+	})
+	if err != nil {
+		return fmt.Errorf("reading the succeeded event of task %s: %w", task.ID, err)
+	}
+	review, err := reviewStallFromPayload(raw)
+	if err != nil {
+		return err
+	}
+
+	payload := map[string]any{
+		"kind":         string(EscalationReviewStatus),
+		"pull_request": row.PullRequest,
+		"head":         row.HeadSha,
+		"outcome":      outcome,
+	}
+	if errText != "" {
+		payload["error"] = errText
+	}
+	if review != nil {
+		payload["review"] = review
+	}
+
+	return emit(ctx, q, now, event{
+		kind:    EventEscalation,
+		run:     task.RunID,
+		task:    task.ID,
+		payload: payload,
+	})
 }
 
 // postReviewStatus reads row's pull request and posts its status, and says what became of it.
