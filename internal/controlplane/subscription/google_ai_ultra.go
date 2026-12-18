@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -115,6 +116,17 @@ type GoogleAIUltra struct {
 	client      *http.Client
 	clock       platform.Clock
 	clockOffset atomic.Int64 // seconds to add to local clock after Date-header skew retry
+
+	// reconsent tracks whether the next sign-in must send prompt=consent (and
+	// optional login_hint) because Google omitted a refresh token or the
+	// peruserquota scope (decolua/9router google-ai-plan.js:65,77-80,94-102; #2546).
+	reconsentMu sync.Mutex
+	reconsent   googleAIUltraReconsent
+}
+
+type googleAIUltraReconsent struct {
+	required bool
+	email    string
 }
 
 // NewGoogleAIUltra returns the Vendor for Google AI Ultra.
@@ -185,8 +197,21 @@ func (g *GoogleAIUltra) Identify(_ context.Context, tokens vault.Payload) (Ident
 
 // Begin implements Vendor: Desktop OAuth with loopback /oauth2callback, PKCE
 // S256, state, and OIDC nonce. The owner opens URL in a browser and pastes the
-// final callback URL back to Complete.
-func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
+// final callback URL back to Complete. Sends prompt=consent (plus login_hint
+// when known) only when re-consent is required (decolua/9router
+// google-ai-plan.js:65,77-80; #2546).
+func (g *GoogleAIUltra) Begin(ctx context.Context) (*Attempt, error) {
+	return g.begin(ctx, false, "")
+}
+
+// BeginReconsent starts a sign-in that forces prompt=consent, setting
+// login_hint when loginHint (or the remembered re-consent email) is non-empty
+// (decolua/9router google-ai-plan.js:65,77-80).
+func (g *GoogleAIUltra) BeginReconsent(ctx context.Context, loginHint string) (*Attempt, error) {
+	return g.begin(ctx, true, loginHint)
+}
+
+func (g *GoogleAIUltra) begin(_ context.Context, forceConsent bool, loginHint string) (*Attempt, error) {
 	if err := g.checkClientConfigured(); err != nil {
 		return nil, err
 	}
@@ -205,11 +230,22 @@ func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"nonce":                 {nonce},
-		"prompt":                {"consent"},
 		"redirect_uri":          {g.opt.RedirectURI},
 		"response_type":         {"code"},
 		"scope":                 {googleAIUltraScopes},
 		"state":                 {state},
+	}
+
+	g.reconsentMu.Lock()
+	rc := g.reconsent
+	g.reconsentMu.Unlock()
+
+	if rc.required || forceConsent {
+		query.Set("prompt", "consent")
+
+		if hint := firstNonEmpty(strings.TrimSpace(loginHint), rc.email); hint != "" {
+			query.Set("login_hint", hint)
+		}
 	}
 
 	return &Attempt{
@@ -294,20 +330,27 @@ func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce 
 		return Login{}, errors.New("exchanging the code for tokens: the answer lacks an access token")
 	}
 
+	claims, idErr := g.verifyIDToken(tokens.IDToken, nonce)
+
 	if tokens.RefreshToken == "" {
+		g.setReconsent(true, claims.Email)
+
 		return Login{}, errors.New(
 			"google gave no refresh token; sign in again and Google will ask for consent",
 		)
 	}
 
 	if !slices.Contains(strings.Fields(tokens.Scope), GoogleAIUltraQuotaScope) {
+		g.setReconsent(true, claims.Email)
+
 		return Login{}, errors.New("google did not grant the generative-language.peruserquota scope")
 	}
 
-	claims, err := g.verifyIDToken(tokens.IDToken, nonce)
-	if err != nil {
-		return Login{}, err
+	if idErr != nil {
+		return Login{}, idErr
 	}
+
+	g.setReconsent(false, "")
 
 	dpopKeyJSON, err := MarshalDPoPPrivateJWK(privJWK)
 	if err != nil {
@@ -655,6 +698,15 @@ func parseQuotaPercent(v any) float64 {
 	}
 
 	return f
+}
+
+func (g *GoogleAIUltra) setReconsent(required bool, email string) {
+	g.reconsentMu.Lock()
+	g.reconsent = googleAIUltraReconsent{
+		required: required,
+		email:    strings.TrimSpace(email),
+	}
+	g.reconsentMu.Unlock()
 }
 
 func (g *GoogleAIUltra) checkClientConfigured() error {

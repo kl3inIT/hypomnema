@@ -49,11 +49,11 @@ https://github.com/luqman-v1/9router-go at 9939a93fdc16be623189e9935d8f261c4d7ef
 
 - internal/controlplane/subscription/dpop.go: DPoP proof verification (VerifyProof), from
   internal/proxy/oauth/dpop.go.
-- internal/controlplane/subscription/google_ai_ultra.go: always-on prompt=consent, challenge-derived OIDC nonce,
-  optional client_secret, post-exchange verification refresh, refresh nonce/expires_in guards, 5-model catalog
-  including gemini-flash-lite-latest, opencode/2.5.1 default User-Agent, and plan usage parsing/errors, from
-  internal/handlers/oauth/google_ai_plan.go, internal/proxy/oauth/google_ai_plan.go, and
-  internal/handlers/dashboard/usage_google_ai_plan.go.
+- internal/controlplane/subscription/google_ai_ultra.go: conditional prompt=consent with login_hint (upstream
+  decolua/9router google-ai-plan.js), challenge-derived OIDC nonce, optional client_secret, post-exchange
+  verification refresh, refresh nonce/expires_in guards, 5-model catalog including gemini-flash-lite-latest,
+  opencode/2.5.1 default User-Agent, and plan usage parsing/errors, from internal/handlers/oauth/google_ai_plan.go,
+  internal/proxy/oauth/google_ai_plan.go, and internal/handlers/dashboard/usage_google_ai_plan.go.
 - internal/controlplane/modelgateway/googleinteractions/request.go, stream.go, errors.go: models/ prefix stripping,
   multimodal media parts (image/audio/video/document with data or uri), gaip1: packed thought signature replay,
   singular interaction.error and google.rpc status mapping, 4-attempt permission propagation ladder, and error
