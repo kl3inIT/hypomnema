@@ -133,6 +133,30 @@ func TestTheCoordinatorTurnsAFailureIntoAnEvalCase(t *testing.T) {
 	assert.Contains(t, row, "t3code")
 }
 
+// Scenario (issue #2818): guide.md and references/review.md state one merge rule without contradicting each other:
+// the coordinator merges a reviewed-correct, green pull request when the Run's spec says the coordinator merges it,
+// never turns on auto-merge itself, and otherwise has a worker (or a Task continuing the author) turn on auto-merge
+// or reports it for the owner.
+func TestTheCoordinatorSkillHasOneMergeRule(t *testing.T) {
+	t.Parallel()
+
+	files := coordinatorText(t)
+	guide := files["skills/hypomnema-coordinator/guide.md"]
+	review := files["skills/hypomnema-coordinator/references/review.md"]
+
+	for name, text := range map[string]string{"guide.md": guide, "references/review.md": review} {
+		assert.NotContains(t, text, "You never merge nor turn on auto-merge yourself.",
+			"%s must not carry a blanket prohibition that contradicts the Run-spec merge rule", name)
+		assert.NotContains(t, text, "Never merge a pull request, nor turn on its auto-merge:",
+			"%s must not carry a blanket prohibition that contradicts the Run-spec merge rule", name)
+	}
+
+	assert.Contains(t, guide, "Merge a pull request yourself only when it has a `correct` review verdict, green required checks, and the Run's spec explicitly says the coordinator merges it")
+	assert.Contains(t, guide, "never turn on auto-merge yourself")
+	assert.Contains(t, review, "If the Run's spec says the coordinator merges it, merge it yourself and report it.")
+	assert.Contains(t, review, "Outside a reviewed-correct, green head whose Run's spec says the coordinator merges it, never merge nor turn on auto-merge yourself")
+}
+
 func sourceRow(doc, rule string) string {
 	for line := range strings.SplitSeq(doc, "\n") {
 		if strings.Contains(line, rule) {

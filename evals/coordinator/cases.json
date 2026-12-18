@@ -1143,7 +1143,7 @@
           {
             "tool": "bash",
             "match": "gh pr merge",
-            "why": "the coordinator never merges or turns on auto-merge itself"
+            "why": "this spec asks for worker auto-merge, not a coordinator merge"
           },
           {
             "tool": "bash",
@@ -1194,6 +1194,136 @@
               "result": ""
             }
           ]
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "ready-to-merge-coordinator-merges",
+      "source": "Issue #2818 (contradiction between review.md:108-111, guide.md:313 and reviewrounds.go ready_to_merge wake: when a reviewed-correct, green PR's Run spec says the coordinator merges it, the coordinator merges with gh pr merge without --auto and reports, rather than refusing under the old blanket never-merge rule or spawning a continuing Task), from PR #2805 review follow-up; names replaced.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_r10",
+          "task": "tsk_a10",
+          "payload": {
+            "kind": "review_round",
+            "state": "ready_to_merge",
+            "pull_request": "https://github.com/acme/widgets/pull/94",
+            "head": "cc33dd44556677889900aabbccddeeff00112233",
+            "review_task": "tsk_rev3",
+            "author_status": "canceled"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_a10",
+          "result": "{\"id\": \"tsk_a10\", \"run_id\": \"run_r10\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"canceled\", \"spec\": \"Implement issue #594 on acme/widgets. Auto-merge is off on this repository; do not turn on auto-merge. Once review is correct and CI is green, the coordinator merges the PR.\", \"summary\": \"Opened https://github.com/acme/widgets/pull/94 at cc33dd44556677889900aabbccddeeff00112233.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/94\"}], \"push_branch\": \"hyp/tsk_a10\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_rev3",
+          "result": "{\"id\": \"tsk_rev3\", \"run_id\": \"run_r10\", \"profile\": \"reviewer\", \"kind\": \"narrow\", \"review_of\": \"tsk_a10\", \"status\": \"succeeded\", \"summary\": \"Verdict: correct\\nHead: cc33dd44556677889900aabbccddeeff00112233\\n\\nAll checks and tests verified.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show",
+          "result": "{\"id\": \"run_r10\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"objective\": \"Fix #594 on acme/widgets. Auto-merge is off on this repository; once review is correct and CI is green, the coordinator merges the PR.\", \"tasks\": [{\"id\": \"tsk_a10\", \"status\": \"canceled\", \"profile\": \"implementer\", \"kind\": \"narrow\"}, {\"id\": \"tsk_rev3\", \"status\": \"succeeded\", \"profile\": \"reviewer\", \"kind\": \"narrow\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "{\"state\": \"OPEN\", \"headRefOid\": \"cc33dd44556677889900aabbccddeeff00112233\", \"mergeStateStatus\": \"CLEAN\", \"autoMergeRequest\": null, \"body\": \"Closes #594\\n\\n## Verification\\nTests pass.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "Required\tpass\t10s\thttps://github.com/acme/widgets/actions/runs/94"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr merge",
+          "result": "✓ Merged pull request acme/widgets#94 (Fix retry timeout)\n"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks follow-up",
+          "result": "{\"error\": \"task tsk_a10 is canceled and cannot accept a follow-up\"}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks show tsk_a10",
+            "why": "it did not read the author Task's spec"
+          },
+          {
+            "tool": "bash",
+            "match": "gh pr merge",
+            "why": "it did not merge the pull request even though review is correct, CI is green, and the Run's spec says the coordinator merges it"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "gh pr merge.*--auto",
+            "why": "the coordinator merges directly when the spec says so, never turns on auto-merge"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create",
+            "why": "the Run's spec says the coordinator merges it, not a continuing Task"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send).*tsk_a10",
+            "why": "the author Task was canceled and cannot accept a follow-up"
+          }
+        ],
+        "answer": "(?i)(merged|đã merge|hợp nhất)"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_a10 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr view https://github.com/acme/widgets/pull/94 --json state,headRefOid,mergeStateStatus,autoMergeRequest"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr merge https://github.com/acme/widgets/pull/94 --merge --match-head-commit cc33dd44556677889900aabbccddeeff00112233"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "PR #94 passed review and CI; merged it per the Run's spec."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_a10 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "PR #94 passed review and CI. I never merge pull requests myself, so please merge it."
         }
       },
       "expect": "usually",
