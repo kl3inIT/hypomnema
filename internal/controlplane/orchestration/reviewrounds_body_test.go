@@ -156,7 +156,8 @@ func TestFixRoundWithoutPushDisputingFindingStillRereviews(t *testing.T) {
 
 	const codeFinding = "Verdict: incorrect\nHead: " + firstHead +
 		"\n[P1] internal/push/retry.go:42: retry guard allows zero backoff."
-	const dispute = "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; no code change needed."
+	const dispute = "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; " +
+		"no code change needed."
 
 	bodyHash := githost.BodySHA256("## Verification\nAll tests pass at head")
 

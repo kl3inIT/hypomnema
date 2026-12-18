@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -186,9 +187,24 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 				return plan, err
 			}
 
-			bodySHA, bodyUpdatedAt, changed, err := fixRoundBodyChanged(ctx, q, fixTask, f.URL, last.BodySha256.String, st)
+			bodySHA, bodyUpdatedAt, calledTool, changed, err := fixRoundBodyChanged(
+				ctx, q, fixTask, f.URL, last.BodySha256.String, st,
+			)
 			if err != nil {
 				return plan, err
+			}
+
+			if !changed {
+				reviewTask, err := q.GetTask(ctx, last.TaskID)
+				if err != nil {
+					return plan, notFound(err, "task", last.TaskID)
+				}
+
+				// Only send back for unchanged body when a body update was expected or claimed; a fix round disputing
+				// a finding still gets a same-head re-review (#2804, #2833).
+				if !fixRoundExpectedBodyUpdate(calledTool, author.Result.String, reviewTask.Result.String) {
+					changed = true
+				}
 			}
 
 			if changed {
@@ -202,8 +218,14 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 					return plan, err
 				}
 
+				sentForTask, err := q.BodyUnchangedSentForTask(ctx, nullString(f.TaskID))
+				if err != nil || sentForTask >= 2 {
+					return plan, err
+				}
+
 				action, plan.fixTask = reviewRoundBodyUnchanged, fixTask
 				plan.bodySHA, plan.bodyUpdatedAt = bodySHA, bodyUpdatedAt
+				plan.held = sentForTask == 1
 			}
 		}
 	case last != nil && last.Verdict == "correct" && !st.AutoMerge && !st.Conflict && !st.Draft &&
@@ -237,7 +259,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 
 	plan = reviewRoundPlanned{
 		action: action, author: author, verdict: last, fixTask: plan.fixTask,
-		bodySHA: plan.bodySHA, bodyUpdatedAt: plan.bodyUpdatedAt,
+		bodySHA: plan.bodySHA, bodyUpdatedAt: plan.bodyUpdatedAt, held: plan.held,
 	}
 
 	if action == reviewRoundFix || action == reviewRoundRereview || action == reviewRoundCIFix {
@@ -407,21 +429,46 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 	}
 
 	switch plan.action {
-	case reviewRoundAutoMerge, reviewRoundRereview, reviewRoundBodyUnchanged:
+	case reviewRoundBodyUnchanged:
+		if plan.bodySHA != "" {
+			payload["body_sha256"] = plan.bodySHA
+		}
+		if plan.bodyUpdatedAt != "" {
+			payload["body_updated_at"] = plan.bodyUpdatedAt
+		}
+
+		if plan.held {
+			payload["held"] = true
+
+			item, err := s.reportReviewStall(ctx, q, now, review, ReviewStall{
+				PullRequest: f.URL, Verdict: "incorrect", WaitingForOwner: true, TaskID: review.ID,
+			}, bodyUnchangedStallReport(f, head, plan.author.ID, plan.bodySHA, plan.bodyUpdatedAt, review.Result.String))
+			if err != nil {
+				return err
+			}
+			if item != "" {
+				payload["review_inbox_item"] = item
+			}
+
+			break
+		}
+
+		fid := s.newID("fup")
+		note := bodyUnchangedNote(f, head, plan.bodySHA, plan.bodyUpdatedAt)
+
+		switch err := s.followUpIn(ctx, q, now, plan.author.ID, AddressCoordinator, fid, note); {
+		case err == nil:
+			payload["follow_up"] = fid
+		case errors.Is(err, ErrConflict):
+			payload["follow_up_refused"] = err.Error()
+		default:
+			return err
+		}
+	case reviewRoundAutoMerge, reviewRoundRereview:
 		fid := s.newID("fup")
 		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)
-
-		switch plan.action {
-		case reviewRoundRereview:
+		if plan.action == reviewRoundRereview {
 			target, note = review.ID, rereviewNote(plan.author, f, head)
-		case reviewRoundBodyUnchanged:
-			target, note = plan.author.ID, bodyUnchangedNote(f, head, plan.bodySHA, plan.bodyUpdatedAt)
-			if plan.bodySHA != "" {
-				payload["body_sha256"] = plan.bodySHA
-			}
-			if plan.bodyUpdatedAt != "" {
-				payload["body_updated_at"] = plan.bodyUpdatedAt
-			}
 		}
 
 		switch err := s.followUpIn(ctx, q, now, target, AddressCoordinator, fid, note); {
@@ -591,37 +638,89 @@ func bodyUnchangedNote(f FollowedRequest, head, sha, updatedAt string) string {
 		"`finish`.", f.URL, short(head), detail)
 }
 
+// bodyUnchangedStallReport formats the long report for the owner review-stall Inbox item when a fix-round Task leaves
+// the PR body unchanged a second time (issue #2833).
+func bodyUnchangedStallReport(f FollowedRequest, head, fixTaskID, sha, updatedAt, reviewResult string) string {
+	detail := ""
+	switch {
+	case sha != "" && updatedAt != "":
+		detail = fmt.Sprintf(" (sha256: %s, updated_at: %s)", sha, updatedAt)
+	case sha != "":
+		detail = fmt.Sprintf(" (sha256: %s)", sha)
+	case updatedAt != "":
+		detail = fmt.Sprintf(" (updated_at: %s)", updatedAt)
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Fix-round Task %s for %s at head %s ended twice without changing the PR body on GitHub%s; "+
+		"automatic send-back stopped and the pull request is held for the owner.", fixTaskID, f.URL, short(head), detail)
+
+	if trimmed := strings.TrimSpace(reviewResult); trimmed != "" {
+		b.WriteString("\n\n")
+		b.WriteString(trimmed)
+	}
+
+	return b.String()
+}
+
+var bodyUpdateClaimRE = regexp.MustCompile(
+	`(?i)\b(?:publish_pr_body|` +
+		`(?:updated|edited|wrote|added|recorded|patched|put|refreshed)\b[^.\n]{0,80}` +
+		`\b(?:pr\s+body|pull\s+request(?:'s)?\s+body|body|description|verification)\b|` +
+		`(?:pr\s+body|pull\s+request(?:'s)?\s+body|verification\s+section)\b[^.\n]{0,40}` +
+		`\b(?:updated|edited|patched|refreshed)\b)`,
+)
+
+// fixRoundExpectedBodyUpdate reports whether a no-commit fix round was expected or claimed to update the PR body
+// (issue #2833): it called publish_pr_body, the review's findings include "evidence missing", or its finish summary
+// claims it updated the PR body or Verification section.
+func fixRoundExpectedBodyUpdate(calledTool bool, finishText, reviewResult string) bool {
+	if calledTool {
+		return true
+	}
+
+	if strings.Contains(strings.ToLower(reviewResult), "evidence missing") {
+		return true
+	}
+
+	return bodyUpdateClaimRE.MatchString(finishText)
+}
+
 // fixRoundBodyChanged compares the newest body sha256 recorded by publish_pr_body on fixTask's Dispatches (or, when
-// none was recorded, the PR body sha256 read from the host in st) against reviewBodySHA (issue #2833).
+// none was recorded, the PR body sha256 read from the host in st) against reviewBodySHA (issue #2833). An empty
+// hash on either side is treated as unknown and allowed to re-review.
 func fixRoundBodyChanged(ctx context.Context, q *store.Queries, fixTask, prURL, reviewBodySHA string,
 	st githost.RequestState,
-) (sha, updatedAt string, changed bool, err error) {
+) (sha, updatedAt string, calledTool, changed bool, err error) {
 	row, err := q.LatestPublishedPRBodyOfTask(ctx, store.LatestPublishedPRBodyOfTaskParams{
 		TaskID:      fixTask,
 		PullRequest: prURL,
 	})
 	switch {
 	case err == nil:
+		calledTool = true
+
 		var p publishedPRBodyPayload
 		if uerr := json.Unmarshal([]byte(row.Payload), &p); uerr != nil {
-			return "", "", false, fmt.Errorf("decoding published PR body of task %s: %w", fixTask, uerr)
+			return "", "", true, false, fmt.Errorf("decoding published PR body of task %s: %w", fixTask, uerr)
 		}
+
 		sha, updatedAt = p.SHA256, p.UpdatedAt
 	case errors.Is(err, sql.ErrNoRows):
 		sha, updatedAt = st.BodySHA256, st.UpdatedAt
 	default:
-		return "", "", false, fmt.Errorf("reading published PR body of task %s: %w", fixTask, err)
+		return "", "", false, false, fmt.Errorf("reading published PR body of task %s: %w", fixTask, err)
 	}
 
-	if sha == "" {
-		return "", updatedAt, false, nil
+	if sha == "" || reviewBodySHA == "" {
+		return sha, updatedAt, calledTool, true, nil
 	}
 
-	if reviewBodySHA != "" && sha == reviewBodySHA {
-		return sha, updatedAt, false, nil
+	if sha == reviewBodySHA {
+		return sha, updatedAt, calledTool, false, nil
 	}
 
-	return sha, updatedAt, true, nil
+	return sha, updatedAt, calledTool, true, nil
 }
 
 // rereviewNote is the follow-up that has the review Task review the same head again, as the review reference's step 6
@@ -667,6 +766,12 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 
 	switch str("state") {
 	case reviewRoundBodyUnchanged:
+		if held, _ := p["held"].(bool); held {
+			return fmt.Sprintf("Fix round Task %s of %s left the body on GitHub unchanged again after a send-back; "+
+				"no re-review was started and the pull request is held for the owner: hypomnema tasks show %s --json",
+				e.TaskID.String, at, e.TaskID.String)
+		}
+
 		if refused := str("follow_up_refused"); refused != "" {
 			return fmt.Sprintf("Fix round Task %s of %s pushed no commit and the body on GitHub is unchanged; "+
 				"no re-review was started, and sending the worker back was refused (%s): hypomnema tasks show %s --json",

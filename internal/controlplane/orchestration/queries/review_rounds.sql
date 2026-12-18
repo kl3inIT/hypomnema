@@ -31,3 +31,11 @@ WHERE task_id = @task_id
   AND kind = 'escalation'
   AND json_extract(payload, '$.kind') = 'review_round'
   AND json_extract(payload, '$.state') = 'body_unchanged';
+
+-- name: BodyUnchangedSentForTask :one
+-- How many body_unchanged escalations have been emitted for this fix-round Task (issue #2833).
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = @task_id
+  AND kind = 'escalation'
+  AND json_extract(payload, '$.kind') = 'review_round'
+  AND json_extract(payload, '$.state') = 'body_unchanged';
