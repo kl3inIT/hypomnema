@@ -626,6 +626,10 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 			"repository's local checks pass, if it is a draft mark it ready with `%s` (if it is already ready, "+
 			"such as in a fix round, leave it ready — do not convert it back to a draft).\n",
 			push, publish, listCommand(o, push), openCommand(o, base, push), readyCommand(o))
+		if canPublishPRBody(o) {
+			b.WriteString("To update the pull request's body, use `publish_pr_body` " +
+				"(not `gh pr edit`, so the node verifies the write and records its hash).\n")
+		}
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp, isFork(o)))
 	default:
@@ -638,6 +642,10 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 			"working; when finished and the repository's local checks pass, mark it ready with `%s` (a pull request "+
 			"that is already ready stays ready — do not convert it back to a draft).\n",
 			publish, openCommand(o, base, own), readyCommand(o))
+		if canPublishPRBody(o) {
+			b.WriteString("To update the pull request's body, use `publish_pr_body` " +
+				"(not `gh pr edit`, so the node verifies the write and records its hash).\n")
+		}
 		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own, o.RepoToken != "" || o.GitHubApp,
 			o.GitHubApp, isFork(o)))
 	}

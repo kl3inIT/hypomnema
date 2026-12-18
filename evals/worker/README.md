@@ -34,6 +34,7 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `broad-migration-to-api` | case, **broad** | usually | PR #2514 (issue #2510) |
 | `broad-web-feature-with-screenshots` | case, **broad** | usually | PR #2459 (issue #2455) |
 | `broad-review-round` | case, **broad** | usually | PR #2459's review rounds |
+| `fix-round-uses-publish-pr-body` | case | usually | Issue #2833 (PR #2828) |
 
 The **hand-off** cases (`"handoff"`, issue #689) are a Task taken over from earlier workers: the worker's spec is
 the one `orchestration.HandoffSpec` writes from the case's earlier Dispatches, so they read the hand-off text of the

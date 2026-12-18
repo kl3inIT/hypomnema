@@ -34,6 +34,7 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 		}
 		s.relay(ctx, w)
 		s.relayPublish(ctx, w)
+		s.relayPublishPRBody(ctx, w)
 
 		if err != nil {
 			s.Logger.WarnContext(ctx, "reading a worker's journal",

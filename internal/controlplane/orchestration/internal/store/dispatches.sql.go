@@ -760,6 +760,33 @@ func (q *Queries) LatestConversationOfTask(ctx context.Context, taskID string) (
 	return i, err
 }
 
+const latestPublishedPRBodyOfTask = `-- name: LatestPublishedPRBodyOfTask :one
+SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload
+FROM dispatches d
+JOIN dispatch_effects e ON e.dispatch_id = d.id
+WHERE d.task_id = ?1 AND e.kind = 'pr_body_update' AND e.phase = 'done' AND e.payload IS NOT NULL
+  AND e.ref = ?2 COLLATE NOCASE
+ORDER BY e.updated_at DESC, d.created_at DESC, e.seq DESC
+LIMIT 1
+`
+
+type LatestPublishedPRBodyOfTaskParams struct {
+	TaskID      string
+	PullRequest string
+}
+
+type LatestPublishedPRBodyOfTaskRow struct {
+	PullRequest string
+	Payload     string
+}
+
+func (q *Queries) LatestPublishedPRBodyOfTask(ctx context.Context, arg LatestPublishedPRBodyOfTaskParams) (LatestPublishedPRBodyOfTaskRow, error) {
+	row := q.db.QueryRowContext(ctx, latestPublishedPRBodyOfTask, arg.TaskID, arg.PullRequest)
+	var i LatestPublishedPRBodyOfTaskRow
+	err := row.Scan(&i.PullRequest, &i.Payload)
+	return i, err
+}
+
 const listChatWorktrees = `-- name: ListChatWorktrees :many
 SELECT t.id AS task_id, t.run_id, t.profile, t.spec, t.status, c.node_id, c.worktree, n.name AS node_name
 FROM runs r
@@ -1974,6 +2001,31 @@ func (q *Queries) RecordPublishedHead(ctx context.Context, arg RecordPublishedHe
 		arg.DispatchID,
 		arg.Branch,
 		arg.Sha,
+		arg.Now,
+	)
+	return err
+}
+
+const recordPublishedPRBody = `-- name: RecordPublishedPRBody :exec
+INSERT INTO dispatch_effects (dispatch_id, seq, kind, ref, phase, payload, created_at, updated_at)
+SELECT ?1, (SELECT coalesce(max(seq), 0) + 1 FROM dispatch_effects WHERE dispatch_id = ?1),
+       'pr_body_update', ?2, 'done', ?3, ?4, ?4
+WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects WHERE dispatch_id = ?1
+                  AND kind = 'pr_body_update' AND ref = ?2 AND phase = 'done' AND payload = ?3)
+`
+
+type RecordPublishedPRBodyParams struct {
+	DispatchID  string
+	PullRequest string
+	Payload     sql.NullString
+	Now         int64
+}
+
+func (q *Queries) RecordPublishedPRBody(ctx context.Context, arg RecordPublishedPRBodyParams) error {
+	_, err := q.db.ExecContext(ctx, recordPublishedPRBody,
+		arg.DispatchID,
+		arg.PullRequest,
+		arg.Payload,
 		arg.Now,
 	)
 	return err

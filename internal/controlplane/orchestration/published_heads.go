@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -14,6 +15,66 @@ import (
 type PublishedHead struct {
 	Branch string
 	SHA    string
+}
+
+// PublishedPRBody is a verified pull or merge request body update reported by the node (issue #2833).
+type PublishedPRBody struct {
+	PullRequest string
+	SHA256      string
+	UpdatedAt   string
+}
+
+type publishedPRBodyPayload struct {
+	SHA256    string `json:"sha256"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+// RecordPublishedPRBody binds verified pull/merge request body update evidence to its Dispatch.
+func (s *Service) RecordPublishedPRBody(ctx context.Context, call NodeCall, body PublishedPRBody) error {
+	if strings.TrimSpace(body.PullRequest) == "" {
+		return fmt.Errorf("%w: pull request URL is required", ErrInvalid)
+	}
+
+	if _, err := hex.DecodeString(body.SHA256); err != nil || len(body.SHA256) != 64 ||
+		body.SHA256 != strings.ToLower(body.SHA256) {
+		return fmt.Errorf("%w: expected a lowercase 64-char hex sha256", ErrInvalid)
+	}
+
+	raw, err := json.Marshal(publishedPRBodyPayload{SHA256: body.SHA256, UpdatedAt: body.UpdatedAt})
+	if err != nil {
+		return err
+	}
+
+	return nodeVoid(ctx, s, call, "published_pr_body", body, func(q *store.Queries, now int64, d store.Dispatch) error {
+		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		task, err := q.GetTask(ctx, d.TaskID)
+		if err != nil {
+			return err
+		}
+
+		if d.NodeID == "" || !d.StartedAt.Valid {
+			return fmt.Errorf("%w: pull request body update requires a started dispatch", ErrConflict)
+		}
+
+		run, err := q.GetRun(ctx, task.RunID)
+		if err != nil {
+			return err
+		}
+
+		if run.Repo.String == "" {
+			return fmt.Errorf("%w: pull request body update requires a Run repository", ErrConflict)
+		}
+
+		return q.RecordPublishedPRBody(ctx, store.RecordPublishedPRBodyParams{
+			DispatchID:  d.ID,
+			PullRequest: body.PullRequest,
+			Payload:     nullString(string(raw)),
+			Now:         now,
+		})
+	})
 }
 
 // RecordPublishedHead binds first-hand Git push evidence to its Dispatch's Run.

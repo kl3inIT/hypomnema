@@ -71,6 +71,7 @@ type Reporter interface {
 	AnswerReceived(ctx context.Context, questionID string) error
 	MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
+	PublishedPRBody(ctx context.Context, body nodeproto.PublishedPRBody) error
 	// TurnUsage reports what a turn of a worker that calls its model from the node consumed, under a report id its
 	// Dispatch and turn make (TurnUsageReportID), so a turn reported again is the same report (issue #2118).
 	TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error
@@ -1009,7 +1010,8 @@ func (d *Daemon) sendReport(r nodeproto.Report) {
 // does: what the worker did after it started (issue #1444).
 func waitsForStart(r nodeproto.Report) bool {
 	switch r.Kind {
-	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
+	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportPublishedPRBody,
+		nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
 		nodeproto.ReportMessageAck, nodeproto.ReportTurnUsage, nodeproto.ReportFinished, nodeproto.ReportExited,
 		nodeproto.ReportStopped:
 		return true

@@ -744,3 +744,62 @@ func TestPromptTurnsPromptFailureIntoEvalCase(t *testing.T) {
 	rev.Offer.Profile = "reviewer"
 	assert.NotContains(t, Prompt(rev), want, "read-only workers do not receive write rules")
 }
+
+// Scenario (issue #2833): an implementer on GitHub is told to update the PR body with publish_pr_body and not
+// gh pr edit only when the Dispatch has credentials (RepoToken or GitHubApp), on both a new branch and a
+// continued/fix-round branch; credential-less Offers (the node's own gh login) and read-only roles are not offered
+// publish_pr_body.
+func TestPromptOffersPublishPRBodyAndForbidsGHPREdit(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/hypomnema", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+
+	assert.False(t, canPublishPRBody(d.Offer), "credential-less GitHub Offer must keep CLI path")
+	pNoCreds := Prompt(d)
+	assert.NotContains(t, pNoCreds, "publish_pr_body")
+	assert.NotContains(t, pNoCreds, "not `gh pr edit`")
+
+	d.Offer.PushBranch = "hyp/tsk_prev"
+	pContNoCreds := Prompt(d)
+	assert.NotContains(t, pContNoCreds, "publish_pr_body")
+	assert.NotContains(t, pContNoCreds, "not `gh pr edit`")
+
+	noKind := d.Offer
+	noKind.RepoKind = ""
+	assert.False(t, canPublishPRBody(noKind), "credential-less default GitHub host Offer must keep CLI path")
+
+	d.Offer.PushBranch = ""
+	d.Offer.RepoToken = "ghp_x"
+	assert.True(t, canPublishPRBody(d.Offer))
+	p := Prompt(d)
+	assert.Contains(t, p, "`publish_pr_body`")
+	assert.Contains(t, p, "not `gh pr edit`")
+
+	d.Offer.PushBranch = "hyp/tsk_prev"
+	pCont := Prompt(d)
+	assert.Contains(t, pCont, "`publish_pr_body`")
+	assert.Contains(t, pCont, "not `gh pr edit`")
+
+	d.Offer.RepoToken = ""
+	d.Offer.GitHubApp = true
+	assert.True(t, canPublishPRBody(d.Offer))
+	pApp := Prompt(d)
+	assert.Contains(t, pApp, "`publish_pr_body`")
+	assert.Contains(t, pApp, "not `gh pr edit`")
+
+	noKind.GitHubApp = true
+	assert.True(t, canPublishPRBody(noKind))
+
+	gl := d.Offer
+	gl.RepoHost, gl.RepoKind, gl.GitHubApp, gl.RepoToken = "gitlab.example.com", "gitlab", false, ""
+	assert.False(t, canPublishPRBody(gl))
+	gl.RepoToken = "glpat_x"
+	assert.True(t, canPublishPRBody(gl))
+
+	d.Offer.RoleRouted = true
+	d.Offer.Profile = "reviewer"
+	assert.False(t, canPublishPRBody(d.Offer))
+	assert.NotContains(t, Prompt(d), "publish_pr_body")
+}

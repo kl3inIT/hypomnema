@@ -100,6 +100,10 @@ func WorkerTools(ctx context.Context, dir string) ([]evalkit.Tool, error) {
 		return nil, err
 	}
 
+	if err := bridge.EnablePublishPRBody(dir); err != nil {
+		return nil, err
+	}
+
 	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
 		`"capabilities":{},"clientInfo":{"name":"evals","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n")

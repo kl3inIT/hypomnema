@@ -3,8 +3,10 @@ package orchestration
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -64,6 +66,9 @@ const (
 	// reviewRoundRereview: the fix round of an incorrect verdict succeeded and the head is unchanged: its review is
 	// run again on the same head (issue #2804).
 	reviewRoundRereview = "rereview"
+	// reviewRoundBodyUnchanged: the fix round of an incorrect verdict succeeded with no new commit and the pull
+	// request body on GitHub is unchanged: send the fix worker back without re-reviewing or counting a round (#2833).
+	reviewRoundBodyUnchanged = "body_unchanged"
 	// reviewRoundReady: a correct verdict, a green head, auto-merge off, and the author's Task ended failed or
 	// canceled: the coordinator is told the pull request is ready to merge (issue #2804).
 	reviewRoundReady = "ready_to_merge"
@@ -76,6 +81,9 @@ type reviewRoundPlanned struct {
 	verdict *store.ReviewVerdict
 	// fixTask is the fix-round Task a rereview follows.
 	fixTask string
+	// bodySHA and bodyUpdatedAt are the PR body hash and timestamp observed for reviewRoundBodyUnchanged.
+	bodySHA       string
+	bodyUpdatedAt string
 	// held: a ci_fix at the review round limit, which makes no Task: the owner decides (issue #871).
 	held bool
 }
@@ -172,7 +180,53 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		}
 
 		if fixTask != "" && fixTask == f.TaskID {
-			action, plan.fixTask = reviewRoundRereview, fixTask
+			rereviewed, err := q.ReviewRoundTaken(ctx, store.ReviewRoundTakenParams{
+				PullRequest: f.URL, Head: head, Action: reviewRoundRereview,
+			})
+			if err != nil || rereviewed > 0 {
+				return plan, err
+			}
+
+			bodySHA, bodyUpdatedAt, calledTool, changed, err := fixRoundBodyChanged(
+				ctx, q, fixTask, f.URL, last.BodySha256.String, st,
+			)
+			if err != nil {
+				return plan, err
+			}
+
+			if !changed {
+				reviewTask, err := q.GetTask(ctx, last.TaskID)
+				if err != nil {
+					return plan, notFound(err, "task", last.TaskID)
+				}
+
+				// Only send back for unchanged body when a body update was expected or claimed; a fix round disputing
+				// a finding still gets a same-head re-review (#2804, #2833).
+				if !fixRoundExpectedBodyUpdate(calledTool, author.Result.String, reviewTask.Result.String) {
+					changed = true
+				}
+			}
+
+			if changed {
+				action, plan.fixTask = reviewRoundRereview, fixTask
+			} else {
+				sent, err := q.BodyUnchangedSentForDispatch(ctx, store.BodyUnchangedSentForDispatchParams{
+					TaskID:     nullString(f.TaskID),
+					DispatchID: nullString(f.DispatchID),
+				})
+				if err != nil || sent > 0 {
+					return plan, err
+				}
+
+				sentForTask, err := q.BodyUnchangedSentForTask(ctx, nullString(f.TaskID))
+				if err != nil || sentForTask >= 2 {
+					return plan, err
+				}
+
+				action, plan.fixTask = reviewRoundBodyUnchanged, fixTask
+				plan.bodySHA, plan.bodyUpdatedAt = bodySHA, bodyUpdatedAt
+				plan.held = sentForTask == 1
+			}
 		}
 	case last != nil && last.Verdict == "correct" && !st.AutoMerge && !st.Conflict && !st.Draft &&
 		reviewDue(st, s.clock.Now()) == reviewDueNow:
@@ -183,9 +237,11 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	taken, err := q.ReviewRoundTaken(ctx, store.ReviewRoundTakenParams{PullRequest: f.URL, Head: head, Action: action})
-	if err != nil || taken > 0 {
-		return plan, err
+	if action != reviewRoundBodyUnchanged {
+		taken, err := q.ReviewRoundTaken(ctx, store.ReviewRoundTakenParams{PullRequest: f.URL, Head: head, Action: action})
+		if err != nil || taken > 0 {
+			return plan, err
+		}
 	}
 
 	if pushing, err := anotherTaskPushes(ctx, q, f, author, st.HeadRepo, st.Branch); err != nil || pushing {
@@ -201,7 +257,10 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	plan = reviewRoundPlanned{action: action, author: author, verdict: last, fixTask: plan.fixTask}
+	plan = reviewRoundPlanned{
+		action: action, author: author, verdict: last, fixTask: plan.fixTask,
+		bodySHA: plan.bodySHA, bodyUpdatedAt: plan.bodyUpdatedAt, held: plan.held,
+	}
 
 	if action == reviewRoundFix || action == reviewRoundRereview || action == reviewRoundCIFix {
 		held, err := reviewLimitReached(ctx, q, author.RunID, f.URL, verdicts, reviewers)
@@ -291,10 +350,22 @@ func reviewOfRequestUnderway(ctx context.Context, q *store.Queries, pr string, r
 func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string,
 	st githost.RequestState, plan reviewRoundPlanned,
 ) error {
-	if err := q.RecordReviewRound(ctx, store.RecordReviewRoundParams{
-		PullRequest: f.URL, Head: head, Action: plan.action, TaskID: plan.author.ID, At: now,
-	}); err != nil {
-		return fmt.Errorf("recording the %s of %s at %s: %w", plan.action, f.URL, short(head), err)
+	if plan.action != reviewRoundBodyUnchanged {
+		if err := q.RecordReviewRound(ctx, store.RecordReviewRoundParams{
+			PullRequest: f.URL, Head: head, Action: plan.action, TaskID: plan.author.ID, At: now,
+		}); err != nil {
+			return fmt.Errorf("recording the %s of %s at %s: %w", plan.action, f.URL, short(head), err)
+		}
+	}
+
+	if plan.action == reviewRoundFix && plan.verdict != nil && !plan.verdict.BodySha256.Valid && st.BodySHA256 != "" {
+		if err := q.SetReviewVerdictBody(ctx, store.SetReviewVerdictBodyParams{
+			BodySha256: nullString(st.BodySHA256),
+			TaskID:     plan.verdict.TaskID,
+			HeadSha:    plan.verdict.HeadSha,
+		}); err != nil {
+			return fmt.Errorf("recording the body hash of verdict %s: %w", plan.verdict.TaskID, err)
+		}
 	}
 
 	payload := map[string]any{
@@ -358,10 +429,44 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 	}
 
 	switch plan.action {
+	case reviewRoundBodyUnchanged:
+		if plan.bodySHA != "" {
+			payload["body_sha256"] = plan.bodySHA
+		}
+		if plan.bodyUpdatedAt != "" {
+			payload["body_updated_at"] = plan.bodyUpdatedAt
+		}
+
+		if plan.held {
+			payload["held"] = true
+
+			item, err := s.reportReviewStall(ctx, q, now, review, ReviewStall{
+				PullRequest: f.URL, Verdict: "incorrect", WaitingForOwner: true, TaskID: review.ID,
+			}, bodyUnchangedStallReport(f, head, plan.author.ID, plan.bodySHA, plan.bodyUpdatedAt, review.Result.String))
+			if err != nil {
+				return err
+			}
+			if item != "" {
+				payload["review_inbox_item"] = item
+			}
+
+			break
+		}
+
+		fid := s.newID("fup")
+		note := bodyUnchangedNote(f, head, plan.bodySHA, plan.bodyUpdatedAt)
+
+		switch err := s.followUpIn(ctx, q, now, plan.author.ID, AddressCoordinator, fid, note); {
+		case err == nil:
+			payload["follow_up"] = fid
+		case errors.Is(err, ErrConflict):
+			payload["follow_up_refused"] = err.Error()
+		default:
+			return err
+		}
 	case reviewRoundAutoMerge, reviewRoundRereview:
 		fid := s.newID("fup")
 		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)
-
 		if plan.action == reviewRoundRereview {
 			target, note = review.ID, rereviewNote(plan.author, f, head)
 		}
@@ -420,7 +525,7 @@ func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Ta
 		"keeping the intent of both sides.\n" +
 		"- Regenerate generated files from their source; never edit them by hand.\n" +
 		"- An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull " +
-		"request's Verification section.\n" +
+		"request's Verification section with `publish_pr_body`.\n" +
 		"- Push to the same branch with `publish_branch`; do not open another pull request.\n" +
 		"- Do not merge, and do not turn on auto-merge: the control plane starts the review of the new head once its " +
 		"checks are green.\n\n")
@@ -515,6 +620,109 @@ func redReason(head string, st githost.RequestState) string {
 	return strings.Join(why, ", and ")
 }
 
+// bodyUnchangedNote is the follow-up sent back to a fix-round worker that pushed no commit and left the PR body
+// unchanged on GitHub (issue #2833).
+func bodyUnchangedNote(f FollowedRequest, head, sha, updatedAt string) string {
+	detail := ""
+	switch {
+	case sha != "" && updatedAt != "":
+		detail = fmt.Sprintf(" (sha256: %s, updated_at: %s)", sha, updatedAt)
+	case sha != "":
+		detail = fmt.Sprintf(" (sha256: %s)", sha)
+	case updatedAt != "":
+		detail = fmt.Sprintf(" (updated_at: %s)", updatedAt)
+	}
+
+	return fmt.Sprintf("No re-review was started for pull request %s at head %s: the body on GitHub is unchanged%s. "+
+		"Update the pull request's body with `publish_pr_body` (not `gh pr edit`), verify it succeeds, and then call "+
+		"`finish`.", f.URL, short(head), detail)
+}
+
+// bodyUnchangedStallReport formats the long report for the owner review-stall Inbox item when a fix-round Task leaves
+// the PR body unchanged a second time (issue #2833).
+func bodyUnchangedStallReport(f FollowedRequest, head, fixTaskID, sha, updatedAt, reviewResult string) string {
+	detail := ""
+	switch {
+	case sha != "" && updatedAt != "":
+		detail = fmt.Sprintf(" (sha256: %s, updated_at: %s)", sha, updatedAt)
+	case sha != "":
+		detail = fmt.Sprintf(" (sha256: %s)", sha)
+	case updatedAt != "":
+		detail = fmt.Sprintf(" (updated_at: %s)", updatedAt)
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Fix-round Task %s for %s at head %s ended twice without changing the PR body on GitHub%s; "+
+		"automatic send-back stopped and the pull request is held for the owner.", fixTaskID, f.URL, short(head), detail)
+
+	if trimmed := strings.TrimSpace(reviewResult); trimmed != "" {
+		b.WriteString("\n\n")
+		b.WriteString(trimmed)
+	}
+
+	return b.String()
+}
+
+var bodyUpdateClaimRE = regexp.MustCompile(
+	`(?i)\b(?:publish_pr_body|` +
+		`(?:updated|edited|wrote|added|recorded|patched|put|refreshed)\b[^.\n]{0,80}` +
+		`\b(?:pr\s+body|pull\s+request(?:'s)?\s+body|body|description|verification)\b|` +
+		`(?:pr\s+body|pull\s+request(?:'s)?\s+body|verification\s+section)\b[^.\n]{0,40}` +
+		`\b(?:updated|edited|patched|refreshed)\b)`,
+)
+
+// fixRoundExpectedBodyUpdate reports whether a no-commit fix round was expected or claimed to update the PR body
+// (issue #2833): it called publish_pr_body, the review's findings include "evidence missing", or its finish summary
+// claims it updated the PR body or Verification section.
+func fixRoundExpectedBodyUpdate(calledTool bool, finishText, reviewResult string) bool {
+	if calledTool {
+		return true
+	}
+
+	if strings.Contains(strings.ToLower(reviewResult), "evidence missing") {
+		return true
+	}
+
+	return bodyUpdateClaimRE.MatchString(finishText)
+}
+
+// fixRoundBodyChanged compares the newest body sha256 recorded by publish_pr_body on fixTask's Dispatches (or, when
+// none was recorded, the PR body sha256 read from the host in st) against reviewBodySHA (issue #2833). An empty
+// hash on either side is treated as unknown and allowed to re-review.
+func fixRoundBodyChanged(ctx context.Context, q *store.Queries, fixTask, prURL, reviewBodySHA string,
+	st githost.RequestState,
+) (sha, updatedAt string, calledTool, changed bool, err error) {
+	row, err := q.LatestPublishedPRBodyOfTask(ctx, store.LatestPublishedPRBodyOfTaskParams{
+		TaskID:      fixTask,
+		PullRequest: prURL,
+	})
+	switch {
+	case err == nil:
+		calledTool = true
+
+		var p publishedPRBodyPayload
+		if uerr := json.Unmarshal([]byte(row.Payload), &p); uerr != nil {
+			return "", "", true, false, fmt.Errorf("decoding published PR body of task %s: %w", fixTask, uerr)
+		}
+
+		sha, updatedAt = p.SHA256, p.UpdatedAt
+	case errors.Is(err, sql.ErrNoRows):
+		sha, updatedAt = st.BodySHA256, st.UpdatedAt
+	default:
+		return "", "", false, false, fmt.Errorf("reading published PR body of task %s: %w", fixTask, err)
+	}
+
+	if sha == "" || reviewBodySHA == "" {
+		return sha, updatedAt, calledTool, true, nil
+	}
+
+	if sha == reviewBodySHA {
+		return sha, updatedAt, calledTool, false, nil
+	}
+
+	return sha, updatedAt, calledTool, true, nil
+}
+
 // rereviewNote is the follow-up that has the review Task review the same head again, as the review reference's step 6
 // has the coordinator send it when the fix round pushed nothing, so its answer is in the pull request's
 // description/Verification (issue #2804).
@@ -557,6 +765,22 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 	}
 
 	switch str("state") {
+	case reviewRoundBodyUnchanged:
+		if held, _ := p["held"].(bool); held {
+			return fmt.Sprintf("Fix round Task %s of %s left the body on GitHub unchanged again after a send-back; "+
+				"no re-review was started and the pull request is held for the owner: hypomnema tasks show %s --json",
+				e.TaskID.String, at, e.TaskID.String)
+		}
+
+		if refused := str("follow_up_refused"); refused != "" {
+			return fmt.Sprintf("Fix round Task %s of %s pushed no commit and the body on GitHub is unchanged; "+
+				"no re-review was started, and sending the worker back was refused (%s): hypomnema tasks show %s --json",
+				e.TaskID.String, at, refused, e.TaskID.String)
+		}
+
+		return fmt.Sprintf("Fix round Task %s of %s pushed no commit and the body on GitHub is unchanged; "+
+			"no re-review was started and the worker was sent back with follow-up %s: hypomnema tasks show %s --json",
+			e.TaskID.String, at, str("follow_up"), e.TaskID.String)
 	case reviewRoundRereview:
 		if refused := str("follow_up_refused"); refused != "" {
 			return fmt.Sprintf("Fix round Task %s of %s pushed no commit, and the follow-up asking review Task %s to "+

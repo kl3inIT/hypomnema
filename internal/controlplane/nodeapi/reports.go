@@ -149,6 +149,15 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		}
 
 		return nil, svc.RecordPublishedHead(ctx, call, orchestration.PublishedHead{Branch: p.Branch, SHA: p.SHA})
+	case nodeproto.ReportPublishedPRBody:
+		p, err := decode[nodeproto.PublishedPRBody](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, svc.RecordPublishedPRBody(ctx, call, orchestration.PublishedPRBody{
+			PullRequest: p.PullRequest, SHA256: p.SHA256, UpdatedAt: p.UpdatedAt,
+		})
 	case nodeproto.ReportQuestion:
 		p, err := decode[nodeproto.Ask](r.Payload)
 		if err != nil {

@@ -59,18 +59,26 @@ func startClient(t *testing.T, dir string) *client {
 	s := &server{dir: dir, poll: 10 * time.Millisecond, progress: 30 * time.Millisecond}
 	s.agent, s.worktree = agentOf(dir)
 
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan struct{})
 
 	go func() {
 		defer close(done)
 
-		_ = toolsmcp.Serve(context.WithoutCancel(t.Context()), inR, outW, s.config())
+		_ = toolsmcp.Serve(ctx, inR, outW, s.config())
 		_ = outW.Close()
 	}()
 
 	t.Cleanup(func() {
+		if t.Failed() {
+			cancel()
+			_ = outR.Close()
+		}
+
 		_ = inW.Close()
 		<-done
+		cancel()
+		_ = outR.Close()
 	})
 
 	sc := bufio.NewScanner(outR)
@@ -680,4 +688,53 @@ func TestPublishBranchRetriesUnreadableReply(t *testing.T) {
 	require.NoError(t, os.WriteFile(replyPath, raw, 0o600))
 
 	assert.Equal(t, "Pushed at abc123.", text(t, c.read()))
+}
+
+// Scenario (issue #2833): when EnablePublishPRBody is set, workertools lists publish_pr_body, validates that
+// exactly one of body or path is passed, relays the request through the bridge, and surfaces failures as isError.
+func TestPublishPRBodyToolListedAndCalled(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.EnablePublishPRBody(dir))
+
+	c := newClientIn(t, dir)
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+
+	tools, ok := c.read()["result"].(map[string]any)["tools"].([]any)
+	require.True(t, ok)
+
+	var names []string
+	for _, tool := range tools {
+		names = append(names, tool.(map[string]any)["name"].(string)) //nolint:forcetypeassert // test
+	}
+	assert.Contains(t, names, "publish_pr_body")
+
+	// Missing both body and path returns an error.
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{
+		"name": "publish_pr_body", "arguments": map[string]any{},
+	}})
+	errResp := c.read()
+	assert.True(t, errResp["result"].(map[string]any)["isError"].(bool)) //nolint:forcetypeassert // test
+
+	// Valid body relays through bridge and returns the node's reply.
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{
+		"name": "publish_pr_body", "arguments": map[string]any{"body": "## Verification\nOK"},
+	}})
+
+	var requests []string
+	require.Eventually(t, func() bool {
+		var err error
+		requests, err = bridge.PRBodyRequests(dir)
+		return err == nil && len(requests) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	req, err := bridge.ReadPRBodyRequest(dir, requests[0])
+	require.NoError(t, err)
+	assert.Equal(t, "## Verification\nOK", req.Body)
+
+	require.NoError(t, bridge.CompletePublishPRBody(dir, requests[0], bridge.PublishResult{
+		Message: "Updated https://github.com/kl3inIT/hypomnema/pull/42 body (sha256: abc).",
+	}))
+	assert.Contains(t, text(t, c.read()), "sha256: abc")
 }

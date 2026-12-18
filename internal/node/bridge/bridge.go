@@ -350,7 +350,7 @@ func writeFile(dir, name string, v any) error {
 		return err
 	}
 
-	tmp := filepath.Join(dir, name+".tmp")
+	tmp := filepath.Join(dir, "."+name+".tmp")
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}

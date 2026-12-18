@@ -320,7 +320,8 @@ func (r *reporter) MessageAcked(_ context.Context, ack nodeproto.MessageAck) err
 	return nil
 }
 
-func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
+func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error     { return nil }
+func (r *reporter) PublishedPRBody(context.Context, nodeproto.PublishedPRBody) error { return nil }
 
 func (r *reporter) TurnUsage(_ context.Context, u nodeproto.TurnUsage) error {
 	r.mu.Lock()

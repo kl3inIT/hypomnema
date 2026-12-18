@@ -1138,19 +1138,20 @@ type Stop struct {
 
 // Report kinds: the node calls of the orchestration core (issue #19).
 const (
-	ReportAccept        = "accept"
-	ReportLowDisk       = "low_disk"
-	ReportStarted       = "started"
-	ReportHeartbeat     = "heartbeat"
-	ReportEffect        = "effect"
-	ReportPublishedHead = "published_head"
-	ReportQuestion      = "question"
-	ReportAnswerAck     = "answer_ack"
-	ReportMessageAck    = "message_ack"
-	ReportFinished      = "finished"
-	ReportExited        = "exited"
-	ReportStopped       = "stopped"
-	ReportReattach      = "reattach"
+	ReportAccept          = "accept"
+	ReportLowDisk         = "low_disk"
+	ReportStarted         = "started"
+	ReportHeartbeat       = "heartbeat"
+	ReportEffect          = "effect"
+	ReportPublishedHead   = "published_head"
+	ReportPublishedPRBody = "published_pr_body"
+	ReportQuestion        = "question"
+	ReportAnswerAck       = "answer_ack"
+	ReportMessageAck      = "message_ack"
+	ReportFinished        = "finished"
+	ReportExited          = "exited"
+	ReportStopped         = "stopped"
+	ReportReattach        = "reattach"
 	// ReportTurnUsage is one turn's usage of a worker that calls its model from the node (issue #2118), sent when
 	// the turn ends.
 	ReportTurnUsage = "turn_usage"
@@ -1160,6 +1161,13 @@ const (
 type PublishedHead struct {
 	Branch string `json:"branch"`
 	SHA    string `json:"sha"`
+}
+
+// PublishedPRBody reports a verified pull or merge request body update performed by the node for this Dispatch.
+type PublishedPRBody struct {
+	PullRequest string `json:"pull_request"`
+	SHA256      string `json:"sha256"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
 }
 
 // Report is one node call about a Dispatch. ReportID is its request id: a

@@ -40,7 +40,7 @@ func TestTextsComeFromTheRepository(t *testing.T) {
 
 	tools, err := texts.WorkerTools(t.Context(), t.TempDir())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"ask", "finish", "publish_branch"}, names(tools))
+	assert.ElementsMatch(t, []string{"ask", "finish", "publish_branch", "publish_pr_body"}, names(tools))
 
 	guide, err := texts.Skill(t.Context(), t, "hypomnema-coordinator")
 	require.NoError(t, err)
