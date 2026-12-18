@@ -744,3 +744,26 @@ func TestPromptTurnsPromptFailureIntoEvalCase(t *testing.T) {
 	rev.Offer.Profile = "reviewer"
 	assert.NotContains(t, Prompt(rev), want, "read-only workers do not receive write rules")
 }
+
+// Scenario (issue #2833): an implementer on GitHub is told to update the PR body with publish_pr_body and not
+// gh pr edit, on both a new branch and a continued/fix-round branch; read-only roles do not receive write tools.
+func TestPromptOffersPublishPRBodyAndForbidsGHPREdit(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/hypomnema", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+
+	p := Prompt(d)
+	assert.Contains(t, p, "`publish_pr_body`")
+	assert.Contains(t, p, "not `gh pr edit`")
+
+	d.Offer.PushBranch = "hyp/tsk_prev"
+	pCont := Prompt(d)
+	assert.Contains(t, pCont, "`publish_pr_body`")
+	assert.Contains(t, pCont, "not `gh pr edit`")
+
+	d.Offer.RoleRouted = true
+	d.Offer.Profile = "reviewer"
+	assert.NotContains(t, Prompt(d), "publish_pr_body")
+}
