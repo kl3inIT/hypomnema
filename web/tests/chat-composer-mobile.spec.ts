@@ -113,6 +113,8 @@ type PageGlobal = typeof globalThis & { streams?: Stream[] }
 
 const sseState = (working: boolean) => `event: state\ndata: ${JSON.stringify({ working })}\n\n`
 
+const unmocked: string[] = []
+
 async function setupServer(page: Page, initialChat = chat) {
   let currentChat = { ...initialChat }
   await page.addInitScript(() => {
@@ -136,6 +138,7 @@ async function setupServer(page: Page, initialChat = chat) {
     }
   })
 
+  unmocked.length = 0
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname.replace("/api/v1", "")
@@ -177,6 +180,7 @@ async function setupServer(page: Page, initialChat = chat) {
     if (path === "/inbox") return json({ data: [], unread_count: 0 })
     if (path === "/notifications/status") return json({ configured: false })
 
+    unmocked.push(path)
     return json({ code: "not_found", message: "not found" }, 404)
   })
 }
@@ -193,6 +197,7 @@ async function openWorkingChat(page: Page) {
   await expect(page.getByText("Working", { exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: /Model:/ })).toBeVisible()
   await expect(page.getByRole("button", { name: /Effort:/ })).toHaveCount(0)
+  expect(unmocked).not.toContain("/setup-changes")
 }
 
 async function assertFooterControlsDoNotOverlap(page: Page) {
