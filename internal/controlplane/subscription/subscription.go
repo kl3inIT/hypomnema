@@ -301,6 +301,11 @@ type quotaReading struct {
 	left float64
 }
 
+// loggerSetter is a vendor that logs diagnostic detail through the subscription service's logger.
+type loggerSetter interface {
+	setLogger(*slog.Logger)
+}
+
 // New returns a Service over the accounts, the vault and the vendors.
 func New(
 	accounts Accounts, v *vault.Service, clock platform.Clock, logger *slog.Logger, vendors ...Vendor,
@@ -313,6 +318,11 @@ func New(
 	}
 	for _, vendor := range vendors {
 		s.vendors[vendor.Runtime()] = vendor
+		if logger != nil {
+			if setter, ok := vendor.(loggerSetter); ok {
+				setter.setLogger(logger)
+			}
+		}
 	}
 
 	return s
