@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -398,6 +399,36 @@ func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
 	})
 }
 
+func watchLateAskParked(rt *ACPRuntime) <-chan struct{} {
+	parked := make(chan struct{})
+	var once sync.Once
+	prev := rt.lateAskStep
+	rt.lateAskStep = func(ctx context.Context, stage string) {
+		if stage == "parked" {
+			once.Do(func() { close(parked) })
+		}
+		if prev != nil {
+			prev(ctx, stage)
+		}
+	}
+
+	return parked
+}
+
+func waitForLateAskParked(t *testing.T, parked <-chan struct{}, r *reporter, g *agyRig) {
+	t.Helper()
+
+	select {
+	case <-parked:
+	case <-r.done:
+		t.Fatalf("worker exited instead of staying open for the late answer; finished=%+v\nagy log:\n%s",
+			r.finished, g.said())
+	case <-time.After(agyPermissionWait):
+		g.sup.Release("dsp_1")
+		t.Fatalf("timed out waiting for agy session to park; agy log:\n%s", g.said())
+	}
+}
+
 // Scenario (issue #2058): end-to-end fake agy worker with real MCP workertools and Supervisor.
 //   - answer within hold returns in the MCP call and finishes in one prompt;
 //   - agy canceling the MCP call at its timeout keeps the question open (not withdrawn), parks the session when
@@ -441,6 +472,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		t.Parallel()
 
 		g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")
+		parked := watchLateAskParked(g.rt)
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
 
@@ -454,16 +486,11 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 			t.Fatal("timed out waiting for ask question")
 		}
 
-		// Wait for fake agy to cancel the MCP call and end turn 1.
-		require.Eventually(t, func() bool {
-			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask canceled")
-		}, agyPermissionWait, 20*time.Millisecond)
+		// Wait for fake agy to cancel the MCP call, end turn 1, and for Supervisor.tail to park the session.
+		waitForLateAskParked(t, parked, r, g)
+		assert.Contains(t, g.said(), "ask canceled")
 
 		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
-		// Allow turn 1's end_turn to be processed by Supervisor.tail.
-		time.Sleep(350 * time.Millisecond)
-
 		assert.False(t, bridge.Withdrawn(bridgeDir, asked.seq), "question must not be withdrawn when agy cancels")
 
 		select {
@@ -536,6 +563,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 			"FAKE_AGY_DEFER_TEXT=Checking model and configuration in the background...",
 		)
 		g.rt.askHold = 200 * time.Millisecond
+		parked := watchLateAskParked(g.rt)
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -550,14 +578,11 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 			t.Fatal("timed out waiting for ask question")
 		}
 
-		// Wait for workertools to return the early hold result and agy to finish turn 1.
-		require.Eventually(t, func() bool {
-			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask result error=false")
-		}, agyPermissionWait, 20*time.Millisecond)
+		// Wait for workertools to return the early hold result, agy to finish turn 1, and Supervisor.tail to park.
+		waitForLateAskParked(t, parked, r, g)
+		assert.Contains(t, g.said(), "ask result error=false")
 
 		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
-		time.Sleep(350 * time.Millisecond)
 
 		assert.False(t, bridge.Withdrawn(bridgeDir, asked.seq), "question must stay open after hold expires")
 		assert.Equal(t, 1, strings.Count(g.said(), "prompt s-1 "),
@@ -594,6 +619,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 
 		g := newAgyRig(t, "worker-ask")
 		g.rt.askHold = 200 * time.Millisecond
+		parked := watchLateAskParked(g.rt)
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -608,12 +634,8 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 			t.Fatal("timed out waiting for ask question")
 		}
 
-		require.Eventually(t, func() bool {
-			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask result error=false")
-		}, agyPermissionWait, 20*time.Millisecond)
-
-		time.Sleep(350 * time.Millisecond)
+		waitForLateAskParked(t, parked, r, g)
+		assert.Contains(t, g.said(), "ask result error=false")
 		g.sup.Refused("dsp_1", asked.reportID, "question text too long")
 
 		waitForAgy(t, r)
@@ -627,6 +649,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		t.Parallel()
 
 		g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")
+		parked := watchLateAskParked(g.rt)
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
 
@@ -640,13 +663,10 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 			t.Fatal("timed out waiting for ask question")
 		}
 
-		require.Eventually(t, func() bool {
-			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask canceled")
-		}, agyPermissionWait, 20*time.Millisecond)
+		waitForLateAskParked(t, parked, r, g)
+		assert.Contains(t, g.said(), "ask canceled")
 
 		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
-		time.Sleep(350 * time.Millisecond)
 		assert.False(t, bridge.Withdrawn(bridgeDir, asked.seq))
 
 		g.sup.Stop("dsp_1")
@@ -699,6 +719,7 @@ func TestReviewLateAnswerIsNotMarkedWhileItCannotBeSent(t *testing.T) {
 	t.Parallel()
 
 	g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")
+	parked := watchLateAskParked(g.rt)
 	r := newReporter()
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
 
@@ -731,11 +752,8 @@ func TestReviewLateAnswerIsNotMarkedWhileItCannotBeSent(t *testing.T) {
 		t.Fatal("timed out waiting for ask question")
 	}
 
-	require.Eventually(t, func() bool {
-		raw, _ := os.ReadFile(g.log)
-		return strings.Contains(string(raw), "ask canceled")
-	}, agyPermissionWait, 20*time.Millisecond)
-	time.Sleep(350 * time.Millisecond)
+	waitForLateAskParked(t, parked, r, g)
+	assert.Contains(t, g.said(), "ask canceled")
 
 	require.NoError(t, os.Rename(sock, hidden), "the shim's socket is where the supervisor dials it")
 

@@ -183,6 +183,7 @@ func (t *turn) parkOrDeliverLateAsk(ctx context.Context, w *runner.Worker) bool 
 	w.Logger().InfoContext(ctx, "agy turn ended with an open ask; waiting for late answer on the same session",
 		slog.String("event", "node.agy_waiting_late_ask"), slog.String("dispatch_id", w.ID()),
 		slog.String("session", session))
+	t.lateAskStep(ctx, "parked")
 
 	return true
 }

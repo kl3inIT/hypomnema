@@ -106,8 +106,8 @@ type ACPRuntime struct {
 	lateAskDeadline time.Duration
 	// askHold overrides agyAskHold in tests; zero uses agyAskHold (issue #2058).
 	askHold time.Duration
-	// lateAskStep, set only by tests, runs after each step of a late answer's delivery ("sent", "marked"), so a test
-	// can stop the daemon right there (issue #2096).
+	// lateAskStep, set only by tests, runs after each step of a late answer's lifecycle ("parked", "before_mark",
+	// "marked", "sent"), so a test can synchronize on or stop the daemon right there (issues #2096, #2736).
 	lateAskStep func(ctx context.Context, stage string)
 
 	mu sync.Mutex
