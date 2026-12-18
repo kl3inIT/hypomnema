@@ -139,15 +139,26 @@ type ultraClock struct{ t time.Time }
 func (c ultraClock) Now() time.Time { return c.t }
 
 func (a *ultraAccounts) FirstFree(
-	_ context.Context, _ string, _ func(string) modelgateway.Rest,
+	_ context.Context, _ string, modelReset func(string) modelgateway.Rest,
 ) (modelgateway.Rest, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	var soonest modelgateway.Rest
-	for id, until := range a.cooled {
-		if soonest.Until.IsZero() || until.Before(soonest.Until) {
-			soonest = modelgateway.Rest{Until: until, Code: a.codes[id]}
+	for _, id := range a.ids {
+		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id]}
+		if modelReset != nil {
+			if mr := modelReset(id); mr.Until.After(rest.Until) {
+				rest = mr
+			}
+		}
+
+		if rest.Until.IsZero() {
+			return modelgateway.Rest{}, nil
+		}
+
+		if soonest.Until.IsZero() || rest.Until.Before(soonest.Until) {
+			soonest = rest
 		}
 	}
 
@@ -633,6 +644,255 @@ func TestGoogleAIUltra429ThreeWayAndAccountWideCooldown(t *testing.T) {
 		until, code := accts.cooledUntil("acc_1")
 		assert.Equal(t, now.Add(googleinteractions.DefaultBurstRetryAfter), until)
 		assert.Equal(t, modelgateway.CoolingRateLimit, code)
+	})
+}
+
+func TestGoogleAIUltraHighDemandCoolsModelOnly(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	const (
+		hydrogenModel = "google-ai-ultra-subscription/gemini-4-hydrogen"
+		neonModel     = "google-ai-ultra-subscription/gemini-4-neon"
+		highDemand429 = `{"error":{"code":429,` +
+			`"message":"gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usually temporary",` +
+			`"status":"RESOURCE_EXHAUSTED"}}`
+	)
+
+	t.Run("single account cools only overloaded model and sibling still reaches upstream", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			mu    sync.Mutex
+			calls = map[string]int{}
+		)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Model string `json:"model"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &reqBody)
+
+			mu.Lock()
+			calls[reqBody.Model]++
+			mu.Unlock()
+
+			if reqBody.Model == "gemini-4-hydrogen" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, highDemand429)
+
+				return
+			}
+
+			writeUltraSSE(w,
+				`{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`,
+				`{"event_type":"step.delta","index":0,"delta":{"type":"text","text":"neon ok"}}`,
+				`{"event_type":"step.stop","index":0}`,
+				`{"event_type":"interaction.completed","interaction":{"id":"int_neon","status":"completed"}}`,
+			)
+		}))
+		t.Cleanup(backend.Close)
+
+		accts := newUltraAccounts("acc_1")
+		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
+
+		// 1. Model A gets a high-demand 429: model A rests, account does not.
+		res1 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi"}]}`)
+		require.Equal(t, http.StatusTooManyRequests, res1.Code)
+		assert.Contains(t, res1.Body.String(), `"cooling_code":"overloaded"`)
+
+		until, _ := accts.cooledUntil("acc_1")
+		assert.True(t, until.IsZero(), "high-demand 429 must not cool the whole account")
+
+		// 2. Next call for model A is refused locally without hitting upstream again.
+		res2 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi again"}]}`)
+		require.Equal(t, http.StatusTooManyRequests, res2.Code)
+		assert.Contains(t, res2.Body.String(), `"cooling_code":"overloaded"`)
+
+		// 3. Call for model B on the same account still reaches upstream and succeeds.
+		res3 := postChat(t, gw, `{"model":"`+neonModel+`","messages":[{"role":"user","content":"Hi neon"}]}`)
+		require.Equal(t, http.StatusOK, res3.Code)
+		assert.Contains(t, res3.Body.String(), "neon ok")
+
+		mu.Lock()
+		assert.Equal(t, 1, calls["gemini-4-hydrogen"], "resting model must not reach upstream again")
+		assert.Equal(t, 1, calls["gemini-4-neon"], "sibling model must still reach upstream")
+		mu.Unlock()
+	})
+
+	t.Run("two accounts rotates overloaded model to second account while sibling stays on first", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			mu   sync.Mutex
+			seen []string
+		)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Model string `json:"model"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &reqBody)
+
+			auth := r.Header.Get("Authorization")
+
+			mu.Lock()
+			seen = append(seen, auth+":"+reqBody.Model)
+			mu.Unlock()
+
+			if auth == "Bearer tok-acc_1" && reqBody.Model == "gemini-4-hydrogen" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, highDemand429)
+
+				return
+			}
+
+			writeUltraSSE(w,
+				`{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`,
+				`{"event_type":"step.delta","index":0,"delta":{"type":"text","text":"served"}}`,
+				`{"event_type":"step.stop","index":0}`,
+				`{"event_type":"interaction.completed","interaction":{"id":"int_ok","status":"completed"}}`,
+			)
+		}))
+		t.Cleanup(backend.Close)
+
+		accts := newUltraAccounts("acc_1", "acc_2")
+		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
+
+		// 1. Model A fails on acc_1 and rotates to acc_2.
+		res1 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi"}]}`)
+		require.Equal(t, http.StatusOK, res1.Code)
+
+		until1, _ := accts.cooledUntil("acc_1")
+		assert.True(t, until1.IsZero(), "high-demand 429 must not cool acc_1 account-wide")
+
+		// 2. Next call for model A skips acc_1 locally and goes straight to acc_2.
+		res2 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi 2"}]}`)
+		require.Equal(t, http.StatusOK, res2.Code)
+
+		// 3. Call for model B still uses acc_1.
+		res3 := postChat(t, gw, `{"model":"`+neonModel+`","messages":[{"role":"user","content":"Hi neon"}]}`)
+		require.Equal(t, http.StatusOK, res3.Code)
+
+		mu.Lock()
+		assert.Equal(t, []string{
+			"Bearer tok-acc_1:gemini-4-hydrogen",
+			"Bearer tok-acc_2:gemini-4-hydrogen",
+			"Bearer tok-acc_2:gemini-4-hydrogen",
+			"Bearer tok-acc_1:gemini-4-neon",
+		}, seen)
+		mu.Unlock()
+	})
+
+	t.Run("allowance-exhausted 429 still cools whole account and blocks sibling model", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			mu    sync.Mutex
+			calls = map[string]int{}
+		)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Model string `json:"model"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &reqBody)
+
+			mu.Lock()
+			calls[reqBody.Model]++
+			mu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":429,`+
+				`"message":"You have reached your monthly allowance.","status":"RESOURCE_EXHAUSTED"}}`)
+		}))
+		t.Cleanup(backend.Close)
+
+		accts := newUltraAccounts("acc_1")
+		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
+
+		res1 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi"}]}`)
+		require.Equal(t, http.StatusTooManyRequests, res1.Code)
+
+		until, code := accts.cooledUntil("acc_1")
+		assert.Equal(t, now.Add(time.Hour), until)
+		assert.Equal(t, modelgateway.CoolingUsageLimit, code)
+
+		res2 := postChat(t, gw, `{"model":"`+neonModel+`","messages":[{"role":"user","content":"Hi neon"}]}`)
+		require.Equal(t, http.StatusTooManyRequests, res2.Code)
+
+		mu.Lock()
+		assert.Equal(t, 1, calls["gemini-4-hydrogen"])
+		assert.Zero(t, calls["gemini-4-neon"], "allowance exhaustion must cool the whole account")
+		mu.Unlock()
+	})
+
+	t.Run("503 transient overload cools only overloaded model and sibling still reaches upstream", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			mu    sync.Mutex
+			calls = map[string]int{}
+		)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Model string `json:"model"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &reqBody)
+
+			mu.Lock()
+			calls[reqBody.Model]++
+			mu.Unlock()
+
+			if reqBody.Model == "gemini-4-hydrogen" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"code":503,`+
+					`"message":"gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usually temporary",`+
+					`"status":"UNAVAILABLE"}}`)
+
+				return
+			}
+
+			writeUltraSSE(w,
+				`{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`,
+				`{"event_type":"step.delta","index":0,"delta":{"type":"text","text":"neon ok"}}`,
+				`{"event_type":"step.stop","index":0}`,
+				`{"event_type":"interaction.completed","interaction":{"id":"int_neon_503","status":"completed"}}`,
+			)
+		}))
+		t.Cleanup(backend.Close)
+
+		accts := newUltraAccounts("acc_1")
+		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
+
+		// 1. Model A exhausts 503 retries: model A rests with overloaded, account does not.
+		res1 := postChat(t, gw, `{"model":"`+hydrogenModel+`","messages":[{"role":"user","content":"Hi"}]}`)
+		require.Equal(t, http.StatusTooManyRequests, res1.Code)
+		assert.Contains(t, res1.Body.String(), `"cooling_code":"overloaded"`)
+
+		until, _ := accts.cooledUntil("acc_1")
+		assert.True(t, until.IsZero(), "503 transient overload must not cool the whole account")
+
+		// 2. Sibling model B on the same account still reaches upstream and succeeds.
+		res2 := postChat(t, gw, `{"model":"`+neonModel+`","messages":[{"role":"user","content":"Hi neon"}]}`)
+		require.Equal(t, http.StatusOK, res2.Code)
+		assert.Contains(t, res2.Body.String(), "neon ok")
+
+		mu.Lock()
+		assert.Equal(t, 3, calls["gemini-4-hydrogen"], "initial try plus 2 transient retries")
+		assert.Equal(t, 1, calls["gemini-4-neon"], "sibling model must still reach upstream")
+		mu.Unlock()
 	})
 }
 
