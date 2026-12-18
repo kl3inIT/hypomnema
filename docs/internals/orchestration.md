@@ -155,6 +155,9 @@ worker itself.
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
   their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
+  When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
+  that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
+  `ready_to_merge` wake waits until that queued status finishes (issue #2837).
 - **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
   is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
   turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the

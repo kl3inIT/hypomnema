@@ -21,6 +21,16 @@ SELECT CAST(coalesce((
     ORDER BY e.seq DESC LIMIT 1
 ), '{}') AS TEXT) AS payload;
 
+-- name: ReviewStatusSucceededEvent :one
+SELECT CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.task_id = @task_id AND e.kind = 'task.status'
+      AND json_extract(e.payload, '$.to') = 'succeeded'
+      AND json_extract(e.payload, '$.review_status_pending') = 1
+      AND e.created_at = @queued_at
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload;
+
 -- name: ListLatestTaskEventsOfOpenRuns :many
 SELECT r.id AS run_id, CAST(coalesce((
     SELECT e.payload FROM events e

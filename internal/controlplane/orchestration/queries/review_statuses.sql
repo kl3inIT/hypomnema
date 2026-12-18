@@ -6,7 +6,8 @@ ON CONFLICT (pull_request, head_sha) DO UPDATE SET task_id   = excluded.task_id,
                                                    reason    = excluded.reason,
                                                    queued_at = excluded.queued_at,
                                                    done_at   = NULL,
-                                                   outcome   = NULL;
+                                                   outcome   = NULL,
+                                                   woken_at  = NULL;
 
 -- name: QueueNoReviewStatus :exec
 -- A verified quick head may replace pending, while a verdict always wins.
@@ -85,6 +86,17 @@ WHERE pull_request = @pull_request
   AND queued_at = @queued_at
   AND reason = @reason
   AND done_at IS NULL;
+
+-- name: MarkReviewStatusWoken :execrows
+-- Latches the deferred coordinator wake for a correct verdict so it fires once (issue #2837).
+UPDATE review_statuses
+SET woken_at = @now
+WHERE pull_request = @pull_request
+  AND head_sha = @head_sha
+  AND task_id IS sqlc.narg(task_id)
+  AND queued_at = @queued_at
+  AND reason = @reason
+  AND woken_at IS NULL;
 
 -- name: KeepNoReviewRequest :exec
 -- A Task that succeeds again (after a follow-up) is looked up again from now.

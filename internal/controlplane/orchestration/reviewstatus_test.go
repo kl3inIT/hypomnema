@@ -988,3 +988,220 @@ func TestDoubleHeadReadFailureQueuesPendingStatusWithoutSuperseding(t *testing.T
 	assert.Equal(t, githost.StatusPending, h.posted[1].State)
 	assert.Equal(t, "waiting for review: none could start", h.posted[1].Description)
 }
+
+// Scenario (issue #2837): a correct verdict's coordinator wake waits until hypomnema/review = success is posted at
+// that head, or until posting fails or records why the status could not be posted.
+func TestCorrectVerdictWakeWaitsForReviewStatusPost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("wakes only after success status is posted", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		chat, err := w.s.CreateChat(ctx, "", "Review a PR")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review a PR", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, added, "correct verdict must not wake coordinator before hypomnema/review is posted")
+		wakes, err := w.s.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		assert.Empty(t, wakes)
+
+		h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead}}
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+		require.Len(t, h.posted, 1)
+		assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+		assert.Equal(t, statusHead, h.posted[0].Head)
+
+		added, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added)
+		wakes, err = w.s.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Len(t, wakes, 1)
+		assert.Contains(t, wakes[0].Text, "Review Task "+review.ID+" of run "+w.run.ID+": correct on "+reviewPR)
+		assert.Contains(t, wakes[0].Text, "mergeable: MERGEABLE, merge state: CLEAN, required checks: PASSING")
+
+		// A later pass does not wake a second time.
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+		added, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, added)
+	})
+
+	t.Run("post failure still wakes saying why and does not double-wake on retry", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		chat, err := w.s.CreateChat(ctx, "", "Review a PR")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review a PR", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, added)
+
+		h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead}}
+		failing := h.host()
+		failing.Post = func(context.Context, ReviewStatus) error {
+			return errors.New("github 503 service unavailable")
+		}
+
+		require.Error(t, w.s.PostReviewStatuses(ctx, failing))
+		added, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added, "a post failure still wakes the coordinator")
+		wakes, err := w.s.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Len(t, wakes, 1)
+		assert.Contains(t, wakes[0].Text, "Review Task "+review.ID+" of run "+w.run.ID+": correct on "+reviewPR)
+		assert.Contains(t, wakes[0].Text, "github 503 service unavailable")
+
+		// A second failure and a later successful retry do not emit duplicate wakes.
+		require.Error(t, w.s.PostReviewStatuses(ctx, failing))
+		added, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, added)
+
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+		require.Len(t, h.posted, 1)
+		assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+		added, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, added)
+	})
+
+	t.Run("unpostable outcome wakes saying why", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		chat, err := w.s.CreateChat(ctx, "", "Review a PR")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review a PR", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusNewHead}}
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+		assert.Empty(t, h.posted)
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added)
+		wakes, err := w.s.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Len(t, wakes, 1)
+		assert.Contains(t, wakes[0].Text, "Review Task "+review.ID+" of run "+w.run.ID+": correct on "+reviewPR)
+		assert.Contains(t, wakes[0].Text, "moved")
+	})
+
+	t.Run("disabled review status wakes immediately", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		_, err := w.s.AddRepo(ctx, "repo", "owner/repo", "", "", "", "", new(false), nil)
+		require.NoError(t, err)
+
+		chat, err := w.s.CreateChat(ctx, "", "Review a PR")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review a PR", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added, "when review_status is off, no status is queued so the wake goes out at once")
+	})
+
+	t.Run("same reviewer task completing later on another head keeps original correct wake", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		chat, err := w.s.CreateChat(ctx, "", "Review a PR")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review a PR", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		// Follow up the same reviewer Task and complete with incorrect on a newer head before statusHead is processed.
+		w.advance(time.Minute)
+		_, err = w.s.FollowUpTask(ctx, review.ID, AddressCoordinator, "Review the new head "+statusNewHead)
+		require.NoError(t, err)
+		finishReview(w, review.ID, "Verdict: incorrect\nHead: "+statusNewHead+
+			"\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\nEvidence: test-verified", nil)
+
+		// Drain the immediate incorrect wake from head B so we isolate head A's deferred wake.
+		_, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+
+		h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusNewHead}}
+		require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added)
+		wakes, err := w.s.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		require.Len(t, wakes, 1)
+		assert.Contains(t, wakes[0].Text, "Review Task "+review.ID+" of run "+w.run.ID+": correct on "+reviewPR)
+		assert.Contains(t, wakes[0].Text, "moved")
+		assert.NotContains(t, wakes[0].Text, ": incorrect on ")
+	})
+
+	t.Run("suppressed events do not starve WakeChats scan limit", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newWorld(t)
+		chat, err := w.s.CreateChat(ctx, "", "Review many PRs")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review many PRs", CreatedBy: "pi", ChatID: chat.ID})
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: " + statusHead})[0]
+		now := w.clock.now.UnixMilli()
+		for range wakeScan {
+			_, err = w.db.ExecContext(ctx,
+				`INSERT INTO events (kind, run_id, task_id, payload, created_at) VALUES (?, ?, ?, ?, ?)`,
+				string(EventTaskStatus), w.run.ID, task.ID,
+				`{"to":"succeeded","review_status_pending":true}`, now)
+			require.NoError(t, err)
+		}
+		_, err = w.db.ExecContext(ctx,
+			`INSERT INTO events (kind, run_id, task_id, payload, created_at) VALUES (?, ?, ?, ?, ?)`,
+			string(EventEscalation), w.run.ID, task.ID,
+			`{"kind":"review_status","pull_request":"`+reviewPR+`","head":"`+statusHead+`","outcome":"posted"}`, now)
+		require.NoError(t, err)
+
+		added, err := w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, added, "suppressed review_status_pending events must not fill WakeChats' scan limit")
+	})
+}

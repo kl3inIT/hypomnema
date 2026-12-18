@@ -237,6 +237,13 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
+	if action == reviewRoundReady {
+		waiting, err := correctReviewStatusPending(ctx, q, f.URL, head)
+		if err != nil || waiting {
+			return reviewRoundPlanned{}, err
+		}
+	}
+
 	if action != reviewRoundBodyUnchanged {
 		taken, err := q.ReviewRoundTaken(ctx, store.ReviewRoundTakenParams{PullRequest: f.URL, Head: head, Action: action})
 		if err != nil || taken > 0 {
@@ -272,6 +279,20 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 	}
 
 	return plan, nil
+}
+
+// correctReviewStatusPending reports whether a queued correct-verdict review status for (pr, head) has not finished
+// posting yet (issue #2837). Until it has, ready_to_merge must not tell the coordinator to merge.
+func correctReviewStatusPending(ctx context.Context, q *store.Queries, pr, head string) (bool, error) {
+	row, err := q.ReviewStatusOfHead(ctx, store.ReviewStatusOfHeadParams{PullRequest: pr, HeadSha: head})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading the review status of %s at %s: %w", pr, short(head), err)
+	}
+
+	return row.Reason == "correct" && !row.DoneAt.Valid, nil
 }
 
 // stillEndedAuthor reports whether f's Task, of an open Run, still ended failed or canceled, inside the transaction
