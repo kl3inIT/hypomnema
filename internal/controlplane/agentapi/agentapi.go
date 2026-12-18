@@ -319,7 +319,8 @@ type agent struct {
 	// key names the agent's own tab in the shared browser: a worker's is its
 	// Dispatch's, so a new Dispatch starts on a new tab.
 	key string
-	// botSwitches are a Bot's pi's tool switches, its Bot's as read for this request (tools.go).
+	// botSwitches are a Bot's tool switches, its Bot's as read for this request (tools.go): for its pi in a chat,
+	// its read Routine's check, or its full Routine's script.
 	botSwitches agenttool.ToolSwitches
 	// botRow is a Bot's pi's Bot as read for this request, for the Connections it may ask for
 	// (connectionrequests.go).
@@ -454,7 +455,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 					name: fmt.Sprintf("bot %s in full routine %s", token.Bot, token.Routine), coordinator: true,
 					scriptBot: token.Bot, scriptRun: token.RoutineRun, routine: token.Routine, key: "r-" + token.Routine,
 					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
-					may:           bot.MayUse, offered: bot.MayUse,
+					may:           bot.MayUse, offered: bot.MayUse, botSwitches: bot.ToolSwitches(),
 					scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
 					githubRepos: githubReposOf(bot),
 				}, nil

@@ -148,12 +148,13 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 		name, key, tab string
 		tools, phone   []string
 	}{
-		// A Bot's phone is off unless its Bot turns it on: its pi keeps the list of its own takes (#851).
+		// A Bot's phone is off unless its Bot turns it on: its pi and its Routine's script keep the list of their own
+		// takes (#851, #2765).
 		{"pi", pi, "b-" + chat.ID, expectedPiTools, []string{devicetool.VideoStatus, devicetool.VideoList}},
 		{"worker", worker, "d-", expectedWorkerTools, allPhone},
-		// The phone's own route serves the coordinator token and a Routine's script as it did before (device.go).
+		// The phone's own route serves the coordinator token as it did before (device.go).
 		{"coordinator", coordinator, "c-" + token.ID, expectedTabTools, allPhone},
-		{"script", script, "r-" + routine.ID, expectedScriptTools, allPhone},
+		{"script", script, "r-" + routine.ID, expectedScriptTools, []string{devicetool.VideoStatus, devicetool.VideoList}},
 	} {
 		assert.Equal(t, agent.tools, toolNames(w.tools(agent.key)), "%s's one list", agent.name)
 
