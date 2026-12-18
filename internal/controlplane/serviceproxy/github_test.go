@@ -1078,3 +1078,91 @@ func TestUnlistedGitHubRESTReadsRunAndWritesAsk(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2824): a /repositories/<id>/… path with leading zeros or percent-encoded digits is still
+// resolved by its canonical repository id, never treated as github.other.read, so Ask/Never rules on the
+// repository's action (such as github.contents.read) still apply, and an unresolved id stays github.unlisted.
+func TestNonCanonicalRepositoryIDPathsStillEnforceRepoActionPolicy(t *testing.T) {
+	t.Parallel()
+
+	answer123 := func(r *http.Request) (int, string, bool) {
+		if r.URL.Path == "/repositories/123" {
+			return http.StatusOK, `{"id":123,"full_name":"kl3inIT/hypomnema"}`, true
+		}
+
+		return githubRepositories(r)
+	}
+
+	paths := []struct {
+		name, path string
+	}{
+		{"leading zero", "/repositories/0123/contents/README.md"},
+		{"percent-encoded id", "/repositories/%31%32%33/contents/README.md"},
+		{"mixed encoding with leading zero", "/repositories/0%312%33/contents/README.md"},
+		{"percent-encoded leading zero", "/repositories/%30123/contents/README.md"},
+		{"percent-encoded prefix and id", "/%72epositories/0%3123/contents/README.md"},
+	}
+
+	for _, tc := range paths {
+		t.Run("never/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w, gh := githubWorld(t, time.Minute)
+			w.answering(answer123)
+			require.NoError(t, w.svc.SetActionPolicy(t.Context(), serviceproxy.GitHubID, "default",
+				"github.contents.read", orchestration.PolicyNever))
+
+			got := gh.do(http.MethodGet, tc.path, "", nil)
+			assert.Equal(t, http.StatusForbidden, got.Status)
+			assert.Empty(t, w.approvals(""))
+
+			received := w.service.received()
+			require.Len(t, received, 1, "only the canonical id lookup reaches GitHub")
+			assert.Equal(t, "https://api.github.com/repositories/123", received[0].URL)
+		})
+	}
+
+	t.Run("ask/leading zero", func(t *testing.T) {
+		t.Parallel()
+
+		w, gh := githubWorld(t, time.Minute)
+		w.answering(answer123)
+		require.NoError(t, w.svc.SetActionPolicy(t.Context(), serviceproxy.GitHubID, "default",
+			"github.contents.read", orchestration.PolicyAsk))
+
+		answered := make(chan answer, 1)
+
+		go func() { answered <- gh.do(http.MethodGet, "/repositories/0123/contents/README.md", "", nil) }()
+
+		asked := w.pending()
+		assert.Equal(t, "github.contents.read", asked.Action)
+		assert.Contains(t, asked.Payload, orchestration.Field{
+			Label: "Repository", Value: "kl3inIT/hypomnema (id 123)",
+		})
+
+		_, err := w.proxy.Decide(t.Context(), asked.ID, false, "")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusForbidden, (<-answered).Status)
+		assert.Len(t, w.service.received(), 1, "only the id lookup reaches GitHub")
+	})
+
+	t.Run("unresolved non-canonical id stays github.unlisted", func(t *testing.T) {
+		t.Parallel()
+
+		w, gh := githubWorld(t, time.Minute)
+		answered := make(chan answer, 1)
+
+		go func() { answered <- gh.do(http.MethodGet, "/repositories/042/contents/README.md", "", nil) }()
+
+		asked := w.pending()
+		assert.Equal(t, "github.unlisted", asked.Action)
+
+		_, err := w.proxy.Decide(t.Context(), asked.ID, false, "")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusForbidden, (<-answered).Status)
+
+		received := w.service.received()
+		require.Len(t, received, 1)
+		assert.Equal(t, "https://api.github.com/repositories/42", received[0].URL)
+	})
+}

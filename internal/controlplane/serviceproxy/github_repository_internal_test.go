@@ -35,7 +35,8 @@ func TestRepositoryNamesAreKeptForAWhileAndBounded(t *testing.T) {
 	assert.LessOrEqual(t, len(names.names), githubRepositoriesKept)
 }
 
-// Scenario (issue #802): only /repositories/{id} and what follows it is read as a repository's id.
+// Scenario (issues #802, #2824): /repositories/{id} and what follows it is read as a canonical positive repository
+// id, including leading-zero and percent-encoded forms that GitHub resolves.
 func TestARepositorysIDIsReadFromItsPathOnly(t *testing.T) {
 	t.Parallel()
 
@@ -43,14 +44,20 @@ func TestARepositorysIDIsReadFromItsPathOnly(t *testing.T) {
 		"/repositories/1447911125":                    {"1447911125", ""},
 		"/repositories/1447911125/pulls/786/files":    {"1447911125", "/pulls/786/files"},
 		"/repositories/1447911125/contents/a%20b.txt": {"1447911125", "/contents/a%20b.txt"},
+		"/repositories/0123/contents/README.md":       {"123", "/contents/README.md"},
+		"/repositories/%31%32%33/contents/README.md":  {"123", "/contents/README.md"},
+		"/repositories/0%312%33/contents/README.md":   {"123", "/contents/README.md"},
+		"/repositories/%30123/contents/README.md":     {"123", "/contents/README.md"},
+		"/%72epositories/0%3123/contents/README.md":   {"123", "/contents/README.md"},
 	} {
 		id, rest, ok := githubRepositoryID(path)
 		assert.True(t, ok, path)
 		assert.Equal(t, want, [2]string{id, rest}, path)
 	}
 
-	for _, path := range []string{"/repositories", "/repositories/", "/repositories/0/pulls", "/repositories/x/pulls",
-		"/repositories/12x/pulls", "/repos/o/r", "/repositories/12345678901234567890/pulls"} {
+	for _, path := range []string{"/repositories", "/repositories/", "/repositories/0/pulls", "/repositories/00/pulls",
+		"/repositories/%30/pulls", "/repositories/x/pulls", "/repositories/12x/pulls", "/repos/o/r",
+		"/repositories/12345678901234567890/pulls"} {
 		_, _, ok := githubRepositoryID(path)
 		assert.False(t, ok, path)
 	}
