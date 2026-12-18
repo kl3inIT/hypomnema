@@ -145,21 +145,6 @@ func (q *Queries) LatestRunTaskEvent(ctx context.Context, runID sql.NullString) 
 	return payload, err
 }
 
-const latestTaskSucceededEvent = `-- name: LatestTaskSucceededEvent :one
-SELECT CAST(coalesce((
-    SELECT e.payload FROM events e
-    WHERE e.task_id = ?1 AND e.kind = 'task.status' AND json_extract(e.payload, '$.to') = 'succeeded'
-    ORDER BY e.seq DESC LIMIT 1
-), '{}') AS TEXT) AS payload
-`
-
-func (q *Queries) LatestTaskSucceededEvent(ctx context.Context, taskID sql.NullString) (string, error) {
-	row := q.db.QueryRowContext(ctx, latestTaskSucceededEvent, taskID)
-	var payload string
-	err := row.Scan(&payload)
-	return payload, err
-}
-
 const listDispatchResultsOfRun = `-- name: ListDispatchResultsOfRun :many
 SELECT d.id, d.result FROM dispatches d JOIN tasks t ON t.id = d.task_id
 WHERE t.run_id = ?1 AND d.result IS NOT NULL AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
@@ -1116,6 +1101,29 @@ func (q *Queries) ReviewEscalationOf(ctx context.Context, arg ReviewEscalationOf
 	var n int64
 	err := row.Scan(&n)
 	return n, err
+}
+
+const reviewStatusSucceededEvent = `-- name: ReviewStatusSucceededEvent :one
+SELECT CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.task_id = ?1 AND e.kind = 'task.status'
+      AND json_extract(e.payload, '$.to') = 'succeeded'
+      AND json_extract(e.payload, '$.review_status_pending') = 1
+      AND e.created_at = ?2
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload
+`
+
+type ReviewStatusSucceededEventParams struct {
+	TaskID   sql.NullString
+	QueuedAt int64
+}
+
+func (q *Queries) ReviewStatusSucceededEvent(ctx context.Context, arg ReviewStatusSucceededEventParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, reviewStatusSucceededEvent, arg.TaskID, arg.QueuedAt)
+	var payload string
+	err := row.Scan(&payload)
+	return payload, err
 }
 
 const unreadablePullRequestURLsOfRun = `-- name: UnreadablePullRequestURLsOfRun :many

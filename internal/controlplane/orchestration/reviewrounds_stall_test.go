@@ -233,6 +233,10 @@ func TestCorrectGreenHeadWithCanceledOrFailedAuthorWakesCoordinatorOnce(t *testi
 				assert.Equal(t, TaskFailed, w.task(author.ID).Status)
 			}
 
+			// Post the queued correct review status before the follower pass emits ready_to_merge (issue #2837).
+			h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: firstHead}}
+			require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
+
 			w.drainWakes()
 			w.follow()
 
@@ -400,7 +404,10 @@ func TestConflictingHeadAfterCorrectVerdictWithCanceledAuthorGetsCIFixTask(t *te
 	require.NoError(t, err)
 	require.NoError(t, w.s.CancelTask(t.Context(), author.ID, AddressCoordinator))
 
-	// First pass while green wakes the coordinator once that it is ready to merge.
+	// Post the queued correct review status, then first pass while green wakes the coordinator once that it is ready
+	// to merge (issue #2837).
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: firstHead}}
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
 	w.drainWakes()
 	w.follow()
 	require.Len(t, undeliveredWakes(t, w.world, w.chat), 1)

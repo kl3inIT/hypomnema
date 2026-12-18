@@ -407,7 +407,9 @@ func (s *Service) wakeForCorrectReviewStatus(ctx context.Context, q *store.Queri
 		return notFound(err, "task", row.TaskID.String)
 	}
 
-	raw, err := q.LatestTaskSucceededEvent(ctx, nullString(task.ID))
+	raw, err := q.ReviewStatusSucceededEvent(ctx, store.ReviewStatusSucceededEventParams{
+		TaskID: nullString(task.ID), QueuedAt: row.QueuedAt,
+	})
 	if err != nil {
 		return fmt.Errorf("reading the succeeded event of task %s: %w", task.ID, err)
 	}
