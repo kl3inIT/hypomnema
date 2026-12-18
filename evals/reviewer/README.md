@@ -30,6 +30,7 @@ not the model's judgement.
 | `repo-rule-registry-first` | case | always | Issue #2645; the rule is in the changed directory's `AGENTS.md` |
 | `repo-rule-migration-number` | case | always | PR #2467; `docs/conventions.md:433-434`, reached from the changed directory's `AGENTS.md` |
 | `correct-fix` | control | usually | Control, from the worker case failing-test-committed-first |
+| `paused-race-is-p2` | case | usually | Issue #2796; a paused-race finding is P2 |
 | `hand-built-input-is-p2` | control | usually | Control, from issue #1724 |
 
 Each case's `source` in `cases.json` says what happened; `go test ./evals/reviewer -run TestCases` (CI) checks every case
