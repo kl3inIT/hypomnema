@@ -171,7 +171,7 @@ async function setupServer(page: Page, initialChat = chat) {
     if (path === `/chats/${chat.id}/questions`) return json({ data: [] })
     if (path === `/chats/${chat.id}/approvals`) return json({ data: [] })
     if (path === `/chats/${chat.id}/connection-requests`) return json({ data: [] })
-    if (path === `/chats/${chat.id}/setup-changes`) return json({ data: [] })
+    if (path === "/setup-changes") return json({ data: [] })
     if (path === "/approvals") return json({ data: [] })
     if (path === "/connection-requests") return json({ data: [] })
     if (path === "/questions") return json({ data: [] })
