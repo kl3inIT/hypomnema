@@ -48,7 +48,7 @@ func SetAskHold(dir string, hold time.Duration) error {
 
 // AskHold returns the hold limit recorded with SetAskHold, or (0, false) for runtimes that keep blocking ask.
 func AskHold(dir string) (time.Duration, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, askHoldFile)) //nolint:gosec // the bridge's own file
+	raw, err := readFile(filepath.Join(dir, askHoldFile))
 	if err != nil {
 		return 0, false
 	}

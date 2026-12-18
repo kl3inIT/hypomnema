@@ -60,7 +60,7 @@ type PublishResult struct {
 
 // Published reads the node's reply, if available.
 func Published(dir, id string) (PublishResult, bool, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "published", id)) //nolint:gosec // id is a bridge request filename
+	data, err := readFile(filepath.Join(dir, "published", id))
 	if errors.Is(err, os.ErrNotExist) {
 		return PublishResult{}, false, nil
 	}

@@ -99,7 +99,7 @@ func Questions(dir string) ([]Question, error) {
 			continue
 		}
 
-		raw, err := os.ReadFile(filepath.Join(asks(dir), e.Name()))
+		raw, err := readFile(filepath.Join(asks(dir), e.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +124,7 @@ func Answer(dir string, seq int, text string) error {
 
 // Answered returns a question's answer once there is one.
 func Answered(dir string, seq int) (string, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(answers(dir), strconv.Itoa(seq)+".json"))
+	raw, err := readFile(filepath.Join(answers(dir), strconv.Itoa(seq)+".json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
@@ -146,6 +146,10 @@ func Answered(dir string, seq int) (string, bool, error) {
 // Mark records a fact about a question (its report id, its question id), so
 // a restarted daemon does not ask it twice.
 func Mark(dir string, seq int, key, value string) error {
+	if cur, ok := Marked(dir, seq, key); ok && cur == value {
+		return nil
+	}
+
 	return writeAtomic(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, key)), []byte(value))
 }
 
@@ -165,7 +169,7 @@ func writeAtomic(path string, data []byte) error {
 		return err
 	}
 
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := renameFile(tmp.Name(), path); err != nil {
 		_ = os.Remove(tmp.Name())
 
 		return err
@@ -176,7 +180,7 @@ func writeAtomic(path string, data []byte) error {
 
 // Marked returns a fact recorded with Mark.
 func Marked(dir string, seq int, key string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, key)))
+	raw, err := readFile(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, key)))
 	if err != nil {
 		return "", false
 	}
@@ -195,16 +199,15 @@ func Acknowledge(dir, reportID, questionID string) error {
 		return fmt.Errorf("report id %q is not a file name", reportID)
 	}
 
+	if cur, ok := Acknowledged(dir, reportID); ok && cur == questionID {
+		return nil
+	}
+
 	if err := os.MkdirAll(acks(dir), 0o700); err != nil {
 		return err
 	}
 
-	tmp := filepath.Join(acks(dir), "."+reportID+".tmp")
-	if err := os.WriteFile(tmp, []byte(questionID), 0o600); err != nil {
-		return err
-	}
-
-	return os.Rename(tmp, filepath.Join(acks(dir), reportID))
+	return writeAtomic(filepath.Join(acks(dir), reportID), []byte(questionID))
 }
 
 // Acknowledged returns the question id recorded with Acknowledge.
@@ -213,7 +216,7 @@ func Acknowledged(dir, reportID string) (string, bool) {
 		return "", false
 	}
 
-	raw, err := os.ReadFile(filepath.Join(acks(dir), reportID)) //nolint:gosec // a local file name, checked above
+	raw, err := readFile(filepath.Join(acks(dir), reportID))
 	if err != nil {
 		return "", false
 	}
@@ -234,16 +237,15 @@ func Reject(dir, reportID, reason string) error {
 		return fmt.Errorf("report id %q is not a file name", reportID)
 	}
 
+	if cur, ok := RefusedReport(dir, reportID); ok && cur == reason {
+		return nil
+	}
+
 	if err := os.MkdirAll(acks(dir), 0o700); err != nil {
 		return err
 	}
 
-	tmp := filepath.Join(acks(dir), "."+reportID+refusedSuffix+".tmp")
-	if err := os.WriteFile(tmp, []byte(reason), 0o600); err != nil {
-		return err
-	}
-
-	return os.Rename(tmp, filepath.Join(acks(dir), reportID+refusedSuffix))
+	return writeAtomic(filepath.Join(acks(dir), reportID+refusedSuffix), []byte(reason))
 }
 
 // Refused returns the control plane's reason for refusing a question, once
@@ -266,7 +268,7 @@ func RefusedReport(dir, reportID string) (string, bool) {
 
 	name := filepath.Join(acks(dir), reportID+refusedSuffix)
 
-	raw, err := os.ReadFile(name) //nolint:gosec // a local file name, checked above
+	raw, err := readFile(name)
 	if err != nil {
 		return "", false
 	}
@@ -282,9 +284,9 @@ func RecoverFinish(dir string, f Final) error { return writeFile(dir, "finish-re
 
 // Finished returns the final report, if the worker made one.
 func Finished(dir string) (Final, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "finish.json")) //nolint:gosec // the bridge's own file
+	raw, err := readFile(filepath.Join(dir, "finish.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		raw, err = os.ReadFile(filepath.Join(dir, "finish-recovered.json")) //nolint:gosec // the bridge's own file
+		raw, err = readFile(filepath.Join(dir, "finish-recovered.json"))
 	}
 
 	if errors.Is(err, os.ErrNotExist) {
@@ -321,7 +323,7 @@ func SetAgent(dir string, a Agent) error { return writeFile(dir, "agent.json", a
 
 // AgentOf returns the agent API of a Dispatch, if its runner recorded one.
 func AgentOf(dir string) (Agent, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "agent.json")) //nolint:gosec // the bridge's own file
+	raw, err := readFile(filepath.Join(dir, "agent.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return Agent{}, false, nil
 	}
@@ -353,7 +355,7 @@ func writeFile(dir, name string, v any) error {
 		return err
 	}
 
-	return os.Rename(tmp, filepath.Join(dir, name))
+	return renameFile(tmp, filepath.Join(dir, name))
 }
 
 // withdrawnKey is the mark of a question whose ask was canceled before an answer came (issue #1553, Q4).
