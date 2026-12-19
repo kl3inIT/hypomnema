@@ -24,7 +24,7 @@ import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { memoryLine, modelLine } from "./bots-state"
-import { useModels } from "@/features/agents/use-profiles"
+import { usePickerModels } from "@/features/agents/use-profiles"
 import { useBots } from "./use-bots"
 
 type Layout = "grid" | "table"
@@ -131,7 +131,7 @@ export function BotsScreen() {
 // each with its icon and its name. The name is a link that covers the card and opens the Bot's main chat (issue
 // #471); Settings beside it opens the Bot's page. names are the Integrations' names by their id.
 function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
-  const models = useModels().data
+  const models = usePickerModels().data
   const rows = [
     {
       name: "Model",
@@ -279,7 +279,7 @@ function WorksWith({ list, names }: { list: AllowList; names: Record<string, str
 }
 
 function BotsTable({ bots }: { bots: Bot[] }) {
-  const models = useModels().data
+  const models = usePickerModels().data
 
   return (
     <div className="min-w-0 overflow-x-auto rounded-lg border">
