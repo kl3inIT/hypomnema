@@ -143,8 +143,15 @@ const (
 // else none. 9router-go tries a provider's own table, then the free namespace, then the canonical table
 // (internal/pricing/cost.go:69-110); here the book comes before the name's free mark (issue #2405), so a model the
 // book prices is not zeroed by its name (TestGetPricingForModel_FreeNamespaceOrder's intent).
+//
+// A model of the gateway's table (table) is priced at the target that served it (issue #2868), as OpenRouter bills
+// the model that served a fallback (docs/guides/routing/model-fallbacks, "Pricing"), 9router-go its served target
+// (internal/handlers/chat/usage.go:115) and sub2api a hosted upstream's forwarded model
+// (backend/internal/service/gateway_usage_billing.go:967-996): the book's price of the served model comes before the
+// alias's, and the alias's name never makes a paid target free. A combo named like a free model, served by its paid
+// target, is so counted at the paid price, and at none when the book has none for it.
 func priceOf(
-	own *ModelPrice, free bool, catalog *bool, kind, name, upstream string,
+	own *ModelPrice, free bool, catalog *bool, kind, name, upstream string, table bool,
 ) (prices.Price, PriceSource, bool) {
 	served := upstream
 	if served == "" {
@@ -158,11 +165,21 @@ func priceOf(
 		return zeroPrice(served), PriceFreeProvider, true
 	}
 
-	if p, ok := prices.Lookup(kind, name, upstream); ok {
+	lookup, freeModel := []string{name, upstream}, prices.IsFree(name) || prices.IsFree(upstream)
+	if table {
+		lookup, freeModel = []string{served}, prices.IsFree(served)
+	}
+
+	if p, ok := prices.Lookup(kind, lookup...); ok {
 		return p, PriceModelsDev, true
 	}
 
-	freeModel := prices.IsFree(name) || prices.IsFree(upstream)
+	// An alias the book prices while its served model has no row keeps its own row, but not a 0 that only its name
+	// earns.
+	if p, ok := prices.Lookup(kind, name); table && ok && (freeModel || !zeroBooked(p)) {
+		return p, PriceModelsDev, true
+	}
+
 	if catalog != nil {
 		freeModel = *catalog
 	}
@@ -172,6 +189,11 @@ func priceOf(
 	}
 
 	return prices.Price{}, "", false
+}
+
+// zeroBooked reports whether the book prices a model at 0 in and out.
+func zeroBooked(p prices.Price) bool {
+	return p.Input != nil && *p.Input == 0 && p.Output != nil && *p.Output == 0
 }
 
 func zeroPrice(model string) prices.Price {
@@ -461,7 +483,7 @@ func (s *Service) resolve(
 		}
 	}
 
-	out := resolveAttributes(m.Name, m.Attributes, kind, upstream, free, s.catalogFree(ctx, kind, upstream))
+	out := resolveAttributes(m.Name, m.Attributes, kind, upstream, free, s.catalogFree(ctx, kind, upstream), m.InTable())
 
 	// A subscription's model, served under "<provider>/<model>", takes the full name its vendor's list gives it, as
 	// 9router-go's dashboard names a Qoder model by its display_name (qoder_catalog.go qoderModelFromEntry); a name
@@ -539,7 +561,9 @@ func capContextWindow(v Value[int64], limit int64) Value[int64] {
 	return v
 }
 
-func resolveAttributes(name string, set Attributes, kind, upstream string, free bool, catalog *bool) Resolved {
+func resolveAttributes(
+	name string, set Attributes, kind, upstream string, free bool, catalog *bool, table bool,
+) Resolved {
 	seed, _ := prices.Find(kind, upstream)
 
 	// An effort level the backend does not take as its own is not offered.
@@ -573,7 +597,7 @@ func resolveAttributes(name string, set Attributes, kind, upstream string, free 
 	}
 
 	// The price is the one the gateway counts the model's usage at (usage_cost.go).
-	if p, source, ok := priceOf(set.Price, free, catalog, kind, name, upstream); ok {
+	if p, source, ok := priceOf(set.Price, free, catalog, kind, name, upstream, table); ok {
 		out.Price, out.PriceSource = &p, source
 	}
 

@@ -230,6 +230,10 @@ type GatewayModels interface {
 	// ResolveAll is Resolve of each model, in their order.
 	ResolveAll(ctx context.Context, models []modelgateway.Model) ([]modelgateway.Resolved, error)
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
+	// SetTargets makes a model of the gateway's table, or gives one its targets in a new order (issue #2868), and
+	// DeleteModel stops serving one.
+	SetTargets(ctx context.Context, name string, targets []modelgateway.Target) (modelgateway.Model, error)
+	DeleteModel(ctx context.Context, name string) error
 	// ServedName is the full name a subscription's vendor gives one of its models (Qoder, issue #1750).
 	ServedName(ctx context.Context, kind, upstream string) (string, bool)
 	// ServedFree reports whether a subscription's vendor gives one of its models free (OpenCode Go, issues #1424, #2107).

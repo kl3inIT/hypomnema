@@ -3100,6 +3100,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModelList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/models/{model}:
+    parameters:
+      - name: model
+        in: path
+        required: true
+        description: The model's public name; a slash in it is sent as %2F.
+        schema: { type: string, minLength: 1, maxLength: 100 }
+    put:
+      operationId: PutGatewayModel
+      summary: Make a gateway combo, or give a table model its targets in a new order (issue #2868); only the owner
+      description: >-
+        The targets are tried in order. A new name is letters, digits and . _ - with no slash; a name the table
+        already holds with one is kept. The rest of an existing model's YAML, its attributes, stays as it is. A
+        target its provider does not offer, and a subscription's own model, are 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayModelPut" }
+      responses:
+        "200":
+          description: The model, its attributes resolved again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayModel" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: DeleteGatewayModel
+      summary: Stop serving a model of the gateway's table (issue #2868); only the owner
+      description: A subscription's own model, which has no row in the table, is 404.
+      responses:
+        "204":
+          description: The model is no longer served.
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models/{model}/attributes:
     parameters:
       - name: model
@@ -14131,6 +14165,15 @@ components:
       properties:
         provider: { type: string }
         upstream_model: { type: string }
+    GatewayModelPut:
+      type: object
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          minItems: 1
+          description: Where the model is served from, tried in order.
+          items: { $ref: "#/components/schemas/GatewayModelTarget" }
     GatewayModel:
       type: object
       required: [name, targets, attributes, updated_at, hidden]
@@ -14138,6 +14181,11 @@ components:
         name:
           type: string
           description: What a client calls the model.
+        in_table:
+          type: boolean
+          description: >-
+            The model is a row of the gateway's table, an alias or a combo the owner made (issue #2868), rather than
+            a subscription's own "<provider>/<model>"; only such a model can be given targets or deleted.
         display_name:
           type: string
           description: >-

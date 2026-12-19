@@ -275,6 +275,8 @@ var policies = map[string]policy{
 	"MoveAccount":               {scope: scopeOwner},
 	"ListGatewayModels":         {},
 	"SetGatewayModelAttributes": {scope: scopeOwner},
+	"PutGatewayModel":           {scope: scopeOwner},
+	"DeleteGatewayModel":        {scope: scopeOwner},
 	"ListGatewayKeys":           {scope: scopeOwner},
 	"GetGatewayUsage":           {scope: scopeOwner},
 	"ListGatewayRequests":       {scope: scopeOwner},

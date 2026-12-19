@@ -182,9 +182,7 @@ func TestATableModelIsNeverHidden(t *testing.T) {
 
 	_, err := g.svc.ApplyModel(ctx, "name: glm\ntargets: [{provider: opencode-go, model: glm-5.3}]\n")
 	require.NoError(t, err)
-	_, err = g.svc.ApplyModel(ctx,
-		"name: opencode-go/minimax-m3\ntargets: [{provider: opencode-go, model: minimax-m3}]\n")
-	require.NoError(t, err)
+	slashedTableModel(t, g.db, "opencode-go/minimax-m3", "opencode-go", "minimax-m3")
 
 	for _, m := range []string{"glm-5.3", "minimax-m3"} {
 		_, err = g.profiles.HideModel(ctx, "opencode-go", m)

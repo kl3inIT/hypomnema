@@ -251,6 +251,12 @@ func (servedModels) SetAttributes(context.Context, string, modelgateway.Attribut
 	return modelgateway.Model{}, modelgateway.ErrNotFound
 }
 
+func (servedModels) SetTargets(context.Context, string, []modelgateway.Target) (modelgateway.Model, error) {
+	return modelgateway.Model{}, modelgateway.ErrNotFound
+}
+
+func (servedModels) DeleteModel(context.Context, string) error { return modelgateway.ErrNotFound }
+
 // Scenario: the owner opens the Models page (issue #199). Each account shows
 // whether it is in use and the state of its sign-in; the owner takes one out
 // of use, puts it back, and removes the one that was signed in here. The one

@@ -212,7 +212,11 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		}
 		entry := current.routing[index]
 		name := entryName(entry)
-		if vendor := profilestore.EntryVendor(entry); vendor != "" && refused[vendor] {
+		vendor, err := profilestore.EntryVendorTx(ctx, q, entry)
+		if err != nil {
+			return nil, current, reason, err
+		}
+		if vendor != "" && refused[vendor] {
 			*tried = append(*tried, name+": skipped, its vendor refused this Task")
 			continue
 		}
@@ -232,7 +236,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		// An earlier entry whose rate limit kept moving is not gone back to, unless its account was freed or its rest
 		// ended since, as placeEarlierEntry does (#1827, #2666).
 		e, moving := exhausted[entry]
-		if moving && index < current.routingAt && !(backup.gateway && p.freedSince(backup.accounts, e.settledAt)) &&
+		if moving && index < current.routingAt && !(backup.gateway && p.freedSince(backup.freedBy(), e.settledAt)) &&
 			!e.restEndedSince(last.SettledAt.Int64, p.now) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
@@ -342,9 +346,13 @@ func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) (
 		return nil, nil, err
 	}
 	var lines, names []string
+	vendors, err := entryVendors(ctx, q, chain)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, entry := range chain {
 		names = append(names, entryName(entry))
-		if profilestore.EntryVendor(entry) == task.AuthorVendor &&
+		if vendors[entry] == task.AuthorVendor &&
 			(!task.Runtime.Valid || entry.Runtime == task.Runtime.String) {
 			lines = append(lines, entryName(entry)+": skipped, the same vendor as the author ("+task.AuthorVendor+")")
 		}

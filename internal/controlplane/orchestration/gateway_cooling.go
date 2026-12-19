@@ -85,7 +85,7 @@ func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 	} {
 		switch {
 		case wait.until <= p.now:
-		case p.freedSince(r.accounts, wait.observed):
+		case p.freedSince(r.freedBy(), wait.observed):
 			staleUntil, staleSince = max(staleUntil, wait.until), max(staleSince, wait.observed)
 		default:
 			until = max(until, wait.until)
@@ -97,19 +97,29 @@ func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 	return until
 }
 
-// freedSince reports whether an account of the runtime the gateway serves a model under became able to serve after
+// freedSince reports whether an account of a runtime the gateway serves a model under became able to serve after
 // a moment (freed_at: added, signed in again, enabled, or its rest ended early) and can now: active, kept on the
 // control plane, not resting, not waiting to be verified. One still resting stays resting. Whether its vendor's
 // list has the model, or its sign-in is still accepted, only the gateway knows: the Task that asks finds out.
-func (p *placement) freedSince(runtime string, at int64) bool {
-	if runtime == "" {
+func (p *placement) freedSince(runtimes []string, at int64) bool {
+	if len(runtimes) == 0 {
 		return false
 	}
 	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
 		_, resting := p.cooling[[2]string{a.Runtime, a.ID}]
-		return a.Runtime == runtime && AccountStatus(a.Status) == AccountActive && !runsOnNode(a) &&
+		return slices.Contains(runtimes, a.Runtime) && AccountStatus(a.Status) == AccountActive && !runsOnNode(a) &&
 			a.FreedAt.Valid && a.FreedAt.Int64 > at && !resting && !a.VerifyAskedAt.Valid
 	})
+}
+
+// freedBy are the runtimes whose accounts, freed early, end a wait of the entry's model: its subscription's, or
+// every target's of a combo (issue #2868), so that a combo's wait ends as a subscription model's does (#1424). The
+// combo still needs none of them to be placed (gatewayHasAccount): a target such as OpenCode Free has no account.
+func (r resolved) freedBy() []string {
+	if r.accounts != "" {
+		return []string{r.accounts}
+	}
+	return r.comboAccounts
 }
 
 // mayAsk reports whether a Task may go past a stale wait of the gateway's model found at a moment: a model answered a

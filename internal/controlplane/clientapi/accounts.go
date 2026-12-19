@@ -376,6 +376,46 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 	return openapi.SetGatewayModelAttributes200JSONResponse(toGatewayModel(m, resolved)), nil
 }
 
+// PutGatewayModel makes a model of the gateway's table, a combo, or gives one its targets in a new order, keeping its
+// attributes (issue #2868).
+func (s *Server) PutGatewayModel(ctx context.Context, req openapi.PutGatewayModelRequestObject,
+) (openapi.PutGatewayModelResponseObject, error) {
+	if s.gatewayModels == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	targets := make([]modelgateway.Target, 0, len(req.Body.Targets))
+	for _, t := range req.Body.Targets {
+		targets = append(targets, modelgateway.Target{Provider: t.Provider, UpstreamModel: t.UpstreamModel})
+	}
+
+	m, err := s.gatewayModels.SetTargets(ctx, req.Model, targets)
+	if err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	resolved, err := s.gatewayModels.Resolve(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.PutGatewayModel200JSONResponse(toGatewayModel(m, resolved)), nil
+}
+
+// DeleteGatewayModel stops serving a model of the gateway's table (issue #2868).
+func (s *Server) DeleteGatewayModel(ctx context.Context, req openapi.DeleteGatewayModelRequestObject,
+) (openapi.DeleteGatewayModelResponseObject, error) {
+	if s.gatewayModels == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	if err := s.gatewayModels.DeleteModel(ctx, req.Model); err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	return openapi.DeleteGatewayModel204Response{}, nil
+}
+
 // ownPrice is the price a model's settings set for it (issue #2405), nil when they set none.
 func ownPrice(p *openapi.GatewayModelPriceSettings) *modelgateway.ModelPrice {
 	if p == nil {
@@ -388,6 +428,7 @@ func ownPrice(p *openapi.GatewayModelPriceSettings) *modelgateway.ModelPrice {
 func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.GatewayModel {
 	out := openapi.GatewayModel{
 		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{}, Hidden: m.Hidden,
+		InTable: new(m.InTable()),
 		Attributes: openapi.GatewayModelAttributes{
 			ContextWindow: openapi.GatewayModelTokens{
 				Value: r.ContextWindow.Value, Source: openapi.GatewayModelSource(r.ContextWindow.Source),

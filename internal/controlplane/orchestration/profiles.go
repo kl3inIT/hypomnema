@@ -216,6 +216,9 @@ type resolved struct {
 	// accounts is the runtime of the control plane's accounts the gateway serves the model under, for a
 	// subscription's: without an active one, nothing can serve it.
 	accounts string
+	// comboAccounts are the runtimes of the accounts a combo's targets are served under (issue #2868): it needs none
+	// of them, as one target may need no account, but one freed early ends its wait.
+	comboAccounts []string
 	// fallbackFor is the Task's own profile when these are a backup's values,
 	// and fallbackUntil when that profile's accounts are free again.
 	fallbackFor   string
@@ -365,6 +368,7 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 	}
 
 	gateway, accounts := false, ""
+	var comboAccounts []string
 
 	if provider != "" {
 		row, err := q.GetProvider(ctx, provider)
@@ -374,6 +378,11 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 
 		accounts, _ = profilestore.SubscriptionRuntime(row.Kind)
 		gateway = profilestore.ThroughGateway(row.Kind)
+		if row.Kind == profilestore.ProviderModelGateway {
+			if comboAccounts, err = profilestore.ComboRuntimesTx(ctx, q, provider, model); err != nil {
+				return resolved{}, err
+			}
+		}
 
 		// An agy worker signs in with the subscription's account from its node (issue #1956): no gateway serves its
 		// model, which it names as the vendor does.
@@ -395,7 +404,7 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 	return resolved{
 		runtime: runtime, model: model,
 		effort: or(task.Effort.String, v.Effort.String), profile: v.Profile, versionID: v.ID, gateway: gateway,
-		accounts: accounts, req: requestOf(v),
+		accounts: accounts, comboAccounts: comboAccounts, req: requestOf(v),
 		explicitCPU: v.CpuRequestMillis.Valid, explicitMemory: v.MemoryRequestBytes.Valid,
 		memoryLimit: v.MemoryLimitBytes.Int64, gatewayRoute: route,
 	}, nil

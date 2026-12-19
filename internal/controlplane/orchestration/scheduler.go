@@ -309,7 +309,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		// account for its runtime was freed since (#1424) or a non-gateway
 		// entry still has an untried free account (#2866).
 		exhausted := r.rateLimitExhausted &&
-			!(r.gateway && p.freedSince(r.accounts, r.gatewayObserved)) &&
+			!(r.gateway && p.freedSince(r.freedBy(), r.gatewayObserved)) &&
 			!(!r.gateway && p.hasUntriedFreeAccount(r.runtime, r.model, r.rateLimitTriedAccounts))
 		// An entry whose Dispatch ended worker_error lately is skipped by the Tasks of its role and kind (issue #1997).
 		exhausted = exhausted || p.failedEntryUntil(r) != 0
@@ -968,7 +968,7 @@ func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task s
 		return true, true, false, nil // the wait was for the entry the routing moved it from (issue #1446)
 	}
 	since := last.SettledAt.Int64
-	stale = r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since)
+	stale = r.gateway && p.freedSince(r.freedBy(), since) && p.mayAsk(r.model, since)
 	if !stale && !r.gateway {
 		usageLimit = heldOnUsageLimit(ctx, q, p, last)
 	}
@@ -1085,7 +1085,11 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	}
 	for index := range r.chainIndex {
 		name := entryName(r.chain[index])
-		if vendor := profilestore.EntryVendor(r.chain[index]); vendor != "" && refused[vendor] {
+		vendor, err := profilestore.EntryVendorTx(ctx, q, r.chain[index])
+		if err != nil {
+			return nil, r, err
+		}
+		if vendor != "" && refused[vendor] {
 			*tried = append(*tried, name+": skipped, its vendor refused this Task")
 			continue
 		}
@@ -1100,7 +1104,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		earlier = p.sized(earlier, host)
 		// The Task's last rate limit came after the entry's: a rest of the entry that ended since is news to it, as an
 		// account freed since is (#2666). One that ended before the Task moved on is not.
-		if e, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, e.settledAt)) &&
+		if e, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.freedBy(), e.settledAt)) &&
 			!e.restEndedSince(last.SettledAt.Int64, p.now) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
