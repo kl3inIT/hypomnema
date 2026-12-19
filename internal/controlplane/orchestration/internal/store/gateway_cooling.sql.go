@@ -130,16 +130,17 @@ func (q *Queries) ListGatewayModelCoolingBefore(ctx context.Context, arg ListGat
 }
 
 const listGatewayModelTargetKinds = `-- name: ListGatewayModelTargetKinds :many
-SELECT t.upstream_model, p.kind FROM gateway_model_targets t JOIN providers p ON p.name = t.provider
+SELECT t.provider, t.upstream_model, p.kind FROM gateway_model_targets t JOIN providers p ON p.name = t.provider
 WHERE t.model = ?1 ORDER BY t.position
 `
 
 type ListGatewayModelTargetKindsRow struct {
+	Provider      string
 	UpstreamModel string
 	Kind          string
 }
 
-// The targets of a model of the gateway's own table, with the kind of each one's provider.
+// The targets of a model of the gateway's own table, in order, with the kind of each one's provider.
 func (q *Queries) ListGatewayModelTargetKinds(ctx context.Context, model string) ([]ListGatewayModelTargetKindsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listGatewayModelTargetKinds, model)
 	if err != nil {
@@ -149,7 +150,7 @@ func (q *Queries) ListGatewayModelTargetKinds(ctx context.Context, model string)
 	items := []ListGatewayModelTargetKindsRow{}
 	for rows.Next() {
 		var i ListGatewayModelTargetKindsRow
-		if err := rows.Scan(&i.UpstreamModel, &i.Kind); err != nil {
+		if err := rows.Scan(&i.Provider, &i.UpstreamModel, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

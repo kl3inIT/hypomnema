@@ -93,6 +93,17 @@ worker itself.
   a worker goes only to a node whose slice holds its learned ceiling (the largest slice of the nodes placement may choose for the Task, busy or not, when none does: not a drained, offline or named-only node, nor one the Task does not name, nor one without its tools, Task branch support or a worktree root). When a Dispatch is bound to one node (an open Conversation or a same-worktree hand-off), its CPU, memory and slice asks are capped to that node's allocatable capacity (`placement.capTo`) so VPA growth on larger nodes cannot strand it in `no_node_fits` (issue #2714; owner, 2026-12-13). Each role chain entry runs with its own effort,
   else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
   the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **A chain entry may name a gateway combo** (issue #2868): `{runtime: omp, provider: model-gateway, model: <combo>}`,
+  where the combo is a model of the gateway's table (`gateway_models`), read there with no `models:` line under the
+  gateway's provider (`CheckModelTx`, `profilestore/combo.go`). Its vendor (`EntryVendorTx`, which every vendor check
+  of the scheduler uses) and its effort (`EntryEffortTx`) are its first target's, where every request starts. A combo
+  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry. An
+  alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
+  the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
+  the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
+  (`gateway_model_cooling`, a rate-limited Task's `not_before`, an exhausted entry) ends early when an account of any
+  target's runtime is freed (`resolved.comboAccounts`, `freedBy`, `freedSince`), while placing it needs none of them
+  (`gatewayHasAccount`), as a target such as OpenCode Free has no account.
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with
   cooling code `auth` (agy's ban, a disabled or unverified account) cools its account for `auth` and takes that one
   account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, without

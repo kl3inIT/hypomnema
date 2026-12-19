@@ -162,7 +162,16 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting,
 				if err := CheckRoleEntryTx(ctx, q, entry.RoleEntry, entry.Effort); err != nil {
 					return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
 				}
-				vendors[EntryVendor(entry.RoleEntry)] = true
+				if role == "reviewer" {
+					if err := checkComboVendor(ctx, q, entry.RoleEntry); err != nil {
+						return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
+					}
+				}
+				vendor, err := EntryVendorTx(ctx, q, entry.RoleEntry)
+				if err != nil {
+					return err
+				}
+				vendors[vendor] = true
 			}
 			if role == "reviewer" && (vendors[""] || len(vendors) < 2) {
 				return fmt.Errorf("%w: reviewer/%s needs at least two identified vendors", storeerr.ErrInvalid, kind)
@@ -172,7 +181,8 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting,
 	return nil
 }
 
-// EntryVendor is the vendor of a chain entry: ModelVendor of its model named under its provider.
+// EntryVendor is the vendor of a chain entry by its name: ModelVendor of its model named under its provider. A combo's
+// is its first target's, which EntryVendorTx reads.
 func EntryVendor(entry RoleEntry) string {
 	if entry.Provider == "" {
 		return ModelVendor(entry.Runtime, entry.Model)

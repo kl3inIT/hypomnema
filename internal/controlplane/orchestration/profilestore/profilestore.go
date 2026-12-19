@@ -686,11 +686,13 @@ func CheckModelTx(ctx context.Context, q *store.Queries, runtime, provider, mode
 		return "", fmt.Errorf("%w: unknown effort %q; known: %s", storeerr.ErrInvalid, effort, strings.Join(Efforts, ", "))
 	}
 
+	var providerKind string
 	if provider != "" {
 		row, err := q.GetProvider(ctx, provider)
 		if err != nil {
 			return "", storeutil.NotFound(err, "provider", provider)
 		}
+		providerKind = row.Kind
 
 		switch {
 		case !slices.Contains(kinds, row.Kind) && GatewayOnly(runtime):
@@ -726,6 +728,17 @@ func CheckModelTx(ctx context.Context, q *store.Queries, runtime, provider, mode
 		// and LiteLLM one it does not know ("Pass model as E.g. huggingface/starcoder",
 		// litellm_core_utils/get_llm_provider_logic.py), so a provider added later never changes what it means.
 		return "", BareModel(runtime, model, fits)
+	case len(fits) == 0 && providerKind == ProviderModelGateway:
+		// A combo of the gateway's table is served under the gateway's provider without a models: line (issue #2868).
+		targets, err := comboTargetsTx(ctx, q, provider, model)
+		if err != nil {
+			return "", err
+		}
+		if len(targets) == 0 {
+			return "", fmt.Errorf("%w: provider %s does not offer model %q, and the gateway's table has no such model",
+				storeerr.ErrInvalid, provider, model)
+		}
+		return provider, nil
 	case len(fits) == 0:
 		return "", fmt.Errorf("%w: provider %s does not offer model %q", storeerr.ErrInvalid, provider, model)
 	default:

@@ -58,6 +58,18 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   request whose OpenRouter fallback list (`models`) names one (`freeFallbacks`), since OpenRouter bills the model it
   falls back to. The option is the "Free models only" switch on the provider's page, or
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
+- **Combos (issue #2868).** A combo is a model of the gateway's table whose targets fall from one provider to the
+  next, such as OpenCode Free and then OpenCode Go for the same model. A new name made in the table is bare
+  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
+  worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
+  `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
+  model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
+  table row. Every request starts at target 0; a resting target is skipped and counts as an attempt. The move happens
+  only before the first SSE event (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain
+  400 or a context-too-long. Free answers chat-only models on chat completions and Muse Ember on Responses, and Go
+  serves the client's chat request on the model's own wire, so a combo works for omp, which speaks chat completions
+  for a bare name. `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its
+  Go target. How a chain entry names one: [orchestration.md](orchestration.md).
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
   the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
@@ -179,7 +191,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
   the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for an OpenRouter
   model its catalog says is free (`prices.CatalogFree`), or, where no catalog says, a model whose name says it is
-  free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
+  free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. A model of the
+  gateway's table is priced at the target that served (issue #2868): the book's price of the served upstream first,
+  then the alias's own row unless that row is a 0 the served model does not earn, and only the served model's name
+  can make it free. A combo named `x-free` served by its paid Go target is counted at Go's price, and a paid target
+  the book has no row for stays unpriced, never 0. The model's settings show the price with its
   `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
   a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
   audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:

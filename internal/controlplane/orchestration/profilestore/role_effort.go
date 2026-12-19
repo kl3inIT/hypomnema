@@ -2,8 +2,6 @@ package profilestore
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -91,17 +89,17 @@ func ClampEffort(effort string, levels []string) string {
 }
 
 // EntryEffortTx is the effort a Task runs an entry with when it asks for effort: the level an Antigravity variant
-// states, else the nearest level its runtime and model take (ClampEffort). An entry whose provider cannot be read
-// keeps the effort; CheckRoleEntryTx refuses it.
+// states, else the nearest level its runtime and model take (ClampEffort), a combo's first target's model's (issue
+// #2868). An entry whose provider cannot be read keeps the effort; CheckRoleEntryTx refuses it.
 func EntryEffortTx(ctx context.Context, q *store.Queries, entry RoleEntry, effort string) (string, error) {
-	row, err := q.GetProvider(ctx, entry.Provider)
+	kind, model, ok, err := entryTargetTx(ctx, q, entry)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return effort, nil
 	case err != nil:
-		return "", fmt.Errorf("reading provider %s: %w", entry.Provider, err)
+		return "", err
+	case !ok:
+		return effort, nil
 	}
-	levels, variant := entryEfforts(entry.Runtime, row.Kind, entry.Model)
+	levels, variant := entryEfforts(entry.Runtime, kind, model)
 	if variant != "" {
 		return variant, nil
 	}
@@ -114,11 +112,14 @@ func checkEntryEffort(ctx context.Context, q *store.Queries, entry RoleEntry, ef
 	if effort == "" {
 		return nil
 	}
-	row, err := q.GetProvider(ctx, entry.Provider)
-	if err != nil {
-		return fmt.Errorf("reading provider %s: %w", entry.Provider, err)
+	kind, model, ok, err := entryTargetTx(ctx, q, entry)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("reading provider %s: %w", entry.Provider, storeerr.ErrNotFound)
 	}
-	levels, variant := entryEfforts(entry.Runtime, row.Kind, entry.Model)
+	levels, variant := entryEfforts(entry.Runtime, kind, model)
 	switch {
 	case variant != "" && effort != variant:
 		return fmt.Errorf("%w: model %s states its own effort %s; effort %s disagrees with it", storeerr.ErrInvalid,

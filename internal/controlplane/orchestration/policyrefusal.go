@@ -181,8 +181,13 @@ func resolveRefusalFallback(ctx context.Context, q *store.Queries, task store.Ta
 		return resolved{}, false, err
 	}
 
+	vendors, err := entryVendors(ctx, q, current)
+	if err != nil {
+		return resolved{}, false, err
+	}
+
 	return resolveNextEntry(ctx, q, task, stored, current, version, at, open, func(e profilestore.RoleEntry) bool {
-		vendor := profilestore.EntryVendor(e)
+		vendor := vendors[e]
 		return vendor == "" || refused[vendor]
 	})
 }
@@ -261,11 +266,24 @@ func refusedVendors(ctx context.Context, q *store.Queries, last store.Dispatch) 
 	}
 }
 
+// entryVendors is the vendor of each entry of a chain (profilestore.EntryVendorTx).
+func entryVendors(ctx context.Context, q *store.Queries, chain []profilestore.RoleEntry,
+) (map[profilestore.RoleEntry]string, error) {
+	vendors := make(map[profilestore.RoleEntry]string, len(chain))
+	for _, e := range chain {
+		vendor, err := profilestore.EntryVendorTx(ctx, q, e)
+		if err != nil {
+			return nil, err
+		}
+		vendors[e] = vendor
+	}
+	return vendors, nil
+}
+
 func dispatchVendor(ctx context.Context, q *store.Queries, d store.Dispatch) (string, error) {
 	if d.RoleChain != "" {
 		if stored, err := dispatchRoleChain(d); err == nil {
-			entry := stored[d.ChainEntry.Int64-1]
-			return profilestore.EntryVendor(entry), nil
+			return profilestore.EntryVendorTx(ctx, q, stored[d.ChainEntry.Int64-1])
 		}
 	}
 

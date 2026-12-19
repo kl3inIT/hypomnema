@@ -15,7 +15,8 @@ import (
 // price reckons a request's cost when it is recorded, as Coder snapshots a cost
 // on its usage row (aibridgedserver/cost.go), at the price priceOf gives: the
 // model's own, a free provider's 0, the price book's (the model asked for
-// first, then the provider's, under the provider's vendor), a free model's 0
+// first, then the provider's, under the provider's vendor; the served model
+// first for a model of the gateway's table, issue #2868), a free model's 0
 // (issue #2405). A provider that cannot be read leaves the vendor to the
 // model's name.
 //
@@ -67,8 +68,9 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 		}
 	}
 
-	p, _, ok := priceOf(s.ownPrice(ctx, u.Model), free, s.catalogFree(ctx, kind, u.UpstreamModel), kind, u.Model,
-		u.UpstreamModel)
+	own, table := s.ownPrice(ctx, u.Model)
+
+	p, _, ok := priceOf(own, free, s.catalogFree(ctx, kind, u.UpstreamModel), kind, u.Model, u.UpstreamModel, table)
 	if !ok {
 		return
 	}
@@ -88,19 +90,19 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 }
 
 // ownPrice is the price a model of the gateway's table sets for itself (issue #2405), nil when it sets none or the
-// name is not in the table.
-func (s *Service) ownPrice(ctx context.Context, name string) *ModelPrice {
+// name is not in the table; table reports whether it is.
+func (s *Service) ownPrice(ctx context.Context, name string) (own *ModelPrice, table bool) {
 	row, err := s.read().GetGatewayModel(ctx, name)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	var in modelSource
 	if yaml.Unmarshal([]byte(row.Source), &in) != nil {
-		return nil
+		return nil, true
 	}
 
-	return in.Price
+	return in.Price, true
 }
 
 // priceUnits prices a request by its amount of a unit, in thousandths of it.

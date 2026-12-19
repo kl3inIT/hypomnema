@@ -65,6 +65,11 @@ var servedKinds = slices.Sorted(maps.Keys(chatAdapters))
 // A public model name may carry a vendor-style path, as "cx/gpt-6.1-sol".
 var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 
+// newModelNamePattern is the name a model made in the table now takes (issue #2868): bare, as 9router checks a combo's
+// name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/). A slash would read as "<provider>/<model>" to a worker's
+// wire (profilestore.ModelAPITx); a name the table already holds with one stays.
+var newModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Target is one place a model is served from.
@@ -85,7 +90,7 @@ type Model struct {
 	// Attributes are what the YAML sets of the model's attributes; Resolve
 	// gives them with models.dev's for the rest.
 	Attributes Attributes
-	// Source is the YAML as applied.
+	// Source is the YAML as applied; empty for a subscription's model, which has no row in the table.
 	Source    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -300,6 +305,10 @@ func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, now int64) er
 	return nil
 }
 
+// InTable reports whether the model is a row of the gateway's table, an alias or a combo the owner made, rather than a
+// subscription's own "<provider>/<model>".
+func (m Model) InTable() bool { return m.Source != "" }
+
 type modelSource struct {
 	Name       string `yaml:"name"`
 	Capability string `yaml:"capability"`
@@ -336,6 +345,17 @@ func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) 
 		return Model{}, fmt.Errorf("%w: capability is %s", ErrInvalid, CapabilityChat)
 	case len(in.Targets) == 0:
 		return Model{}, fmt.Errorf("%w: a model needs at least one target", ErrInvalid)
+	}
+
+	if !newModelNamePattern.MatchString(in.Name) {
+		exists, err := s.inTable(ctx, in.Name)
+		if err != nil {
+			return Model{}, err
+		}
+
+		if !exists {
+			return Model{}, fmt.Errorf("%w: a new model's name is letters, digits and . _ -, with no slash", ErrInvalid)
+		}
 	}
 
 	for i, t := range in.Targets {
@@ -377,6 +397,19 @@ func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) 
 	}
 
 	return s.GetModel(ctx, in.Name)
+}
+
+// inTable reports whether the gateway's table holds a model of the name.
+func (s *Service) inTable(ctx context.Context, name string) (bool, error) {
+	_, err := s.read().GetGatewayModel(ctx, name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading model %q: %w", name, err)
+	default:
+		return true, nil
+	}
 }
 
 // checkTarget returns the kind of a target's provider, or why it cannot be

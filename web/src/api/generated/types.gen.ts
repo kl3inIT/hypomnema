@@ -5702,11 +5702,22 @@ export type GatewayModelTarget = {
   upstream_model: string;
 };
 
+export type GatewayModelPut = {
+  /**
+   * Where the model is served from, tried in order.
+   */
+  targets: Array<GatewayModelTarget>;
+};
+
 export type GatewayModel = {
   /**
    * What a client calls the model.
    */
   name: string;
+  /**
+   * The model is a row of the gateway's table, an alias or a combo the owner made (issue #2868), rather than a subscription's own "<provider>/<model>"; only such a model can be given targets or deleted.
+   */
+  in_table?: boolean;
   /**
    * The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a name made in the table.
    */
@@ -13756,6 +13767,66 @@ export type ListGatewayModelsResponses = {
 };
 
 export type ListGatewayModelsResponse = ListGatewayModelsResponses[keyof ListGatewayModelsResponses];
+
+export type DeleteGatewayModelData = {
+  body?: never;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type DeleteGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteGatewayModelError = DeleteGatewayModelErrors[keyof DeleteGatewayModelErrors];
+
+export type DeleteGatewayModelResponses = {
+  /**
+   * The model is no longer served.
+   */
+  204: void;
+};
+
+export type DeleteGatewayModelResponse = DeleteGatewayModelResponses[keyof DeleteGatewayModelResponses];
+
+export type PutGatewayModelData = {
+  body: GatewayModelPut;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type PutGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutGatewayModelError = PutGatewayModelErrors[keyof PutGatewayModelErrors];
+
+export type PutGatewayModelResponses = {
+  /**
+   * The model, its attributes resolved again.
+   */
+  200: GatewayModel;
+};
+
+export type PutGatewayModelResponse = PutGatewayModelResponses[keyof PutGatewayModelResponses];
 
 export type SetGatewayModelAttributesData = {
   body: GatewayModelSettings;
