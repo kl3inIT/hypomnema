@@ -144,14 +144,9 @@ func TestAnAgyWorkerThatMeetsAQuotaOrABanCoolsItsAccount(t *testing.T) {
 
 			w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})
 
-			// After a ban the first Task goes on at once under the other account too (issue #2401); after a quota it
-			// waits for its own.
+			// After a ban or a quota the first Task goes on at once under the other account too (issues #2401, #2859).
 			next := w.schedule().Created
-			want := 1
-			if c.code == CoolingAuth {
-				want = 2
-			}
-			require.Len(t, next, want)
+			require.Len(t, next, 2)
 			for _, id := range next {
 				assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(id).ConversationID).AccountRef,
 					"the cooling account is passed over")
@@ -292,13 +287,12 @@ func TestReviewHeldTaskWithOrdinaryThrottleIgnoresUnrelatedQuota(t *testing.T) {
 		"fresh task C will run once account A's ordinary throttle ends, not usage_limit")
 }
 
-// Scenario (issue #2027, review round 2 P2): a native agy Task hits a 3-hour usage limit and is held on its own
-// account while a second account is still free. Because the Task must continue on its own account, it reports
-// usage_limit even though the other account is usable.
+// Scenario (issue #2027, review round 2 P2; replaced by issue #2859): a native agy Task hits a 3-hour usage limit
+// while a second account is free. It hands off to that account instead of waiting for its own reset.
 func TestReviewQuotaOnOwnAccountWithAnotherUsableAccount(t *testing.T) {
 	t.Parallel()
 
-	w, _ := newAgyWorld(t, 2)
+	w, accounts := newAgyWorld(t, 2)
 	made := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})
 
 	created := w.schedule().Created
@@ -311,9 +305,11 @@ func TestReviewQuotaOnOwnAccountWithAnotherUsableAccount(t *testing.T) {
 		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
-	w.schedule()
-	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
-		"held Task waits on its own account's 3-hour usage limit even when another account is free")
+	next := w.schedule().Created
+	require.Len(t, next, 1, "wait: %s", w.task(made[0].ID).WaitingReason)
+	d := w.dispatchOf(next[0])
+	assert.Equal(t, made[0].ID, d.TaskID)
+	assert.Equal(t, accounts[1].ID, w.conversation(d.ConversationID).AccountRef, "the free account takes it over")
 }
 
 // Scenario (issue #2027, review round 3 / #2040): a genuine usage_limit stays counted until its reset passes,

@@ -89,7 +89,7 @@ func TestUsageLimitHandsOffForPinnedAndLastEntryTasks(t *testing.T) {
 func TestUsageLimitTaskFallsDownChainWhenSiblingIsBusy(t *testing.T) {
 	t.Parallel()
 
-	w, accounts, nodes := newAgyChainWorld(t, 2, "node_agy")
+	w, accounts, agy := newAgyOpusWorld(t, 2)
 	resumed := w.tasks(NewTask{Ref: "resumed", Kind: "narrow", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
@@ -102,7 +102,8 @@ func TestUsageLimitTaskFallsDownChainWhenSiblingIsBusy(t *testing.T) {
 	require.Len(t, quota, 1)
 	usageLimited(t, w, quota[0])
 
-	busy := make([]NewTask, agyWorkersPerAccount)
+	// The pinned quota Task hands off to B and takes one of its slots; two more fill it.
+	busy := make([]NewTask, agyWorkersPerAccount-1)
 	for i := range busy {
 		busy[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
 	}
@@ -119,10 +120,10 @@ func TestUsageLimitTaskFallsDownChainWhenSiblingIsBusy(t *testing.T) {
 	assert.Equal(t, ReasonUsageLimit, strings.SplitN(w.task(resumed.ID).WaitingReason, "\n", 2)[0])
 
 	w.advance(EntryFullWait)
-	w.aliveAll(nodes...)
+	w.aliveAll(agy)
 	next := w.schedule().Created
 	require.Len(t, next, 1)
 	d := w.dispatchOf(next[0])
 	assert.Equal(t, resumed.ID, d.TaskID)
-	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", d.Model, "the next entry of its chain")
 }

@@ -248,6 +248,8 @@ func TestReview2068MixedCooldownText(t *testing.T) {
 		Class: FailureRateLimited, ResetsAt: &resets,
 		Result: Result{Summary: "agy: the account is out of use", CoolingCode: CoolingUsageLimit},
 	}))
+	// The limited Task is dropped so it does not take the other account over (issue #2859).
+	require.NoError(t, w.s.CancelTask(t.Context(), w.dispatchOf(created[0]).TaskID, AddressOwner))
 
 	made := make([]NewTask, agyWorkersPerAccount+1)
 	for i := range made {
@@ -284,6 +286,8 @@ func TestAllCoolingAgyAccountsFallDownChain(t *testing.T) {
 			Class: FailureRateLimited, ResetsAt: &resets,
 			Result: Result{Summary: "agy: the account is out of use", CoolingCode: CoolingUsageLimit},
 		}))
+		// The limited Task is dropped so it does not take the other account over (issue #2859).
+		require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	}
 
 	resets1 := t0.Add(2 * time.Hour)
@@ -389,7 +393,8 @@ func TestNotFullAgyEntryLowMemoryHostWaits(t *testing.T) {
 
 // Issue #2092: a Task resuming a session bound to its own account keeps that account's wait reason (usage_limit when
 // its account rests on quota, accounts_cooling when its account is busy) and does not take the entry-wide full reason
-// or its EntryFullWait fall-down; Tasks not bound to an account keep both.
+// or its EntryFullWait fall-down; Tasks not bound to an account keep both. An account on usage_limit holds no Task
+// on a full entry: its Task falls down the chain too (issue #2859).
 func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 	t.Parallel()
 
@@ -405,7 +410,9 @@ func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 	t.Run("two accounts: resumed keeps usage_limit, fresh shows busy and falls down", func(t *testing.T) {
 		t.Parallel()
 
-		w, accounts, nodes := newAgyChainWorld(t, 2, "node_agy")
+		// Its node runs claude too: a hand-off of a started Task stays in its worktree, on its node.
+		w, accounts, agy := newAgyOpusWorld(t, 2)
+		nodes := []Node{agy}
 		resumed := w.tasks(NewTask{Ref: "resumed", Kind: "narrow", Spec: "work"})[0]
 		created := w.schedule().Created
 		require.Len(t, created, 1)
@@ -415,7 +422,6 @@ func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
 
 		// Meanwhile account A hits usage_limit and account B runs agyWorkersPerAccount workers.
-		// Pinned so quotaHit itself is held by not_before rather than handing off to account B (#2859).
 		quotaHit := w.tasks(NewTask{Ref: "quota", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "work"})[0]
 		quotaCreated := w.schedule().Created
 		require.Len(t, quotaCreated, 1)
@@ -426,7 +432,7 @@ func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 			ResetsAt: &resets,
 			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 		}))
-		_ = quotaHit
+		require.NoError(t, w.s.CancelTask(t.Context(), quotaHit.ID, AddressOwner)) // else it takes account B over (#2859)
 
 		busySpecs := make([]NewTask, agyWorkersPerAccount)
 		for i := range busySpecs {
@@ -449,19 +455,24 @@ func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
 		assert.Equal(t, "ag/gemini-4-neon-high: 3 of 3 busy on 1 account, 1 cooling", w.task(fresh.ID).WaitingReason,
 			"unbound Task reports the full entry")
 
-		// After EntryFullWait, only the unbound Task falls down its chain; the resumed Task stays on account A.
+		// After EntryFullWait both fall down their chain: account A rests on usage_limit, so it holds no Task on a full
+		// entry (issue #2859). Until then the resumed Task keeps showing usage_limit.
 		w.advance(EntryFullWait)
 		w.aliveAll(nodes...)
 		next := w.schedule().Created
-		require.Len(t, next, 1)
-		d := w.dispatchOf(next[0])
-		assert.Equal(t, fresh.ID, d.TaskID)
-		assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
-		require.NotNil(t, d.ChainEntry)
-		assert.Equal(t, 2, *d.ChainEntry)
-
-		assert.Equal(t, TaskReady, w.task(resumed.ID).Status)
-		assert.Equal(t, ReasonUsageLimit, w.task(resumed.ID).WaitingReason)
+		require.Len(t, next, 2)
+		fell := map[string]Dispatch{}
+		for _, id := range next {
+			d := w.dispatchOf(id)
+			fell[d.TaskID] = d
+		}
+		for _, id := range []string{resumed.ID, fresh.ID} {
+			d, ok := fell[id]
+			require.True(t, ok, "task %s fell down its chain", id)
+			assert.Equal(t, "claude-subscription/claude-opus-5-5", d.Model)
+			require.NotNil(t, d.ChainEntry)
+			assert.Equal(t, 2, *d.ChainEntry)
+		}
 	})
 
 	t.Run("one account busy: resumed stays on own account, fresh shows busy and falls down", func(t *testing.T) {

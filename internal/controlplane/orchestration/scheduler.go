@@ -334,12 +334,15 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// on memory too (issue #2074): the entry has no room before a host does. A Task resuming a session bound to
 			// its own account waits on that account instead (issue #2092). Other waits that do not end by themselves
 			// are left as they were.
-			bound := false
+			bound, onLimit := false, false
 			if spec == nil && !r.gateway && p.full(r.runtime) {
 				bound, err = taskBoundToAccount(ctx, q, p, task, r)
 				if err != nil {
 					return err
 				}
+				// An account resting on usage_limit shows its reason but does not hold its Task on a full entry
+				// (issue #2859).
+				onLimit = bound && taskOnUsageLimit(ctx, q, p, task)
 			}
 			// A Task waiting for the node it names says so, however busy its accounts are (issue #2297).
 			full := spec == nil && !r.gateway && !bound && p.full(r.runtime) &&
@@ -348,7 +351,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
-			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount || full)
+			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 &&
+				(reason == "" || reason == ReasonNoAccount || full || onLimit)
 			if triedChain {
 				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, reason, &tried)
 				if err != nil {
@@ -984,6 +988,11 @@ func taskBoundToAccount(ctx context.Context, q *store.Queries, p *placement, tas
 		return false, err
 	}
 	return p.boundToOwnAccount(conv, open, r), nil
+}
+
+func taskOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task) bool {
+	conv, _, err := openConversation(ctx, q, task.ID)
+	return err == nil && p.accountOnUsageLimit(conv.Runtime, conv.AccountRef)
 }
 
 // taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's
