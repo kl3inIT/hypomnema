@@ -3,6 +3,7 @@
 package subscription
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -149,6 +151,8 @@ type GoogleAIUltra struct {
 	// peruserquota scope (decolua/9router google-ai-plan.js:65,77-80,94-102; #2546).
 	reconsentMu sync.Mutex
 	reconsent   googleAIUltraReconsent
+
+	logger *slog.Logger
 }
 
 type googleAIUltraReconsent struct {
@@ -202,6 +206,8 @@ func NewGoogleAIUltra(opt GoogleAIUltraOptions, clock platform.Clock) *GoogleAIU
 
 // setTransport puts the vendor's calls behind the egress transport (issue #1825).
 func (g *GoogleAIUltra) setTransport(rt http.RoundTripper) { g.client.Transport = rt }
+
+func (g *GoogleAIUltra) setLogger(l *slog.Logger) { g.logger = l }
 
 // Runtime implements Vendor.
 func (g *GoogleAIUltra) Runtime() string { return ProviderGoogleAIUltra }
@@ -593,9 +599,9 @@ func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel,
 			Output:      googleAIUltraMaxOutput,
 		}
 
-		if remaining, resetsAt, _, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
-			model.Remaining = remaining
-			model.ResetsAt = resetsAt
+		if res := g.fetchModelQuota(ctx, token.AccessToken, spec.id); res.ok {
+			model.Remaining = res.remaining
+			model.ResetsAt = res.resetsAt
 		}
 
 		models = append(models, model)
@@ -612,47 +618,78 @@ func (g *GoogleAIUltra) Limits(ctx context.Context, token Token) ([]Window, erro
 	}
 
 	badStatus := 0
+	probes := make([]googleAIUltraQuotaResult, 0, len(googleAIUltraCatalog))
 
 	for _, spec := range googleAIUltraCatalog {
-		remaining, resetsAt, status, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id)
-		if ok {
+		res := g.fetchModelQuota(ctx, token.AccessToken, spec.id)
+		if res.ok {
 			return []Window{{
 				Name:        WindowMonth,
-				UsedPercent: math.Round((1-remaining)*1000) / 10,
-				ResetsAt:    resetsAt,
+				UsedPercent: math.Round((1-res.remaining)*1000) / 10,
+				ResetsAt:    res.resetsAt,
 			}}, nil
 		}
 
-		if status != 0 && (status == http.StatusUnauthorized || badStatus == 0) {
-			badStatus = status
+		probes = append(probes, res)
+
+		if res.status != 0 && res.status != http.StatusOK &&
+			(res.status == http.StatusUnauthorized || badStatus == 0) {
+			badStatus = res.status
 		}
+	}
+
+	summary := formatGoogleAIUltraQuotaProbes(probes)
+	if g.logger != nil {
+		g.logger.InfoContext(ctx, "google ai ultra limits returned no quota",
+			slog.String("event", "subscription.google_ai_ultra_limits_empty"),
+			slog.String("account_id", token.AccountID),
+			slog.Int("status", badStatus),
+			slog.String("detail", summary),
+		)
 	}
 
 	switch badStatus {
 	case http.StatusUnauthorized:
-		return nil, errors.New("google ai ultra authentication failed: reconnect the account")
+		return nil, fmt.Errorf("google ai ultra authentication failed: reconnect the account (%s)", summary)
 	case http.StatusForbidden:
-		return nil, errors.New("this Google account doesn't have an eligible Google AI Ultra plan")
+		return nil, fmt.Errorf("this Google account doesn't have an eligible Google AI Ultra plan (%s)", summary)
 	case 0:
-		return nil, errors.New("google ai ultra returned no quota data")
+		return nil, fmt.Errorf("google ai ultra returned no quota data (%s)", summary)
 	default:
-		return nil, fmt.Errorf("google ai ultra quota error (%d)", badStatus)
+		return nil, fmt.Errorf("google ai ultra quota error (%d): %s", badStatus, summary)
 	}
 }
 
+type googleAIUltraQuotaItem struct {
+	Type                string          `json:"type"`
+	ResetTime           json.RawMessage `json:"resetTime"`
+	RemainingPercentage any             `json:"remainingPercentage"`
+}
+
 type googleAIUltraQuotaResponse struct {
-	QuotaItems []struct {
-		Type                string `json:"type"`
-		ResetTime           string `json:"resetTime"`
-		RemainingPercentage any    `json:"remainingPercentage"`
-	} `json:"quotaItems"`
+	QuotaItems []*googleAIUltraQuotaItem `json:"quotaItems"`
+}
+
+type googleAIUltraQuotaResult struct {
+	model     string
+	remaining float64
+	resetsAt  time.Time
+	status    int
+	ok        bool
+	errClass  string
+	errText   string
+	topKeys   []string
+	itemCount int // -1 when not measured
 }
 
 func (g *GoogleAIUltra) fetchModelQuota(
 	ctx context.Context, accessToken, modelID string,
-) (remaining float64, resetsAt time.Time, status int, ok bool) {
+) googleAIUltraQuotaResult {
+	res := googleAIUltraQuotaResult{model: modelID, remaining: -1, itemCount: -1}
 	if strings.TrimSpace(accessToken) == "" {
-		return -1, time.Time{}, 0, false
+		res.errClass = "request"
+		res.errText = "empty access token"
+		return res
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, limitsTimeout)
@@ -662,7 +699,9 @@ func (g *GoogleAIUltra) fetchModelQuota(
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return -1, time.Time{}, 0, false
+		res.errClass = "request"
+		res.errText = sanitizeQuotaErr(err, accessToken)
+		return res
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -671,29 +710,57 @@ func (g *GoogleAIUltra) fetchModelQuota(
 
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return -1, time.Time{}, 0, false
+		res.errClass = "transport"
+		res.errText = sanitizeQuotaErr(err, accessToken)
+		return res
 	}
 	defer resp.Body.Close() //nolint:errcheck // read only
 
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLimitsBytes))
-		return -1, time.Time{}, resp.StatusCode, false
-	}
+	res.status = resp.StatusCode
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLimitsBytes))
 	if err != nil {
-		return -1, time.Time{}, 0, false
+		res.errClass = "read"
+		res.errText = sanitizeQuotaErr(err, accessToken)
+		return res
+	}
+
+	res.topKeys = topLevelJSONKeys(body)
+
+	if resp.StatusCode != http.StatusOK {
+		return res
+	}
+
+	if len(bytes.TrimSpace(body)) == 0 {
+		res.errClass = "json"
+		res.errText = "empty body"
+		res.itemCount = 0
+		return res
 	}
 
 	var parsed googleAIUltraQuotaResponse
-	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.QuotaItems) == 0 {
-		return -1, time.Time{}, 0, false
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		res.errClass = "json"
+		res.errText = describeQuotaJSONErr(err)
+		return res
+	}
+
+	items := make([]*googleAIUltraQuotaItem, 0, len(parsed.QuotaItems))
+	for _, item := range parsed.QuotaItems {
+		if item != nil {
+			items = append(items, item)
+		}
+	}
+
+	res.itemCount = len(items)
+	if len(items) == 0 {
+		return res
 	}
 
 	// Pick the TOKENS item if present, else the first item; proto3 JSON omits
 	// zero values so a nil remainingPercentage means 0% remaining.
-	chosen := parsed.QuotaItems[0]
-	for _, item := range parsed.QuotaItems[1:] {
+	chosen := items[0]
+	for _, item := range items[1:] {
 		if strings.EqualFold(item.Type, "TOKENS") {
 			chosen = item
 			break
@@ -701,9 +768,97 @@ func (g *GoogleAIUltra) fetchModelQuota(
 	}
 
 	pct := parseQuotaPercent(chosen.RemainingPercentage)
-	frac := math.Max(0, math.Min(1, pct/100.0))
+	res.remaining = math.Max(0, math.Min(1, pct/100.0))
+	res.resetsAt = resetTime(chosen.ResetTime)
+	res.ok = true
 
-	return frac, parseResetRFC3339(chosen.ResetTime), http.StatusOK, true
+	return res
+}
+
+func topLevelJSONKeys(body []byte) []string {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil || len(obj) == 0 {
+		return nil
+	}
+
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	return keys
+}
+
+// describeQuotaJSONErr names a JSON failure by kind, offset and type only: the
+// decoder's own text and UnmarshalTypeError.Value carry response-body bytes.
+func describeQuotaJSONErr(err error) string {
+	var syn *json.SyntaxError
+	if errors.As(err, &syn) {
+		return fmt.Sprintf("malformed JSON at offset %d", syn.Offset)
+	}
+
+	var typ *json.UnmarshalTypeError
+	if errors.As(err, &typ) {
+		return fmt.Sprintf("unexpected JSON type %s at offset %d", typ.Type, typ.Offset)
+	}
+
+	return "invalid JSON"
+}
+
+func sanitizeQuotaErr(err error, accessToken string) string {
+	if err == nil {
+		return ""
+	}
+
+	var msg string
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		cleanURL := urlErr.URL
+		if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+			u.RawQuery = ""
+			u.Fragment = ""
+			u.User = nil
+			cleanURL = u.String()
+		}
+		msg = fmt.Sprintf("%s %q: %v", urlErr.Op, cleanURL, urlErr.Err)
+	} else {
+		msg = err.Error()
+	}
+
+	if tok := strings.TrimSpace(accessToken); tok != "" {
+		msg = strings.ReplaceAll(msg, tok, "[redacted]")
+	}
+
+	return strings.TrimSpace(msg)
+}
+
+func formatGoogleAIUltraQuotaProbes(probes []googleAIUltraQuotaResult) string {
+	parts := make([]string, 0, len(probes))
+	for _, p := range probes {
+		var fields []string
+		if p.status != 0 {
+			fields = append(fields, fmt.Sprintf("status=%d", p.status))
+		}
+		if p.errClass != "" {
+			fields = append(fields, p.errClass+"="+p.errText)
+		}
+		if p.status != 0 {
+			fields = append(fields, "keys=["+strings.Join(p.topKeys, ",")+"]")
+			count := "unknown"
+			if p.itemCount >= 0 {
+				count = strconv.Itoa(p.itemCount)
+			}
+			fields = append(fields, "quotaItems="+count)
+		}
+		parts = append(parts, p.model+": "+strings.Join(fields, " "))
+	}
+
+	return strings.Join(parts, "; ")
 }
 
 func parseQuotaPercent(v any) float64 {

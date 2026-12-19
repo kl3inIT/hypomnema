@@ -3,9 +3,11 @@
 package subscription_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -402,6 +404,232 @@ func TestGoogleAIUltra9RouterUsageCatalogStringPercentAndErrors(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		}
+	})
+}
+
+// TestGoogleAIUltraLimitsQuotaShapesAndDiagnostics pins the quota response
+// shapes from decolua/9router (open-sse/services/usage/google-ai-plan.js at
+// 61d3e1b3d2) and luqman-v1/9router-go
+// (internal/handlers/dashboard/usage_google_ai_plan.go at 3954d169), plus the
+// safe per-model diagnostic detail and logging when no model yields quota.
+func TestGoogleAIUltraLimitsQuotaShapesAndDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	clock := &fakeClock{now: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
+	resetStr := "2026-12-31T08:00:00Z"
+	resetTime, err := time.Parse(time.RFC3339, resetStr)
+	require.NoError(t, err)
+
+	t.Run("omitted remainingPercentage yields 100 percent used with reset time", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{
+				name: "RFC3339 resetTime",
+				body: `{"quotaItems":[{"type":"TOKENS","resetTime":"` + resetStr + `"}]}`,
+			},
+			{
+				name: "numeric resetTime and null leading entry",
+				body: `{"quotaItems":[null,{"type":"TOKENS","resetTime":1798704000}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer google.Close()
+
+				vendor := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+					ClientID:     ultraTestClientID,
+					UsageBaseURL: google.URL,
+				}, clock)
+
+				windows, err := vendor.Limits(t.Context(), subscription.Token{AccessToken: "tok"})
+				require.NoError(t, err)
+				require.Len(t, windows, 1)
+				assert.Equal(t, subscription.WindowMonth, windows[0].Name)
+				assert.InDelta(t, 100.0, windows[0].UsedPercent, 1e-6)
+				assert.Equal(t, resetTime, windows[0].ResetsAt)
+			})
+		}
+	})
+
+	t.Run("string and numeric remainingPercentage", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name     string
+			body     string
+			wantUsed float64
+		}{
+			{
+				name:     "numeric percentage",
+				body:     `{"quotaItems":[{"type":"TOKENS","remainingPercentage":75.5,"resetTime":"` + resetStr + `"}]}`,
+				wantUsed: 24.5,
+			},
+			{
+				name:     "string percentage",
+				body:     `{"quotaItems":[{"type":"TOKENS","remainingPercentage":"75","resetTime":"` + resetStr + `"}]}`,
+				wantUsed: 25.0,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer google.Close()
+
+				vendor := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+					ClientID:     ultraTestClientID,
+					UsageBaseURL: google.URL,
+				}, clock)
+
+				windows, err := vendor.Limits(t.Context(), subscription.Token{AccessToken: "tok"})
+				require.NoError(t, err)
+				require.Len(t, windows, 1)
+				assert.Equal(t, subscription.WindowMonth, windows[0].Name)
+				assert.InDelta(t, tc.wantUsed, windows[0].UsedPercent, 1e-6)
+				assert.Equal(t, resetTime, windows[0].ResetsAt)
+			})
+		}
+	})
+
+	t.Run("empty or omitted body reports safe per-model detail", func(t *testing.T) {
+		t.Parallel()
+
+		const secretToken = "tok-ultra-secret-do-not-leak"
+
+		for _, tc := range []struct {
+			name         string
+			body         string
+			wantContains []string
+			wantAbsent   []string
+		}{
+			{
+				name:         "empty body",
+				body:         "",
+				wantContains: []string{"gemini-3.5-flash-lite:", "status=200", "json=empty body", "quotaItems=0"},
+				wantAbsent:   []string{secretToken},
+			},
+			{
+				name:         "omitted quotaItems",
+				body:         `{}`,
+				wantContains: []string{"gemini-3.5-flash-lite:", "status=200", "keys=[]", "quotaItems=0"},
+				wantAbsent:   []string{secretToken},
+			},
+			{
+				name:         "unexpected top-level keys omit values",
+				body:         `{"unexpected":"body-secret-value","other":123}`,
+				wantContains: []string{"gemini-4-neon:", "status=200", "keys=[other,unexpected]", "quotaItems=0"},
+				wantAbsent:   []string{"body-secret-value", secretToken},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer google.Close()
+
+				var logs bytes.Buffer
+				vendor := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+					ClientID:     ultraTestClientID,
+					UsageBaseURL: google.URL,
+				}, clock)
+				_ = subscription.New(nil, nil, clock, slog.New(slog.NewJSONHandler(&logs, nil)), vendor)
+
+				_, err := vendor.Limits(t.Context(), subscription.Token{
+					AccountID:   "acc_ultra_1",
+					AccessToken: secretToken,
+				})
+				require.Error(t, err)
+
+				for _, want := range tc.wantContains {
+					assert.Contains(t, err.Error(), want)
+				}
+				for _, absent := range tc.wantAbsent {
+					assert.NotContains(t, err.Error(), absent)
+				}
+
+				logged := logs.String()
+				assert.Contains(t, logged, "subscription.google_ai_ultra_limits_empty")
+				assert.Contains(t, logged, "quotaItems=0")
+				for _, absent := range tc.wantAbsent {
+					assert.NotContains(t, logged, absent)
+				}
+			})
+		}
+	})
+
+	t.Run("400 for one model is skipped when another returns 200", func(t *testing.T) {
+		t.Parallel()
+
+		google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/gemini-3.5-flash-lite:getUsagePerUserQuota") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"not supported for per-user quota"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(
+				`{"quotaItems":[{"type":"TOKENS","remainingPercentage":80,"resetTime":"` + resetStr + `"}]}`,
+			))
+		}))
+		defer google.Close()
+
+		vendor := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+			ClientID:     ultraTestClientID,
+			UsageBaseURL: google.URL,
+		}, clock)
+
+		windows, err := vendor.Limits(t.Context(), subscription.Token{AccessToken: "tok"})
+		require.NoError(t, err)
+		require.Len(t, windows, 1)
+		assert.Equal(t, subscription.WindowMonth, windows[0].Name)
+		assert.InDelta(t, 20.0, windows[0].UsedPercent, 1e-6)
+		assert.Equal(t, resetTime, windows[0].ResetsAt)
+	})
+
+	t.Run("transport error reports sanitized per-model detail and logs once", func(t *testing.T) {
+		t.Parallel()
+
+		const secretToken = "tok-transport-secret"
+
+		closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		closedURL := closed.URL
+		closed.Close()
+
+		var logs bytes.Buffer
+		vendor := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+			ClientID:     ultraTestClientID,
+			UsageBaseURL: closedURL,
+		}, clock)
+		_ = subscription.New(nil, nil, clock, slog.New(slog.NewJSONHandler(&logs, nil)), vendor)
+
+		_, err := vendor.Limits(t.Context(), subscription.Token{
+			AccountID:   "acc_ultra_2",
+			AccessToken: secretToken,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "gemini-3.5-flash-lite: transport=")
+		assert.Contains(t, err.Error(), "gemini-4-neon: transport=")
+		assert.NotContains(t, err.Error(), secretToken)
+
+		logged := logs.String()
+		assert.Contains(t, logged, "subscription.google_ai_ultra_limits_empty")
+		assert.Contains(t, logged, "transport=")
+		assert.NotContains(t, logged, secretToken)
 	})
 }
 
