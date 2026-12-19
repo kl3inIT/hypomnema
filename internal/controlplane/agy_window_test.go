@@ -36,14 +36,14 @@ func TestAnAgyServedModelsWindowReachesAWorker(t *testing.T) {
 	gw := initGateway(ctx, Config{}, pool, svc, secrets, logger)
 
 	const (
-		argon = "antigravity-subscription/gemini-4-argon-high"
-		pro   = "antigravity-subscription/gemini-3.1-pro-high"
-		opus  = "antigravity-subscription/claude-opus-5-5-high"
+		argon = "gemini-4-argon-high"
+		pro   = "gemini-3.1-pro-high"
+		opus  = "claude-opus-5-5-high"
 	)
 
 	for _, name := range []string{argon, pro, opus} {
 		_, err = gw.gateway.ApplyModel(ctx, "name: "+name+"\ntargets: [{provider: antigravity-subscription, model: "+
-			name[len("antigravity-subscription/"):]+"}]\n")
+			name+"}]\n")
 		require.NoError(t, err)
 	}
 
