@@ -651,13 +651,13 @@ type googleAIUltraQuotaResult struct {
 	errClass  string
 	errText   string
 	topKeys   []string
-	itemCount int
+	itemCount int // -1 when not measured
 }
 
 func (g *GoogleAIUltra) fetchModelQuota(
 	ctx context.Context, accessToken, modelID string,
 ) googleAIUltraQuotaResult {
-	res := googleAIUltraQuotaResult{model: modelID, remaining: -1}
+	res := googleAIUltraQuotaResult{model: modelID, remaining: -1, itemCount: -1}
 	if strings.TrimSpace(accessToken) == "" {
 		res.errClass = "request"
 		res.errText = "empty access token"
@@ -706,13 +706,14 @@ func (g *GoogleAIUltra) fetchModelQuota(
 	if len(bytes.TrimSpace(body)) == 0 {
 		res.errClass = "json"
 		res.errText = "empty body"
+		res.itemCount = 0
 		return res
 	}
 
 	var parsed googleAIUltraQuotaResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		res.errClass = "json"
-		res.errText = sanitizeQuotaErr(err, accessToken)
+		res.errText = describeQuotaJSONErr(err)
 		return res
 	}
 
@@ -765,6 +766,22 @@ func topLevelJSONKeys(body []byte) []string {
 	return keys
 }
 
+// describeQuotaJSONErr names a JSON failure by kind, offset and type only: the
+// decoder's own text and UnmarshalTypeError.Value carry response-body bytes.
+func describeQuotaJSONErr(err error) string {
+	var syn *json.SyntaxError
+	if errors.As(err, &syn) {
+		return fmt.Sprintf("malformed JSON at offset %d", syn.Offset)
+	}
+
+	var typ *json.UnmarshalTypeError
+	if errors.As(err, &typ) {
+		return fmt.Sprintf("unexpected JSON type %s at offset %d", typ.Type, typ.Offset)
+	}
+
+	return "invalid JSON"
+}
+
 func sanitizeQuotaErr(err error, accessToken string) string {
 	if err == nil {
 		return ""
@@ -804,7 +821,11 @@ func formatGoogleAIUltraQuotaProbes(probes []googleAIUltraQuotaResult) string {
 		}
 		if p.status != 0 {
 			fields = append(fields, "keys=["+strings.Join(p.topKeys, ",")+"]")
-			fields = append(fields, fmt.Sprintf("quotaItems=%d", p.itemCount))
+			count := "unknown"
+			if p.itemCount >= 0 {
+				count = strconv.Itoa(p.itemCount)
+			}
+			fields = append(fields, "quotaItems="+count)
 		}
 		parts = append(parts, p.model+": "+strings.Join(fields, " "))
 	}
