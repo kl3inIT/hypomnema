@@ -229,6 +229,15 @@ func sendContextPart(ctx context.Context, client *Client, sid string, part []Pro
 	return nil
 }
 
+// unknownModelError reports ErrNoModel when session/set_model answered -32602 "Unknown model ID".
+func unknownModelError(code int, message, model string) error {
+	if code == jsonRPCInvalidParams && strings.Contains(strings.ToLower(message), "unknown model") {
+		return fmt.Errorf("%w: agy does not offer %q", ErrNoModel, model)
+	}
+
+	return nil
+}
+
 // selectModel switches the session to the model asked for. agy answers -32602 "Unknown model ID" for a model the
 // account does not offer: that fails, rather than serving the account's default in its place.
 func selectModel(ctx context.Context, client *Client, sessionID, model string) error {
@@ -247,8 +256,8 @@ func selectModel(ctx context.Context, client *Client, sessionID, model string) e
 			return nil // An older agy has no switch and takes session/new's model.
 		}
 
-		if rpcErr.Code == jsonRPCInvalidParams && strings.Contains(strings.ToLower(rpcErr.Message), "unknown model") {
-			return fmt.Errorf("%w: agy does not offer %q", ErrNoModel, model)
+		if modelErr := unknownModelError(rpcErr.Code, rpcErr.Message, model); modelErr != nil {
+			return modelErr
 		}
 	}
 

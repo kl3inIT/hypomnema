@@ -112,6 +112,9 @@ type TurnBackgroundWorker interface {
 type Result struct {
 	// Done says the CLI ended the turn with its result.
 	Done bool
+	// RefusedBeforeStart says the provider refused the model or account before the prompt was sent (issue #2866),
+	// so Supervisor reports Outcome directly without sending a synthetic ReportStarted on adoption.
+	RefusedBeforeStart bool
 	// Failure is what the CLI said went wrong.
 	Failure string
 	Usage   *nodeproto.Usage

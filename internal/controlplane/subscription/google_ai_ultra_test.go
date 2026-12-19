@@ -394,18 +394,37 @@ func TestGoogleAIUltraRejectsOIDCNonceMismatchAndBadIDTokens(t *testing.T) {
 	}
 }
 
-func TestGoogleAIUltraRequiresConfiguredClientCredentials(t *testing.T) {
+func TestGoogleAIUltraDefaultClientAndOverride(t *testing.T) {
 	t.Parallel()
 
-	v := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{}, platform.SystemClock{})
+	t.Run("defaults to built-in client when options omit credentials", func(t *testing.T) {
+		t.Parallel()
 
-	_, err := v.Begin(t.Context())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not configured")
+		v := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{}, platform.SystemClock{})
 
-	_, err = v.Refresh(t.Context(), vault.Payload{vault.KeyRefreshToken: "rt"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not configured")
+		attempt, err := v.Begin(t.Context())
+		require.NoError(t, err)
+
+		authURL, err := url.Parse(attempt.URL)
+		require.NoError(t, err)
+		assert.Equal(t, subscription.GoogleAIUltraDefaultClientID, authURL.Query().Get("client_id"))
+	})
+
+	t.Run("uses configured client_id when provided", func(t *testing.T) {
+		t.Parallel()
+
+		v := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+			ClientID:     ultraTestClientID,
+			ClientSecret: ultraTestClientSecret,
+		}, platform.SystemClock{})
+
+		attempt, err := v.Begin(t.Context())
+		require.NoError(t, err)
+
+		authURL, err := url.Parse(attempt.URL)
+		require.NoError(t, err)
+		assert.Equal(t, ultraTestClientID, authURL.Query().Get("client_id"))
+	})
 }
 
 func TestGoogleAIUltraRefreshNonceAndClockSkewRetries(t *testing.T) {

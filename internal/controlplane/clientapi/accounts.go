@@ -475,6 +475,17 @@ func dollarsOrNil(micros *int64) *float64 {
 }
 
 func toAccount(a subscription.Account) openapi.Account {
+	// An Antigravity model's limit rests one quota group (GroupCooling); the list shows the latest such end when
+	// no rest covers the whole account.
+	if a.CoolingUntil == nil {
+		for _, g := range a.GroupCooling {
+			if a.CoolingUntil == nil || g.Until.After(*a.CoolingUntil) {
+				until := g.Until
+				a.CoolingUntil, a.CoolingCode, a.CoolingReason = &until, g.Code, g.Reason
+			}
+		}
+	}
+
 	out := openapi.Account{
 		Id: a.ID, Runtime: a.Runtime, Label: a.Label, Status: openapi.AccountStatus(a.Status),
 		Position: a.Position, CoolingUntil: a.CoolingUntil, TokenExpiresAt: a.AccessTokenExpiresAt,

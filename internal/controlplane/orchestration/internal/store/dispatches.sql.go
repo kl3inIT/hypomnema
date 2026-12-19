@@ -306,6 +306,34 @@ func (q *Queries) DeleteExpiredCooldowns(ctx context.Context, now int64) (int64,
 	return result.RowsAffected()
 }
 
+const deleteExpiredGroupCooldowns = `-- name: DeleteExpiredGroupCooldowns :execrows
+DELETE FROM account_group_cooldowns WHERE until <= ?1
+`
+
+func (q *Queries) DeleteExpiredGroupCooldowns(ctx context.Context, now int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredGroupCooldowns, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteGroupCooldownsByCode = `-- name: DeleteGroupCooldownsByCode :exec
+DELETE FROM account_group_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND code = ?3
+`
+
+type DeleteGroupCooldownsByCodeParams struct {
+	Runtime    string
+	AccountRef string
+	Code       string
+}
+
+func (q *Queries) DeleteGroupCooldownsByCode(ctx context.Context, arg DeleteGroupCooldownsByCodeParams) error {
+	_, err := q.db.ExecContext(ctx, deleteGroupCooldownsByCode, arg.Runtime, arg.AccountRef, arg.Code)
+	return err
+}
+
 const deleteReceiptsBefore = `-- name: DeleteReceiptsBefore :execrows
 DELETE FROM receipts WHERE created_at < ?1
 `
@@ -504,6 +532,37 @@ func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) 
 		&i.WorkerLostProcesses,
 		&i.WorkerLostAlertedAt,
 		&i.MemoryMaxBytes,
+	)
+	return i, err
+}
+
+const getGroupCooldown = `-- name: GetGroupCooldown :one
+SELECT runtime, account_ref, quota_group, until, code, reason FROM account_group_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND quota_group = ?3 AND until > ?4
+`
+
+type GetGroupCooldownParams struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup string
+	Now        int64
+}
+
+func (q *Queries) GetGroupCooldown(ctx context.Context, arg GetGroupCooldownParams) (AccountGroupCooldown, error) {
+	row := q.db.QueryRowContext(ctx, getGroupCooldown,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.QuotaGroup,
+		arg.Now,
+	)
+	var i AccountGroupCooldown
+	err := row.Scan(
+		&i.Runtime,
+		&i.AccountRef,
+		&i.QuotaGroup,
+		&i.Until,
+		&i.Code,
+		&i.Reason,
 	)
 	return i, err
 }
@@ -2407,6 +2466,34 @@ func (q *Queries) UpsertCooldown(ctx context.Context, arg UpsertCooldownParams) 
 	_, err := q.db.ExecContext(ctx, upsertCooldown,
 		arg.Runtime,
 		arg.AccountRef,
+		arg.Until,
+		arg.Code,
+		arg.Reason,
+	)
+	return err
+}
+
+const upsertGroupCooldown = `-- name: UpsertGroupCooldown :exec
+INSERT INTO account_group_cooldowns (runtime, account_ref, quota_group, until, code, reason)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT (runtime, account_ref, quota_group) DO UPDATE
+SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason
+`
+
+type UpsertGroupCooldownParams struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup string
+	Until      int64
+	Code       string
+	Reason     string
+}
+
+func (q *Queries) UpsertGroupCooldown(ctx context.Context, arg UpsertGroupCooldownParams) error {
+	_, err := q.db.ExecContext(ctx, upsertGroupCooldown,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.QuotaGroup,
 		arg.Until,
 		arg.Code,
 		arg.Reason,

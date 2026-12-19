@@ -25,14 +25,13 @@ func (p *placement) accountsCoolingUntil(r resolved) int64 {
 	if r.gateway {
 		return max(p.gatewayCoolingUntil(r), p.gatewayLoginRequiredUntil(r))
 	}
-	accounts, _ := accountsOf(r.runtime)
 	var earliest int64
 	for _, account := range p.accounts {
 		if !workerAccount(r.runtime, account) {
 			continue
 		}
-		until := p.cooling[[2]string{accounts, account.ID}]
-		if until == 0 {
+		until, _, _, ok := p.accountCoolingFor(r.runtime, account.ID, r.model)
+		if !ok || until == 0 {
 			return 0
 		}
 		if earliest == 0 || until < earliest {
@@ -71,8 +70,8 @@ func (p *placement) gatewayLoginRequiredUntil(r resolved) int64 {
 // 9router-go marks its own refusal of a full Antigravity queue Local
 // (internal/handlers/chat/antigravity_connlimit.go:108-112) and does not lock the account for it
 // (internal/handlers/chat/fallback.go:441-449).
-func (p *placement) full(runtime string) bool {
-	accounts, kept := accountsOf(runtime)
+func (p *placement) full(runtime, model string) bool {
+	_, kept := accountsOf(runtime)
 	if !kept {
 		return false
 	}
@@ -81,7 +80,7 @@ func (p *placement) full(runtime string) bool {
 		if !workerAccount(runtime, a) {
 			continue
 		}
-		if _, ok := p.cooling[[2]string{accounts, a.ID}]; ok {
+		if _, _, _, ok := p.accountCoolingFor(runtime, a.ID, model); ok {
 			continue
 		}
 		if p.held[a.ID] < agyWorkersPerAccount {
@@ -95,7 +94,7 @@ func (p *placement) full(runtime string) bool {
 // fullTooLong reports whether a Task has waited EntryFullWait since it began to wait (waitingSince) on an entry that is
 // full: it then goes down its chain as a rate-limited entry does (issue #2067).
 func (p *placement) fullTooLong(task store.Task, r resolved) bool {
-	return !r.gateway && p.full(r.runtime) && p.now-waitingSince(task) >= EntryFullWait.Milliseconds()
+	return !r.gateway && p.full(r.runtime, r.model) && p.now-waitingSince(task) >= EntryFullWait.Milliseconds()
 }
 
 // fullReason is why a Task waits on an entry that is full, true of each account it names: "<entry>: 3 of 3 busy on
@@ -106,13 +105,12 @@ func (p *placement) fullReason(r resolved) string {
 	if r.chainIndex < len(r.chain) {
 		name = entryName(r.chain[r.chainIndex])
 	}
-	kind, _ := accountsOf(r.runtime)
 	busy, cooling := 0, 0
 	for _, a := range p.accounts {
 		if !workerAccount(r.runtime, a) {
 			continue
 		}
-		if _, ok := p.cooling[[2]string{kind, a.ID}]; ok {
+		if _, _, _, ok := p.accountCoolingFor(r.runtime, a.ID, r.model); ok {
 			cooling++
 		} else {
 			busy++
@@ -160,7 +158,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	// An entry that is only full waits EntryFullWait for a slot, then is left as a rate-limited one is (issue #2067).
 	// A Task resuming a session bound to its own account waits on that account instead (issue #2092), unless that
 	// account rests on usage_limit (issue #2859).
-	fullTooLong := (!p.boundToOwnAccount(conv, open, current) || p.accountOnUsageLimit(conv.Runtime, conv.AccountRef)) &&
+	fullTooLong := (!p.boundToOwnAccount(conv, open, current) || p.accountOnUsageLimit(conv.Runtime, conv.AccountRef, current.model)) &&
 		p.fullTooLong(task, current)
 	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted && !fullTooLong {
 		return nil, current, reason, nil

@@ -153,6 +153,14 @@ func fakeAgent(mode string) int {
 			_ = os.WriteFile("resumed.txt", []byte(m.Params.SessionID), 0o600)
 			answer(m.ID, map[string]any{})
 		case "session/new":
+			if mode == "startup-401-file" {
+				emit(out, map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{
+					"code": -32603, "message": "open /data/401.json: no such file or directory",
+				}})
+
+				continue
+			}
+
 			dir = m.Params.MCPServers[0].Args[2]
 			_ = os.WriteFile("cwd.txt", []byte(m.Params.Cwd), 0o600)
 			answer(m.ID, map[string]any{"sessionId": "ses_fake"})

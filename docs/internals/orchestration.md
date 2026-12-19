@@ -137,6 +137,23 @@ worker itself.
   worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
   (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
   never marked.
+- **A start refused for the model or provider cools and moves on** (issue #2866). When an `agy` worker fails before
+  `session/prompt` because the account does not offer the model (`session/set_model` `-32602 "Unknown model ID"`,
+  mapped via `agy.SelectModelFailure` / `nodeproto.AgyErrNoModel` to `rate_limited` with `rate_limit` and a summary
+  naming the account and model), has no quota (`rate_limited` with `rate_limit` or `usage_limit`), or fails auth
+  with a 401 (`rate_limited` with `rate_limit`, a bounded rest as the gateway rests a refused key; only a ban or
+  verification demand carries `auth`), it settles `rate_limited` from `DispatchStarting` instead of `start_failed` (without
+  sending a synthetic `ReportStarted` on adoption). Antigravity model/quota limits cool per quota group (`gemini` vs
+  `3p` in `account_group_cooldowns`, via `agyquota.ForModel`, matching `modelgateway/antigravity_quota_group.go`),
+  resting `AntigravityRateLimitCooldown` (30s) for `rate_limit` and `UsageLimitCooldown` (30m) for `usage_limit` when
+  no reset is named (`RateLimitCooldown`, 1m, for other runtimes); `auth` (a ban) cools account-wide in `account_cooldowns` for
+  `SuspendedCooldown` (24h) and takes the refused account off. A group rest stays on `Account.GroupCooling`, not
+  `CoolingUntil`, so the gateway rests only the model's group (`subscription.groupRestOf`) and a Gemini refusal
+  does not refuse Claude. A retry after a refusal picks a free account not yet tried in the streak before one that was. A never-started first Conversation closes
+  `never_started`, while a follow-up refused at startup on a live Conversation hands off in the same worktree to
+  preserve prior work; `not_before` is skipped for non-gateway accounts, untried free accounts on the same entry are
+  preferred before advancing down the chain, and `failure_count` does not rise. Existing `needs_auth` reports keep
+  `blocked:needs_auth`, and ordinary startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
   that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as

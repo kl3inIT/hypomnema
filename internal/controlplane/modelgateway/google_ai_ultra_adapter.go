@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -143,7 +144,7 @@ func (googleAIUltraSubscription) do(ctx context.Context, s *Server, call chatCal
 	// account-wide allowance (omp usage/google-ai-ultra.ts:127-130), so a model near it means the account is.
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
 
-	resp, err := s.underModelAccounts(ctx, googleAIUltraRuntime, forModel{}, "", nearQuota, nil,
+	resp, err := s.underModelAccounts(ctx, googleAIUltraRuntime, forModel{}, "", nearQuota, s.modelReset(model),
 		func(token AccountToken) (*http.Response, error) {
 			return s.googleAIUltraAttempt(ctx, call, token)
 		})
@@ -154,10 +155,28 @@ func (googleAIUltraSubscription) do(ctx context.Context, s *Server, call chatCal
 	return resp, nil
 }
 
+// googleAIUltraModelResting is the answer of an account whose model rests after a high-demand or transient overload:
+// a 429 Google is not asked for, so the request moves on to the next account (codexResting, qoderModelResting);
+// nil when the model does not rest.
+func (s *Server) googleAIUltraModelResting(token AccountToken, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	until := s.accountState.restsUntil(token.AccountID, model, now)
+	if until.IsZero() {
+		return nil
+	}
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+		fmt.Sprintf("the Google AI Ultra account rests for model %s after Google refused it", model), until.Sub(now))
+}
+
 func (s *Server) googleAIUltraAttempt(
 	ctx context.Context, call chatCall, token AccountToken,
 ) (*http.Response, error) {
 	model := call.upstream.Model
+	if resting := s.googleAIUltraModelResting(token, model); resting != nil {
+		return resting, nil
+	}
 
 	built, err := googleinteractions.BuildRequest(call.req.raw, googleinteractions.Options{
 		Model:      model,
@@ -221,7 +240,7 @@ func (s *Server) googleAIUltraAttempt(
 			continue
 		}
 
-		return s.googleAIUltraRefused(ctx, token, failure)
+		return s.googleAIUltraRefused(ctx, token, model, failure)
 	}
 }
 
@@ -279,7 +298,7 @@ func (s *Server) googleAIUltraTranslate(
 				return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0)
 			}
 
-			ans, err := s.googleAIUltraRefused(ctx, token, failure)
+			ans, err := s.googleAIUltraRefused(ctx, token, call.upstream.Model, failure)
 			if err != nil {
 				if stop, ok := errors.AsType[*accountRetryStopError](err); ok {
 					return stop.resp
@@ -293,11 +312,38 @@ func (s *Server) googleAIUltraTranslate(
 	})
 }
 
+// googleAIUltraCoolModel rests one model of a Google AI Ultra account after a high-demand or transient overload,
+// keeping sibling models on the same account available (issue #2860; same pattern as codexCool, accounts.go:53,165-172).
+func (s *Server) googleAIUltraCoolModel(
+	ctx context.Context, token AccountToken, model string, f *googleinteractions.Failure, reset time.Time,
+) {
+	if model == "" {
+		s.cool(ctx, googleAIUltraRuntime, token, f.Status, false, reset, CoolingOverloaded, f.Message)
+
+		return
+	}
+
+	until, ok := s.coolingUntil(token, f.Status, false, reset, CoolingOverloaded)
+	if !ok {
+		return
+	}
+
+	if latest := s.svc.clock.Now().Add(maxModelRest); until.After(latest) {
+		until = latest
+	}
+
+	reason := persistedUpstreamText(ctx, f.Message)
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, reason)
+	s.logger.WarnContext(ctx, "a model of an account rests",
+		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
+		slog.String("model", model), slog.Time("until", until), slog.String("reason", reason))
+}
+
 // googleAIUltraRefused applies Google's partner error matrix for cooldowns and
 // returns an OpenAI-formatted error response (or accountRetryStopError for
 // terminal non-rotating failures like unavailable quota or client kill switch).
 func (s *Server) googleAIUltraRefused(
-	ctx context.Context, token AccountToken, f *googleinteractions.Failure,
+	ctx context.Context, token AccountToken, model string, f *googleinteractions.Failure,
 ) (*http.Response, error) {
 	now := s.svc.clock.Now()
 
@@ -366,8 +412,18 @@ func (s *Server) googleAIUltraRefused(
 		// Still provisioning after retries exhausted: transient 503, not an account problem (9router-go google_ai_plan.go:1153-1156).
 		return openAIError(http.StatusServiceUnavailable, typeServer, "permission_propagation", f.Message, 0), nil
 
+	case googleinteractions.ClassModelOverloaded:
+		var reset time.Time
+		if f.RetryAfter > 0 {
+			reset = now.Add(f.RetryAfter)
+		}
+
+		s.googleAIUltraCoolModel(ctx, token, model, f, reset)
+
+		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "overloaded", f.Message, f.RetryAfter), nil
+
 	case googleinteractions.ClassTransient:
-		s.cool(ctx, googleAIUltraRuntime, token, f.Status, false, time.Time{}, CoolingOverloaded, f.Message)
+		s.googleAIUltraCoolModel(ctx, token, model, f, time.Time{})
 
 		return openAIError(f.Status, typeServer, f.Code, f.Message, 0), nil
 
