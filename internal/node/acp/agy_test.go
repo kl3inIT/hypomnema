@@ -2137,7 +2137,7 @@ func TestAgyStartupModelAndProviderFailures(t *testing.T) {
 
 		f := r.finished[0]
 		assert.Equal(t, "rate_limited", f.Class, f.Summary)
-		assert.Equal(t, "auth", f.CoolingCode)
+		assert.Equal(t, "rate_limit", f.CoolingCode)
 	})
 
 	t.Run("adopted startup refusal does not report started", func(t *testing.T) {

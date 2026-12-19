@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
@@ -239,6 +240,13 @@ const (
 	AccountDisabled AccountStatus = "disabled"
 )
 
+// GroupRest is a cooldown of one quota group of an account.
+type GroupRest struct {
+	Until  time.Time
+	Code   string
+	Reason string
+}
+
 // Account is one credential a runtime runs under. It holds no secret.
 type Account struct {
 	ID       string
@@ -253,6 +261,10 @@ type Account struct {
 	CoolingCode string
 	// CoolingReason is the provider's own words for it, or rate_limited for a node's Dispatch.
 	CoolingReason string
+	// GroupCooling is, for an Antigravity account, the cooldown of each quota group (agyquota.Group) that a model's
+	// limit rests; CoolingUntil keeps only the account-wide rest, so one group's limit does not rest the others
+	// (issue #2866).
+	GroupCooling map[agyquota.Group]GroupRest
 	// The rest is set for an account the owner logged in through the control
 	// plane (account_logins.go). SecretRef names the secret holding its tokens.
 	ExternalID string

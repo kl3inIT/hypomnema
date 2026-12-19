@@ -504,7 +504,7 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 
 	account := profilestore.GatewayAccountRef
 	if !b.gateway {
-		account, _ = p.pickAccountForModel(b.runtime, b.model)
+		account, _ = p.pickAccountForModel(b.runtime, b.model, b.rateLimitTriedAccounts)
 	}
 
 	if account == "" || (b.gateway && !p.gatewayHasAccount(b.accounts)) {
@@ -743,7 +743,7 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 	// A model the gateway serves needs no account on a node (issue #107).
 	account, cooling := profilestore.GatewayAccountRef, false
 	if !r.gateway {
-		account, cooling = p.pickAccountForModel(runtime, r.model)
+		account, cooling = p.pickAccountForModel(runtime, r.model, r.rateLimitTriedAccounts)
 	}
 	switch {
 	case cooling && account == "":

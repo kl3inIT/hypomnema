@@ -2054,7 +2054,7 @@ func (t *turn) agyOutcome(
 		if !promptSent {
 			// An auth failure during startup (before session/prompt) cools the account and moves the Task on to
 			// another free account or chain entry instead of blocking the whole Task (issue #2866).
-			f.Class, f.CoolingCode = "rate_limited", "auth"
+			f.Class, f.CoolingCode = "rate_limited", "rate_limit"
 		} else {
 			f.Class = "needs_auth"
 		}

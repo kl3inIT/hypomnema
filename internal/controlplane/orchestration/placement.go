@@ -708,7 +708,7 @@ func (p *placement) availabilityForModel(
 		return profilestore.Availability{Available: true}
 	}
 
-	id, cooling := p.pickAccountForModel(runtime, model)
+	id, cooling := p.pickAccountForModel(runtime, model, nil)
 
 	switch {
 	case id != "":
@@ -1100,7 +1100,22 @@ func (p *placement) gatewayHasAccount(runtime string) bool {
 // A worker that signs in itself takes the first of the control plane's accounts
 // it runs under, by position, that cools not and runs no other such worker (agy,
 // issue #1956): one that does waits as a cooling one does.
-func (p *placement) pickAccountForModel(runtime, model string) (id string, cooling bool) {
+//
+// An account in tried (those a rate-limited streak of the entry already ran on) comes after every free one not in it,
+// so a second refusal moves on to the third account instead of back to the first once its short rest ended
+// (issue #2866); with no other free account it is taken again.
+func (p *placement) pickAccountForModel(runtime, model string, tried map[string]bool) (id string, cooling bool) {
+	if len(tried) > 0 {
+		if id, _ := p.pickFreeAccount(runtime, model, tried, true); id != "" {
+			return id, false
+		}
+	}
+
+	return p.pickFreeAccount(runtime, model, nil, false)
+}
+
+// pickFreeAccount is pickAccountForModel's walk; skip leaves out the accounts in tried.
+func (p *placement) pickFreeAccount(runtime, model string, tried map[string]bool, skip bool) (id string, cooling bool) {
 	if profilestore.GatewayOnly(runtime) {
 		return "", false
 	}
@@ -1108,7 +1123,7 @@ func (p *placement) pickAccountForModel(runtime, model string) (id string, cooli
 	_, kept := accountsOf(runtime)
 
 	for _, a := range p.accounts {
-		if !workerAccount(runtime, a) {
+		if !workerAccount(runtime, a) || (skip && tried[a.ID]) {
 			continue
 		}
 
@@ -1160,7 +1175,7 @@ func (p *placement) noAccountFor(r resolved) bool {
 	if r.gateway {
 		return !p.gatewayHasAccount(r.accounts)
 	}
-	account, cooling := p.pickAccountForModel(r.runtime, r.model)
+	account, cooling := p.pickAccountForModel(r.runtime, r.model, nil)
 	return account == "" && !cooling
 }
 
@@ -1364,11 +1379,27 @@ func (p *placement) accountOut(a store.Account) Account {
 
 	// The account's own state already says "login required" (subscription.StateLoginRequired); the rest placement
 	// borrows from a cooldown has no end to show.
-	if until, code, reason, ok := p.accountCoolingFor(a.Runtime, a.ID, ""); ok && reason != loginRequiredReason {
+	accounts, _ := accountsOf(a.Runtime)
+	key := [2]string{accounts, a.ID}
+	if until, ok := p.cooling[key]; ok && p.reasons[key] != loginRequiredReason {
 		t := millis(until)
 		out.CoolingUntil = &t
-		out.CoolingReason = reason
-		out.CoolingCode = code
+		out.CoolingReason = p.reasons[key]
+		out.CoolingCode = p.codes[key]
+	}
+
+	if accounts == "antigravity" {
+		for _, g := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
+			gk := [3]string{accounts, a.ID, string(g)}
+			if u, ok := p.groupCooling[gk]; ok {
+				if out.GroupCooling == nil {
+					out.GroupCooling = map[agyquota.Group]GroupRest{}
+				}
+
+				out.GroupCooling[g] = GroupRest{Until: millis(u), Code: p.groupCodes[gk],
+					Reason: p.groupReasons[gk]}
+			}
+		}
 	}
 
 	return out

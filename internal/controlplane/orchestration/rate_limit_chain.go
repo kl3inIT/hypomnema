@@ -58,10 +58,6 @@ func entryRateLimitState(
 		streak = append(streak, prev)
 		cur = prev
 	}
-	exhausted := rateLimitStreakExhausted(streak)
-	if !exhausted {
-		return false, nil, nil
-	}
 	tried := make(map[string]bool, len(streak))
 	for _, d := range streak {
 		conv, err := q.GetConversation(ctx, d.ConversationID)
@@ -72,7 +68,7 @@ func entryRateLimitState(
 			tried[conv.AccountRef] = true
 		}
 	}
-	return true, tried, nil
+	return rateLimitStreakExhausted(streak), tried, nil
 }
 
 // exhaustedRateLimitEntries returns the chain entries that exhausted their
