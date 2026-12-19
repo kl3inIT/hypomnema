@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { useModels } from "@/features/agents/use-profiles"
+import { usePickerModels } from "@/features/agents/use-profiles"
 import { BotRoutines } from "@/features/routines/bot-routines"
 import { useIsMobile } from "@/hooks/use-mobile"
 
@@ -77,7 +77,7 @@ function BotDrawerBody({
   onClose: () => void
 }) {
   const bot = useBot(botId)
-  const models = useModels()
+  const models = usePickerModels()
   const b = bot.data
   const displayName = b?.name ?? botName
 

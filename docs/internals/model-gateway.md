@@ -64,7 +64,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
   `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
   model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
-  table row. Every request starts at target 0; a resting target is skipped and counts as an attempt. The move happens
+  table row. On the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes,
+  reorders and deletes them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other
+  models but not it is marked "Not offered", and nothing is marked for a provider the catalog lists none of
+  (OmniRoute's fail-open rule). The profile and Bot model pickers offer each combo under every `model_gateway`
+  provider. Every request starts at target 0; a resting target is skipped and counts as an attempt. The move happens
   only before the first SSE event (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain
   400 or a context-too-long. Free answers chat-only models on chat completions and Muse Ember on Responses, and Go
   serves the client's chat request on the model's own wire, so a combo works for omp, which speaks chat completions

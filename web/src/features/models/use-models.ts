@@ -37,10 +37,12 @@ import {
 import {
   applyProvider,
   bindAccountEgress,
+  deleteGatewayModel,
   deleteProvider,
   discoverProviderModels,
   getAccountLimits,
   hideProviderModel,
+  putGatewayModel,
   resetGatewayBreakers,
   setGatewayEgressNode,
   setGatewayAntigravityMode,
@@ -55,6 +57,7 @@ import type {
   AccountLimits,
   Audio,
   Decisions,
+  GatewayModelTarget,
   Images,
   ValidateProviderRequest,
   WebSearch,
@@ -209,6 +212,30 @@ export function useDiscoverProviderModels(provider: string) {
   return useMutation({
     mutationFn: async () =>
       (await discoverProviderModels({ path: { name: provider }, throwOnError: true })).data,
+  })
+}
+
+// usePutGatewayModel makes a combo of the gateway's table or gives one its targets in a new order (issue #2868), then
+// reads the gateway's models again.
+export function usePutGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async ({ model, targets }: { model: string; targets: GatewayModelTarget[] }) =>
+      (await putGatewayModel({ path: { model }, body: { targets }, throwOnError: true })).data,
+    onSuccess: refresh,
+  })
+}
+
+// useDeleteGatewayModel stops serving a model of the gateway's table (issue #2868).
+export function useDeleteGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async (model: string) => {
+      await deleteGatewayModel({ path: { model }, throwOnError: true })
+    },
+    onSuccess: refresh,
   })
 }
 

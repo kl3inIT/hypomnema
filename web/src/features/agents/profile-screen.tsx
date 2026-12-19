@@ -25,7 +25,7 @@ import { everyCall } from "@/lib/query-keys"
 import {
   useRestoreProfileVersion,
   useDeleteProfile,
-  useModels,
+  usePickerModels,
   useProfile,
   useProfiles,
   useProfileVersions,
@@ -52,7 +52,7 @@ function Crumbs({ here }: { here: string }) {
 // keyed by the version, so a save shows the stored profile again, as Omnara re-keys on the new config.
 export function ProfileScreen({ name }: { name: string }) {
   const profile = useProfile(name)
-  const models = useModels()
+  const models = usePickerModels()
   const roleRouting = useRoleRoutingChains()
   const [view, setView] = useState<View>("configuration")
   const p = profile.data
@@ -319,7 +319,7 @@ function NewAgentForm({
 // everything but the name, and the name's "copy" are OpenMausBot's (src/lib/bot-duplicate.ts,
 // duplicateBotProfile).
 export function NewAgentScreen({ from }: { from?: string }) {
-  const models = useModels()
+  const models = usePickerModels()
   const roleRouting = useRoleRoutingChains()
   const navigate = useNavigate()
   const source = useProfile(from ?? "", Boolean(from))

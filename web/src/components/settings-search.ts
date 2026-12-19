@@ -14,6 +14,7 @@ import {
   MessagesSquare,
   Plug,
   Radar,
+  Route,
   Server,
   SquareTerminal,
   Telescope,
@@ -26,6 +27,7 @@ import {
 export type SettingsRoute =
   | "/settings/general"
   | "/settings/models"
+  | "/settings/combos"
   | "/settings/web-search"
   | "/settings/images"
   | "/settings/audio"
@@ -100,6 +102,7 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
           "/settings/decisions",
         ],
       },
+      { to: "/settings/combos", label: "Combos", icon: Route },
       {
         to: "/settings/gateway-keys",
         label: "Gateway keys",
@@ -199,6 +202,14 @@ const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       "proxy",
       "circuit breaker",
     ],
+  },
+  {
+    id: "combos",
+    to: "/settings/combos",
+    label: "Combos",
+    group: "AI & Gateway",
+    icon: Route,
+    keywords: ["combo", "fallback", "chain", "alias", "gateway models", "targets"],
   },
   {
     id: "web-search",
