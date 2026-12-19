@@ -354,9 +354,15 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 &&
 				(reason == "" || reason == ReasonNoAccount || full || onLimit)
 			if triedChain {
+				before := reason
 				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, reason, &tried)
 				if err != nil {
 					return err
+				}
+				// A backup that cannot run does not turn a usage_limit wait on its own account into an
+				// unplaceable one (issue #2859).
+				if spec == nil && onLimit && !full {
+					reason = before
 				}
 			}
 

@@ -127,3 +127,45 @@ func TestUsageLimitTaskFallsDownChainWhenSiblingIsBusy(t *testing.T) {
 	assert.Equal(t, resumed.ID, d.TaskID)
 	assert.Equal(t, "claude-subscription/claude-opus-5-5", d.Model, "the next entry of its chain")
 }
+
+// Issue #2859: when the next chain entry cannot run on the node, the bound usage_limit Task keeps its reason and
+// is not escalated as unplaceable.
+func TestUsageLimitTaskKeepsReasonWhenChainFallbackCannotRun(t *testing.T) {
+	t.Parallel()
+
+	w, accounts, agy := newAgyChainWorld(t, 2, "node_agy")
+	resumed := w.tasks(NewTask{Ref: "resumed", Kind: "narrow", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+	gate := mergeGate()
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
+
+	w.tasks(NewTask{Ref: "quota", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "work"})
+	quota := w.schedule().Created
+	require.Len(t, quota, 1)
+	usageLimited(t, w, quota[0])
+
+	busy := make([]NewTask, agyWorkersPerAccount-1)
+	for i := range busy {
+		busy[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	w.tasks(busy...)
+	require.Len(t, w.schedule().Created, agyWorkersPerAccount)
+	open, err := w.s.ListQuestions(t.Context(), QuestionFilter{TaskID: resumed.ID})
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	_, err = w.s.AnswerQuestion(t.Context(), open[0].ID, AddressOwner, Answer{Option: choice(0)})
+	require.NoError(t, err)
+	w.schedule()
+
+	w.advance(EntryFullWait)
+	w.aliveAll(agy...)
+	w.schedule()
+	assert.Equal(t, ReasonUsageLimit, strings.SplitN(w.task(resumed.ID).WaitingReason, "\n", 2)[0])
+	w.advance(UnplaceableAfter)
+	w.aliveAll(agy...)
+	for _, e := range w.schedule().Escalations {
+		assert.NotEqual(t, EscalationUnplaceable, e.Kind, "%+v resumed=%s", e, resumed.ID)
+	}
+}
