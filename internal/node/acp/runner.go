@@ -211,7 +211,8 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	session := runner.Session(d)
 	t := &turn{
 		rt: rt, cwd: o.Worktree, resume: session, resuming: session != "",
-		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers, model: modelToSet(a, o.Model),
+		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers,
+		model: modelToSet(a, o.Model), account: o.AccountRef,
 	}
 	if a.signsIn {
 		// A random id for the turn's late ask markers, as omp names each parked call (antigravity-cli/host.ts:704).
@@ -233,6 +234,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
+		t.model, t.account = s.Model, s.Account
 		t.turns, t.promptAt = s.Turns, s.PromptAt
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
@@ -277,6 +279,8 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 // saved is what a turn keeps across a daemon restart.
 type saved struct {
 	Session string           `json:"session,omitempty"`
+	Model   string           `json:"model,omitempty"`
+	Account string           `json:"account,omitempty"`
 	Text    string           `json:"text,omitempty"`
 	Done    bool             `json:"done,omitempty"`
 	Failure string           `json:"failure,omitempty"`
@@ -401,9 +405,9 @@ type turn struct {
 	rt *ACPRuntime
 
 	// What the turn needs after the handshake: where the worker works, the
-	// session to resume, the prompt, and the model to switch the session to.
+	// session to resume, the prompt, the model to switch the session to, and the account ref.
 	// Empty for an adopted worker, whose handshake is past.
-	cwd, resume, prompt, model string
+	cwd, resume, prompt, model, account string
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
 	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
@@ -546,6 +550,15 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	case id == idSetModel && m.Error != nil && m.Error.Code == jsonRPCMethodNotFound:
 		// An older agy has no switch and serves its default (internal/node/agy selectModel).
 		t.sendPrompt(ctx, w)
+	case id == idSetModel && m.Error != nil:
+		if t.signsIn {
+			if fault := agy.SelectModelFailure(m.Error.Code, m.Error.Message, t.model); fault != nil {
+				t.mu.Lock()
+				t.fault = fault
+				t.mu.Unlock()
+			}
+		}
+		t.refused(ctx, w, id, m.Error.Message+" "+string(m.Error.Data))
 	case id == idSetModel && m.Error == nil:
 		t.sendPrompt(ctx, w)
 	case m.Error != nil:
@@ -919,7 +932,8 @@ func (t *turn) State() []byte {
 
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
-		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
+		Session: t.session, Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
+		Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
 		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
@@ -1520,6 +1534,16 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 		t.failure = strings.TrimSpace(text)
 	}
 	t.answered = strings.TrimSpace(text)
+	if !t.promptSent {
+		// A start refused for the model, quota, policy or auth settles with that classified outcome (rate_limited or
+		// needs_auth, which DispatchStarting admits) rather than a plain start_failed (issue #2866).
+		out, _ := t.outcomeOf(
+			nodeproto.Exit{}, t.failure, "", t.answered, t.replyNotice, t.resuming || t.resume != "", t.fault,
+		)
+		if out.Class == "rate_limited" || out.Class == "needs_auth" {
+			t.done = true
+		}
+	}
 	t.promptIdle = false
 	t.clearExecuteCallsLocked()
 	t.cancelBy = time.Time{}
@@ -1970,6 +1994,8 @@ func (t *turn) agyOutcome(
 	var fault *nodeproto.AgyError
 
 	switch {
+	case chunkFault != nil && chunkFault.Kind == nodeproto.AgyErrNoModel:
+		fault = chunkFault
 	case refused != "":
 		fault = agy.WorkerFailure(refused, "")
 	case chunkFault != nil:
@@ -2010,6 +2036,13 @@ func (t *turn) agyOutcome(
 	case nodeproto.AgyErrPolicy, nodeproto.AgyErrVerification:
 		// An account Google wants verified is passed over as a refused one is (issue #2009).
 		f.Class, f.CoolingCode = "rate_limited", "auth"
+	case nodeproto.AgyErrNoModel:
+		// The account does not offer the model (session/set_model -32602 "Unknown model ID", issue #2866): cool the
+		// account like a 429 so placement moves to another account or the next routing entry.
+		f.Class, f.CoolingCode = "rate_limited", "rate_limit"
+		if t.account != "" && t.model != "" {
+			f.Summary = fmt.Sprintf("agy: account %s does not offer model %q", t.account, t.model)
+		}
 	case nodeproto.AgyErrAuth:
 		f.Class = "needs_auth"
 	default:

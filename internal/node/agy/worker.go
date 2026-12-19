@@ -171,6 +171,16 @@ func WorkerFailure(refused, said string) *nodeproto.AgyError {
 	return ChunkFailure(said)
 }
 
+// SelectModelFailure classifies a JSON-RPC error returned by session/set_model using selectModel's rule (turn.go):
+// -32602 "unknown model" maps to ErrNoModel (nodeproto.AgyErrNoModel). Returns nil for any other error.
+func SelectModelFailure(code int, message, model string) *nodeproto.AgyError {
+	if err := unknownModelError(code, message, model); err != nil {
+		return failure(err)
+	}
+
+	return nil
+}
+
 // Orca's agy lost/poisoned session patterns (src/main/acp/acp-dialects/antigravity-dialect.ts:166-180,208-225,
 // 259-278; antigravity-executor-error.ts:17,19-20,24-28,88-94).
 var (

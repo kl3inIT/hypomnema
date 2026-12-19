@@ -1161,14 +1161,19 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		}
 	}
 
+	neverStarted := false
 	switch {
 	case !firstHand:
 		err = closeConversation(ctx, q, now, conv.ID, CloseInterrupted)
 	case to == DispatchExpired && !conv.CliSessionRef.Valid && d.DeclinedLowDisk == 0:
 		err = closeConversation(ctx, q, now, conv.ID, CloseNeverStarted)
+		neverStarted = true
 	// A first Dispatch whose worker never started leaves the node, as a low-disk decline does: its Conversation holds
 	// no work, so the retry is placed anew (issue #2261; Nomad replaces a failed allocation, generic_sched.go:892).
-	case (d.DeclinedLowDisk == 1 || (to == DispatchFailed && class == FailureStartFailed)) &&
+	// A start refused for the model or provider (FailureRateLimited before Started, issue #2866) closes the unstarted
+	// Conversation too so placement moves on to another account or the next routing entry.
+	case (d.DeclinedLowDisk == 1 ||
+		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited))) &&
 		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool
@@ -1177,6 +1182,7 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		})
 		if err == nil && !accepted && ConversationStatus(conv.Status) == ConversationOpen {
 			err = closeConversation(ctx, q, now, conv.ID, CloseNeverStarted)
+			neverStarted = true
 		}
 	}
 
@@ -1198,12 +1204,13 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		}
 	}
 
-	return s.afterSettle(ctx, q, now, d, conv, to, class, result, resetsAt)
+	return s.afterSettle(ctx, q, now, d, conv, to, class, result, resetsAt, neverStarted)
 }
 
 // afterSettle moves the Task once its Dispatch ended, by failure class.
 func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
 	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
+	neverStarted bool,
 ) error {
 	if ended, err := s.attemptsUsed(ctx, q, now, d, conv, to, class, result, resetsAt); err != nil || ended {
 		return err
@@ -1280,7 +1287,10 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
-		if !refused && (!may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "")) {
+		// A never-started non-gateway Dispatch closed its Conversation and cooled its account, so another free account
+		// of the same entry can take the Task at once without waiting for not_before (issue #2866).
+		freeToRetry := refused || (neverStarted && conv.AccountRef != profilestore.GatewayAccountRef)
+		if !freeToRetry && (!may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "")) {
 			if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{
 				NotBefore: sql.NullInt64{Int64: until, Valid: true}, Now: now, ID: d.TaskID,
 			}); err != nil {

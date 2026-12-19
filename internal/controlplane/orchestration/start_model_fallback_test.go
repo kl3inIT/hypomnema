@@ -157,7 +157,7 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 	})
 }
 
-// Guard tests (issue #2866): an ordinary start_failed keeps today's breaker behaviour without cooling any account,
+// Guard tests (issue #2866): an ordinary start_failed keeps today's breaker behavior without cooling any account,
 // and a needs_auth start keeps blocking the Task without counting a failure or cooling the account.
 func TestStartFailureGuards(t *testing.T) {
 	t.Parallel()
