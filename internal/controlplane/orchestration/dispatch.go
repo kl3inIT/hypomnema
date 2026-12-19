@@ -1293,6 +1293,15 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
+		// An account resting on usage_limit is left for another account of the same entry, pinned Task or last entry
+		// included, unless an approved write forbids a hand-off (issue #2859).
+		if !may && result != nil && result.CoolingCode == CoolingUsageLimit &&
+			conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef {
+			if may, err = handoffWithoutApprovedWrites(ctx, q, task.ID); err != nil {
+				return err
+			}
+		}
+
 		// A never-started non-gateway Dispatch (first turn or follow-up refused before ReportStarted) cooled its
 		// account, so another free account of the same entry can take the Task at once without waiting for
 		// not_before (issue #2866).

@@ -327,7 +327,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// does for a cooling account (issue #1997).
 			pinned := task.Runtime.Valid || task.Model.Valid
 			if pinned || p.failedEntryUntil(r) == 0 {
-				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), avoided)
+				spec, reason, err = placeTask(ctx, q, p, task, &r, host.asking(r), avoided)
 				if err != nil {
 					return err
 				}
@@ -337,12 +337,15 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// on memory too (issue #2074): the entry has no room before a host does. A Task resuming a session bound to
 			// its own account waits on that account instead (issue #2092). Other waits that do not end by themselves
 			// are left as they were.
-			bound := false
+			bound, onLimit := false, false
 			if spec == nil && !r.gateway && p.full(r.runtime, r.model) {
 				bound, err = taskBoundToAccount(ctx, q, p, task, r)
 				if err != nil {
 					return err
 				}
+				// An account resting on usage_limit shows its reason but does not hold its Task on a full entry
+				// (issue #2859).
+				onLimit = bound && taskOnUsageLimit(ctx, q, p, task, r.model)
 			}
 			// A Task waiting for the node it names says so, however busy its accounts are (issue #2297).
 			full := spec == nil && !r.gateway && !bound && p.full(r.runtime, r.model) &&
@@ -351,11 +354,18 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
-			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount || full)
+			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 &&
+				(reason == "" || reason == ReasonNoAccount || full || onLimit)
 			if triedChain {
+				before := reason
 				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, reason, &tried)
 				if err != nil {
 					return err
+				}
+				// A backup that cannot run does not turn a usage_limit wait on its own account into an
+				// unplaceable one (issue #2859).
+				if spec == nil && onLimit && !full {
+					reason = before
 				}
 			}
 
@@ -580,10 +590,10 @@ func handoffWithoutApprovedWrites(ctx context.Context, q *store.Queries, taskID 
 // placeTask chooses where a ready Task runs. It returns no spec when the Task
 // must wait, with the reason to escalate if the wait lasts ("" for one that
 // resolves by itself, such as a cooling account).
-func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
+func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r *resolved, host where,
 	avoided map[string]avoid,
 ) (*DispatchSpec, string, error) {
-	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
+	if p.gatewayCoolingUntil(*r) != 0 || p.asksAlone(*r) {
 		return nil, "", nil
 	}
 
@@ -595,7 +605,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
 	// its worktree, as going back up its chain does (issue #1446).
 	if open && r.moved {
-		spec, reason := placeHandoff(p, task, conv, r, host, avoided)
+		spec, reason := placeHandoff(p, task, conv, *r, host, avoided)
 		return spec, reason, nil
 	}
 
@@ -632,9 +642,28 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 			// worktree, as a session leaves its home account while that one rests (subscription.Token; issue #2401).
 			// With no other account free, it waits as a Task bound to no account does: for a busy or cooling one, or
 			// for none at all (placeNew).
-			spec, reason := placeHandoff(p, task, conv, r, host, avoided)
-			if spec == nil && reason == "" && p.noAccountFor(r) {
+			spec, reason := placeHandoff(p, task, conv, *r, host, avoided)
+			if spec != nil {
+				r.handoff = spec.NodeID == conv.NodeID
+			}
+			if spec == nil && reason == "" && p.noAccountFor(*r) {
 				reason = ReasonNoAccount
+			}
+			return spec, reason, nil
+		case !usable && p.accountOnUsageLimit(conv.Runtime, conv.AccountRef, r.model):
+			// An account resting on usage_limit hands off in its worktree with handoffSpec to another free account of
+			// the same entry, rather than waiting hours or days for its reset (issue #2859). When no other account of
+			// the entry is free, placement falls through to placeRoleBackup or keeps #2092's usage_limit wait.
+			may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+			if err != nil {
+				return nil, "", err
+			}
+			if !may {
+				return nil, "", nil
+			}
+			spec, reason := placeHandoff(p, task, conv, *r, host, avoided)
+			if spec != nil {
+				r.handoff = spec.NodeID == conv.NodeID
 			}
 			return spec, reason, nil
 		case cooling:
@@ -643,7 +672,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 			// (issue #2866).
 			if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil &&
 				last.ConversationID == conv.ID && startupRateLimited(last) {
-				spec, reason := placeHandoff(p, task, conv, r, host, avoided)
+				spec, reason := placeHandoff(p, task, conv, *r, host, avoided)
 				if spec != nil || reason != "" {
 					return spec, reason, nil
 				}
@@ -663,14 +692,14 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// worktree on the same node with a fresh Conversation so edited files are preserved (issue #688).
 	if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil && last.ResumeFailed == 1 {
 		if prevConv, err := q.GetConversation(ctx, last.ConversationID); err == nil {
-			spec, reason := placeHandoff(p, task, prevConv, r, host, avoided)
+			spec, reason := placeHandoff(p, task, prevConv, *r, host, avoided)
 			if spec != nil || reason != "" {
 				return spec, reason, nil
 			}
 		}
 	}
 
-	spec, reason := placeNew(p, task, r, host, avoided)
+	spec, reason := placeNew(p, task, *r, host, avoided)
 
 	return spec, reason, nil
 }
@@ -978,6 +1007,11 @@ func taskBoundToAccount(ctx context.Context, q *store.Queries, p *placement, tas
 		return false, err
 	}
 	return p.boundToOwnAccount(conv, open, r), nil
+}
+
+func taskOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, model string) bool {
+	conv, _, err := openConversation(ctx, q, task.ID)
+	return err == nil && p.accountOnUsageLimit(conv.Runtime, conv.AccountRef, model)
 }
 
 // taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's

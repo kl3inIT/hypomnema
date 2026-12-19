@@ -98,9 +98,15 @@ worker itself.
   account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, without
   adding an Inbox item (the Models page shows it as refused for good; issue #2806). It sets no rate-limit hold on the Task and counts toward no entry's rate-limit retries
   (`limited`). An account off or resting for `auth` or `billing` (`accountGoneForGood`) binds its Task's open
-  Conversation no more: the Task hands off in its worktree to another account of the same entry (`placeHandoff`), and
-  with none free waits or goes down its chain as an unbound Task does: on busy accounts for `EntryFullWait`, on cooling
-  ones as they cool, and with no other account at once (`noAccountFor`).
+  Conversation no more: the Task hands off in its worktree with `handoffSpec` to another account of the same entry
+  (`placeHandoff`), and with none free waits or goes down its chain as an unbound Task does: on busy accounts for
+  `EntryFullWait`, on cooling ones as they cool, and with no other account at once (`noAccountFor`). An account resting
+  on `usage_limit` (`accountOnUsageLimit`) also hands its Task off in its worktree with `handoffSpec` to another free
+  account of the same entry (`placeHandoff`, when no service write was approved for the Task) or down its chain
+  (`placeRoleBackup`) when the entry has none, while keeping its own-account `usage_limit` wait reason when nothing can
+  take it (issue #2859). This holds for a Task that names its runtime and model, or is on its chain's last entry: settle
+  holds no `not_before` for it, and a pinned Task never leaves its model. A usage_limit account does not keep its Task
+  on a full entry: it goes down its chain after `EntryFullWait`. A short `rate_limit` still waits on its account unless every account of its entry rests, which sends it down its chain as before.
 - **A hand-off tells the next worker what every earlier worker of the Task did** (issue #689). `handoffSpec`
   (`handoff.go`) reads each earlier Dispatch, newest first, and keeps, within 36,000 characters and no count of items,
   the newest worker message, tool result and file change, then the workers' messages, then the other items, newest
