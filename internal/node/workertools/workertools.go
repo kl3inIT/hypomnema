@@ -52,19 +52,6 @@ const (
 // Name is the server's name in --mcp-config; the tools are mcp__hypomnema__ask and mcp__hypomnema__finish.
 const Name = "hypomnema"
 
-// CoreName is the name of the server that lists only ask and finish (SetCore), for a CLI that keeps a server of many
-// tools out of its schema and so would hide finish. Its base differs from Name's: omp counts the tools of servers of
-// one base together (omp src/mcp/namespaces.ts buildMCPServerTrees).
-const CoreName = "hypomnema-core"
-
-// The sets of tools a server lists: all of them (""), ask and finish alone, or all but those.
-const (
-	SetCore = "core"
-	SetRest = "rest"
-)
-
-func isCore(name string) bool { return name == "ask" || name == "finish" }
-
 type server struct {
 	dir string
 	// poll is how often an ask looks for its answer (shorter in tests).
@@ -76,18 +63,11 @@ type server struct {
 	// worktree is the folder the worker works in, where show_artifact reads
 	// its path.
 	worktree string
-	// set is the tools it lists: SetCore, SetRest, or all when empty.
-	set string
 }
 
 // Serve answers MCP requests on in until it closes.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, dir string) error {
-	return ServeSet(ctx, in, out, dir, "")
-}
-
-// ServeSet is Serve for the tools of one set (SetCore, SetRest), or all of them when set is empty.
-func ServeSet(ctx context.Context, in io.Reader, out io.Writer, dir, set string) error {
-	s := &server{dir: dir, poll: pollEvery, progress: ProgressEvery, set: set}
+	s := &server{dir: dir, poll: pollEvery, progress: ProgressEvery}
 	s.agent, s.worktree = agentOf(dir)
 
 	return toolsmcp.Serve(ctx, in, out, s.config())
@@ -108,30 +88,6 @@ func agentOf(dir string) (*toolsmcp.Agent, string) {
 // config is the worker's tools: ask and finish, and with the agent API those
 // the control plane lists, its own and the phone's.
 func (s *server) config() toolsmcp.Config {
-	cfg := s.allTools()
-	list := cfg.List
-
-	cfg.List = func(ctx context.Context) ([]map[string]any, error) {
-		listed, err := list(ctx)
-		if s.set == "" {
-			return listed, err
-		}
-
-		return slices.DeleteFunc(listed, func(tool map[string]any) bool {
-			name, _ := tool["name"].(string)
-
-			return isCore(name) != (s.set == SetCore)
-		}), err
-	}
-
-	if s.set == SetCore {
-		cfg.Name = CoreName
-	}
-
-	return cfg
-}
-
-func (s *server) allTools() toolsmcp.Config {
 	return toolsmcp.Config{
 		Name: Name,
 		List: func(ctx context.Context) ([]map[string]any, error) {
