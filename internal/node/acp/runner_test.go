@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -163,6 +164,15 @@ func fakeAgent(mode string) int {
 
 			dir = m.Params.MCPServers[0].Args[2]
 			_ = os.WriteFile("cwd.txt", []byte(m.Params.Cwd), 0o600)
+
+			var servers []string
+			for _, srv := range m.Params.MCPServers {
+				args := slices.Clone(srv.Args)
+				args[2] = "DIR"
+				servers = append(servers, srv.Name+" "+strings.Join(args, " "))
+			}
+
+			_ = os.WriteFile("servers.txt", []byte(strings.Join(servers, "\n")), 0o600)
 			answer(m.ID, map[string]any{"sessionId": "ses_fake"})
 		case "session/prompt":
 			prompt = m.ID
@@ -490,6 +500,12 @@ func TestOmpThroughTheGateway(t *testing.T) {
 	assert.Contains(t, string(config), "generate_image:\n  enabled: false\n",
 		"omp's own image tool is off: the tools server's is the worker's (issue #492)")
 	assert.NotContains(t, string(models), "openai-images", "nor is it given an image model")
+
+	// omp turns a server of more than twelve tools into an eval namespace (mcp.namespaceThreshold, omp
+	// src/mcp/namespaces.ts namespacedMCPToolNames), where finish is not a tool of the schema; a second server of
+	// ask and finish alone stays under it. The first server keeps the dir at Args[2].
+	assert.Equal(t, "hypomnema mcp --dir DIR --tools rest\nhypomnema-core mcp --dir DIR --tools core",
+		g.file("servers.txt"), "finish and ask are direct tools of omp")
 
 	assert.Equal(t, "initialize\nsession/new\nsession/prompt", g.file("methods.txt"))
 	assert.Equal(t, g.worktree, g.file("cwd.txt"))
