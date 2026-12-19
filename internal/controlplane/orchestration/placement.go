@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
@@ -25,6 +26,7 @@ type placement struct {
 	groups         map[string]int
 	accounts       []store.Account
 	cooling        map[[2]string]int64
+	groupCooling   map[[3]string]int64
 	loginRequired  map[string]bool // account ids whose login the vendor refused for good (issue #2724)
 	gatewayCooling map[[2]string]storedWait
 	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
@@ -33,8 +35,10 @@ type placement struct {
 	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
 	answered map[string]int64
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
-	reasons map[[2]string]string
-	codes   map[[2]string]string
+	reasons      map[[2]string]string
+	codes        map[[2]string]string
+	groupReasons map[[3]string]string
+	groupCodes   map[[3]string]string
 	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
 	// account runs at most agyWorkersPerAccount agy workers at once, on any node.
 	held map[string]int
@@ -214,6 +218,10 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	if err != nil {
 		return nil, fmt.Errorf("listing cooldowns: %w", err)
 	}
+	groupCooldowns, err := q.ListActiveGroupCooldowns(ctx, now)
+	if err != nil {
+		return nil, fmt.Errorf("listing group cooldowns: %w", err)
+	}
 	gatewayCooldowns, err := q.ListGatewayModelCooling(ctx, now)
 	if err != nil {
 		return nil, fmt.Errorf("listing gateway model cooldowns: %w", err)
@@ -243,7 +251,9 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 
 	p := &placement{failed: failed, vpa: newVPARecommender(now, vpaRows),
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
-		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
+		cooling: map[[2]string]int64{}, groupCooling: map[[3]string]int64{},
+		reasons: map[[2]string]string{}, codes: map[[2]string]string{},
+		groupReasons: map[[3]string]string{}, groupCodes: map[[3]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
 		answered: map[string]int64{}, held: map[string]int{}, loginRequired: map[string]bool{},
 	}
@@ -324,6 +334,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		p.cooling[[2]string{c.Runtime, c.AccountRef}] = c.Until
 		p.reasons[[2]string{c.Runtime, c.AccountRef}] = c.Reason
 		p.codes[[2]string{c.Runtime, c.AccountRef}] = c.Code
+	}
+	for _, c := range groupCooldowns {
+		key := [3]string{c.Runtime, c.AccountRef, c.QuotaGroup}
+		p.groupCooling[key] = c.Until
+		p.groupReasons[key] = c.Reason
+		p.groupCodes[key] = c.Code
 	}
 
 	// An account whose login was refused for good rests as one the vendor refused (CoolingAuth) until the owner signs
@@ -529,8 +545,38 @@ func (n *nodeLoad) room(r request) string {
 		alloc.cpuMillis, used.memoryBytes, alloc.memoryBytes)
 }
 
-// checkAccount says why an account cannot take a Dispatch of the runtime now.
-func (p *placement) checkAccount(runtime, id string) error {
+// accountCoolingFor returns the active cooldown for (runtime, id, model), checking both account-wide
+// cooldowns and Antigravity per-quota-group cooldowns (issue #2866; mirrors modelgateway antigravityState.groupRest).
+func (p *placement) accountCoolingFor(runtime, id, model string) (until int64, code, reason string, ok bool) {
+	accounts, _ := accountsOf(runtime)
+	key := [2]string{accounts, id}
+	if u, exists := p.cooling[key]; exists {
+		until, code, reason, ok = u, p.codes[key], p.reasons[key], true
+	}
+
+	if accounts != "antigravity" {
+		return until, code, reason, ok
+	}
+
+	checkGroup := func(g agyquota.Group) {
+		gk := [3]string{accounts, id, string(g)}
+		if u, exists := p.groupCooling[gk]; exists && (!ok || u > until) {
+			until, code, reason, ok = u, p.groupCodes[gk], p.groupReasons[gk], true
+		}
+	}
+
+	if group := agyquota.ForModel(model); group == agyquota.All {
+		checkGroup(agyquota.Gemini)
+		checkGroup(agyquota.ThirdParty)
+	} else {
+		checkGroup(group)
+	}
+
+	return until, code, reason, ok
+}
+
+// checkAccountForModel says why an account cannot take a Dispatch of (runtime, model) now.
+func (p *placement) checkAccountForModel(runtime, id, model string) error {
 	if id == profilestore.GatewayAccountRef {
 		return nil // the gateway serves the model; its accounts are its own to choose and to cool down
 	}
@@ -562,7 +608,7 @@ func (p *placement) checkAccount(runtime, id string) error {
 		return fmt.Errorf("%w: account %s: login required; sign in again", ErrUnavailable, id)
 	}
 
-	if until, ok := p.cooling[[2]string{accounts, id}]; ok {
+	if until, _, _, ok := p.accountCoolingFor(runtime, id, model); ok {
 		return fmt.Errorf("%w: %s/%s until %s", ErrCoolingDown, accounts, id, millis(until))
 	}
 
@@ -638,6 +684,12 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 // gateway serves. A node at its limit still counts: the Task waits its turn.
 // A runtime that runs only through the gateway cannot start without it.
 func (p *placement) availability(runtime string, gateway bool, accounts string, w where) profilestore.Availability {
+	return p.availabilityForModel(runtime, gateway, accounts, "", w)
+}
+
+func (p *placement) availabilityForModel(
+	runtime string, gateway bool, accounts, model string, w where,
+) profilestore.Availability {
 	if !gateway && profilestore.GatewayOnly(runtime) {
 		return profilestore.Availability{Reason: ReasonNeedsGateway}
 	}
@@ -656,7 +708,7 @@ func (p *placement) availability(runtime string, gateway bool, accounts string, 
 		return profilestore.Availability{Available: true}
 	}
 
-	id, cooling := p.pickAccount(runtime)
+	id, cooling := p.pickAccountForModel(runtime, model, nil)
 
 	switch {
 	case id != "":
@@ -671,9 +723,11 @@ func (p *placement) availability(runtime string, gateway bool, accounts string, 
 
 	var first int64
 
-	kind, _ := accountsOf(runtime)
-	for k, until := range p.cooling {
-		if k[0] == kind && p.checkAccountKnown(runtime, k[1]) && !p.loginRequired[k[1]] && (first == 0 || until < first) {
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) || p.loginRequired[a.ID] {
+			continue
+		}
+		if until, _, _, ok := p.accountCoolingFor(runtime, a.ID, model); ok && (first == 0 || until < first) {
 			first = until
 		}
 	}
@@ -686,12 +740,6 @@ func (p *placement) availability(runtime string, gateway bool, accounts string, 
 	at := millis(first)
 
 	return profilestore.Availability{Reason: ReasonAccountsCooling, At: &at}
-}
-
-// checkAccountKnown reports whether an id is an active account of the
-// runtime that a node holds: the ones pickAccount looks at.
-func (p *placement) checkAccountKnown(runtime, id string) bool {
-	return slices.ContainsFunc(p.accounts, func(a store.Account) bool { return a.ID == id && workerAccount(runtime, a) })
 }
 
 // could reports whether a node runs workers of the runtime and suits the
@@ -838,10 +886,10 @@ func (p *placement) namedDown(w where) string {
 	return ""
 }
 
-// accountUsable reports whether an account can take a Dispatch now, and
-// whether it only waits for a cooldown to end.
-func (p *placement) accountUsable(runtime, id string) (usable, cooling bool) {
-	err := p.checkAccount(runtime, id)
+// accountUsableForModel reports whether an account can take a Dispatch of (runtime, model) now,
+// and whether it only waits for a cooldown to end.
+func (p *placement) accountUsableForModel(runtime, id, model string) (usable, cooling bool) {
+	err := p.checkAccountForModel(runtime, id, model)
 
 	return err == nil, errors.Is(err, ErrCoolingDown)
 }
@@ -1052,19 +1100,34 @@ func (p *placement) gatewayHasAccount(runtime string) bool {
 // A worker that signs in itself takes the first of the control plane's accounts
 // it runs under, by position, that cools not and runs no other such worker (agy,
 // issue #1956): one that does waits as a cooling one does.
-func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
+//
+// An account in tried (those a rate-limited streak of the entry already ran on) comes after every free one not in it,
+// so a second refusal moves on to the third account instead of back to the first once its short rest ended
+// (issue #2866); with no other free account it is taken again.
+func (p *placement) pickAccountForModel(runtime, model string, tried map[string]bool) (id string, cooling bool) {
+	if len(tried) > 0 {
+		if id, _ := p.pickFreeAccount(runtime, model, tried, true); id != "" {
+			return id, false
+		}
+	}
+
+	return p.pickFreeAccount(runtime, model, nil, false)
+}
+
+// pickFreeAccount is pickAccountForModel's walk; skip leaves out the accounts in tried.
+func (p *placement) pickFreeAccount(runtime, model string, tried map[string]bool, skip bool) (id string, cooling bool) {
 	if profilestore.GatewayOnly(runtime) {
 		return "", false
 	}
 
-	accounts, kept := accountsOf(runtime)
+	_, kept := accountsOf(runtime)
 
 	for _, a := range p.accounts {
-		if !workerAccount(runtime, a) {
+		if !workerAccount(runtime, a) || (skip && tried[a.ID]) {
 			continue
 		}
 
-		if _, ok := p.cooling[[2]string{accounts, a.ID}]; ok {
+		if _, _, _, ok := p.accountCoolingFor(runtime, a.ID, model); ok {
 			cooling = true
 
 			continue
@@ -1082,13 +1145,37 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// hasUntriedFreeAccount reports whether (runtime, model) has an active, non-cooling, non-busy worker account
+// that is not in tried (issue #2866: try every free account of the same entry before falling back down the chain).
+func (p *placement) hasUntriedFreeAccount(runtime, model string, tried map[string]bool) bool {
+	if profilestore.GatewayOnly(runtime) {
+		return false
+	}
+
+	_, kept := accountsOf(runtime)
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) || tried[a.ID] {
+			continue
+		}
+		if _, _, _, ok := p.accountCoolingFor(runtime, a.ID, model); ok {
+			continue
+		}
+		if kept && p.held[a.ID] >= agyWorkersPerAccount {
+			continue
+		}
+		return true
+	}
+
+	return false
+}
+
 // noAccountFor reports whether an entry has no account to serve it, not even one that is busy or cooling, as placeNew
 // tells ReasonNoAccount from a wait that ends by itself.
 func (p *placement) noAccountFor(r resolved) bool {
 	if r.gateway {
 		return !p.gatewayHasAccount(r.accounts)
 	}
-	account, cooling := p.pickAccount(r.runtime)
+	account, cooling := p.pickAccountForModel(r.runtime, r.model, nil)
 	return account == "" && !cooling
 }
 
@@ -1117,30 +1204,28 @@ func (p *placement) accountGoneForGood(runtime, accountRef string) bool {
 // accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
 // Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
 // counted until its reset passes.
-func (p *placement) accountOnUsageLimit(runtime, accountRef string) bool {
+func (p *placement) accountOnUsageLimit(runtime, accountRef, model string) bool {
 	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
 		return false
 	}
 
-	accounts, _ := accountsOf(runtime)
-	key := [2]string{accounts, accountRef}
-	if _, ok := p.cooling[key]; !ok {
+	_, code, _, ok := p.accountCoolingFor(runtime, accountRef, model)
+	if !ok {
 		return false
 	}
 
-	return p.codes[key] == CoolingUsageLimit
+	return code == CoolingUsageLimit
 }
 
 // allCoolingOnUsageLimit reports whether every active worker account of runtime currently rests in account_cooldowns
 // on a non-transient account block (usage_limit, auth or billing — none is free, occupied by an active native worker,
 // or resting on an ordinary rate_limit/overloaded/unknown throttle) and at least one rests on CoolingUsageLimit
 // (issue #2027, #2040).
-func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
+func (p *placement) allCoolingOnUsageLimit(runtime, model string) bool {
 	if profilestore.GatewayOnly(runtime) {
 		return false
 	}
 
-	accounts, _ := accountsOf(runtime)
 	found := false
 	usageLimit := false
 
@@ -1150,13 +1235,13 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 		}
 
 		found = true
-		key := [2]string{accounts, a.ID}
-		if _, ok := p.cooling[key]; !ok {
+		_, code, _, ok := p.accountCoolingFor(runtime, a.ID, model)
+		if !ok {
 			// Free, or merely occupied by an active native worker: frees on its own.
 			return false
 		}
 
-		switch p.codes[key] {
+		switch code {
 		case CoolingUsageLimit:
 			usageLimit = true
 		case CoolingAuth, CoolingBilling:
@@ -1197,7 +1282,7 @@ func (p *placement) coolingWaitReason(r resolved) string {
 		return ReasonLoginRequired
 	}
 
-	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
+	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime, r.model) {
 		return ReasonUsageLimit
 	}
 
@@ -1294,12 +1379,27 @@ func (p *placement) accountOut(a store.Account) Account {
 
 	// The account's own state already says "login required" (subscription.StateLoginRequired); the rest placement
 	// borrows from a cooldown has no end to show.
-	key := [2]string{a.Runtime, a.ID}
+	accounts, _ := accountsOf(a.Runtime)
+	key := [2]string{accounts, a.ID}
 	if until, ok := p.cooling[key]; ok && p.reasons[key] != loginRequiredReason {
 		t := millis(until)
 		out.CoolingUntil = &t
 		out.CoolingReason = p.reasons[key]
 		out.CoolingCode = p.codes[key]
+	}
+
+	if accounts == "antigravity" {
+		for _, g := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
+			gk := [3]string{accounts, a.ID, string(g)}
+			if u, ok := p.groupCooling[gk]; ok {
+				if out.GroupCooling == nil {
+					out.GroupCooling = map[agyquota.Group]GroupRest{}
+				}
+
+				out.GroupCooling[g] = GroupRest{Until: millis(u), Code: p.groupCodes[gk],
+					Reason: p.groupReasons[gk]}
+			}
+		}
 	}
 
 	return out

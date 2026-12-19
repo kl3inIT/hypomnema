@@ -137,9 +137,21 @@ func TestAnAgyWorkerThatMeetsAQuotaOrABanCoolsItsAccount(t *testing.T) {
 				}
 
 				assert.Equal(t, "antigravity", a.Runtime)
-				require.NotNil(t, a.CoolingUntil)
-				assert.Equal(t, c.until.UnixMilli(), a.CoolingUntil.UnixMilli())
-				assert.Equal(t, c.code, a.CoolingCode)
+
+				until, code := a.CoolingUntil, a.CoolingCode
+				if until == nil {
+					// A quota rests the model's quota group, not the whole account (issue #2866).
+					require.Len(t, a.GroupCooling, 1)
+
+					for _, g := range a.GroupCooling {
+						rest := g.Until
+						until, code = &rest, g.Code
+					}
+				}
+
+				require.NotNil(t, until)
+				assert.Equal(t, c.until.UnixMilli(), until.UnixMilli())
+				assert.Equal(t, c.code, code)
 			}
 
 			w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})

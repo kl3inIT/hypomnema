@@ -280,8 +280,8 @@ func TestHowAnAgyWorkerEnds(t *testing.T) {
 		},
 		"sign-in": {mode: "banner", banner: "⚠ Unauthorized: invalid_grant", class: "needs_auth"},
 		"words":   {mode: "banner", banner: "I could not finish: the quota of my patience ran out.", class: "worker_error"},
-		// The session is refused its model before any prompt: the worker never started.
-		"model": {mode: "unknown-model", class: "start_failed"},
+		// The account does not offer the model: cools the account like a 429 so placement moves on (issue #2866).
+		"model": {mode: "unknown-model", class: "rate_limited", code: "rate_limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2082,5 +2082,115 @@ func TestAnAgyWorkerAutoContinuesOnceOnNotFound(t *testing.T) {
 		canceled.turnEnded(ctx, nil, json.RawMessage(`{"stopReason":"end_turn"}`))
 		assert.True(t, canceled.Result().Done)
 		assert.Zero(t, canceled.notFoundContinues)
+	})
+}
+
+// Scenario (issue #2866): an agy start that fails on the model or provider before session/prompt settles with a
+// classified outcome (rate_limited for unknown model or quota, needs_auth for auth) without sending ReportStarted,
+// while ordinary startup errors (unclassified RPC failure, missing binary) keep start_failed.
+func TestAgyStartupModelAndProviderFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unknown model ID", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "unknown-model")
+		r := g.run(g.dispatch(""))
+
+		assert.Empty(t, r.started, "worker never started a prompt")
+		require.Len(t, r.finished, 1)
+
+		f := r.finished[0]
+		assert.Equal(t, "rate_limited", f.Class, f.Summary)
+		assert.Equal(t, "rate_limit", f.CoolingCode)
+		assert.Nil(t, f.ResetsAt)
+		assert.Contains(t, f.Summary, "acc_ag1")
+		assert.Contains(t, f.Summary, "gemini-4-neon-high")
+		assert.Contains(t, f.Summary, "does not offer")
+	})
+
+	t.Run("quota on set_model", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker",
+			"FAKE_AGY_SET_MODEL_ERROR=429 RESOURCE_EXHAUSTED: quota exceeded for this model. Resets in 1h.")
+		r := g.run(g.dispatch(""))
+
+		assert.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+
+		f := r.finished[0]
+		assert.Equal(t, "rate_limited", f.Class, f.Summary)
+		assert.Equal(t, "usage_limit", f.CoolingCode)
+		require.NotNil(t, f.ResetsAt)
+		assert.Equal(t, g.now.Add(time.Hour), *f.ResetsAt)
+	})
+
+	t.Run("auth on set_model", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker", "FAKE_AGY_SET_MODEL_ERROR=401 Unauthorized: invalid_grant")
+		r := g.run(g.dispatch(""))
+
+		assert.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+
+		f := r.finished[0]
+		assert.Equal(t, "rate_limited", f.Class, f.Summary)
+		assert.Equal(t, "rate_limit", f.CoolingCode)
+	})
+
+	t.Run("adopted startup refusal does not report started", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "unknown-model")
+		d := g.dispatch("")
+		r := g.run(d)
+		require.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+		require.Equal(t, "rate_limited", r.finished[0].Class)
+
+		// Replay adopting the exited shim with its saved checkpoint as if the previous daemon died before
+		// reporting the refusal to the control plane.
+		r2 := newReporter()
+		require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, r2))
+		r2.wait(t)
+
+		assert.Empty(t, r2.started, "adopted startup refusal must not send a fake ReportStarted")
+		require.Len(t, r2.finished, 1)
+		assert.Equal(t, "rate_limited", r2.finished[0].Class, r2.finished[0].Summary)
+		assert.Equal(t, "rate_limit", r2.finished[0].CoolingCode)
+	})
+
+	t.Run("guard: non-agy startup RPC error containing 401 stays start_failed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newRig(t, "startup-401-file")
+		r := g.run("omp", "")
+
+		assert.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "start_failed", r.finished[0].Class, r.finished[0].Summary)
+	})
+
+	t.Run("guard: ordinary RPC error stays start_failed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker", "FAKE_AGY_SET_MODEL_ERROR=internal server crash")
+		r := g.run(g.dispatch(""))
+
+		assert.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "start_failed", r.finished[0].Class, r.finished[0].Summary)
+	})
+
+	t.Run("guard: missing binary fails Prepare", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker")
+		g.rt.Paths = map[string]string{}
+		_, err := g.rt.Prepare(t.Context(), g.dispatch(""))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not on this node's PATH")
 	})
 }
