@@ -1138,6 +1138,11 @@ func (s *Service) EnableAccount(ctx context.Context, id string) error {
 		}); err != nil {
 			return fmt.Errorf("clearing auth cooldown of account %s: %w", id, err)
 		}
+		if err := q.DeleteGroupCooldownsByCode(ctx, store.DeleteGroupCooldownsByCodeParams{
+			Runtime: acct.Runtime, AccountRef: id, Code: CoolingAuth,
+		}); err != nil {
+			return fmt.Errorf("clearing group auth cooldowns of account %s: %w", id, err)
+		}
 
 		return nil
 	})

@@ -109,13 +109,13 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	// cannot be, the worker ends start_failed with the reason, which a Dispatch still starting admits (alongside
 	// needs_auth and rate_limited), rather than a result the control plane refuses while the Task waits on it.
 	unqueued := w.adopted || w.startReportFailed
-	if unqueued && !started && (finished || res.Done) {
+	if unqueued && !started && (finished || (res.Done && !res.RefusedBeforeStart)) {
 		w.Started(ctx, "")
 		started = w.started
 	}
 
 	switch {
-	case !started && (!res.Done || unqueued):
+	case !started && !res.RefusedBeforeStart && (!res.Done || unqueued):
 		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
 		w.Report(ctx, w.finished(ctx, nodeproto.Finished{
 			Class: "start_failed", Summary: summary, Exit: ex, Checkpoint: postCheckpoint,

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
@@ -91,7 +92,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return err
 	}
 
-	conv, node, recovery, req, err := s.conversationFor(ctx, q, now, task.ID, spec, p, r.req)
+	conv, node, recovery, req, err := s.conversationFor(ctx, q, now, task.ID, spec, p, r.req, r.model)
 	if err != nil {
 		return err
 	}
@@ -109,6 +110,11 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		r.handoff = last.Handoff == 1
 	}
 	if last.ResumeFailed == 1 && last.NodeID == node {
+		r.handoff = true
+	}
+	if last.ConversationID != conv && last.NodeID == node && startupRateLimited(last) {
+		// A follow-up turn refused at startup on a live Conversation hands off in the same worktree to preserve
+		// prior work (issue #2866).
 		r.handoff = true
 	}
 	if last.ID != "" && last.NodeID != node {
@@ -191,7 +197,7 @@ func openConversation(ctx context.Context, q *store.Queries, taskID string) (sto
 // and whether the worker must be told the previous attempt was interrupted.
 // The node and the account are checked against the placement snapshot.
 func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int64, taskID string,
-	spec DispatchSpec, p *placement, req request,
+	spec DispatchSpec, p *placement, req request, model string,
 ) (string, string, bool, request, error) {
 	latest, open, err := openConversation(ctx, q, taskID)
 	if err != nil {
@@ -228,7 +234,7 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 			return "", "", false, request{}, err
 		}
 
-		if err := p.checkAccount(latest.Runtime, latest.AccountRef); err != nil {
+		if err := p.checkAccountForModel(latest.Runtime, latest.AccountRef, model); err != nil {
 			return "", "", false, request{}, err
 		}
 
@@ -261,7 +267,7 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 		return "", "", false, request{}, err
 	}
 
-	if err := p.checkAccount(spec.Runtime, spec.AccountRef); err != nil {
+	if err := p.checkAccountForModel(spec.Runtime, spec.AccountRef, model); err != nil {
 		return "", "", false, request{}, err
 	}
 
@@ -1287,9 +1293,11 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
-		// A never-started non-gateway Dispatch closed its Conversation and cooled its account, so another free account
-		// of the same entry can take the Task at once without waiting for not_before (issue #2866).
-		freeToRetry := refused || (neverStarted && conv.AccountRef != profilestore.GatewayAccountRef)
+		// A never-started non-gateway Dispatch (first turn or follow-up refused before ReportStarted) cooled its
+		// account, so another free account of the same entry can take the Task at once without waiting for
+		// not_before (issue #2866).
+		dispatchUnstarted := !d.StartedAt.Valid
+		freeToRetry := refused || ((neverStarted || dispatchUnstarted) && conv.AccountRef != profilestore.GatewayAccountRef)
 		if !freeToRetry && (!may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "")) {
 			if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{
 				NotBefore: sql.NullInt64{Int64: until, Valid: true}, Now: now, ID: d.TaskID,
@@ -1335,12 +1343,13 @@ func restLimitedAccount(ctx context.Context, q *store.Queries, now int64, d stor
 		reason = OffReason(result.Summary)
 	}
 
-	until = now + coolingFor(code).Milliseconds()
+	runtime, _ := accountsOf(conv.Runtime)
+	until = now + coolingFor(runtime, code).Milliseconds()
 	if resetsAt != nil {
 		until = max(resetsAt.UnixMilli(), now)
 	}
 
-	if err := coolAccount(ctx, q, now, d.ID, conv, until, code, reason); err != nil {
+	if err := coolAccount(ctx, q, now, d.ID, conv, d.Model.String, until, code, reason); err != nil {
 		return 0, false, err
 	}
 
@@ -1431,13 +1440,16 @@ func stalledAttempts(ctx context.Context, q *store.Queries, taskID string) (bool
 }
 
 // coolingFor is how long an account cools for a code when its worker named no reset.
-func coolingFor(code string) time.Duration {
+func coolingFor(runtime, code string) time.Duration {
 	switch code {
 	case CoolingUsageLimit:
 		return UsageLimitCooldown
 	case CoolingAuth:
 		return SuspendedCooldown
 	default:
+		if runtime == "antigravity" {
+			return AntigravityRateLimitCooldown
+		}
 		return RateLimitCooldown
 	}
 }
@@ -1445,20 +1457,35 @@ func coolingFor(code string) time.Duration {
 // coolAccount cools an account down after a rate limit, on every node. A
 // long cooldown that leaves its runtime with no free account is escalated.
 // The account of a worker that signs in itself is the control plane's, under
-// its own runtime: the gateway rests it too (agy, issue #1956).
+// its own runtime: the gateway rests it too (agy, issue #1956). For Antigravity
+// model/quota limits (not account-wide auth/billing), cooling is scoped to the
+// model's quota group (gemini vs 3p) as in the gateway (issue #2866).
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64, code, reason string,
+	model string, until int64, code, reason string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
 	}
 
 	runtime, _ := accountsOf(conv.Runtime)
+	group := agyquota.All
+	if runtime == "antigravity" && code != CoolingAuth && code != CoolingBilling {
+		group = agyquota.ForModel(model)
+	}
 
-	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code, Reason: reason,
-	}); err != nil {
-		return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
+	if group != agyquota.All {
+		if err := q.UpsertGroupCooldown(ctx, store.UpsertGroupCooldownParams{
+			Runtime: runtime, AccountRef: conv.AccountRef, QuotaGroup: string(group),
+			Until: until, Code: code, Reason: reason,
+		}); err != nil {
+			return fmt.Errorf("cooling down %s/%s (%s): %w", runtime, conv.AccountRef, group, err)
+		}
+	} else {
+		if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
+			Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code, Reason: reason,
+		}); err != nil {
+			return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
+		}
 	}
 
 	after := now + AccountCoolingAlert.Milliseconds()
@@ -1466,7 +1493,17 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 		return nil
 	}
 
-	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: runtime, After: after})
+	var (
+		free int64
+		err  error
+	)
+	if group != agyquota.All {
+		free, err = q.CountAccountsFreeAfterForGroup(ctx, store.CountAccountsFreeAfterForGroupParams{
+			Runtime: runtime, After: after, QuotaGroup: string(group),
+		})
+	} else {
+		free, err = q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: runtime, After: after})
+	}
 	if err != nil {
 		return fmt.Errorf("counting free accounts of %s: %w", runtime, err)
 	}
@@ -1478,6 +1515,13 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 	return emitEscalation(ctx, q, now, Escalation{
 		Kind: EscalationAccountCooling, DispatchID: dispatchID, AccountRef: conv.AccountRef,
 	})
+}
+
+// startupRateLimited reports whether a Dispatch settled FailureRateLimited before ReportStarted (issue #2866).
+func startupRateLimited(d store.Dispatch) bool {
+	return d.ID != "" && !d.StartedAt.Valid &&
+		DispatchStatus(d.Status) == DispatchFailed &&
+		FailureClass(d.FailureClass.String) == FailureRateLimited
 }
 
 // takeRefusedAccountOff turns off the one worker account a Dispatch's vendor refused for good (cooling code auth: a
@@ -1652,6 +1696,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
 			WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open')
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
+		OR EXISTS (SELECT 1 FROM account_group_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
 		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
@@ -1881,6 +1926,9 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
+	}
+	if _, err := q.DeleteExpiredGroupCooldowns(ctx, now); err != nil {
+		return fmt.Errorf("dropping ended group cooldowns: %w", err)
 	}
 
 	if _, err := q.DeleteReceiptsBefore(ctx, now-ReceiptRetention.Milliseconds()); err != nil {

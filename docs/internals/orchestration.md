@@ -131,15 +131,20 @@ worker itself.
   worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
   (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
   never marked.
-- **A start refused for the model or provider cools and moves on** (issue #2866). When an ACP worker fails before
+- **A start refused for the model or provider cools and moves on** (issue #2866). When an `agy` worker fails before
   `session/prompt` because the account does not offer the model (`session/set_model` `-32602 "Unknown model ID"`,
   mapped via `agy.SelectModelFailure` / `nodeproto.AgyErrNoModel` to `rate_limited` with `rate_limit` and a summary
-  naming the account and model), has no quota (`rate_limited`), or needs sign-in (`needs_auth`), it settles with that
-  class from `DispatchStarting` instead of `start_failed`. `rate_limited` cools the account in `account_cooldowns`
-  (default `RateLimitCooldown` when no reset is named), closes the unstarted Conversation `never_started`, does not
-  set `not_before` for a non-gateway account, and does not count toward the breaker or against the node, so the next
-  pass places the Task on another free account of the same entry or on the next routing entry; `needs_auth` keeps its
-  existing `blocked` handling, and ordinary startup failures keep `start_failed`.
+  naming the account and model), has no quota (`rate_limited` with `rate_limit` or `usage_limit`), or fails auth
+  (`rate_limited` with `auth`), it settles `rate_limited` from `DispatchStarting` instead of `start_failed` (without
+  sending a synthetic `ReportStarted` on adoption). Antigravity model/quota limits cool per quota group (`gemini` vs
+  `3p` in `account_group_cooldowns`, via `agyquota.ForModel`, matching `modelgateway/antigravity_quota_group.go`),
+  resting `AntigravityRateLimitCooldown` (30s) for `rate_limit` and `UsageLimitCooldown` (30m) for `usage_limit` when
+  no reset is named (`RateLimitCooldown`, 1m, for other runtimes); `auth` cools account-wide in `account_cooldowns` for
+  `SuspendedCooldown` (24h) and takes the refused account off. A never-started first Conversation closes
+  `never_started`, while a follow-up refused at startup on a live Conversation hands off in the same worktree to
+  preserve prior work; `not_before` is skipped for non-gateway accounts, untried free accounts on the same entry are
+  preferred before advancing down the chain, and `failure_count` does not rise. Existing `needs_auth` reports keep
+  `blocked:needs_auth`, and ordinary startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
   that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as

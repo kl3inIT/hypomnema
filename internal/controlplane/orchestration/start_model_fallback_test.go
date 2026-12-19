@@ -44,17 +44,24 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 		assert.Contains(t, got.Result.Summary, "gemini-4-neon-high")
 		assert.Contains(t, got.Result.Summary, "does not offer")
 
-		// Account 0 cools for the default 429 rest (RateLimitCooldown) and remains active; account 1 does not cool.
-		cooldown, cooling, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[0].ID)
+		// Account 0 cools for the default Antigravity 429 rest (30s) on the gemini quota group and remains active;
+		// account 1 and the 3p quota group do not cool.
+		cooldown, cooling, err := w.s.AccountCooldownForModel(
+			t.Context(), "antigravity", accounts[0].ID, "gemini-4-neon-high",
+		)
 		require.NoError(t, err)
-		require.True(t, cooling, "account 0 must cool like a 429")
-		assert.Equal(t, t0.Add(RateLimitCooldown).UnixMilli(), cooldown.Until.UnixMilli())
+		require.True(t, cooling, "account 0 must cool like a 429 for gemini")
+		assert.Equal(t, t0.Add(AntigravityRateLimitCooldown).UnixMilli(), cooldown.Until.UnixMilli())
 		assert.Equal(t, CoolingRateLimit, cooldown.Code)
 		assert.Contains(t, cooldown.Reason, accounts[0].ID)
 		assert.Contains(t, cooldown.Reason, "gemini-4-neon-high")
 		assert.Equal(t, AccountActive, w.account(accounts[0].ID).Status, "account 0 is cooled, not disabled")
 
-		_, cooling1, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[1].ID)
+		_, cooling3P, err := w.s.AccountCooldownForModel(t.Context(), "antigravity", accounts[0].ID, "claude-opus-4-6")
+		require.NoError(t, err)
+		assert.False(t, cooling3P, "gemini refusal must not cool the 3p quota group")
+
+		_, cooling1, err := w.s.AccountCooldownForModel(t.Context(), "antigravity", accounts[1].ID, "gemini-4-neon-high")
 		require.NoError(t, err)
 		assert.False(t, cooling1)
 
@@ -88,10 +95,12 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 			Result: Result{Summary: summary, CoolingCode: CoolingRateLimit},
 		}))
 
-		cooldown, cooling, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[0].ID)
+		cooldown, cooling, err := w.s.AccountCooldownForModel(
+			t.Context(), "antigravity", accounts[0].ID, "gemini-4-neon-high",
+		)
 		require.NoError(t, err)
 		require.True(t, cooling)
-		assert.Equal(t, t0.Add(RateLimitCooldown).UnixMilli(), cooldown.Until.UnixMilli())
+		assert.Equal(t, t0.Add(AntigravityRateLimitCooldown).UnixMilli(), cooldown.Until.UnixMilli())
 		assert.Equal(t, 0, w.task(task.ID).FailureCount)
 
 		// With only one Antigravity account (now cooling), next pass falls down to the next chain entry (Opus).
@@ -145,7 +154,9 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 			Result: Result{Summary: "agy: quota exceeded for model", CoolingCode: CoolingUsageLimit},
 		}))
 
-		cooldown, cooling, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[0].ID)
+		cooldown, cooling, err := w.s.AccountCooldownForModel(
+			t.Context(), "antigravity", accounts[0].ID, "gemini-4-neon-high",
+		)
 		require.NoError(t, err)
 		require.True(t, cooling)
 		assert.Equal(t, t0.Add(UsageLimitCooldown).UnixMilli(), cooldown.Until.UnixMilli())
@@ -188,7 +199,7 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 		assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(next.Created[0]).ConversationID).AccountRef)
 	})
 
-	t.Run("quota group isolation: gemini startup refusal cools gemini for 30s without cooling 3p opus", func(t *testing.T) {
+	t.Run("quota group isolation: gemini refusal cools gemini 30s without cooling 3p opus", func(t *testing.T) {
 		t.Parallel()
 
 		w, accounts := newAgyWorld(t, 1)
@@ -222,6 +233,7 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 
 		// After 30s (Antigravity 429 default rest), Gemini is free again without waiting a full minute.
 		w.advance(30 * time.Second)
+		require.NoError(t, w.s.NodeHeartbeat(t.Context(), first.NodeID))
 		gemRetry := w.schedule()
 		require.Len(t, gemRetry.Created, 1, "gemini should be free after 30s; wait: %s", w.task(gemTask.ID).WaitingReason)
 		assert.Equal(t, gemTask.ID, w.dispatchOf(gemRetry.Created[0]).TaskID)

@@ -55,6 +55,15 @@ type AccountEgressEvent struct {
 	At             int64
 }
 
+type AccountGroupCooldown struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup string
+	Until      int64
+	Code       string
+	Reason     string
+}
+
 type ActionPolicy struct {
 	Integration string
 	Label       string
