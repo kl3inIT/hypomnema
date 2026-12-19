@@ -45,6 +45,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/resetwait"
@@ -211,7 +212,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	session := runner.Session(d)
 	t := &turn{
 		rt: rt, cwd: o.Worktree, resume: session, resuming: session != "",
-		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers,
+		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers, splitTools: a.splitTools,
 		model: modelToSet(a, o.Model), account: o.AccountRef,
 	}
 	if a.signsIn {
@@ -334,11 +335,23 @@ func request(id int, method string, params any) []byte {
 	return line
 }
 
-// tools is the tools server as a stdio MCP server of a session (OpenHands' McpServerStdio).
-func (rt *ACPRuntime) tools(dir string) []any {
-	return []any{map[string]any{
-		"name": "hypomnema", "command": rt.Exe, "args": []string{"mcp", "--dir", bridge.Dir(dir)}, "env": []any{},
-	}}
+// tools is the tools server as a stdio MCP server of a session (OpenHands' McpServerStdio). With split, ask and
+// finish are a server of their own, small enough for omp to keep them as tools of its schema (agent.splitTools).
+func (rt *ACPRuntime) tools(dir string, split bool) []any {
+	server := func(name string, extra ...string) any {
+		return map[string]any{
+			"name": name, "command": rt.Exe, "args": append([]string{"mcp", "--dir", bridge.Dir(dir)}, extra...),
+			"env": []any{},
+		}
+	}
+	if !split {
+		return []any{server(workertools.Name)}
+	}
+
+	return []any{
+		server(workertools.Name, "--tools", workertools.SetRest),
+		server(workertools.CoreName, "--tools", workertools.SetCore),
+	}
 }
 
 // env is the worker's whole environment: a clean one, with the gateway's key when it has one.
@@ -410,6 +423,8 @@ type turn struct {
 	// session to resume, the prompt, the model to switch the session to, and the account ref.
 	// Empty for an adopted worker, whose handshake is past.
 	cwd, resume, prompt, model, account string
+	// splitTools says the session was opened with ask and finish in a server of their own (agent.splitTools).
+	splitTools bool
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
 	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
@@ -1085,7 +1100,7 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 	t.steeringSupported = caps.Meta.Steering.Supported
 	t.mu.Unlock()
 
-	params := map[string]any{"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir())}
+	params := map[string]any{"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir(), t.splitTools)}
 	method := "session/new"
 	resumes := len(caps.AgentCapabilities.SessionCapabilities.Resume) > 0 &&
 		string(caps.AgentCapabilities.SessionCapabilities.Resume) != "null"
@@ -1520,7 +1535,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 
 			t.advanceStartup("session/new")
 			w.Report(ctx, w.Send(ctx, request(idNewSession, "session/new", map[string]any{
-				"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir()),
+				"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir(), t.splitTools),
 			})))
 
 			return

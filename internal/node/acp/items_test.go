@@ -468,3 +468,13 @@ func TestAStructuredRawOutputKeepsTheUpdatesContent(t *testing.T) {
 		{Kind: nodeproto.ItemToolResult, CallID: "call-3", Failed: true},
 	}, got[3])
 }
+
+// Scenario (issue #2875): omp names a tool of the core server `mcp__hypomnema_core_<tool>`, which the web knows as
+// the worker's own.
+func TestOmpCoreToolsAreTheWorkersOwn(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "mcp__hypomnema__finish", toolName("mcp__hypomnema_core_finish"))
+	assert.Equal(t, "mcp__hypomnema__ask", toolName("mcp__hypomnema_core_ask"))
+	assert.Equal(t, "mcp__hypomnema__show_artifact", toolName("mcp__hypomnema_show_artifact"))
+}

@@ -53,10 +53,16 @@ func newClientIn(t *testing.T, dir string) *client {
 func startClient(t *testing.T, dir string) *client {
 	t.Helper()
 
+	return startClientSet(t, dir, "")
+}
+
+func startClientSet(t *testing.T, dir, set string) *client {
+	t.Helper()
+
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 
-	s := &server{dir: dir, poll: 10 * time.Millisecond, progress: 30 * time.Millisecond}
+	s := &server{dir: dir, poll: 10 * time.Millisecond, progress: 30 * time.Millisecond, set: set}
 	s.agent, s.worktree = agentOf(dir)
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -737,4 +743,37 @@ func TestPublishPRBodyToolListedAndCalled(t *testing.T) {
 		Message: "Updated https://github.com/kl3inIT/hypomnema/pull/42 body (sha256: abc).",
 	}))
 	assert.Contains(t, text(t, c.read()), "sha256: abc")
+}
+
+// Scenario (issue #2875): omp keeps a server of twelve tools or fewer as tools of its schema, so ask and finish are
+// a server of their own (core) and the others another (rest); neither lists the other's, and each calls its own.
+func TestTheCoreAndRestServersListApartSets(t *testing.T) {
+	t.Parallel()
+
+	listed := func(set string) []string {
+		dir := t.TempDir()
+		require.NoError(t, bridge.EnablePublish(dir))
+
+		c := startClientSet(t, dir, set)
+
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+			"params": map[string]any{"protocolVersion": "2025-06-18"}})
+		require.Contains(t, c.read(), "result")
+		c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+
+		tools, ok := c.read()["result"].(map[string]any)["tools"].([]any)
+		require.True(t, ok)
+
+		var names []string
+		for _, tool := range tools {
+			names = append(names, tool.(map[string]any)["name"].(string)) //nolint:forcetypeassert // test
+		}
+
+		return names
+	}
+
+	assert.Equal(t, []string{"ask", "finish"}, listed(SetCore))
+	assert.Equal(t, []string{"publish_branch"}, listed(SetRest))
+	assert.Equal(t, []string{"ask", "finish", "publish_branch"}, listed(""))
 }

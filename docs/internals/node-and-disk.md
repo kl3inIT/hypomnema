@@ -12,6 +12,20 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Runtime registry (`internal/node`).** `runner.Supervisor` owns lifecycle mechanics (worktree, shim, journal
   forwarding, bridge mailbox, stop/release) once and delegates CLI specifics to `Runtime` implementations: `claude`,
   `codex`, and `acp` (`omp`, `opencode`, `agy`).
+- **omp's tools (issue #2875).** omp presents an MCP server of more than `mcp.namespaceThreshold` (12) tools as
+  one eval namespace and an `mcp-<server>` command, not as tools of its schema, so the tools server's `finish` was
+  only reachable as `await hypomnema.finish(...)` in `eval`, which some models never found. `acp.prepare` for omp
+  (`agent.splitTools`) passes two servers in `session/new`: `hypomnema` (`mcp --tools rest`, everything but
+  ask/finish, still namespaced as #1015 decided) and `hypomnema-core` (`mcp --tools core`, ask and finish, two
+  tools, direct). omp names the latter's tools `mcp__hypomnema_core_<tool>`; `acp.toolName` maps them to the
+  worker's own. The names of the two servers must differ in base: omp counts servers of one base together.
+
+  | Source (omp v19.8.4, `packages/coding-agent`) | Fact |
+  |---|---|
+  | `src/mcp/settings.ts:93-103` | `mcp.namespaceThreshold`, default 12, `0` disables |
+  | `src/mcp/namespaces.ts:143-152`, `src/sdk.ts:5312-5321` | servers above the threshold are bound to eval, off the schema |
+  | `src/mcp/namespaces.ts:100-125` | trees are built per sanitized server base |
+  | `src/modes/acp/acp-agent.ts:1862` | "Unknown ACP ext method: <m>" is omp's answer to an unknown client request; our node sends no `tools/list` to omp, so that error (`dsp_nqbrdiiwu2mpqurd6nnjko64ci`) is a separate follow-up |
 - **Reviewer instructions.** Review worktrees can start at the Run's base. Before opening a harness session, the
   node reads the review's pinned Git tree and includes root rules and scoped `AGENTS.md` for the changed paths
   in the first message. Automatic reviews use the request's target branch for the diff. For fork reviews, the

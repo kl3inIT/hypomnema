@@ -300,12 +300,12 @@ func object(raw json.RawMessage) json.RawMessage {
 }
 
 // toolName names a tool as the web knows it: the worker's own tools, which
-// omp calls `mcp__hypomnema_finish` and opencode `hypomnema_finish`, are
-// `mcp__hypomnema__finish`, as Claude Code names them.
+// omp calls `mcp__hypomnema_finish` (or `mcp__hypomnema_core_finish` for ask and finish, workertools.CoreName) and
+// opencode `hypomnema_finish`, are `mcp__hypomnema__finish`, as Claude Code names them.
 func toolName(name string) string {
 	bare := strings.TrimPrefix(name, "mcp__")
 
-	for _, prefix := range []string{"hypomnema__", "hypomnema_"} {
+	for _, prefix := range []string{"hypomnema__", "hypomnema_core_", "hypomnema_"} {
 		if rest, ok := strings.CutPrefix(bare, prefix); ok {
 			return "mcp__hypomnema__" + rest
 		}

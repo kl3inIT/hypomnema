@@ -66,12 +66,20 @@ type agent struct {
 	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
 	// (issue #2023, gap 12; Orca acp-dialect.ts:227-229, antigravity-dialect.ts:319-320).
 	promptSteers bool
+	// splitTools says ask and finish are given to the CLI as a server of their own, apart from the rest of the tools
+	// server's tools: omp presents a server of more than mcp.namespaceThreshold (12) tools as one eval namespace and
+	// an mcp-<server> command, not as tools of its schema (omp src/mcp/namespaces.ts namespacedMCPToolNames), and a
+	// model that does not find finish in eval cannot end its task (issue #2875).
+	splitTools bool
 }
 
 var agents = map[string]agent{
 	// omp reads the skills of its agent directory, PI_CODING_AGENT_DIR (omp
 	// src/config.ts getConfigDirs, src/discovery/agents.ts loadSkills).
-	"omp": {prepare: prepareOmp, skills: func(dir string) string { return filepath.Join(dir, "agent", "skills") }},
+	"omp": {
+		prepare: prepareOmp, skills: func(dir string) string { return filepath.Join(dir, "agent", "skills") },
+		splitTools: true,
+	},
 	// opencode is told of the folder in its configuration's skills, its
 	// "additional paths ... to discover skills from" (schema/src/config.ts).
 	"opencode": {prepare: prepareOpencode, skills: func(dir string) string { return filepath.Join(dir, "skills") }},
@@ -89,11 +97,15 @@ func Runtimes() []string { return []string{"omp", "opencode", "agy"} }
 
 // prepareOmp names the gateway in models.yml of an agent directory of the
 // Conversation's own (PI_CODING_AGENT_DIR, as Orca gives an account its
-// own), with sessions kept beside it (--session-dir). tools.xdev keeps omp's
-// default, on: rarely used tools, the tools server's among them, are reached as
-// xd:// devices through read and write instead of a schema on every request
-// (omp src/tools/settings.ts; owner, 2026-11-21, issue #1015; plain tools,
-// xdev: false, until then). omp's own web_search
+// own), with sessions kept beside it (--session-dir). omp keeps its default
+// of presenting an MCP server of more than 12 tools (mcp.namespaceThreshold)
+// as one eval namespace and an mcp-<server> command instead of tools of the
+// schema on every request (omp src/mcp/settings.ts:93-103, src/mcp/namespaces.ts
+// namespacedMCPToolNames; owner, 2026-11-21, issue #1015), so the tools server's
+// tools are reached from eval. ask and finish are given as a server of their own
+// (agent.splitTools), two tools, which stays under the threshold and so are tools of
+// the schema: a model that did not find finish in eval ended its Dispatch without
+// it (issue #2875). omp's own web_search
 // and generate_image are off (web_search.enabled, generate_image.enabled,
 // omp src/tools/settings.ts), so that the worker has one search and one image
 // tool, the tools server's (issues #354, #492): a CLI's own tool is off when

@@ -231,13 +231,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	case "shim", "mcp":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		dir := fs.String("dir", "", "the worker's directory (shim) or bridge directory (mcp)")
+		set := fs.String("tools", "", "the tools mcp lists: core (ask, finish), rest (the others), or all when empty")
 
 		if err := fs.Parse(args[1:]); err != nil || *dir == "" {
 			return errUsage
 		}
 
 		if args[0] == "mcp" {
-			return workertools.Serve(ctx, os.Stdin, stdout, *dir)
+			return workertools.ServeSet(ctx, os.Stdin, stdout, *dir, *set)
 		}
 
 		return shim.Main(ctx, *dir)

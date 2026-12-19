@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -495,7 +495,7 @@ func TestOmpThroughTheGateway(t *testing.T) {
 
 	config, err := os.ReadFile(filepath.Join(conversation, "agent", "config.yml")) //nolint:gosec // the test's own
 	require.NoError(t, err)
-	assert.NotContains(t, string(config), "xdev", "omp's default xd:// devices (issue #1015)")
+	assert.NotContains(t, string(config), "xdev", "no omp setting changes the namespace threshold (issue #2875)")
 	assert.Contains(t, string(config), "web_search:\n  enabled: false\n", "omp's own search is off")
 	assert.Contains(t, string(config), "generate_image:\n  enabled: false\n",
 		"omp's own image tool is off: the tools server's is the worker's (issue #492)")
