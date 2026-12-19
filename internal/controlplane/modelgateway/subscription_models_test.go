@@ -86,16 +86,19 @@ func TestASubscriptionsModelIsServedUnderItsName(t *testing.T) {
 func TestTheListHoldsEverySubscriptionsModels(t *testing.T) {
 	t.Parallel()
 
-	g := newSubscriptionGateway(t)
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 
-	_, err := g.ApplyModel(t.Context(),
+	g := subscriptionGatewayOn(db)
+
+	_, err = g.ApplyModel(t.Context(),
 		"name: sol\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n")
 	require.NoError(t, err)
 
-	// A name in the table that is also a subscription's is listed once, from its row.
-	_, err = g.ApplyModel(t.Context(), "name: claude-subscription/claude-haiku-5-5\n"+
-		"targets: [{provider: claude-subscription, model: claude-haiku-5-5}]\n")
-	require.NoError(t, err)
+	// A name in the table that is also a subscription's, made before a new name had to be bare (#2868), is listed
+	// once, from its row.
+	slashedTableModel(t, db, "claude-subscription/claude-haiku-5-5", "claude-subscription", "claude-haiku-5-5")
 
 	listed, err := g.ListModels(t.Context())
 	require.NoError(t, err)

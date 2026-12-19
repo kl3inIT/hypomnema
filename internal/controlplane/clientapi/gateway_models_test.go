@@ -24,9 +24,29 @@ import (
 func gatewayOver(t *testing.T, svc *orchestration.Service) *modelgateway.Service {
 	t.Helper()
 
+	return gatewayWithRows(t, svc)
+}
+
+// slashedRow is a gateway model's row as one made before #2868 was: a name with a slash, which ApplyModel now refuses
+// for a new name, with its one target.
+type slashedRow struct{ name, provider, upstream string }
+
+// gatewayWithRows is gatewayOver with rows stored in its table first.
+func gatewayWithRows(t *testing.T, svc *orchestration.Service, rows ...slashedRow) *modelgateway.Service {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
+
+	for _, r := range rows {
+		_, err := db.ExecContext(t.Context(), `
+			INSERT INTO gateway_models (name, capability, source, created_at, updated_at) VALUES (?1, 'chat', ?4, 0, 0);
+			INSERT INTO gateway_model_targets (model, position, provider, upstream_model) VALUES (?1, 0, ?2, ?3)`,
+			r.name, r.provider, r.upstream,
+			fmt.Sprintf("name: %s\ntargets: [{provider: %s, model: %s}]\n", r.name, r.provider, r.upstream))
+		require.NoError(t, err)
+	}
 
 	return modelgateway.New(db, platform.SystemClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
@@ -50,12 +70,10 @@ func TestTheOwnerSetsAGatewayModelsAttributes(t *testing.T) {
 
 	w := newWorld(t)
 	ctx := t.Context()
-	g := gatewayOver(t, w.svc)
+	g := gatewayWithRows(t, w.svc, slashedRow{"cx/sol", "codex-subscription", "gpt-6.1-sol"})
 	w.srv.WithGatewayModels(g)
 
-	_, err := g.ApplyModel(ctx, "name: cx/sol\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
-	require.NoError(t, err)
-	_, err = g.ApplyModel(ctx, "name: sonnet\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n")
+	_, err := g.ApplyModel(ctx, "name: sonnet\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n")
 	require.NoError(t, err)
 
 	owner, _ := w.token("web", bearertoken.Owner)
@@ -393,4 +411,86 @@ func TestOwnerGatewayModelsListMarksPaidOnlyOpenRouterAlias(t *testing.T) {
 
 	paid = find("paid-alias")
 	assert.Nil(t, paid.HiddenByFreeModelsOnly, "mark cleared when free models only is off")
+}
+
+// Scenario (#2868, D4): the owner makes a combo through the API, a bare name with its targets in order, sets its
+// window, reorders its targets, which keeps the window, and deletes it. The list says it is in the gateway's table. A
+// coordinator can make or delete none; a new name with a slash is refused, one the table already holds is kept.
+func TestTheOwnerMakesReordersAndDeletesACombo(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	g := gatewayWithRows(t, w.svc, slashedRow{"cx/sol", "codex-subscription", "gpt-6.1-sol"})
+	w.srv.WithGatewayModels(g)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	coord, _ := w.token("pi", bearertoken.Coordinator)
+
+	sol := openapi.GatewayModelTarget{Provider: "codex-subscription", UpstreamModel: "gpt-6.1-sol"}
+	sonnet := openapi.GatewayModelTarget{Provider: "claude-subscription", UpstreamModel: "claude-sonnet-5-5"}
+
+	refused, err := coord.PutGatewayModelWithResponse(ctx, "combo",
+		openapi.GatewayModelPut{Targets: []openapi.GatewayModelTarget{sol, sonnet}})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	made, err := owner.PutGatewayModelWithResponse(ctx, "combo",
+		openapi.GatewayModelPut{Targets: []openapi.GatewayModelTarget{sol, sonnet}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, made.StatusCode(), string(made.Body))
+	assert.Equal(t, []openapi.GatewayModelTarget{sol, sonnet}, made.JSON200.Targets)
+	require.NotNil(t, made.JSON200.InTable)
+	assert.True(t, *made.JSON200.InTable)
+
+	window := int64(200_000)
+	set, err := owner.SetGatewayModelAttributesWithResponse(ctx, "combo",
+		openapi.GatewayModelSettings{ContextWindow: &window})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
+
+	reordered, err := owner.PutGatewayModelWithResponse(ctx, "combo",
+		openapi.GatewayModelPut{Targets: []openapi.GatewayModelTarget{sonnet, sol}})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, reordered.StatusCode(), string(reordered.Body))
+	assert.Equal(t, []openapi.GatewayModelTarget{sonnet, sol}, reordered.JSON200.Targets)
+	assert.Equal(t, openapi.GatewayModelTokens{Value: &window, Source: openapi.GatewayModelSourceSet,
+		ModelsDev: reordered.JSON200.Attributes.ContextWindow.ModelsDev}, reordered.JSON200.Attributes.ContextWindow,
+		"the window set on the combo is kept")
+
+	listed, err := owner.ListGatewayModelsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+	for _, m := range listed.JSON200.Data {
+		require.NotNil(t, m.InTable, m.Name)
+		assert.True(t, *m.InTable, m.Name)
+	}
+
+	slashed, err := owner.PutGatewayModelWithResponse(ctx, "cx/new",
+		openapi.GatewayModelPut{Targets: []openapi.GatewayModelTarget{sol}})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, slashed.StatusCode(), string(slashed.Body))
+
+	kept, err := owner.PutGatewayModelWithResponse(ctx, "cx/sol",
+		openapi.GatewayModelPut{Targets: []openapi.GatewayModelTarget{sol, sonnet}})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, kept.StatusCode(), string(kept.Body))
+
+	unknown, err := owner.PutGatewayModelWithResponse(ctx, "combo", openapi.GatewayModelPut{
+		Targets: []openapi.GatewayModelTarget{{Provider: "nobody", UpstreamModel: "x"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, unknown.StatusCode(), string(unknown.Body))
+
+	notOwner, err := coord.DeleteGatewayModelWithResponse(ctx, "combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, notOwner.StatusCode())
+
+	deleted, err := owner.DeleteGatewayModelWithResponse(ctx, "combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNoContent, deleted.StatusCode(), string(deleted.Body))
+
+	again, err := owner.DeleteGatewayModelWithResponse(ctx, "combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, again.StatusCode())
 }
