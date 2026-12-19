@@ -395,6 +395,23 @@ ON CONFLICT (runtime, account_ref) DO UPDATE
 SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
     revision = account_cooldowns.revision + 1;
 
+-- name: UpsertGroupCooldown :exec
+INSERT INTO account_group_cooldowns (runtime, account_ref, quota_group, until, code, reason)
+VALUES (@runtime, @account_ref, @quota_group, @until, @code, @reason)
+ON CONFLICT (runtime, account_ref, quota_group) DO UPDATE
+SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason;
+
+-- name: GetGroupCooldown :one
+SELECT * FROM account_group_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND quota_group = @quota_group AND until > @now;
+
+-- name: DeleteGroupCooldownsByCode :exec
+DELETE FROM account_group_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND code = @code;
+
+-- name: DeleteExpiredGroupCooldowns :execrows
+DELETE FROM account_group_cooldowns WHERE until <= @now;
+
 -- name: ReplaceUsageCooldown :execrows
 -- Replaces an active usage_limit cooldown with a named window reset (issue #1835).
 -- Cooldowns of other kinds (rate_limit, auth, billing, overloaded, unknown) stay untouched.

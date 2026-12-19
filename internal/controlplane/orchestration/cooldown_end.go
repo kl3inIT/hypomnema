@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
@@ -59,6 +60,46 @@ func (s *Service) AccountCooldown(ctx context.Context, runtime, id string) (Cool
 		Runtime: row.Runtime, AccountRef: row.AccountRef, Until: millis(row.Until), Code: row.Code,
 		Reason: row.Reason, Revision: row.Revision,
 	}, true, nil
+}
+
+// AccountCooldownForModel is an account's active cooldown for model now, checking both account-wide
+// cooldowns and Antigravity per-quota-group cooldowns (issue #2866); false when free for that model.
+func (s *Service) AccountCooldownForModel(ctx context.Context, runtime, id, model string) (Cooldown, bool, error) {
+	now := s.clock.Now().UnixMilli()
+	best, ok, err := s.AccountCooldown(ctx, runtime, id)
+	if err != nil {
+		return Cooldown{}, false, err
+	}
+
+	if runtime != "antigravity" {
+		return best, ok, nil
+	}
+
+	groups := []agyquota.Group{agyquota.ForModel(model)}
+	if groups[0] == agyquota.All {
+		groups = []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty}
+	}
+
+	for _, g := range groups {
+		row, err := s.read().GetGroupCooldown(ctx, store.GetGroupCooldownParams{
+			Runtime: runtime, AccountRef: id, QuotaGroup: string(g), Now: now,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return Cooldown{}, false, fmt.Errorf("reading group cooldown of account %s (%s): %w", id, g, err)
+		}
+		until := millis(row.Until)
+		if !ok || until.After(best.Until) {
+			best = Cooldown{
+				Runtime: row.Runtime, AccountRef: row.AccountRef, Until: until, Code: row.Code, Reason: row.Reason,
+			}
+			ok = true
+		}
+	}
+
+	return best, ok, nil
 }
 
 // EndUsageCooldown ends an account's usage-limit cooldown, the one read as seen, and in the same transaction the

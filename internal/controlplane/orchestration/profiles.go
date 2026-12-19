@@ -250,8 +250,11 @@ type resolved struct {
 	gatewayRoute    string
 	// rateLimitExhausted reports that this chain entry has exhausted its
 	// consecutive rate_limited retries (issue #1827) so the scheduler advances
-	// to the next entry before retrying this one again.
-	rateLimitExhausted bool
+	// to the next entry before retrying this one again; rateLimitTriedAccounts
+	// lists the worker accounts already tried in that streak so untried free
+	// accounts on the same entry are still preferred (issue #2866).
+	rateLimitExhausted     bool
+	rateLimitTriedAccounts map[string]bool
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {

@@ -317,6 +317,18 @@ WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
 -- Named columns: a Go migration step schedules on a database from before the revision column (issue #1438).
 SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > @now;
 
+-- name: ListActiveGroupCooldowns :many
+SELECT runtime, account_ref, quota_group, until, reason, code FROM account_group_cooldowns WHERE until > @now;
+
+-- name: CountAccountsFreeAfterForGroup :one
+-- Active accounts of a runtime that a worker can run under, with no account-wide or matching-group cooldown lasting past @after.
+SELECT count(*) FROM accounts a
+WHERE a.runtime = @runtime AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM account_cooldowns c
+                  WHERE c.runtime = a.runtime AND c.account_ref = a.id AND c.until > @after)
+  AND NOT EXISTS (SELECT 1 FROM account_group_cooldowns g
+                  WHERE g.runtime = a.runtime AND g.account_ref = a.id AND g.quota_group = @quota_group AND g.until > @after);
+
 -- name: ListSchedulableTasks :many
 -- Ready Tasks of open Runs, oldest Run first, then by position, each with its Run, read once for the pass (issue
 -- #1586). A Task whose not_before a rate limit set (its last Dispatch failed rate_limited) is listed while it waits:

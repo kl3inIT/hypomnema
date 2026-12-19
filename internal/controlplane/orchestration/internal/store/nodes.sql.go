@@ -157,6 +157,29 @@ func (q *Queries) CountAccountsFreeAfter(ctx context.Context, arg CountAccountsF
 	return count, err
 }
 
+const countAccountsFreeAfterForGroup = `-- name: CountAccountsFreeAfterForGroup :one
+SELECT count(*) FROM accounts a
+WHERE a.runtime = ?1 AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM account_cooldowns c
+                  WHERE c.runtime = a.runtime AND c.account_ref = a.id AND c.until > ?2)
+  AND NOT EXISTS (SELECT 1 FROM account_group_cooldowns g
+                  WHERE g.runtime = a.runtime AND g.account_ref = a.id AND g.quota_group = ?3 AND g.until > ?2)
+`
+
+type CountAccountsFreeAfterForGroupParams struct {
+	Runtime    string
+	After      int64
+	QuotaGroup string
+}
+
+// Active accounts of a runtime that a worker can run under, with no account-wide or matching-group cooldown lasting past @after.
+func (q *Queries) CountAccountsFreeAfterForGroup(ctx context.Context, arg CountAccountsFreeAfterForGroupParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAccountsFreeAfterForGroup, arg.Runtime, arg.After, arg.QuotaGroup)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countActiveDispatchesOfNode = `-- name: CountActiveDispatchesOfNode :one
 SELECT count(*) FROM dispatches WHERE node_id = ?1 AND status IN (/*SLICE:statuses*/?)
 `
@@ -900,6 +923,49 @@ func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]ListAct
 		if err := rows.Scan(
 			&i.Runtime,
 			&i.AccountRef,
+			&i.Until,
+			&i.Reason,
+			&i.Code,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveGroupCooldowns = `-- name: ListActiveGroupCooldowns :many
+SELECT runtime, account_ref, quota_group, until, reason, code FROM account_group_cooldowns WHERE until > ?1
+`
+
+type ListActiveGroupCooldownsRow struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup string
+	Until      int64
+	Reason     string
+	Code       string
+}
+
+func (q *Queries) ListActiveGroupCooldowns(ctx context.Context, now int64) ([]ListActiveGroupCooldownsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveGroupCooldowns, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveGroupCooldownsRow{}
+	for rows.Next() {
+		var i ListActiveGroupCooldownsRow
+		if err := rows.Scan(
+			&i.Runtime,
+			&i.AccountRef,
+			&i.QuotaGroup,
 			&i.Until,
 			&i.Reason,
 			&i.Code,

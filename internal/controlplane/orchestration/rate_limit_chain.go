@@ -27,29 +27,26 @@ func limited(d store.Dispatch) bool {
 	return true
 }
 
-// entryRateLimitExhausted reports whether the chain entry that last ran on has
-// exhausted its consecutive rate_limited retry budget (issue #1827): either
-// RateLimitEntryRetries consecutive rate_limited Dispatches on that entry, a
-// reset that moved strictly later than the previous attempt's reset on that
-// entry, or an accumulated wait across consecutive rate_limited attempts on
-// that entry of at least RateLimitEntryMaxWait. A single rate_limited Dispatch
-// is never exhausted, so a normal short rate limit still waits and retries on
-// the same entry.
-func entryRateLimitExhausted(
+// entryRateLimitState reports whether the chain entry that last ran on has
+// exhausted its consecutive rate_limited retry budget (issue #1827), and returns
+// the set of worker accounts already tried in that consecutive streak so a
+// non-gateway entry can still try any untried free account before falling back
+// down the chain (issue #2866).
+func entryRateLimitState(
 	ctx context.Context, q *store.Queries, last store.Dispatch, entry profilestore.RoleEntry,
-) (bool, error) {
+) (bool, map[string]bool, error) {
 	if !limited(last) {
-		return false, nil
+		return false, nil, nil
 	}
 	streak := []store.Dispatch{last}
 	cur := last
-	for len(streak) < RateLimitEntryRetries {
+	for len(streak) < MaxTaskAttempts {
 		prev, err := q.PreviousDispatchOfTask(ctx, cur.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			break
 		}
 		if err != nil {
-			return false, fmt.Errorf("reading previous dispatch of %s: %w", cur.ID, err)
+			return false, nil, fmt.Errorf("reading previous dispatch of %s: %w", cur.ID, err)
 		}
 		if !limited(prev) {
 			break
@@ -61,7 +58,17 @@ func entryRateLimitExhausted(
 		streak = append(streak, prev)
 		cur = prev
 	}
-	return rateLimitStreakExhausted(streak), nil
+	tried := make(map[string]bool, len(streak))
+	for _, d := range streak {
+		conv, err := q.GetConversation(ctx, d.ConversationID)
+		if err != nil {
+			return false, nil, fmt.Errorf("reading conversation %s: %w", d.ConversationID, err)
+		}
+		if conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef {
+			tried[conv.AccountRef] = true
+		}
+	}
+	return rateLimitStreakExhausted(streak), tried, nil
 }
 
 // exhaustedRateLimitEntries returns the chain entries that exhausted their

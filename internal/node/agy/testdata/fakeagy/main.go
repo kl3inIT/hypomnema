@@ -437,6 +437,12 @@ func main() {
 				continue
 			}
 
+			if errMsg := os.Getenv("FAKE_AGY_SET_MODEL_ERROR"); errMsg != "" {
+				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":%q}}`, id, errMsg)
+
+				continue
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/load", "session/resume":
 			var p struct {

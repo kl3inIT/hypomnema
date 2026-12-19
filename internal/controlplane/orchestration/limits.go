@@ -58,8 +58,10 @@ const (
 	BackoffMax    = 10 * time.Minute
 	BackoffJitter = 0.2
 	// RateLimitCooldown: how long an account cools down when a rate limit gives
-	// no reset time (inferred).
-	RateLimitCooldown = time.Minute
+	// no reset time (inferred). AntigravityRateLimitCooldown matches the gateway's
+	// 30s Antigravity default wait (antigravity_adapter.go antigravityRateWait, issue #2866).
+	RateLimitCooldown            = time.Minute
+	AntigravityRateLimitCooldown = 30 * time.Second
 	// UsageLimitCooldown: how long an account whose worker said its quota is used up cools down when it names no
 	// reset, and SuspendedCooldown one Google suspended for its terms (issue #1956): the waits the model gateway
 	// rests an Antigravity account for the same words (modelgateway antigravityQuotaWait, from omp and the opencode

@@ -28,6 +28,8 @@ const (
 	ClassQuotaAllowance ErrorClass = "allowance"
 	// ClassQuotaBurst: per-minute burst limit; short retry/cooldown (15s default).
 	ClassQuotaBurst ErrorClass = "burst"
+	// ClassModelOverloaded: 429 reporting model-specific high demand / overload; cools that model only.
+	ClassModelOverloaded ErrorClass = "model_overloaded"
 
 	// 403 four-way classes:
 	// ClassPermissionPropagation: newly provisioned project permission propagation; retry in-place.
@@ -127,6 +129,9 @@ var (
 	)
 	notSupportedQuotaPattern = regexp.MustCompile(
 		`(?i)not supported for per-user quota|(?:isn't|aren't) supported for this request`,
+	)
+	modelOverloadedPattern = regexp.MustCompile(
+		`(?i)\b(?:experiencing high demand|high demand|overloaded|model_capacity_exhausted)\b`,
 	)
 )
 
@@ -246,7 +251,20 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 		return
 	}
 
-	// 3. Per-minute burst limit: short retry/cooldown.
+	// 3. Model-specific high demand / overload: cool that model only, not the account (issue #2860).
+	if strings.EqualFold(parsed.reason, "MODEL_CAPACITY_EXHAUSTED") || modelOverloadedPattern.MatchString(detail) {
+		f.Class = ClassModelOverloaded
+		f.Retryable = true
+		f.CoolAccount = false
+
+		if hasWait && wait > 0 {
+			f.RetryAfter = wait
+		}
+
+		return
+	}
+
+	// 4. Per-minute burst limit: short retry/cooldown.
 	f.Class = ClassQuotaBurst
 	f.Retryable = true
 	f.CoolAccount = false
@@ -550,11 +568,22 @@ func parseStreamError(raw json.RawMessage) *Failure {
 		code = "upstream_error"
 	}
 
-	return &Failure{
+	f := &Failure{
 		Status:  status,
 		Code:    code,
 		Message: msg,
 		Reason:  parsed.reason,
 		Class:   ClassUpstream,
 	}
+
+	switch status {
+	case http.StatusTooManyRequests:
+		classify429(f, parsed, msg, nil, time.Time{})
+	case http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		f.Class = ClassTransient
+		f.Retryable = true
+		f.RetryAfter = TransientRetryDelays[0]
+	}
+
+	return f
 }

@@ -361,7 +361,7 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
 		if rateLimited {
 			r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
-			r.rateLimitExhausted, err = entryRateLimitExhausted(ctx, q, last, stored[index])
+			r.rateLimitExhausted, r.rateLimitTriedAccounts, err = entryRateLimitState(ctx, q, last, stored[index])
 			if err != nil {
 				return resolved{}, err
 			}
@@ -410,7 +410,7 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	}
 	if rateLimited {
 		r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
-		r.rateLimitExhausted, err = entryRateLimitExhausted(ctx, q, last, stored[index])
+		r.rateLimitExhausted, r.rateLimitTriedAccounts, err = entryRateLimitState(ctx, q, last, stored[index])
 		if err != nil {
 			return resolved{}, err
 		}

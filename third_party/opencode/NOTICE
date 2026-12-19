@@ -1,0 +1,12 @@
+opencode
+Copyright (c) 2025 opencode
+
+Used under the MIT License (third_party/opencode/LICENSE, copied from the project with its notice). Source:
+https://github.com/anomalyco/opencode at 48d4a89fd1b63c56a93fab12fb648733235c4571.
+
+What is adapted from it here (issue #2856, Google AI Ultra):
+
+- internal/controlplane/subscription/google_ai_ultra.go: built-in default Desktop OAuth client (clientID and
+  clientSecret), from packages/core/src/plugin/provider/google-ai-plan.ts:27-28.
+
+Files changed by Hypomnema are Hypomnema's; the notice above says what each was adapted from.

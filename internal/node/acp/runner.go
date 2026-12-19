@@ -211,7 +211,8 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	session := runner.Session(d)
 	t := &turn{
 		rt: rt, cwd: o.Worktree, resume: session, resuming: session != "",
-		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers, model: modelToSet(a, o.Model),
+		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers,
+		model: modelToSet(a, o.Model), account: o.AccountRef,
 	}
 	if a.signsIn {
 		// A random id for the turn's late ask markers, as omp names each parked call (antigravity-cli/host.ts:704).
@@ -233,6 +234,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
+		t.model, t.account = s.Model, s.Account
 		t.turns, t.promptAt = s.Turns, s.PromptAt
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
@@ -249,7 +251,8 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.interrupted = s.Interrupted
 		t.promptID, t.lastPromptID = s.PromptID, s.LastPromptID
 		t.promptIdle, t.lateAskBy, t.turnID = s.PromptIdle, s.LateAskBy, s.TurnID
-		t.promptSent = s.PromptSent || (s.Session != "" && s.StartupStep == "" && !s.PromptIdle)
+		t.refusedBeforeStart = s.RefusedBeforeStart
+		t.promptSent = s.PromptSent || (!s.RefusedBeforeStart && s.Session != "" && s.StartupStep == "" && !s.PromptIdle)
 		t.steerPromptID, t.steerPromptAt = s.SteerPromptID, s.SteerPromptAt
 		if len(s.SteerSettledResult) > 0 {
 			t.steerSettled = &steerOutcome{result: slices.Clone(s.SteerSettledResult)}
@@ -276,11 +279,14 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 
 // saved is what a turn keeps across a daemon restart.
 type saved struct {
-	Session string           `json:"session,omitempty"`
-	Text    string           `json:"text,omitempty"`
-	Done    bool             `json:"done,omitempty"`
-	Failure string           `json:"failure,omitempty"`
-	Usage   *nodeproto.Usage `json:"usage,omitempty"`
+	Session            string           `json:"session,omitempty"`
+	Model              string           `json:"model,omitempty"`
+	Account            string           `json:"account,omitempty"`
+	Text               string           `json:"text,omitempty"`
+	Done               bool             `json:"done,omitempty"`
+	RefusedBeforeStart bool             `json:"refused_before_start,omitempty"`
+	Failure            string           `json:"failure,omitempty"`
+	Usage              *nodeproto.Usage `json:"usage,omitempty"`
 	// Turns counts the turns ended so far, and PromptAt is when the latest session/prompt was sent (issue #2118).
 	Turns    int       `json:"turns,omitempty"`
 	PromptAt time.Time `json:"prompt_at,omitzero"`
@@ -401,9 +407,9 @@ type turn struct {
 	rt *ACPRuntime
 
 	// What the turn needs after the handshake: where the worker works, the
-	// session to resume, the prompt, and the model to switch the session to.
+	// session to resume, the prompt, the model to switch the session to, and the account ref.
 	// Empty for an adopted worker, whose handshake is past.
-	cwd, resume, prompt, model string
+	cwd, resume, prompt, model, account string
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
 	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
@@ -466,14 +472,15 @@ type turn struct {
 	nudges            int
 	notFoundContinues int
 	// finishNudged says the worker was sent runner.FinishNudge (issue #2626): a worker gets it once.
-	finishNudged     bool
-	interrupted      bool
-	turnWorked       bool
-	promptID         int
-	lastPromptID     int
-	promptSent       bool
-	promptSendFailed string
-	promptIdle       bool
+	finishNudged       bool
+	interrupted        bool
+	turnWorked         bool
+	promptID           int
+	lastPromptID       int
+	promptSent         bool
+	refusedBeforeStart bool
+	promptSendFailed   string
+	promptIdle         bool
 	// steerPromptID is the JSON-RPC request id of the at-most-one overlapping steer session/prompt on the wire
 	// (issue #2023, gap 12; Orca acp-structured-turn-flight.ts:35-38). steerSettled buffers its reply if it
 	// arrives before the active prompt yields (:192-195). steerSlot broadcasts when the slot opens or the turn ends.
@@ -546,6 +553,15 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	case id == idSetModel && m.Error != nil && m.Error.Code == jsonRPCMethodNotFound:
 		// An older agy has no switch and serves its default (internal/node/agy selectModel).
 		t.sendPrompt(ctx, w)
+	case id == idSetModel && m.Error != nil:
+		if t.signsIn {
+			if fault := agy.SelectModelFailure(m.Error.Code, m.Error.Message, t.model); fault != nil {
+				t.mu.Lock()
+				t.fault = fault
+				t.mu.Unlock()
+			}
+		}
+		t.refused(ctx, w, id, m.Error.Message+" "+string(m.Error.Data))
 	case id == idSetModel && m.Error == nil:
 		t.sendPrompt(ctx, w)
 	case m.Error != nil:
@@ -905,7 +921,7 @@ func (t *turn) Result() runner.Result {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	return runner.Result{Done: t.done, Failure: t.failure, Usage: t.usage}
+	return runner.Result{Done: t.done, RefusedBeforeStart: t.refusedBeforeStart, Failure: t.failure, Usage: t.usage}
 }
 
 func (t *turn) State() []byte {
@@ -919,7 +935,8 @@ func (t *turn) State() []byte {
 
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
-		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
+		Session: t.session, Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
+		RefusedBeforeStart: t.refusedBeforeStart, Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
 		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
@@ -1293,7 +1310,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			said = strings.TrimSpace(finalText)
 		}
 
-		if _, prose := t.outcomeOf(nodeproto.Exit{}, "", said, t.answered, t.replyNotice, false, t.fault); prose {
+		if _, prose := t.outcomeOf(nodeproto.Exit{}, "", said, t.answered, t.replyNotice, false, true, t.fault); prose {
 			t.finishNudged = true
 			reqID := t.nextPromptIDLocked()
 			session := t.session
@@ -1520,6 +1537,18 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 		t.failure = strings.TrimSpace(text)
 	}
 	t.answered = strings.TrimSpace(text)
+	if t.signsIn && !t.promptSent {
+		// An agy start refused for the model, quota, policy or auth settles rate_limited (which DispatchStarting
+		// admits) rather than a plain start_failed, so the account cools and the Task moves on (issue #2866).
+		// Non-agy CLIs keep start_failed on startup RPC errors so generic substring matching never misclassifies them.
+		out, _ := t.outcomeOf(
+			nodeproto.Exit{}, t.failure, "", t.answered, t.replyNotice, t.resuming || t.resume != "", false, t.fault,
+		)
+		if out.Class == "rate_limited" {
+			t.done = true
+			t.refusedBeforeStart = true
+		}
+	}
 	t.promptIdle = false
 	t.clearExecuteCallsLocked()
 	t.cancelBy = time.Time{}
@@ -1904,9 +1933,10 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	refused, fault := t.answered, t.fault
 	resuming := t.resuming || t.resume != ""
 	replyNotice := t.replyNotice
+	promptSent := t.promptSent
 	t.mu.Unlock()
 
-	f, _ := t.outcomeOf(ex, failure, said, refused, replyNotice, resuming, fault)
+	f, _ := t.outcomeOf(ex, failure, said, refused, replyNotice, resuming, promptSent, fault)
 	// What the turns consumed counts whether or not the worker called finish (issue #2118).
 	f.Usage = used
 
@@ -1916,10 +1946,10 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 // outcomeOf is Outcome from what the turn recorded, and whether it is a turn that ended cleanly in the model's own
 // words (issue #2626): failure is what the CLI said went wrong, said the model's last message.
 func (t *turn) outcomeOf(
-	ex nodeproto.Exit, failure, said, refused, replyNotice string, resuming bool, fault *nodeproto.AgyError,
+	ex nodeproto.Exit, failure, said, refused, replyNotice string, resuming, promptSent bool, fault *nodeproto.AgyError,
 ) (nodeproto.Finished, bool) {
 	if t.signsIn {
-		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
+		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, promptSent, fault)
 	}
 
 	recorded := failure
@@ -1958,7 +1988,8 @@ func (t *turn) outcomeOf(
 // moves on; a refused sign-in needs one. Anything else is the worker's failure: the model's own words are never read
 // for a limit.
 func (t *turn) agyOutcome(
-	ex nodeproto.Exit, failure, refused, said, replyNotice string, resuming bool, chunkFault *nodeproto.AgyError,
+	ex nodeproto.Exit, failure, refused, said, replyNotice string,
+	resuming, promptSent bool, chunkFault *nodeproto.AgyError,
 ) (nodeproto.Finished, bool) {
 	recordedFailure := failure
 	if failure == "" {
@@ -1970,6 +2001,8 @@ func (t *turn) agyOutcome(
 	var fault *nodeproto.AgyError
 
 	switch {
+	case chunkFault != nil && chunkFault.Kind == nodeproto.AgyErrNoModel:
+		fault = chunkFault
 	case refused != "":
 		fault = agy.WorkerFailure(refused, "")
 	case chunkFault != nil:
@@ -2010,8 +2043,21 @@ func (t *turn) agyOutcome(
 	case nodeproto.AgyErrPolicy, nodeproto.AgyErrVerification:
 		// An account Google wants verified is passed over as a refused one is (issue #2009).
 		f.Class, f.CoolingCode = "rate_limited", "auth"
+	case nodeproto.AgyErrNoModel:
+		// The account does not offer the model (session/set_model -32602 "Unknown model ID", issue #2866): cool the
+		// account like a 429 so placement moves to another account or the next routing entry.
+		f.Class, f.CoolingCode = "rate_limited", "rate_limit"
+		if t.account != "" && t.model != "" {
+			f.Summary = fmt.Sprintf("agy: account %s does not offer model %q", t.account, t.model)
+		}
 	case nodeproto.AgyErrAuth:
-		f.Class = "needs_auth"
+		if !promptSent {
+			// An auth failure during startup (before session/prompt) cools the account and moves the Task on to
+			// another free account or chain entry instead of blocking the whole Task (issue #2866).
+			f.Class, f.CoolingCode = "rate_limited", "rate_limit"
+		} else {
+			f.Class = "needs_auth"
+		}
 	default:
 		f.Class = "worker_error"
 		if recordedFailure != "" && recordedFailure != refused {

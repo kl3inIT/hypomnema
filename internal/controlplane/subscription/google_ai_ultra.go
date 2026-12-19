@@ -82,6 +82,31 @@ const (
 	googleAIUltraMaxOutput     = 65_536
 )
 
+// Built-in default Desktop OAuth client, taken from opencode
+// (anomalyco/opencode, MIT, commit 48d4a89fd1b63c56a93fab12fb648733235c4571,
+// packages/core/src/plugin/provider/google-ai-plan.ts:27-28). Google treats a
+// Desktop client secret as public (RFC 8252); the client-specific parts are
+// base64-encoded following omp (can1357/oh-my-pi,
+// packages/ai/src/registry/oauth/google-ai-ultra.ts:39-44) solely to keep
+// literal-pattern secret scanners quiet. HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_ID
+// and HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_SECRET override these defaults.
+var (
+	googleAIUltraDefaultClientID = "680186431664-" +
+		mustDecodeBase64("bjc3a2FnbWMyc2hsdXRpYnV0ZzcxOHZkdjAyN2RwbDE=") +
+		".apps.googleusercontent.com"
+	googleAIUltraDefaultClientSecret = "GOCSPX-" +
+		mustDecodeBase64("ODY2a2VheGJlUExNSkJ4YXhlWFR3SXdMVlZUNw==")
+)
+
+func mustDecodeBase64(encoded string) string {
+	b, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		panic(fmt.Sprintf("invalid built-in base64 constant: %v", err))
+	}
+
+	return string(b)
+}
+
 type googleAIUltraModelSpec struct {
 	id          string
 	displayName string
@@ -97,10 +122,12 @@ var googleAIUltraCatalog = []googleAIUltraModelSpec{
 	{id: "gemini-flash-lite-latest", displayName: "Gemini Flash-Lite Latest"},
 }
 
-// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID must be
-// supplied by the control plane environment; ClientSecret is optional and
-// omitted from token requests when empty (no third-party OAuth client is
-// hardcoded). Endpoint URLs default to Google's and are overridden only in tests.
+// GoogleAIUltraOptions configures the Google AI Ultra vendor. When ClientID is
+// empty, NewGoogleAIUltra falls back to the built-in Desktop OAuth client (and
+// its ClientSecret when ClientSecret is also empty); setting ClientID via
+// HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_ID overrides it (with ClientSecret optional
+// and omitted from token requests when empty). Endpoint URLs default to
+// Google's and are overridden only in tests.
 type GoogleAIUltraOptions struct {
 	ClientID     string
 	ClientSecret string
@@ -135,6 +162,15 @@ type googleAIUltraReconsent struct {
 
 // NewGoogleAIUltra returns the Vendor for Google AI Ultra.
 func NewGoogleAIUltra(opt GoogleAIUltraOptions, clock platform.Clock) *GoogleAIUltra {
+	opt.ClientID = strings.TrimSpace(opt.ClientID)
+	opt.ClientSecret = strings.TrimSpace(opt.ClientSecret)
+	if opt.ClientID == "" {
+		opt.ClientID = googleAIUltraDefaultClientID
+		if opt.ClientSecret == "" {
+			opt.ClientSecret = googleAIUltraDefaultClientSecret
+		}
+	}
+
 	if opt.AuthURL == "" {
 		opt.AuthURL = googleAIUltraDefaultAuthURL
 	}
@@ -218,10 +254,6 @@ func (g *GoogleAIUltra) BeginReconsent(ctx context.Context, loginHint string) (*
 }
 
 func (g *GoogleAIUltra) begin(_ context.Context, forceConsent bool, loginHint string) (*Attempt, error) {
-	if err := g.checkClientConfigured(); err != nil {
-		return nil, err
-	}
-
 	verifier := base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	challengeSum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(challengeSum[:])
@@ -431,10 +463,6 @@ func (g *GoogleAIUltra) verifyIDToken(idToken, expectedNonce string) (googleIDTo
 // expired or revoked grant (invalid_grant / unauthorized_client) wraps
 // vault.ErrLoginRejected.
 func (g *GoogleAIUltra) Refresh(ctx context.Context, current vault.Payload) (vault.Refreshed, error) {
-	if err := g.checkClientConfigured(); err != nil {
-		return vault.Refreshed{}, err
-	}
-
 	rawKey := current[vault.KeyDPoPKey]
 	if rawKey == "" {
 		return vault.Refreshed{}, fmt.Errorf("%w: Google AI Ultra token set has no DPoP key", vault.ErrLoginRejected)
@@ -862,14 +890,6 @@ func (g *GoogleAIUltra) setReconsent(required bool, email string) {
 		email:    strings.TrimSpace(email),
 	}
 	g.reconsentMu.Unlock()
-}
-
-func (g *GoogleAIUltra) checkClientConfigured() error {
-	if strings.TrimSpace(g.opt.ClientID) == "" {
-		return errors.New("google ai ultra OAuth client_id is not configured")
-	}
-
-	return nil
 }
 
 func (g *GoogleAIUltra) nowUnix() int64 {

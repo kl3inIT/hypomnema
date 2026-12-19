@@ -107,6 +107,7 @@ func TestABannedAccountWithNoOtherFreeMovesToTheNextEntry(t *testing.T) {
 		Class: FailureRateLimited, ResetsAt: &resets,
 		Result: Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
+	require.NoError(t, w.s.CancelTask(t.Context(), quota.ID, AddressOwner)) // else it takes account B over (#2859)
 
 	task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
 	created = w.schedule().Created

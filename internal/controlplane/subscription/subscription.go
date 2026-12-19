@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -818,6 +819,13 @@ func (s *Service) tokenAmong(
 			}
 		}
 
+		if until, rest := groupRestOf(a, runtime, model, now); until != nil {
+			rests(until, rest.Code, rest.Reason)
+			leave(a, restReason(rest.Code))
+
+			continue
+		}
+
 		// Read again before a refresh, so no account that cannot serve is refreshed, and again after it, which
 		// waits on the vendor: the last check before the token is given (issue #814).
 		recheck := func() bool {
@@ -829,6 +837,11 @@ func (s *Service) tokenAmong(
 			if until := restOf(ctx, fresh); ok && until != nil {
 				rests(until, fresh.CoolingCode, fresh.CoolingReason)
 				leave(a, restReason(fresh.CoolingCode))
+
+				ok = false
+			} else if g, rest := groupRestOf(fresh, runtime, model, now); ok && g != nil {
+				rests(g, rest.Code, rest.Reason)
+				leave(a, restReason(rest.Code))
 
 				ok = false
 			}
@@ -1593,6 +1606,25 @@ func WithFreeModel(ctx context.Context) context.Context {
 
 // usageLimitCode is the code of a rest on a used-up allowance (modelgateway.CoolingUsageLimit).
 const usageLimitCode = "usage_limit"
+
+// groupRestOf is until when an Antigravity account rests for the quota group of model, from the control plane's
+// Dispatch cooldowns (orchestration.Account.GroupCooling); nil when it does not or the model has no known group.
+func groupRestOf(a Account, runtime, model string, now time.Time) (*time.Time, orchestration.GroupRest) {
+	if runtime != antigravityRuntime || model == "" || len(a.GroupCooling) == 0 {
+		return nil, orchestration.GroupRest{}
+	}
+
+	if group := agyquota.ForModel(model); group != agyquota.All {
+		r, ok := a.GroupCooling[group]
+		if !ok || !r.Until.After(now) {
+			return nil, orchestration.GroupRest{}
+		}
+
+		return &r.Until, r
+	}
+
+	return nil, orchestration.GroupRest{}
+}
 
 // restOf is until when an account rests for the request of ctx, with why; nil when it does not: a Go key resting on
 // its used-up allowance does not rest for a free model (WithFreeModel).
