@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import type { Model } from "@/api/generated/types.gen"
+import type { GatewayModel, Model, Provider } from "@/api/generated/types.gen"
 
-import { choices, modelTitle } from "./model-choices"
+import { choices, modelTitle, withCombos } from "./model-choices"
 
 const models: Model[] = [
   { provider: "opencode-go", name: "glm-5.3", kind: "opencode_go", hidden: true },
@@ -65,5 +65,67 @@ describe("a Qoder model's full name (issue #1750)", () => {
     expect(modelTitle(qoder, "", "qmodel_38max")).toBe("Qwen3.8-Max")
     expect(modelTitle(qoder, "other", "cmodel")).toBe("cmodel")
     expect(modelTitle(qoder, "codex-subscription", "gpt-6.1-sol")).toBe("GPT-6.1-Sol")
+  })
+})
+
+const tableModel = (name: string, inTable: boolean): GatewayModel => ({
+  name,
+  in_table: inTable,
+  targets: [{ provider: "opencode-free", upstream_model: "deepseek-v4.1-flash-free" }],
+  hidden: false,
+  updated_at: "2026-12-19T00:00:00Z",
+  attributes: {
+    context_window: { source: "unknown" },
+    max_output: { source: "unknown" },
+    input: { source: "unknown" },
+    reasoning: { source: "unknown" },
+    efforts: { source: "unknown" },
+  },
+})
+
+const provider = (name: string, kind: Provider["kind"], models: string[] = []): Provider => ({
+  name,
+  kind,
+  models,
+  hidden_models: [],
+  free: false,
+  source: "",
+  updated_at: "2026-12-19T00:00:00Z",
+})
+
+describe("a gateway combo in the picker (issue #2868)", () => {
+  // Scenario: the owner made the combo deepseek-v4.1-flash; a chain entry names it under model-gateway.
+  it("is offered under each provider of kind model_gateway, and a subscription's own model is not", () => {
+    const all = withCombos(
+      [{ provider: "model-gateway", name: "legacy/alias", kind: "model_gateway", hidden: false }],
+      [
+        tableModel("deepseek-v4.1-flash", true),
+        tableModel("legacy/alias", true),
+        tableModel("opencode-free/deepseek-v4.1-flash-free", false),
+      ],
+      [provider("model-gateway", "model_gateway"), provider("opencode-free", "opencode_free")],
+    )
+
+    expect(
+      choices(all, "", "Default")
+        .filter((g) => g.value !== "")
+        .map((g) => [g.value, g.items.map((c) => c.key)]),
+    ).toEqual([
+      ["model-gateway", ["model-gateway/legacy/alias", "model-gateway/deepseek-v4.1-flash"]],
+    ])
+  })
+
+  it("is not gone once chosen", () => {
+    const all = withCombos(
+      [],
+      [tableModel("deepseek-v4.1-flash", true)],
+      [provider("model-gateway", "model_gateway")],
+    )
+
+    expect(
+      choices(all, "model-gateway/deepseek-v4.1-flash", "Default")
+        .flatMap((g) => g.items)
+        .some((c) => c.gone),
+    ).toBe(false)
   })
 })

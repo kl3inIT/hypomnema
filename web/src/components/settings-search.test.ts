@@ -23,7 +23,7 @@ describe("SETTINGS_NAV_GROUPS", () => {
     )
     expect(byGroup).toEqual({
       General: ["General"],
-      "AI & Gateway": ["Models", "Gateway keys", "Usage"],
+      "AI & Gateway": ["Models", "Combos", "Gateway keys", "Usage"],
       Connections: ["Integrations", "Channels", "Shared links", "Vault"],
       Workers: ["Skills", "Repositories", "Worker profiles", "Machines"],
     })
@@ -102,6 +102,7 @@ describe("searchSettings", () => {
       expect.arrayContaining(["/settings/agents", "/settings/machines"]),
     )
     expect(searchSettings("connect")[0]?.to).toBe("/settings/connect")
+    expect(searchSettings("fallback")[0]?.to).toBe("/settings/combos")
   })
 
   test("supports multi-word queries across parent, group, and keywords", () => {

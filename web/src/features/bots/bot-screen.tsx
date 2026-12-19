@@ -18,7 +18,7 @@ import { ModelField } from "@/features/agents/profile-editor"
 import { FallbackModels } from "@/features/agents/fallback-models"
 import { everyCall } from "@/lib/query-keys"
 import { errorText } from "@/lib/server-error"
-import { useModels } from "@/features/agents/use-profiles"
+import { usePickerModels } from "@/features/agents/use-profiles"
 import { LarkIcon } from "@/components/icons/brand-icons"
 import { appNameOf, channelsOf, channelState } from "@/features/settings/channels-state"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -69,7 +69,7 @@ function Crumbs({ here }: { here: string }) {
 // page (features/agents/profile-screen.tsx).
 export function BotScreen({ id }: { id: string }) {
   const bot = useBot(id)
-  const models = useModels()
+  const models = usePickerModels()
   const b = bot.data
 
   return (
@@ -494,7 +494,7 @@ function Removal({ bot }: { bot: Bot }) {
 
 // NewBotScreen makes a Bot: its name, then the same form. It opens the new Bot once the server stored it.
 export function NewBotScreen() {
-  const models = useModels()
+  const models = usePickerModels()
   const navigate = useNavigate()
 
   return (

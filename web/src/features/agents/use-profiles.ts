@@ -12,7 +12,10 @@ import {
   listProfileVersionsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { applyProfile, deleteProfile, restoreProfileVersion } from "@/api/generated/sdk.gen"
+import { useGatewayModels, useProviders } from "@/features/models/use-models"
 import { callsOf } from "@/lib/query-keys"
+
+import { withCombos } from "./model-choices"
 
 // whileOpen is how often the profiles are read again while a page shows them: whether a worker can start changes
 // with the machines and the accounts, without an event.
@@ -64,6 +67,18 @@ export function useModels() {
     select: (page) => page.data,
     staleTime: 60_000,
   })
+}
+
+// usePickerModels are the models a model picker offers: the providers' models and the gateway's combos under each
+// provider of kind model_gateway (issue #2868).
+export function usePickerModels() {
+  const models = useModels()
+  const gateway = useGatewayModels()
+  const providers = useProviders()
+
+  return {
+    data: models.data && withCombos(models.data, gateway.data ?? [], providers.data ?? []),
+  }
 }
 
 // useRefreshProfiles reads the profiles again after one changes: every cached read of their list, of one profile

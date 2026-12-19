@@ -1,4 +1,4 @@
-import type { Model } from "@/api/generated/types.gen"
+import type { GatewayModel, Model, Provider } from "@/api/generated/types.gen"
 
 import { modelName } from "@/lib/model-name"
 
@@ -9,6 +9,26 @@ import { modelKey } from "./profiles-state"
 export type Choice = { key: string; id: string; name: string; provider: string; gone?: boolean }
 
 export type Group = { value: string; kind: string; items: Choice[] }
+
+// withCombos offers the gateway's combos (issue #2868) under each provider of kind model_gateway: a chain entry names
+// one as {provider: <that provider>, model: <combo>}, read from the gateway's table rather than the provider's models:
+// (profilestore CheckModelTx), as a combo is a plain catalog name in 9router (src/app/api/v1/models/route.js:438-459).
+export function withCombos(
+  models: Model[],
+  gateway: GatewayModel[],
+  providers: Provider[],
+): Model[] {
+  const combos = gateway.filter((m) => m.in_table).map((m) => m.name)
+  const added = providers
+    .filter((p) => p.kind === "model_gateway")
+    .flatMap((p) =>
+      combos
+        .filter((name) => !models.some((m) => m.provider === p.name && m.name === name))
+        .map((name) => ({ provider: p.name, name, kind: p.kind, hidden: false })),
+    )
+
+  return added.length === 0 ? models : [...models, ...added]
+}
 
 // choices lists the default first, then a model that is chosen but no longer offered, then every provider's
 // models under the provider's name. A model the owner hid (issue #1401) is left out, as t3code leaves its hidden

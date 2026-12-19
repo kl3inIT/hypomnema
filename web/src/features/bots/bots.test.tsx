@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type {
   Bot,
   BotSettings,
+  GatewayModel,
   GitHost,
   Integration,
   Model,
@@ -107,6 +108,7 @@ function server(
     integrations?: Integration[]
     hosts?: GitHost[]
     profiles?: Profile[]
+    gatewayModels?: GatewayModel[]
     // hold keeps a PUT unanswered until it resolves.
     hold?: Promise<void>
   } = {},
@@ -127,6 +129,22 @@ function server(
       return json({ data: opts.integrations ?? [] })
     if (request.method === "GET" && path === "/profiles") return json({ data: opts.profiles ?? [] })
     if (request.method === "GET" && path === "/hosts") return json({ data: opts.hosts ?? [] })
+    if (request.method === "GET" && path === "/gateway/models")
+      return json({ data: opts.gatewayModels ?? [] })
+    if (request.method === "GET" && path === "/providers")
+      return json({
+        data: [
+          {
+            name: "gateway",
+            kind: "model_gateway",
+            models: [],
+            hidden_models: [],
+            free: false,
+            source: "",
+            updated_at: new Date(0).toISOString(),
+          },
+        ],
+      })
 
     const one = /^\/bots\/([^/]+)$/.exec(path)
     const found = one && bots.find((b) => b.id === one[1])
@@ -484,6 +502,45 @@ test("a Bot's instructions are saved with its model, and its memory is read only
   )
   await vi.waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled())
   expect(screen.getByLabelText("Instructions")).toHaveValue("Answer briefly, with sources.")
+})
+
+// Scenario (issue #2868): the Bot's model is a gateway combo, chosen in the Bot drawer. Its page offers the combo under
+// the gateway provider, as the drawer does, and a save keeps the provider with it.
+test("a Bot whose model is a gateway combo keeps it on its page", async () => {
+  const combo: GatewayModel = {
+    name: "deepseek-v4.1-flash",
+    in_table: true,
+    targets: [{ provider: "opencode-free", upstream_model: "deepseek-v4.1-flash-free" }],
+    hidden: false,
+    updated_at: new Date(0).toISOString(),
+    attributes: {
+      context_window: { source: "unknown" },
+      max_output: { source: "unknown" },
+      input: { source: "unknown" },
+      reasoning: { source: "unknown" },
+      efforts: { source: "unknown" },
+    },
+  }
+  const { put } = server(
+    [bot("researcher", { provider: "gateway", model: "deepseek-v4.1-flash" })],
+    { gatewayModels: [combo] },
+  )
+  open("/bots/researcher")
+  const user = userEvent.setup()
+
+  await vi.waitFor(() => expect(screen.getByLabelText("Model")).toHaveTextContent("gateway"))
+  expect(screen.getByLabelText("Model")).not.toHaveTextContent("not offered")
+
+  await user.type(screen.getByLabelText("Instructions"), "Answer briefly.")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+
+  await vi.waitFor(() =>
+    expect(put[0]?.settings).toMatchObject({
+      provider: "gateway",
+      model: "deepseek-v4.1-flash",
+      instructions: "Answer briefly.",
+    }),
+  )
 })
 
 // Scenario (issue #2176): under the memory's field each entry says when it was last written; one kept before dates

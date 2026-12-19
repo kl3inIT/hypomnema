@@ -28,6 +28,7 @@ import { Route as STokenRouteImport } from './routes/s.$token'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAudioRouteImport } from './routes/settings.audio'
 import { Route as SettingsChannelsRouteImport } from './routes/settings.channels'
+import { Route as SettingsCombosRouteImport } from './routes/settings.combos'
 import { Route as SettingsConnectRouteImport } from './routes/settings.connect'
 import { Route as SettingsDecisionsRouteImport } from './routes/settings.decisions'
 import { Route as SettingsGatewayKeysRouteImport } from './routes/settings.gateway-keys'
@@ -147,6 +148,11 @@ const SettingsAudioRoute = SettingsAudioRouteImport.update({
 const SettingsChannelsRoute = SettingsChannelsRouteImport.update({
   id: '/settings/channels',
   path: '/settings/channels',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsCombosRoute = SettingsCombosRouteImport.update({
+  id: '/settings/combos',
+  path: '/settings/combos',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsConnectRoute = SettingsConnectRouteImport.update({
@@ -294,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/s/$token': typeof STokenRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
+  '/settings/combos': typeof SettingsCombosRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
@@ -340,6 +347,7 @@ export interface FileRoutesByTo {
   '/s/$token': typeof STokenRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
+  '/settings/combos': typeof SettingsCombosRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
@@ -387,6 +395,7 @@ export interface FileRoutesById {
   '/s/$token': typeof STokenRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
+  '/settings/combos': typeof SettingsCombosRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
@@ -435,6 +444,7 @@ export interface FileRouteTypes {
     | '/s/$token'
     | '/settings/audio'
     | '/settings/channels'
+    | '/settings/combos'
     | '/settings/connect'
     | '/settings/decisions'
     | '/settings/gateway-keys'
@@ -481,6 +491,7 @@ export interface FileRouteTypes {
     | '/s/$token'
     | '/settings/audio'
     | '/settings/channels'
+    | '/settings/combos'
     | '/settings/connect'
     | '/settings/decisions'
     | '/settings/gateway-keys'
@@ -527,6 +538,7 @@ export interface FileRouteTypes {
     | '/s/$token'
     | '/settings/audio'
     | '/settings/channels'
+    | '/settings/combos'
     | '/settings/connect'
     | '/settings/decisions'
     | '/settings/gateway-keys'
@@ -574,6 +586,7 @@ export interface RootRouteChildren {
   STokenRoute: typeof STokenRoute
   SettingsAudioRoute: typeof SettingsAudioRoute
   SettingsChannelsRoute: typeof SettingsChannelsRoute
+  SettingsCombosRoute: typeof SettingsCombosRoute
   SettingsConnectRoute: typeof SettingsConnectRoute
   SettingsDecisionsRoute: typeof SettingsDecisionsRoute
   SettingsGatewayKeysRoute: typeof SettingsGatewayKeysRoute
@@ -736,6 +749,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/channels'
       fullPath: '/settings/channels'
       preLoaderRoute: typeof SettingsChannelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/combos': {
+      id: '/settings/combos'
+      path: '/settings/combos'
+      fullPath: '/settings/combos'
+      preLoaderRoute: typeof SettingsCombosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/connect': {
@@ -934,6 +954,7 @@ const rootRouteChildren: RootRouteChildren = {
   STokenRoute: STokenRoute,
   SettingsAudioRoute: SettingsAudioRoute,
   SettingsChannelsRoute: SettingsChannelsRoute,
+  SettingsCombosRoute: SettingsCombosRoute,
   SettingsConnectRoute: SettingsConnectRoute,
   SettingsDecisionsRoute: SettingsDecisionsRoute,
   SettingsGatewayKeysRoute: SettingsGatewayKeysRoute,
