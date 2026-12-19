@@ -1,6 +1,7 @@
 package subscription_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -744,4 +745,65 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 		return authURL.Query()
 	}()
 	assert.Empty(t, q.Get("prompt"), "consent is forced once, after a successful sign-in it is dropped")
+}
+
+func TestGoogleAIUltraLimitsNeverEchoesResponseBodyValues(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name, body, leak string
+	}{
+		{"malformed", "SECRET_BODY_VALUE", "SECRET_BODY_VALUE"},
+		{"malformed-char", "SECRET_BODY_VALUE", "invalid character"},
+		{"out-of-range", `{"quotaItems":[{"remainingPercentage":1e1000}]}`, "1e1000"},
+		{"out-of-range-text", `{"quotaItems":[{"remainingPercentage":1e1000}]}`, "cannot unmarshal"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+
+			var logs bytes.Buffer
+			v := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+				ClientID:     ultraTestClientID,
+				ClientSecret: ultraTestClientSecret,
+				UsageBaseURL: srv.URL,
+			}, &fakeClock{now: t0})
+			subscription.New(nil, nil, &fakeClock{now: t0}, slog.New(slog.NewTextHandler(&logs, nil)), v)
+
+			_, err := v.Limits(t.Context(), subscription.Token{AccessToken: "at-live"})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "json=")
+			assert.NotContains(t, err.Error(), tc.leak)
+			assert.NotContains(t, logs.String(), tc.leak)
+			assert.Contains(t, logs.String(), "subscription.google_ai_ultra_limits_empty")
+		})
+	}
+}
+
+func TestGoogleAIUltraLimitsReportsUnmeasuredItemCountAsUnknown(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"quotaItems":[{"type":"TOKENS"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	v := subscription.NewGoogleAIUltra(subscription.GoogleAIUltraOptions{
+		ClientID:     ultraTestClientID,
+		ClientSecret: ultraTestClientSecret,
+		UsageBaseURL: srv.URL,
+	}, &fakeClock{now: t0})
+
+	_, err := v.Limits(t.Context(), subscription.Token{AccessToken: "at-live"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "quotaItems=0")
+	assert.Contains(t, err.Error(), "quotaItems=unknown")
 }
