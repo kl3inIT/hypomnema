@@ -2136,8 +2136,41 @@ func TestAgyStartupModelAndProviderFailures(t *testing.T) {
 		require.Len(t, r.finished, 1)
 
 		f := r.finished[0]
-		assert.Equal(t, "needs_auth", f.Class, f.Summary)
-		assert.Empty(t, f.CoolingCode)
+		assert.Equal(t, "rate_limited", f.Class, f.Summary)
+		assert.Equal(t, "auth", f.CoolingCode)
+	})
+
+	t.Run("adopted startup refusal does not report started", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "unknown-model")
+		d := g.dispatch("")
+		r := g.run(d)
+		require.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+		require.Equal(t, "rate_limited", r.finished[0].Class)
+
+		// Replay adopting the exited shim with its saved checkpoint as if the previous daemon died before
+		// reporting the refusal to the control plane.
+		r2 := newReporter()
+		require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, r2))
+		r2.wait(t)
+
+		assert.Empty(t, r2.started, "adopted startup refusal must not send a fake ReportStarted")
+		require.Len(t, r2.finished, 1)
+		assert.Equal(t, "rate_limited", r2.finished[0].Class, r2.finished[0].Summary)
+		assert.Equal(t, "rate_limit", r2.finished[0].CoolingCode)
+	})
+
+	t.Run("guard: non-agy startup RPC error containing 401 stays start_failed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newRig(t, "startup-401-file")
+		r := g.run("omp", "")
+
+		assert.Empty(t, r.started)
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "start_failed", r.finished[0].Class, r.finished[0].Summary)
 	})
 
 	t.Run("guard: ordinary RPC error stays start_failed", func(t *testing.T) {
