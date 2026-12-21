@@ -3,6 +3,7 @@ package channels_test
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -62,6 +63,8 @@ type phone struct {
 	sent    []string
 	reacted []string
 	n       int
+	// media are the files WhatsApp would serve, by the direct path of the message that carries one.
+	media map[string][]byte
 }
 
 func newPhone() *phone { return &phone{scanned: make(chan struct{})} }
@@ -214,8 +217,15 @@ func (p *phone) Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.
 	return whatsmeow.UploadResponse{}, errors.New("no upload in these tests")
 }
 
-func (p *phone) Download(context.Context, whatsmeow.DownloadableMessage) ([]byte, error) {
-	return nil, errors.New("no download in these tests")
+func (p *phone) Download(_ context.Context, m whatsmeow.DownloadableMessage) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if data, ok := p.media[m.GetDirectPath()]; ok {
+		return data, nil
+	}
+
+	return nil, errors.New("no such file on WhatsApp's servers")
 }
 
 // receive is a message reaching the bot's number.
@@ -904,4 +914,125 @@ func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
 	assert.Equal(t, "owner: [Replying to you: \"Option 1 or Option 2?\"]\ndo option 2", w.texts(dm)[0],
 		"a direct reply quoting the bot names it as you")
+}
+
+// waImage is a person's image, with its caption, sent in the group or to the bot's number.
+func waImage(id string, in types.JID, caption, path string, ci *waE2E.ContextInfo) *events.Message {
+	e := waDirect(id, in, "")
+	e.Message = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+		Caption: new(caption), DirectPath: new(path), ContextInfo: ci,
+	}}
+
+	return e
+}
+
+// wantMedia is a file WhatsApp serves at a direct path.
+func (p *phone) wantMedia(path string, data []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.media == nil {
+		p.media = map[string][]byte{}
+	}
+
+	p.media[path] = data
+}
+
+var waPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+
+// Scenario (issue #2882): in a group that is on, someone replies to a photo with a caption and tags the bot. The
+// photo was seen by the Channel, so it is kept; the Bot reads the photo and the caption, not the caption alone
+// (Hermes bridge_helpers.js:390-417 reuses what it cached).
+func TestAWhatsAppReplyCarriesTheKeptImageItQuotes(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.phone.groups = []*types.GroupInfo{{JID: types.NewJID("120363000000000001", types.GroupServer)}}
+	require.NoError(t, os.MkdirAll(w.bots.Root(orchestration.DefaultBotID), 0o700))
+	w.phone.wantMedia("/photo", waPNG)
+	w.linkWhatsApp(t)
+	w.waGroups(t, waGroup+": off")
+
+	on := true
+	_, err := w.waSvc.SetGroup(t.Context(), waChannel, waGroup, &on, nil)
+	require.NoError(t, err)
+
+	photo := waImage("10", waOther, "the invoice", "/photo", nil)
+	photo.Info.Chat, photo.Info.IsGroup = types.NewJID("120363000000000001", types.GroupServer), true
+	w.phone.receive(photo)
+
+	w.phone.receive(waInGroup("11", "@100000000000001 what is the total?", &waE2E.ContextInfo{
+		StanzaID: new(waMsgBase + "10"), Participant: new(waOther.String()),
+		QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: new("the invoice")}},
+	}, waBotLID))
+
+	chat := w.chatOf(waGroup)
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
+	assert.Contains(t, w.texts(chat)[0], `"the invoice"`, "the caption is there")
+	assert.Contains(t, w.texts(chat)[0], "what is the total?")
+
+	got := w.attachments(chat)
+	require.Len(t, got, 1)
+	require.Len(t, got[0], 1, "and so is the photo")
+	assert.Equal(t, int64(len(waPNG)), got[0][0].Size)
+	assert.Equal(t, "image/png", got[0][0].Type)
+}
+
+// Scenario (issue #2882): the quoted photo is not among the kept messages (the Channel was not running when it
+// came, or it is older than the last thousand), but the reply carries its media keys: the file is downloaded from
+// them (OpenClaw extract.ts:380-421, media.ts:75-105). An image with no caption makes a quote that is not empty.
+func TestAWhatsAppReplyDownloadsAQuotedImageNotKept(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	require.NoError(t, os.MkdirAll(w.bots.Root(orchestration.DefaultBotID), 0o700))
+	w.phone.wantMedia("/old-photo", waPNG)
+	w.linkWhatsApp(t)
+
+	w.phone.receive(waReply("20", "what is this?", &waE2E.ContextInfo{
+		StanzaID: new(waMsgBase + "19"), Participant: new(waOther.String()),
+		QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{DirectPath: new("/old-photo")}},
+	}))
+
+	chat := w.chatOf(waOwner.String())
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
+	assert.Equal(t, "owner: [Replying to "+waOther.User+`@s.whatsapp.net: "<media:image>"]`+"\nwhat is this?",
+		w.texts(chat)[0], "a quoted image with no caption is not an empty quote")
+
+	got := w.attachments(chat)
+	require.Len(t, got, 1)
+	require.Len(t, got[0], 1)
+	assert.Equal(t, int64(len(waPNG)), got[0][0].Size)
+}
+
+// Scenario (issue #2882): the quoted photo is not kept and cannot be downloaded (it expired on WhatsApp's
+// servers): the quoted text is still there, the Bot is told the file is not available, and nothing fails.
+func TestAWhatsAppReplyToAQuotedFileThatIsGoneKeepsTheText(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	require.NoError(t, os.MkdirAll(w.bots.Root(orchestration.DefaultBotID), 0o700))
+	w.linkWhatsApp(t)
+
+	w.phone.receive(waReply("30", "and the total?", &waE2E.ContextInfo{
+		StanzaID: new(waMsgBase + "29"), Participant: new(waOther.String()),
+		QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			Caption: new("the invoice"), DirectPath: new("/expired"),
+		}},
+	}))
+
+	chat := w.chatOf(waOwner.String())
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
+	assert.Contains(t, w.texts(chat)[0], `"the invoice"`)
+	assert.Contains(t, w.texts(chat)[0], "and the total?")
+	assert.Contains(t, w.texts(chat)[0], "[quoted image 1 could not be read]")
+	assert.Equal(t, [][]orchestration.ChatAttachment{nil}, w.attachments(chat))
+}
+
+// waReply is the owner's text reply, in his chat with the bot, to the message the context names.
+func waReply(id, text string, ci *waE2E.ContextInfo) *events.Message {
+	e := waDirect(id, waOwner, "")
+	e.Message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new(text), ContextInfo: ci}}
+
+	return e
 }
