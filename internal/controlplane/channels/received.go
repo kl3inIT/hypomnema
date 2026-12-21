@@ -233,11 +233,16 @@ func shownFile(f File, i int) string {
 		return name
 	}
 
+	kind := "file"
 	if f.Image {
-		return fmt.Sprintf("image %d", i+1)
+		kind = "image"
 	}
 
-	return fmt.Sprintf("file %d", i+1)
+	if f.Quoted {
+		kind = "quoted " + kind
+	}
+
+	return fmt.Sprintf("%s %d", kind, i+1)
 }
 
 // withUnread is a message's text with a line for each file that could not be

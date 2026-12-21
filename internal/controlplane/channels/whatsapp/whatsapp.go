@@ -55,6 +55,8 @@ type Client interface {
 	// Connect connects the device; Disconnect lets it go.
 	Connect(ctx context.Context) error
 	Disconnect()
+	// IsLoggedIn says the device is connected and logged in at WhatsApp.
+	IsLoggedIn() bool
 	AddEventHandler(handler func(evt any))
 	// Own is the device's number and its LID, the two ids WhatsApp names the account by.
 	Own() (pn, lid types.JID)
@@ -85,6 +87,7 @@ var (
 	_ channels.Recorder     = (*conn)(nil)
 	_ channels.Downloader   = (*conn)(nil)
 	_ channels.GroupMembers = (*conn)(nil)
+	_ channels.LoginChecker = (*conn)(nil)
 )
 
 // New returns the Channel of kind whatsapp, whose devices clients opens.
@@ -106,6 +109,10 @@ func (c WhatsAppChannel) Open(ctx context.Context, channel channelstore.Channel,
 	}
 
 	client, err := c.clients.Client(ctx, channel.AppID)
+	if errors.Is(err, whatsapp.ErrNotLinked) {
+		return nil, fmt.Errorf("%w: %w", channels.ErrUnlinked, err)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +178,26 @@ func (c *conn) Listen(ctx context.Context, on channels.Events) error {
 			if on.Left != nil && c.leftIn(e) {
 				on.Left(e.JID.String())
 			}
+		case *events.LoggedOut:
+			c.lost(on, channels.Loss{
+				Kind: "unlinked", Why: "WhatsApp logged this number out (" + e.Reason.String() + ").",
+				Do: "Link it again: open the Channel and scan a new code.",
+			})
+		case *events.TemporaryBan:
+			do := "Nothing to do: the Channel connects again when the ban is over."
+			if e.Expire <= 0 {
+				do = "WhatsApp named no end: switch the Channel off and on to try again."
+			}
+
+			c.lost(on, channels.Loss{
+				Kind: "banned", Why: "WhatsApp temporarily banned this number (" + e.Code.String() + ")" + until(e.Expire) + ".",
+				Do: do, Expire: e.Expire,
+			})
+		case *events.StreamReplaced:
+			c.lost(on, channels.Loss{
+				Kind: "replaced", Why: "WhatsApp says another client replaced this device's connection.",
+				Do: "Stop the other client using this number's keys, then switch the Channel off and on.",
+			})
 		}
 	})
 
@@ -182,6 +209,27 @@ func (c *conn) Listen(ctx context.Context, on channels.Events) error {
 
 	return nil
 }
+
+// lost lets go of the device, so that the next attempt is its only client, and tells the Channels what WhatsApp did.
+func (c *conn) lost(on channels.Events, l channels.Loss) {
+	c.client.Disconnect()
+
+	if on.Lost != nil {
+		on.Lost(l)
+	}
+}
+
+// until says how long a ban lasts, for a sentence; empty when WhatsApp gave no time.
+func until(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+
+	return " for " + d.String()
+}
+
+// LoggedIn says WhatsApp still has the device logged in.
+func (c *conn) LoggedIn() bool { return c.client.IsLoggedIn() }
 
 // leftIn says whether a group's change took the account out of it.
 func (c *conn) leftIn(e *events.GroupInfo) bool {
@@ -492,8 +540,13 @@ func (c *conn) Recording(ctx context.Context, messageID, _ string, limit int64) 
 	return c.download(ctx, k.msg.GetAudioMessage(), k.msg.GetAudioMessage().GetFileLength(), limit)
 }
 
-// Download downloads the file a message carries, of a message still kept.
-func (c *conn) Download(ctx context.Context, messageID string, _ channels.File, limit int64) ([]byte, error) {
+// Download downloads the file a message carries, or the one it quotes, of a message still kept.
+func (c *conn) Download(ctx context.Context, messageID string, f channels.File, limit int64) ([]byte, error) {
+	// A file of a quoted message is kept under the quoted message's id, not the reply's.
+	if f.Quoted {
+		messageID = f.Key
+	}
+
 	k, ok := c.lookup(messageID)
 	if !ok {
 		return nil, fmt.Errorf("the file of message %s is no longer at hand", messageID)

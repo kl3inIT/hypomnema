@@ -609,6 +609,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	channelData := channelStore{Service: svc, Store: svc.Channels()}
 
 	runtime := channels.New(channelData, sup, registry, secrets, logger).WithWebURL(cfg.PublicURL).
+		WithInbox(svc.Inbox()).
 		WithHearer(modelgateway.ChannelVoice{
 			Speech: media.voice, Gateway: gw.gateway, BotOf: chatBot(svc), Logger: logger,
 		})

@@ -335,6 +335,18 @@ type ChannelGroup struct {
 	Always         int64
 }
 
+type ChannelLoss struct {
+	Channel    string
+	Device     string
+	Kind       string
+	Reason     string
+	Action     string
+	LossID     string
+	ExpiresAt  sql.NullInt64
+	NoticeDone int64
+	CreatedAt  int64
+}
+
 type ChannelMessage struct {
 	MessageID string
 	Channel   string
