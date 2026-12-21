@@ -77,6 +77,14 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 		}
 
 		m.ReplyToText = quotedText(ci.GetQuotedMessage())
+
+		if f, ok := c.quotedFile(ci, info); ok {
+			m.Files = append(m.Files, f)
+
+			if strings.TrimSpace(m.ReplyToText) == "" {
+				m.ReplyToText = f.Placeholder()
+			}
+		}
 	}
 
 	c.keep(info.ID, keptMessage{chat: info.Chat.ToNonAD(), sender: info.Sender, msg: msg})
@@ -84,31 +92,97 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 	return m, true
 }
 
+// quotedFile is the file the message a reply quotes carries, as one the Bot reads like the reply's own. The quoted
+// message is looked up by its id among the kept ones first (Hermes lookupQuotedMedia, bridge_helpers.js:390-417);
+// else the media in the reply's own QuotedMessage, which holds its keys, is kept under that id to be downloaded
+// from (OpenClaw downloadQuotedInboundMedia, extensions/whatsapp inbound/media.ts:75-105, with the quoted media
+// read by extractReplyContext, inbound/extract.ts:380-421). With neither there is no file and the quoted text
+// stands alone.
+func (c *conn) quotedFile(ci *waE2E.ContextInfo, info types.MessageInfo) (channels.File, bool) {
+	id := ci.GetStanzaID()
+	if id == "" {
+		return channels.File{}, false
+	}
+
+	k, found := c.lookup(id)
+	if found {
+		if f, ok := fileOf(k.msg); ok {
+			f.Key, f.Quoted = id, true
+
+			return f, true
+		}
+	}
+
+	inner := unwrap(ci.GetQuotedMessage())
+
+	f, ok := fileOf(inner)
+	if !ok {
+		return channels.File{}, false
+	}
+
+	if !found {
+		k = keptMessage{chat: info.Chat.ToNonAD()}
+		if p, err := types.ParseJID(ci.GetParticipant()); err == nil {
+			k.sender = p
+		}
+	}
+
+	k.msg = inner
+	c.keep(id, k)
+
+	f.Key, f.Quoted = id, true
+
+	return f, true
+}
+
+// fileOf is the file a message carries: an image, a document, a video or an audio file or recording.
+func fileOf(msg *waE2E.Message) (channels.File, bool) {
+	switch {
+	case msg.GetImageMessage() != nil:
+		return channels.File{Image: true}, true
+	case msg.GetDocumentMessage() != nil:
+		return channels.File{Name: msg.GetDocumentMessage().GetFileName()}, true
+	case msg.GetVideoMessage() != nil, msg.GetAudioMessage() != nil:
+		return channels.File{}, true
+	}
+
+	return channels.File{}, false
+}
+
+// unwrap is the message inside the wrappers WhatsApp puts around one: disappearing, view-once and a document's
+// caption.
+func unwrap(msg *waE2E.Message) *waE2E.Message {
+	for msg != nil {
+		var inner *waE2E.Message
+
+		switch {
+		case msg.GetEphemeralMessage().GetMessage() != nil:
+			inner = msg.GetEphemeralMessage().GetMessage()
+		case msg.GetViewOnceMessage().GetMessage() != nil:
+			inner = msg.GetViewOnceMessage().GetMessage()
+		case msg.GetViewOnceMessageV2().GetMessage() != nil:
+			inner = msg.GetViewOnceMessageV2().GetMessage()
+		case msg.GetDocumentWithCaptionMessage().GetMessage() != nil:
+			inner = msg.GetDocumentWithCaptionMessage().GetMessage()
+		default:
+			return msg
+		}
+
+		msg = inner
+	}
+
+	return nil
+}
+
 // quotedText reads the text of a quoted WhatsApp message: conversation, extended text, or a media caption
-// (issue #2476; Hermes gateway/relay/ws_transport.py:260, OpenClaw whatsapp inbound replyToBody). Quoted media
-// without text is left out, as neither reference downloads media for a quote.
+// (issue #2476; Hermes gateway/relay/ws_transport.py:260, OpenClaw whatsapp inbound replyToBody). The file of
+// quoted media is read apart, by quotedFile.
 func quotedText(msg *waE2E.Message) string {
-	if msg == nil {
-		return ""
-	}
-
-	if inner := msg.GetEphemeralMessage().GetMessage(); inner != nil {
-		return quotedText(inner)
-	}
-
-	if inner := msg.GetViewOnceMessage().GetMessage(); inner != nil {
-		return quotedText(inner)
-	}
-
-	if inner := msg.GetViewOnceMessageV2().GetMessage(); inner != nil {
-		return quotedText(inner)
-	}
-
-	if inner := msg.GetDocumentWithCaptionMessage().GetMessage(); inner != nil {
-		return quotedText(inner)
-	}
+	msg = unwrap(msg)
 
 	switch {
+	case msg == nil:
+		return ""
 	case msg.GetConversation() != "":
 		return msg.GetConversation()
 	case msg.GetExtendedTextMessage() != nil:
