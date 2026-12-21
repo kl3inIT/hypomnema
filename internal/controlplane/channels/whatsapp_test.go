@@ -1159,3 +1159,62 @@ func TestAWhatsAppLogoutAfterARelinkIsToldAgain(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	assert.Len(t, w.notices(t), 2, "a second logout is a fresh notice, told once")
 }
+
+// Changing the Channel's settings while it is connected, then WhatsApp logging it out, is one event: one notice,
+// and the Channel stays left alone.
+func TestAWhatsAppLogoutAfterASettingsEditIsToldOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	oldBot, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "old-bot"})
+	require.NoError(t, err)
+	newBot, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "new-bot"})
+	require.NoError(t, err)
+	w.linkWhatsAppFor(t, oldBot.ID)
+
+	_, err = w.waSvc.Set(t.Context(), waChannel, wachannel.Settings{Bot: newBot.ID})
+	require.NoError(t, err)
+
+	w.phone.logOut()
+	w.lostChannel(t)
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, w.notices(t), 1, "one logout tells the owner once, whatever was edited meanwhile")
+}
+
+// A second ban after the first one lifted and the Channel connected again is a new event: the owner is told again.
+func TestASecondWhatsAppBanAfterTheFirstLiftedIsToldAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+	w.lostChannel(t)
+	require.Len(t, w.notices(t), 1)
+
+	w.clock.pass(3 * time.Hour)
+	w.channels.Look()
+	require.Eventually(t, func() bool { return w.channels.State(waChannel).Connected }, eventual, tick)
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 2 }, eventual, tick,
+		"a second ban is a fresh notice")
+}
+
+// A ban that names no expiry is not promised to lift on its own.
+func TestAWhatsAppBanWithoutAnExpiryDoesNotPromiseToReconnect(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople})
+
+	st := w.lostChannel(t)
+	assert.NotContains(t, st.LastError, "connects again")
+}
