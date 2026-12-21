@@ -492,8 +492,13 @@ func (c *conn) Recording(ctx context.Context, messageID, _ string, limit int64) 
 	return c.download(ctx, k.msg.GetAudioMessage(), k.msg.GetAudioMessage().GetFileLength(), limit)
 }
 
-// Download downloads the file a message carries, of a message still kept.
-func (c *conn) Download(ctx context.Context, messageID string, _ channels.File, limit int64) ([]byte, error) {
+// Download downloads the file a message carries, or the one it quotes, of a message still kept.
+func (c *conn) Download(ctx context.Context, messageID string, f channels.File, limit int64) ([]byte, error) {
+	// A file of a quoted message is kept under the quoted message's id, not the reply's.
+	if f.Quoted {
+		messageID = f.Key
+	}
+
 	k, ok := c.lookup(messageID)
 	if !ok {
 		return nil, fmt.Errorf("the file of message %s is no longer at hand", messageID)

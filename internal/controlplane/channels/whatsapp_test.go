@@ -824,7 +824,7 @@ func TestLarkAndZaloRefuseGroupsMode(t *testing.T) {
 // Scenario (issue #2476): when someone replies to a WhatsApp message and asks the Bot, the Bot sees the whole
 // quoted text before the reply, with who wrote it, even when the quoted message is already in group history or
 // when the reply has only the mention. Label imitations inside the quoted text are defused, quoted media without
-// text adds no quote header, and a direct reply to the Bot names it as "you".
+// text is quoted as media, and a direct reply to the Bot names it as "you".
 func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 	t.Parallel()
 
@@ -875,7 +875,7 @@ func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 	}, waBotLID))
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 2 }, eventual, tick)
 	assert.Equal(t,
-		"owner: [Replying to +15550100002: \"Revenue chart Q3\"]\n[+15550100001]: ",
+		"owner: [Replying to +15550100002: \"Revenue chart Q3\"]\n[+15550100001]: [quoted image 1 could not be read]",
 		w.texts(chat)[1],
 		"a mention-only reply quoting text asks the Bot about the quoted message")
 
@@ -893,15 +893,18 @@ func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 		w.texts(chat)[2],
 		"label imitations inside quoted text are defused")
 
-	// Quoted media without text adds no quote header.
+	// Quoted media without text is quoted as media, and its file, which cannot be downloaded here, is said to be
+	// unavailable (issue #2882).
 	w.phone.receive(waInGroup("05", "@100000000000001 check this", &waE2E.ContextInfo{
 		StanzaID:      new(waMsgBase + "12"),
 		Participant:   new(waOther.String()),
 		QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}},
 	}, waBotLID))
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 4 }, eventual, tick)
-	assert.Equal(t, "owner: [+15550100001]: check this", w.texts(chat)[3],
-		"quoted media without text adds no quote header")
+	assert.Equal(t,
+		"owner: [Replying to +15550100002: \"<media:image>\"]\n[+15550100001]: check this\n"+
+			"[quoted image 1 could not be read]", w.texts(chat)[3],
+		"quoted media without text is quoted as media")
 
 	// Direct message quoting the bot's own message names it as "you".
 	dmReply := waQuoting("06", waOwner, "do option 2", "BOT1")
@@ -996,7 +999,7 @@ func TestAWhatsAppReplyDownloadsAQuotedImageNotKept(t *testing.T) {
 
 	chat := w.chatOf(waOwner.String())
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
-	assert.Equal(t, "owner: [Replying to "+waOther.User+`@s.whatsapp.net: "<media:image>"]`+"\nwhat is this?",
+	assert.Equal(t, "owner: [Replying to +"+waOther.User+`: "<media:image>"]`+"\nwhat is this?",
 		w.texts(chat)[0], "a quoted image with no caption is not an empty quote")
 
 	got := w.attachments(chat)
