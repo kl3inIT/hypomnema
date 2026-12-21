@@ -242,7 +242,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [videos, core, other]
+        group: [videos, orchestration, core, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
@@ -280,8 +280,8 @@ jobs:
           while IFS= read -r package; do
             case "${package#"$module"/}" in
               internal/controlplane/videos|internal/controlplane/videos/*) group=videos ;;
+              internal/controlplane/orchestration|internal/controlplane/orchestration/*) group=orchestration ;;
               internal/controlplane|\
-              internal/controlplane/orchestration|internal/controlplane/orchestration/*|\
               internal/controlplane/clientapi|\
               internal/controlplane/coordinator|\
               internal/controlplane/clientcli|\
