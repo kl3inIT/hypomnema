@@ -161,7 +161,9 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	onLimit := p.accountOnUsageLimit(conv.Runtime, conv.AccountRef, current.model)
 	fullTooLong := (!p.boundToOwnAccount(conv, open, current) || onLimit) &&
 		p.fullTooLong(task, current)
-	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted && !fullTooLong {
+	// An entry with no active account moves a Task that has not started, as a cooling one does (issue #2888).
+	noAccount := reason == ReasonNoAccount && (open || !started)
+	if until == 0 && !noAccount && !current.rateLimitExhausted && !fullTooLong {
 		return nil, current, reason, nil
 	}
 	if started {

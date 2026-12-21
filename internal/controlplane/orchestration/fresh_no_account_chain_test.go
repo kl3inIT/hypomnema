@@ -20,7 +20,7 @@ func TestAFreshTaskSkipsAnEntryWithNoActiveAccount(t *testing.T) {
 	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
 	d := w.dispatchOf(created[0])
 	assert.Equal(t, task.ID, d.TaskID)
-	assert.Equal(t, "claude-subscription/claude-opus-5-5", d.Model)
+	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
 	require.NotNil(t, d.ChainEntry)
 	assert.Equal(t, 2, *d.ChainEntry)
 }
