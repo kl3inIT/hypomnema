@@ -152,6 +152,25 @@ type Channel struct {
 	UpdatedAt time.Time
 }
 
+// ChannelLoss is a Channel whose connection the service ended for good (issue #2880): stored beside the Channel so
+// its hold survives a restart and the owner is told once for the loss id, however often the Channel retries, is
+// edited or the control plane starts again.
+type ChannelLoss struct {
+	Channel string
+	// Device is the Channel's AppID when it was lost.
+	Device string
+	Kind   string
+	Why    string
+	Do     string
+	// LossID names this loss event once; a new loss gets a new id.
+	LossID string
+	// ExpiresAt is when a timed ban lifts; nil for a loss that waits until the owner changes the Channel.
+	ExpiresAt *time.Time
+	// Notified says the owner was told of this loss.
+	Notified  bool
+	CreatedAt time.Time
+}
+
 // ChannelPerson is someone the owner added, who may talk through a
 // Channel when its mode is the allowlist. Lark gives a person another open_id
 // in each app, so a person is added to each Channel apart.
@@ -214,6 +233,14 @@ func (s *Store) read() *store.Queries {
 	return store.New(s.readDB)
 }
 
+func channelLossFromRow(r store.ChannelLoss) ChannelLoss {
+	return ChannelLoss{
+		Channel: r.Channel, Device: r.Device, Kind: r.Kind, Why: r.Reason, Do: r.Action, LossID: r.LossID,
+		ExpiresAt: storeutil.OptionalMillis(r.ExpiresAt), Notified: r.NoticeDone != 0,
+		CreatedAt: storeutil.Millis(r.CreatedAt),
+	}
+}
+
 func channelFromRow(r store.Channel) Channel {
 	return Channel{
 		Name: r.Name, Kind: ChannelKind(r.Kind), AppID: r.AppID, Secret: r.Secret, Bot: r.BotID, Mode: ChannelMode(r.Mode),
@@ -248,6 +275,21 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 				return fmt.Errorf("%w: no bot has the id %q", storeerr.ErrInvalid, c.Bot)
 			}
 
+			return err
+		}
+
+		existing, err := q.GetChannel(ctx, c.Name)
+		switch {
+		case err == nil:
+			// Linking another device (a new app id), or switching the Channel off and on, clears its loss's hold.
+			// A settings edit leaves the loss, and its one notice, as it was.
+			if existing.AppID != c.AppID || (existing.Enabled == 0 && c.Enabled) {
+				if err := q.DeleteChannelLoss(ctx, c.Name); err != nil {
+					return err
+				}
+			}
+		case errors.Is(err, sql.ErrNoRows):
+		default:
 			return err
 		}
 
@@ -359,6 +401,71 @@ func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
 	}
 
 	return out, nil
+}
+
+// ChannelLoss returns a Channel's stored loss; ErrNotFound when it has none.
+func (s *Store) ChannelLoss(ctx context.Context, channel string) (ChannelLoss, error) {
+	row, err := s.read().GetChannelLoss(ctx, channel)
+	if err != nil {
+		return ChannelLoss{}, storeutil.NotFound(err, "channel loss", channel)
+	}
+
+	return channelLossFromRow(row), nil
+}
+
+// RecordChannelLoss keeps a loss for a Channel. A loss already stored is returned unchanged, so the same event
+// reported again keeps its loss id and tells the owner once. A new loss gets a new id.
+func (s *Store) RecordChannelLoss(ctx context.Context, l ChannelLoss) (ChannelLoss, error) {
+	var stored ChannelLoss
+
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		var expires sql.NullInt64
+		if l.ExpiresAt != nil {
+			expires = sql.NullInt64{Int64: l.ExpiresAt.UnixMilli(), Valid: true}
+		}
+
+		if err := q.InsertChannelLoss(ctx, store.InsertChannelLossParams{
+			Channel: l.Channel, Device: l.Device, Kind: l.Kind, Reason: l.Why, Action: l.Do,
+			LossID: platform.NewID("chl"), ExpiresAt: expires, Now: now,
+		}); err != nil {
+			return err
+		}
+
+		row, err := q.GetChannelLoss(ctx, l.Channel)
+		if err != nil {
+			return err
+		}
+
+		stored = channelLossFromRow(row)
+
+		return nil
+	}); err != nil {
+		return ChannelLoss{}, fmt.Errorf("recording the loss of channel %s: %w", l.Channel, err)
+	}
+
+	return stored, nil
+}
+
+// MarkChannelLossNotified records that the owner was told of a loss, by its id.
+func (s *Store) MarkChannelLossNotified(ctx context.Context, channel, lossID string) error {
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.SetChannelLossNotified(ctx, store.SetChannelLossNotifiedParams{Channel: channel, LossID: lossID})
+	}); err != nil {
+		return fmt.Errorf("marking the loss %s of channel %s notified: %w", lossID, channel, err)
+	}
+
+	return nil
+}
+
+// ClearChannelLoss forgets a Channel's stored loss and its hold.
+func (s *Store) ClearChannelLoss(ctx context.Context, channel string) error {
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.DeleteChannelLoss(ctx, channel)
+	}); err != nil {
+		return fmt.Errorf("clearing the loss of channel %s: %w", channel, err)
+	}
+
+	return nil
 }
 
 // RemoveChannel forgets a Channel with its people, the Lark chats it

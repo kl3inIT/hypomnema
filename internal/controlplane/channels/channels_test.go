@@ -848,7 +848,9 @@ type world struct {
 	running bool
 	runAll  func()
 	stop    context.CancelFunc
-	svc     *larkchannel.Service
+	// failNotices is how many of the next notices to the owner fail, to test one told again by the next look.
+	failNotices atomic.Int32
+	svc         *larkchannel.Service
 	// phone is the bot's own WhatsApp number of the WhatsApp Channel, behind whatsmeow's client, and waSvc the
 	// WhatsApp Channels' settings (issue #2153).
 	phone *phone
@@ -945,7 +947,7 @@ func (w *world) start() {
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
-		WithFiles(w.bots).WithHearer(w.hearing)
+		WithFiles(w.bots).WithHearer(w.hearing).WithInbox(ownerInbox{Store: w.orch.Inbox(), w: w})
 	w.running = false
 	ctx, stop := context.WithCancel(w.t.Context())
 	started := w.channels
