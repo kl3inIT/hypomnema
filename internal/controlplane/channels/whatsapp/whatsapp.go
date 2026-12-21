@@ -184,9 +184,14 @@ func (c *conn) Listen(ctx context.Context, on channels.Events) error {
 				Do: "Link it again: open the Channel and scan a new code.",
 			})
 		case *events.TemporaryBan:
+			do := "Nothing to do: the Channel connects again when the ban is over."
+			if e.Expire <= 0 {
+				do = "WhatsApp named no end: switch the Channel off and on to try again."
+			}
+
 			c.lost(on, channels.Loss{
 				Kind: "banned", Why: "WhatsApp temporarily banned this number (" + e.Code.String() + ")" + until(e.Expire) + ".",
-				Do: "Nothing to do: the Channel connects again when the ban is over.", Expire: e.Expire,
+				Do: do, Expire: e.Expire,
 			})
 		case *events.StreamReplaced:
 			c.lost(on, channels.Loss{

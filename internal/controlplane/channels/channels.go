@@ -625,7 +625,14 @@ func (cn *conn) lost(ctx context.Context, l Loss) {
 		delete(c.conns, cn.name)
 	}
 
-	h := halt{stamp: cn.channel.UpdatedAt}
+	// The owner may have changed the Channel while it was connected; the halt and the notice belong to its
+	// current version, or the next look would take the edit for a new link and open the lost device again.
+	ch := cn.channel
+	if cur, err := c.store.Channel(context.WithoutCancel(ctx), cn.name); err == nil && cur.AppID == ch.AppID {
+		ch = cur
+	}
+
+	h := halt{stamp: ch.UpdatedAt}
 	if l.Expire > 0 {
 		h.until = c.now().Add(l.Expire)
 	}
@@ -639,7 +646,7 @@ func (cn *conn) lost(ctx context.Context, l Loss) {
 	c.logger.WarnContext(ctx, "a channel's connection was ended by the service",
 		slog.String("event", "channels.connection_lost"), slog.String("channel", cn.name),
 		slog.String("kind", string(cn.channel.Kind)), slog.String("loss", l.Kind), slog.String("why", l.Why))
-	c.tellLoss(ctx, cn.channel, l)
+	c.tellLoss(ctx, ch, l)
 }
 
 // tellLoss tells the owner, once for each version of the Channel and kind of loss, however often the Channel tries
@@ -654,8 +661,14 @@ func (c *Channels) tellLoss(ctx context.Context, ch channelstore.Channel, l Loss
 	ctx = context.WithoutCancel(ctx)
 	bot := botName(ctx, c.store, ch.Bot)
 
+	key := fmt.Sprintf("channel:%s:%s:%s:%d", ch.Name, ch.AppID, l.Kind, ch.UpdatedAt.UnixMilli())
+	if l.Expire > 0 {
+		// A ban lifts and may come again without a new link: each one is its own event.
+		key += fmt.Sprintf(":%d", c.now().UnixMilli())
+	}
+
 	_, _, err := c.inbox.TellAccount(ctx, inboxstore.AccountNotice{
-		Key:    fmt.Sprintf("channel:%s:%s:%s:%d", ch.Name, ch.AppID, l.Kind, ch.UpdatedAt.UnixMilli()),
+		Key:    key,
 		Source: "channel:" + ch.Name,
 		Title:  fmt.Sprintf("%s channel %s is down", kindTitle(ch.Kind), ch.Name),
 		Notes:  fmt.Sprintf("Channel %s (Bot %s): %s %s", ch.Name, bot, l.Why, l.Do),
