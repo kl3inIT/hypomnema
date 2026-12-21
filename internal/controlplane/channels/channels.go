@@ -20,6 +20,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -175,6 +177,31 @@ type Channels struct {
 	starting  map[string]bool
 	forgotten map[string]bool
 	failures  map[string]string
+	// halted are the Channels that are not connected again until they change or their time is up: the service
+	// ended their connection, and trying the same account again would not help.
+	halted map[string]halt
+	// inbox is where the owner is told of a Channel the service ended; nil tells nobody.
+	inbox Inbox
+}
+
+// halt is a Channel left alone since the version of it that lost its connection, until until, or for good (zero)
+// unless the owner changes it.
+type halt struct {
+	stamp time.Time
+	until time.Time
+}
+
+// Inbox is the owner's Inbox, where a Channel that the service ended is told once (orchestration's
+// inboxstore.Store, as a deactivated workspace is told).
+type Inbox interface {
+	TellAccount(ctx context.Context, n inboxstore.AccountNotice) (inboxstore.Todo, bool, error)
+}
+
+// WithInbox sets where the owner is told of a Channel the service logged out, banned or replaced.
+func (c *Channels) WithInbox(inbox Inbox) *Channels {
+	c.inbox = inbox
+
+	return c
 }
 
 // conn is one Channel's connection and the chats it answers in.
@@ -183,7 +210,10 @@ type conn struct {
 	// name is the Channel's; appID the account the connection was opened as.
 	name  string
 	appID string
-	conn  Conn
+	// channel is the Channel as it was when the connection was made; gone says the service ended the connection.
+	channel channelstore.Channel
+	gone    bool
+	conn    Conn
 	// cancel ends what the connection runs, once a Closer is closed (Forget).
 	cancel context.CancelFunc
 	// caps are what the Channel's kind can do.
@@ -274,6 +304,7 @@ func New(store Store, coord Coordinator, registry Registry, secrets *vault.Servi
 		look: make(chan struct{}, 1), conns: map[string]*conn{}, starting: map[string]bool{},
 		forgotten: map[string]bool{},
 		failures:  map[string]string{},
+		halted:    map[string]halt{},
 	}
 }
 
@@ -322,7 +353,7 @@ func (c *Channels) Open(ctx context.Context, channel channelstore.Channel) (Conn
 
 // State is whether a Channel is connected.
 type State struct {
-	// Connected says the connection was opened; AppID is the account it was
+	// Connected says the connection was opened and, when the kind can tell, its account is still logged in; AppID is the account it was
 	// opened as, which a later change of the Channel's account does not
 	// replace until the control plane starts again.
 	Connected bool
@@ -337,6 +368,10 @@ func (c *Channels) State(channel string) State {
 	defer c.mu.Unlock()
 
 	if cn := c.conns[channel]; cn != nil {
+		if login, ok := cn.conn.(LoginChecker); ok && !login.LoggedIn() {
+			return State{AppID: cn.appID, LastError: "the account is not logged in at the service"}
+		}
+
 		return State{Connected: true, AppID: cn.appID}
 	}
 
@@ -402,7 +437,7 @@ func (c *Channels) connect(ctx context.Context) {
 	defer c.mu.Unlock()
 
 	for _, ch := range channels {
-		if !ch.Enabled || c.conns[ch.Name] != nil || c.starting[ch.Name] {
+		if !ch.Enabled || c.conns[ch.Name] != nil || c.starting[ch.Name] || c.isHalted(ch) {
 			continue
 		}
 
@@ -412,12 +447,29 @@ func (c *Channels) connect(ctx context.Context) {
 	}
 }
 
+// isHalted says a Channel's connection was ended by the service and nothing has changed since: the owner has not
+// changed the Channel (linking it again does), and a ban's time is not up. c.mu is held.
+func (c *Channels) isHalted(ch channelstore.Channel) bool {
+	h, ok := c.halted[ch.Name]
+	if !ok {
+		return false
+	}
+
+	if !h.stamp.Equal(ch.UpdatedAt) || (!h.until.IsZero() && !c.now().Before(h.until)) {
+		delete(c.halted, ch.Name)
+
+		return false
+	}
+
+	return true
+}
+
 // start opens one Channel's connection. A Channel whose kind is not
 // registered does not connect, and says why.
 func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
-		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
+		all: c, name: ch.Name, appID: ch.AppID, channel: ch, cancel: stop, relays: map[string]*relay{},
 		retired: map[string]*relay{}, turns: map[string]*sync.Mutex{}, handling: map[string]bool{},
 		keepFailed: map[string]bool{}, sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
 	}
@@ -443,7 +495,21 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 			Menu:    func(p MenuPress) { cn.menu(ctx, p) },
 			Joined:  func(g Group) { go cn.joined(ctx, g) },
 			Left:    func(chatID string) { go cn.left(ctx, chatID) },
+			Lost:    func(l Loss) { cn.lost(ctx, l) },
 		})
+	}
+
+	if errors.Is(err, ErrUnlinked) {
+		cn.lost(ctx, Loss{
+			Kind: lossUnlinked, Why: "The service no longer holds this account's keys: it was logged out.", Do: linkAgain,
+		})
+		c.mu.Lock()
+		delete(c.starting, ch.Name)
+		c.failures[ch.Name] = err.Error()
+		c.mu.Unlock()
+		stop()
+
+		return
 	}
 
 	c.mu.Lock()
@@ -468,6 +534,12 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	}
 
 	delete(c.starting, ch.Name)
+
+	if err == nil && cn.gone {
+		c.mu.Unlock()
+
+		return
+	}
 
 	if err != nil {
 		c.failures[ch.Name] = err.Error()
@@ -528,6 +600,81 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	} else if len(pending) > 0 {
 		go cn.drain(ctx, pending)
 	}
+}
+
+const (
+	lossUnlinked = "unlinked"
+	linkAgain    = "Link it again: open the Channel and scan a new code."
+)
+
+// lost ends a connection the service ended for good: the Channel is no longer counted as connected, says why, and
+// is left alone until the owner changes it (or a ban lifts), and the owner is told once in his Inbox. The same loss
+// reported twice, as whatsmeow may, is one.
+func (cn *conn) lost(ctx context.Context, l Loss) {
+	c := cn.all
+
+	c.mu.Lock()
+	if cn.gone {
+		c.mu.Unlock()
+
+		return
+	}
+
+	cn.gone = true
+
+	if c.conns[cn.name] == cn {
+		delete(c.conns, cn.name)
+	}
+
+	h := halt{stamp: cn.channel.UpdatedAt}
+	if l.Expire > 0 {
+		h.until = c.now().Add(l.Expire)
+	}
+
+	c.halted[cn.name] = h
+	c.failures[cn.name] = l.Why + " " + l.Do
+	c.mu.Unlock()
+
+	cn.cancel()
+
+	c.logger.WarnContext(ctx, "a channel's connection was ended by the service",
+		slog.String("event", "channels.connection_lost"), slog.String("channel", cn.name),
+		slog.String("kind", string(cn.channel.Kind)), slog.String("loss", l.Kind), slog.String("why", l.Why))
+	c.tellLoss(ctx, cn.channel, l)
+}
+
+// tellLoss tells the owner, once for each version of the Channel and kind of loss, however often the Channel tries
+// again or the control plane starts: the key names the Channel's account and the moment it was last changed, which
+// linking it again does, so a second logout after a new link is a new notice.
+func (c *Channels) tellLoss(ctx context.Context, ch channelstore.Channel, l Loss) {
+	if c.inbox == nil {
+		return
+	}
+
+	// The Channel's own context ended with its connection, which is no reason not to tell him.
+	ctx = context.WithoutCancel(ctx)
+	bot := botName(ctx, c.store, ch.Bot)
+
+	_, _, err := c.inbox.TellAccount(ctx, inboxstore.AccountNotice{
+		Key:    fmt.Sprintf("channel:%s:%s:%s:%d", ch.Name, ch.AppID, l.Kind, ch.UpdatedAt.UnixMilli()),
+		Source: "channel:" + ch.Name,
+		Title:  fmt.Sprintf("%s channel %s is down", kindTitle(ch.Kind), ch.Name),
+		Notes:  fmt.Sprintf("Channel %s (Bot %s): %s %s", ch.Name, bot, l.Why, l.Do),
+		Quote:  l.Why,
+	})
+	if err != nil {
+		c.logger.WarnContext(ctx, "the owner was not told of a channel the service ended",
+			slog.String("event", "channels.loss_notice_failed"), slog.String("channel", ch.Name),
+			slog.Any("error", err))
+	}
+}
+
+func kindTitle(k channelstore.ChannelKind) string {
+	if k == channelstore.KindWhatsApp {
+		return "WhatsApp"
+	}
+
+	return string(k)
 }
 
 // Forget closes a removed Channel's connection when it is a Closer, and

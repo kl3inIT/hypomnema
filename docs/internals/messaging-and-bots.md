@@ -87,6 +87,13 @@ Routines, Inbox workflows, and media/meeting pipelines.
   participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
   (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
   logging on read failure); Lark and Zalo keep refusing `groups`.
+- **A WhatsApp Channel the service ended is dropped and told once (issue #2880).** `events.LoggedOut`,
+  `TemporaryBan` and `StreamReplaced` (and `ErrNotLinked` at start, whose keys whatsmeow deleted on a logout) end the
+  connection through `Events.Lost`: `State` is not connected, `LastError` says why, and the Channel is not retried
+  until the owner changes it (linking it again does) or a ban's time is up. The owner is told through
+  `inboxstore.TellAccount`, keyed by the Channel, its device, the kind of loss and the Channel row's `updated_at`, so a
+  retry or a restart is the same notice and a second logout after a new link is a new one. `State` also asks the
+  device `IsLoggedIn()`.
 - **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
   the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address

@@ -2,7 +2,9 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 )
@@ -247,6 +249,30 @@ type Events struct {
 	Menu    func(MenuPress)
 	Joined  func(Group)
 	Left    func(chatID string)
+	// Lost says the service ended the account's connection for good, and why: a logout, a ban or another client
+	// taking the account. The connection is dropped; nil for a kind that has no such event.
+	Lost func(Loss)
+}
+
+// Loss is the service ending a Channel's connection, as the owner is told of it.
+type Loss struct {
+	// Kind groups what the owner has to do about it: Loss kinds that call for the same action are told once
+	// together ("unlinked": the account must be linked again).
+	Kind string
+	// Why is what happened, and Do what the owner does about it; both are sentences.
+	Why, Do string
+	// Expire, when above zero, is how long until the service lifts it, after which the Channel connects again.
+	// Zero is until the owner changes the Channel.
+	Expire time.Duration
+}
+
+// ErrUnlinked is a Channel whose account the service no longer holds: its keys are gone, so only the owner can
+// link it again. A kind wraps it when opening the account finds that.
+var ErrUnlinked = errors.New("the account is not linked")
+
+// LoginChecker is a Conn that knows whether its account is still logged in at the service.
+type LoginChecker interface {
+	LoggedIn() bool
 }
 
 // MenuPress is a person pressing an item of the account's menu, in their

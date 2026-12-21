@@ -315,10 +315,13 @@ func waInGroup(id, text string, quoting *waE2E.ContextInfo, mentions ...types.JI
 }
 
 // linkWhatsApp is the owner linking the bot's number by QR and switching the Channel on.
-func (w *world) linkWhatsApp(t *testing.T) {
+func (w *world) linkWhatsApp(t *testing.T) { w.linkWhatsAppFor(t, "") }
+
+// linkWhatsAppFor links the Channel to a Bot, the main Bot when it names none.
+func (w *world) linkWhatsAppFor(t *testing.T, bot string) {
 	t.Helper()
 
-	l, err := w.waSvc.BeginLink(t.Context(), waChannel, wachannel.Settings{Owner: waOwnerNo})
+	l, err := w.waSvc.BeginLink(t.Context(), waChannel, wachannel.Settings{Owner: waOwnerNo, Bot: bot})
 	require.NoError(t, err)
 	assert.Equal(t, "2@fake-qr-code", l.Code, "the owner is shown the code to scan")
 	w.phone.scan()
@@ -1004,21 +1007,23 @@ func TestALoggedOutWhatsAppDeviceIsToldToTheOwnerOnce(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	w.linkWhatsApp(t)
+	bot, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "support-bot"})
+	require.NoError(t, err)
+	w.linkWhatsAppFor(t, bot.ID)
 	require.True(t, w.channels.State(waChannel).Connected)
 
 	w.phone.logOut()
 
 	st := w.lostChannel(t)
 	assert.Contains(t, st.LastError, "logged out")
-	assert.Contains(t, st.LastError, "link")
+	assert.Contains(t, st.LastError, "Link it again")
 
 	items := w.notices(t)
 	require.Len(t, items, 1)
 	assert.Equal(t, inboxstore.FromAccount, items[0].Source.Kind)
 	assert.Contains(t, items[0].Title, waChannel)
-	assert.Contains(t, items[0].Notes, "link it again")
-	assert.Contains(t, items[0].Notes, "Hypomnema", "the Bot the Channel answers through is named")
+	assert.Contains(t, items[0].Notes, "Link it again")
+	assert.Contains(t, items[0].Notes, "support-bot", "the Bot the Channel answers through is named")
 
 	for range 3 {
 		w.channels.Look()
@@ -1064,7 +1069,7 @@ func TestAWhatsAppDeviceNotLinkedAtStartIsToldToTheOwnerOnce(t *testing.T) {
 
 	items := w.notices(t)
 	require.Len(t, items, 1)
-	assert.Contains(t, items[0].Notes, "link it again")
+	assert.Contains(t, items[0].Notes, "Link it again")
 
 	opened := len(w.phone.devices())
 
