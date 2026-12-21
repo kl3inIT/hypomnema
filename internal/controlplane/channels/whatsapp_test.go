@@ -1065,7 +1065,7 @@ func TestAWhatsAppDeviceNotLinkedAtStartIsToldToTheOwnerOnce(t *testing.T) {
 	w.running = true
 
 	st := w.lostChannel(t)
-	assert.Contains(t, st.LastError, "not linked")
+	assert.Contains(t, st.LastError, "logged out")
 
 	items := w.notices(t)
 	require.Len(t, items, 1)

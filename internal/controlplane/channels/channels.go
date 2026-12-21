@@ -505,7 +505,6 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 		})
 		c.mu.Lock()
 		delete(c.starting, ch.Name)
-		c.failures[ch.Name] = err.Error()
 		c.mu.Unlock()
 		stop()
 
