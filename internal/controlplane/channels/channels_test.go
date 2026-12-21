@@ -945,7 +945,7 @@ func (w *world) start() {
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
-		WithFiles(w.bots).WithHearer(w.hearing)
+		WithFiles(w.bots).WithHearer(w.hearing).WithInbox(w.orch.Inbox())
 	w.running = false
 	ctx, stop := context.WithCancel(w.t.Context())
 	started := w.channels

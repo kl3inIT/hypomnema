@@ -16,12 +16,14 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
 	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 )
 
 // The WhatsApp Channel's world (issue #2153): the bot's own number, linked as a device of the Channels' sessions
@@ -62,6 +64,8 @@ type phone struct {
 	sent    []string
 	reacted []string
 	n       int
+	// loggedOut says WhatsApp ended the device's login; the device's keys are then gone from the sessions file.
+	loggedOut bool
 }
 
 func newPhone() *phone { return &phone{scanned: make(chan struct{})} }
@@ -116,6 +120,52 @@ func (p *phone) devices() []string {
 
 func (p *phone) Connect(context.Context) error { return nil }
 func (p *phone) Disconnect()                   {}
+
+func (p *phone) IsLoggedIn() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return !p.loggedOut
+}
+
+// emit is whatsmeow dispatching an event of the device.
+func (p *phone) emit(evt any) {
+	p.mu.Lock()
+	handlers := slices.Clone(p.handlers)
+	p.mu.Unlock()
+
+	for _, h := range handlers {
+		h(evt)
+	}
+}
+
+// logOut is WhatsApp logging the device out: whatsmeow deletes its keys and dispatches events.LoggedOut.
+func (p *phone) logOut() {
+	p.mu.Lock()
+	p.loggedOut = true
+	p.linked = ""
+	p.mu.Unlock()
+
+	p.emit(&events.LoggedOut{Reason: events.ConnectFailureLoggedOut})
+}
+
+// unlinkWhileDown is the device being logged out while the control plane was down: its keys are gone from the file.
+func (p *phone) unlinkWhileDown() {
+	p.mu.Lock()
+	p.loggedOut = true
+	p.linked = ""
+	p.mu.Unlock()
+}
+
+// rearm makes the phone ready to link a device again: a new code to scan.
+func (p *phone) rearm() {
+	p.mu.Lock()
+	p.scanned = make(chan struct{})
+	p.scanOnce = sync.Once{}
+	p.loggedOut = false
+	p.handlers = nil
+	p.mu.Unlock()
+}
 
 func (p *phone) AddEventHandler(h func(any)) {
 	p.mu.Lock()
@@ -904,4 +954,203 @@ func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.texts(dm)) == 1 }, eventual, tick)
 	assert.Equal(t, "owner: [Replying to you: \"Option 1 or Option 2?\"]\ndo option 2", w.texts(dm)[0],
 		"a direct reply quoting the bot names it as you")
+}
+
+// notices are the items the control plane told the owner of his accounts, every one, closed or not.
+func (w *world) notices(t *testing.T) []inboxstore.Todo {
+	t.Helper()
+
+	page, err := w.orch.Inbox().List(t.Context(), inboxstore.Filter{SourceKind: inboxstore.FromAccount, WithClosed: true},
+		"", 50)
+	require.NoError(t, err)
+
+	return page.Items
+}
+
+// lostChannel waits for the Channel to be no longer connected, and gives what State says of it.
+func (w *world) lostChannel(t *testing.T) channels.State {
+	t.Helper()
+
+	var st channels.State
+
+	require.Eventually(t, func() bool {
+		st = w.channels.State(waChannel)
+
+		return !st.Connected && st.LastError != ""
+	}, eventual, tick)
+
+	return st
+}
+
+// relinkWhatsApp is the owner scanning a new code for the Channel, which connects again.
+func (w *world) relinkWhatsApp(t *testing.T) {
+	t.Helper()
+
+	w.phone.rearm()
+
+	l, err := w.waSvc.BeginLink(t.Context(), waChannel, wachannel.Settings{Owner: waOwnerNo})
+	require.NoError(t, err)
+	w.phone.scan()
+
+	_, err = w.waSvc.CompleteLink(t.Context(), waChannel, l.ID)
+	require.NoError(t, err)
+	w.run(waChannel)
+}
+
+// Scenario (issue #2880): WhatsApp logs the bot's device out. The Channel is no longer connected, says why, and the
+// owner is told once in his Inbox which Channel and Bot, what happened, and to link it again. A look at the Channels
+// again, or the control plane starting, tells him nothing more and does not try the missing keys in a loop.
+func TestALoggedOutWhatsAppDeviceIsToldToTheOwnerOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+	require.True(t, w.channels.State(waChannel).Connected)
+
+	w.phone.logOut()
+
+	st := w.lostChannel(t)
+	assert.Contains(t, st.LastError, "logged out")
+	assert.Contains(t, st.LastError, "link")
+
+	items := w.notices(t)
+	require.Len(t, items, 1)
+	assert.Equal(t, inboxstore.FromAccount, items[0].Source.Kind)
+	assert.Contains(t, items[0].Title, waChannel)
+	assert.Contains(t, items[0].Notes, "link it again")
+	assert.Contains(t, items[0].Notes, "Hypomnema", "the Bot the Channel answers through is named")
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	w.stop()
+	w.start()
+
+	go w.runAll()
+
+	w.running = true
+
+	require.Eventually(t, func() bool { return w.channels.State(waChannel).LastError != "" }, eventual, tick)
+	assert.False(t, w.channels.State(waChannel).Connected)
+	assert.Len(t, w.notices(t), 1, "a retry or a restart does not tell him again")
+
+	opened := len(w.phone.devices())
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, w.phone.devices(), opened, "the keys that are gone are not tried in a loop")
+}
+
+// A device logged out while the control plane was down fails to open with ErrNotLinked: the owner is told once.
+func TestAWhatsAppDeviceNotLinkedAtStartIsToldToTheOwnerOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+	w.stop()
+	w.phone.unlinkWhileDown()
+	w.start()
+
+	go w.runAll()
+
+	w.running = true
+
+	st := w.lostChannel(t)
+	assert.Contains(t, st.LastError, "not linked")
+
+	items := w.notices(t)
+	require.Len(t, items, 1)
+	assert.Contains(t, items[0].Notes, "link it again")
+
+	opened := len(w.phone.devices())
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, w.notices(t), 1)
+	assert.Len(t, w.phone.devices(), opened, "the start is not retried in a loop")
+}
+
+// A temporary ban drops the connection, says until when, and tells the owner.
+func TestATemporarilyBannedWhatsAppDeviceIsToldToTheOwner(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+
+	st := w.lostChannel(t)
+	assert.Contains(t, st.LastError, "ban")
+	assert.Contains(t, st.LastError, "2h", "the ban's expiry is said")
+
+	items := w.notices(t)
+	require.Len(t, items, 1)
+	assert.Contains(t, items[0].Notes, "2h")
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+	assert.Len(t, w.notices(t), 1, "the same ban is told once")
+}
+
+// Another client using the device's keys replaces this one: the connection is dropped and the owner is told.
+func TestAReplacedWhatsAppStreamIsToldToTheOwner(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.StreamReplaced{})
+
+	st := w.lostChannel(t)
+	assert.Contains(t, st.LastError, "replaced")
+
+	items := w.notices(t)
+	require.Len(t, items, 1)
+	assert.Contains(t, items[0].Notes, "another")
+}
+
+// State says a Channel is connected only while its device is logged in, not because a connection was opened.
+func TestStateAfterAWhatsAppLogoutIsNotConnected(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.mu.Lock()
+	w.phone.loggedOut = true
+	w.phone.mu.Unlock()
+
+	assert.False(t, w.channels.State(waChannel).Connected, "a device that is not logged in is not connected")
+}
+
+// A logout after a re-link is a new event: the owner is told again, once.
+func TestAWhatsAppLogoutAfterARelinkIsToldAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.logOut()
+	w.lostChannel(t)
+	require.Len(t, w.notices(t), 1)
+
+	w.relinkWhatsApp(t)
+	assert.Empty(t, w.channels.State(waChannel).LastError)
+	require.Len(t, w.notices(t), 1)
+
+	w.phone.logOut()
+	w.lostChannel(t)
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Len(t, w.notices(t), 2, "a second logout is a fresh notice, told once")
 }
