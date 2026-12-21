@@ -86,7 +86,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
   participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
   (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
-  logging on read failure); Lark and Zalo keep refusing `groups`.
+  logging on read failure); Lark and Zalo keep refusing `groups`. A WhatsApp reply carries the image or file of the
+  message it quotes as a `channels.File` with `Quoted` set (issue #2882): the quoted id is looked up among the
+  kept messages (Hermes), else the media in the reply's own `QuotedMessage` is kept under that id and downloaded
+  (OpenClaw), under the same size limits; a file that cannot be read is named in the message as unread, and the
+  quoted text or a `<media:image>` placeholder stays.
 - **A WhatsApp Channel the service ended is dropped and told once (issue #2880).** `events.LoggedOut`,
   `TemporaryBan` and `StreamReplaced` (and `ErrNotLinked` at start, whose keys whatsmeow deleted on a logout) end the
   connection through `Events.Lost`: `State` is not connected, `LastError` says why, and the Channel is not retried

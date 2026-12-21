@@ -114,6 +114,10 @@ func contextText(text string, m Message) string {
 	}
 
 	for _, f := range m.Files {
+		if f.Quoted {
+			continue
+		}
+
 		if f.Image {
 			parts = append(parts, "<media:image>")
 		} else {

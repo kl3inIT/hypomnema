@@ -130,6 +130,17 @@ type File struct {
 	Key   string
 	Name  string
 	Image bool
+	// Quoted is a file of the message this one replies to, not of this one (issue #2882).
+	Quoted bool
+}
+
+// Placeholder is what stands for the file in a text, as OpenClaw writes media (<media:image>).
+func (f File) Placeholder() string {
+	if f.Image {
+		return "<media:image>"
+	}
+
+	return "<media:document>"
 }
 
 // Downloader is a Conn that downloads the files a message carries (issue
