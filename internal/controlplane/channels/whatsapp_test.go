@@ -53,7 +53,9 @@ type phone struct {
 	scanned  chan struct{}
 	scanOnce sync.Once
 	handlers []func(any)
-	groups   []*types.GroupInfo
+	// connectEvents are dispatched by Connect, as whatsmeow dispatches a connect failure's event.
+	connectEvents []any
+	groups        []*types.GroupInfo
 	// opened are the devices the Channel opened; linked the one the phone linked.
 	opened []string
 	linked string
@@ -121,8 +123,28 @@ func (p *phone) devices() []string {
 	return slices.Clone(p.opened)
 }
 
-func (p *phone) Connect(context.Context) error { return nil }
-func (p *phone) Disconnect()                   {}
+func (p *phone) Connect(context.Context) error {
+	p.mu.Lock()
+	events := p.connectEvents
+	p.connectEvents = nil
+	p.mu.Unlock()
+
+	for _, evt := range events {
+		p.emit(evt)
+	}
+
+	return nil
+}
+
+func (p *phone) Disconnect() {}
+
+// emitOnConnect makes the next Connect dispatch evt, as whatsmeow dispatches events.TemporaryBan when a connect
+// fails.
+func (p *phone) emitOnConnect(evt any) {
+	p.mu.Lock()
+	p.connectEvents = append(p.connectEvents, evt)
+	p.mu.Unlock()
+}
 
 func (p *phone) IsLoggedIn() bool {
 	p.mu.Lock()
@@ -1197,6 +1219,99 @@ func TestAWhatsAppLogoutAfterASettingsEditIsToldOnce(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 	assert.Len(t, w.notices(t), 1, "one logout tells the owner once, whatever was edited meanwhile")
+}
+
+// Editing the Channel's settings after a logout, without linking it again, is no new event: the Channel stays held
+// and the owner is told once.
+func TestAWhatsAppLogoutThenASettingsEditIsToldOnceAndKeepsTheHold(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	oldBot, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "old-bot"})
+	require.NoError(t, err)
+	newBot, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "new-bot"})
+	require.NoError(t, err)
+	w.linkWhatsAppFor(t, oldBot.ID)
+
+	w.phone.logOut()
+	w.lostChannel(t)
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 1 }, eventual, tick)
+
+	opened := len(w.phone.devices())
+
+	_, err = w.waSvc.Set(t.Context(), waChannel, wachannel.Settings{Bot: newBot.ID})
+	require.NoError(t, err)
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	assert.Len(t, w.notices(t), 1, "a settings edit after the logout is not a second event")
+	assert.False(t, w.channels.State(waChannel).Connected)
+	assert.Contains(t, w.channels.State(waChannel).LastError, "logged out")
+	assert.Len(t, w.phone.devices(), opened, "the kept hold stops the settings edit reopening the logged-out device")
+}
+
+// A timed ban is still held after the control plane restarts, so WhatsApp answering a connect with the same ban
+// again neither reopens the Channel nor tells the owner twice.
+func TestATimedWhatsAppBanAcrossARestartIsToldOnceAndStillHeld(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+	st := w.lostChannel(t)
+	assert.Contains(t, st.LastError, "2h")
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 1 }, eventual, tick)
+
+	opened := len(w.phone.devices())
+
+	w.stop()
+	w.phone.emitOnConnect(&events.TemporaryBan{Code: events.TempBanSentToTooManyPeople, Expire: 2 * time.Hour})
+	w.start()
+
+	go w.runAll()
+
+	w.running = true
+
+	require.Eventually(t, func() bool { return w.channels.State(waChannel).LastError != "" }, eventual, tick)
+
+	for range 3 {
+		w.channels.Look()
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	assert.Len(t, w.notices(t), 1, "a restart and the same ban are one notice")
+	assert.False(t, w.channels.State(waChannel).Connected)
+	assert.Contains(t, w.channels.State(waChannel).LastError, "2h")
+	assert.Len(t, w.phone.devices(), opened, "the timed ban's hold survives a restart")
+}
+
+// Switching a Channel off and on after a loss clears the hold: a later loss is a new event and a second notice.
+func TestAWhatsAppChannelSwitchedOffAndOnAfterALossIsToldAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.phone.emit(&events.StreamReplaced{})
+	w.lostChannel(t)
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 1 }, eventual, tick)
+
+	off, on := false, true
+	_, err := w.waSvc.Set(t.Context(), waChannel, wachannel.Settings{Enabled: &off})
+	require.NoError(t, err)
+	_, err = w.waSvc.Set(t.Context(), waChannel, wachannel.Settings{Enabled: &on})
+	require.NoError(t, err)
+	w.run(waChannel)
+	assert.Empty(t, w.channels.State(waChannel).LastError)
+
+	w.phone.emit(&events.StreamReplaced{})
+	w.lostChannel(t)
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 2 }, eventual, tick,
+		"a loss after switching the Channel off and on is a fresh notice")
 }
 
 // A second ban after the first one lifted and the Channel connected again is a new event: the owner is told again.
