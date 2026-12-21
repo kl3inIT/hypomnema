@@ -40,6 +40,10 @@ import (
 type Store interface {
 	Channel(ctx context.Context, name string) (channelstore.Channel, error)
 	ListChannels(ctx context.Context) ([]channelstore.Channel, error)
+	ChannelLoss(ctx context.Context, channel string) (channelstore.ChannelLoss, error)
+	RecordChannelLoss(ctx context.Context, l channelstore.ChannelLoss) (channelstore.ChannelLoss, error)
+	MarkChannelLossNotified(ctx context.Context, channel, lossID string) error
+	ClearChannelLoss(ctx context.Context, channel string) error
 	ChannelPerson(ctx context.Context, channel, personID string) (channelstore.ChannelPerson, error)
 	KeepChannelMessage(ctx context.Context, channel, messageID string, payload []byte) (bool, error)
 	PendingChannelMessage(ctx context.Context, channel, messageID string) ([]byte, error)
@@ -177,18 +181,8 @@ type Channels struct {
 	starting  map[string]bool
 	forgotten map[string]bool
 	failures  map[string]string
-	// halted are the Channels that are not connected again until they change or their time is up: the service
-	// ended their connection, and trying the same account again would not help.
-	halted map[string]halt
 	// inbox is where the owner is told of a Channel the service ended; nil tells nobody.
 	inbox Inbox
-}
-
-// halt is a Channel left alone since the version of it that lost its connection, until until, or for good (zero)
-// unless the owner changes it.
-type halt struct {
-	stamp time.Time
-	until time.Time
 }
 
 // Inbox is the owner's Inbox, where a Channel that the service ended is told once (orchestration's
@@ -304,7 +298,6 @@ func New(store Store, coord Coordinator, registry Registry, secrets *vault.Servi
 		look: make(chan struct{}, 1), conns: map[string]*conn{}, starting: map[string]bool{},
 		forgotten: map[string]bool{},
 		failures:  map[string]string{},
-		halted:    map[string]halt{},
 	}
 }
 
@@ -433,33 +426,64 @@ func (c *Channels) connect(ctx context.Context) {
 		return
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	for _, ch := range channels {
-		if !ch.Enabled || c.conns[ch.Name] != nil || c.starting[ch.Name] || c.isHalted(ch) {
+		if !ch.Enabled {
 			continue
 		}
 
-		c.starting[ch.Name] = true
+		c.mu.Lock()
+		busy := c.conns[ch.Name] != nil || c.starting[ch.Name]
+		c.mu.Unlock()
 
-		go c.start(ctx, ch)
+		if busy || c.lossHolds(ctx, ch) {
+			continue
+		}
+
+		c.mu.Lock()
+		if c.conns[ch.Name] == nil && !c.starting[ch.Name] {
+			c.starting[ch.Name] = true
+
+			go c.start(ctx, ch)
+		}
+		c.mu.Unlock()
 	}
 }
 
-// isHalted says a Channel's connection was ended by the service and nothing has changed since: the owner has not
-// changed the Channel (linking it again does), and a ban's time is not up. c.mu is held.
-func (c *Channels) isHalted(ch channelstore.Channel) bool {
-	h, ok := c.halted[ch.Name]
-	if !ok {
+// lossHolds says a Channel has a stored loss that keeps it from connecting, and tells the owner again when the
+// earlier notice failed. A loss of another device, or a timed ban that is over, is cleared.
+func (c *Channels) lossHolds(ctx context.Context, ch channelstore.Channel) bool {
+	loss, err := c.store.ChannelLoss(ctx, ch.Name)
+	if errors.Is(err, orchestration.ErrNotFound) {
 		return false
 	}
 
-	if !h.stamp.Equal(ch.UpdatedAt) || (!h.until.IsZero() && !c.now().Before(h.until)) {
-		delete(c.halted, ch.Name)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.logger.WarnContext(ctx, "a channel's loss was not read",
+				slog.String("event", "channels.loss_read_failed"), slog.String("channel", ch.Name),
+				slog.Any("error", err))
+		}
+
+		return true
+	}
+
+	if loss.Device != ch.AppID || (loss.ExpiresAt != nil && !c.now().Before(*loss.ExpiresAt)) {
+		if err := c.store.ClearChannelLoss(ctx, ch.Name); err != nil {
+			c.logger.WarnContext(ctx, "a channel's loss was not cleared",
+				slog.String("event", "channels.loss_clear_failed"), slog.String("channel", ch.Name),
+				slog.Any("error", err))
+
+			return true
+		}
 
 		return false
 	}
+
+	c.mu.Lock()
+	c.failures[ch.Name] = loss.Why + " " + loss.Do
+	c.mu.Unlock()
+
+	c.notifyLoss(ctx, ch, loss)
 
 	return true
 }
@@ -606,9 +630,9 @@ const (
 	linkAgain    = "Link it again: open the Channel and scan a new code."
 )
 
-// lost ends a connection the service ended for good: the Channel is no longer counted as connected, says why, and
-// is left alone until the owner changes it (or a ban lifts), and the owner is told once in his Inbox. The same loss
-// reported twice, as whatsmeow may, is one.
+// lost ends a connection the service ended for good: its loss is stored beside the Channel, so the hold survives
+// a restart, the Channel says why it is down, and the owner is told once in his Inbox for that loss. The same loss
+// reported twice, as whatsmeow may, keeps its stored loss id and is one notice.
 func (cn *conn) lost(ctx context.Context, l Loss) {
 	c := cn.all
 
@@ -620,63 +644,102 @@ func (cn *conn) lost(ctx context.Context, l Loss) {
 	}
 
 	cn.gone = true
+	c.mu.Unlock()
 
+	dctx := context.WithoutCancel(ctx)
+	ch := cn.channel
+	if cur, err := c.store.Channel(dctx, cn.name); err == nil {
+		if cur.AppID != cn.appID {
+			// The Channel now uses another device (linked again): this old connection's loss is not its hold.
+			c.mu.Lock()
+			if c.conns[cn.name] == cn {
+				delete(c.conns, cn.name)
+			}
+			c.mu.Unlock()
+
+			cn.cancel()
+
+			return
+		}
+
+		// The owner may have changed the Channel while it was connected: the notice names its current Bot, and a
+		// settings edit leaves the loss as it is.
+		ch = cur
+	} else if errors.Is(err, orchestration.ErrNotFound) {
+		// The Channel was removed while this connection was live: there is no loss to hold or tell.
+		c.mu.Lock()
+		if c.conns[cn.name] == cn {
+			delete(c.conns, cn.name)
+		}
+		c.mu.Unlock()
+
+		cn.cancel()
+
+		return
+	}
+
+	var expiresAt *time.Time
+	if l.Expire > 0 {
+		t := c.now().Add(l.Expire)
+		expiresAt = &t
+	}
+
+	loss, err := c.store.RecordChannelLoss(dctx, channelstore.ChannelLoss{
+		Channel: ch.Name, Device: cn.appID, Kind: l.Kind, Why: l.Why, Do: l.Do, ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		c.logger.WarnContext(dctx, "a channel's loss was not recorded",
+			slog.String("event", "channels.loss_record_failed"), slog.String("channel", cn.name),
+			slog.Any("error", err))
+	}
+
+	c.mu.Lock()
 	if c.conns[cn.name] == cn {
 		delete(c.conns, cn.name)
 	}
-
-	// The owner may have changed the Channel while it was connected; the halt and the notice belong to its
-	// current version, or the next look would take the edit for a new link and open the lost device again.
-	ch := cn.channel
-	if cur, err := c.store.Channel(context.WithoutCancel(ctx), cn.name); err == nil && cur.AppID == ch.AppID {
-		ch = cur
-	}
-
-	h := halt{stamp: ch.UpdatedAt}
-	if l.Expire > 0 {
-		h.until = c.now().Add(l.Expire)
-	}
-
-	c.halted[cn.name] = h
 	c.failures[cn.name] = l.Why + " " + l.Do
 	c.mu.Unlock()
 
 	cn.cancel()
 
-	c.logger.WarnContext(ctx, "a channel's connection was ended by the service",
+	c.logger.WarnContext(dctx, "a channel's connection was ended by the service",
 		slog.String("event", "channels.connection_lost"), slog.String("channel", cn.name),
 		slog.String("kind", string(cn.channel.Kind)), slog.String("loss", l.Kind), slog.String("why", l.Why))
-	c.tellLoss(ctx, ch, l)
+
+	if err == nil {
+		c.notifyLoss(dctx, ch, loss)
+	}
 }
 
-// tellLoss tells the owner, once for each version of the Channel and kind of loss, however often the Channel tries
-// again or the control plane starts: the key names the Channel's account and the moment it was last changed, which
-// linking it again does, so a second logout after a new link is a new notice.
-func (c *Channels) tellLoss(ctx context.Context, ch channelstore.Channel, l Loss) {
-	if c.inbox == nil {
+// notifyLoss tells the owner of a stored loss, once for its loss id: a settings edit, a retry or a restart is the
+// same notice. A later loss has a new id and is a new notice. A failed write to the Inbox leaves the loss
+// unnotified so the next look tries it again.
+func (c *Channels) notifyLoss(ctx context.Context, ch channelstore.Channel, loss channelstore.ChannelLoss) {
+	if c.inbox == nil || loss.Notified {
 		return
 	}
 
-	// The Channel's own context ended with its connection, which is no reason not to tell him.
 	ctx = context.WithoutCancel(ctx)
 	bot := botName(ctx, c.store, ch.Bot)
 
-	key := fmt.Sprintf("channel:%s:%s:%s:%d", ch.Name, ch.AppID, l.Kind, ch.UpdatedAt.UnixMilli())
-	if l.Expire > 0 {
-		// A ban lifts and may come again without a new link: each one is its own event.
-		key += fmt.Sprintf(":%d", c.now().UnixMilli())
-	}
-
 	_, _, err := c.inbox.TellAccount(ctx, inboxstore.AccountNotice{
-		Key:    key,
-		Source: "channel:" + ch.Name,
-		Title:  fmt.Sprintf("%s channel %s is down", kindTitle(ch.Kind), ch.Name),
-		Notes:  fmt.Sprintf("Channel %s (Bot %s): %s %s", ch.Name, bot, l.Why, l.Do),
-		Quote:  l.Why,
+		Key:    fmt.Sprintf("channel:%s:%s:%s", loss.Channel, loss.Device, loss.LossID),
+		Source: "channel:" + loss.Channel,
+		Title:  fmt.Sprintf("%s channel %s is down", kindTitle(ch.Kind), loss.Channel),
+		Notes:  fmt.Sprintf("Channel %s (Bot %s): %s %s", loss.Channel, bot, loss.Why, loss.Do),
+		Quote:  loss.Why,
 	})
 	if err != nil {
 		c.logger.WarnContext(ctx, "the owner was not told of a channel the service ended",
-			slog.String("event", "channels.loss_notice_failed"), slog.String("channel", ch.Name),
+			slog.String("event", "channels.loss_notice_failed"), slog.String("channel", loss.Channel),
+			slog.Any("error", err))
+
+		return
+	}
+
+	if err := c.store.MarkChannelLossNotified(ctx, loss.Channel, loss.LossID); err != nil {
+		c.logger.WarnContext(ctx, "a channel's loss was not marked told",
+			slog.String("event", "channels.loss_notified_failed"), slog.String("channel", loss.Channel),
 			slog.Any("error", err))
 	}
 }

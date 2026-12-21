@@ -56,9 +56,10 @@ type phone struct {
 	// connectEvents are dispatched by Connect, as whatsmeow dispatches a connect failure's event.
 	connectEvents []any
 	groups        []*types.GroupInfo
-	// opened are the devices the Channel opened; linked the one the phone linked.
+	// opened are the devices the Channel opened; linked the one the phone linked, links how many it linked.
 	opened []string
 	linked string
+	links  int
 	// groupInfo and groupInfoErr control GroupInfo responses; groupInfoReads records each queried group id.
 	groupInfo      map[string]*types.GroupInfo
 	groupInfoErr   map[string]error
@@ -89,11 +90,14 @@ func (p *phone) Link(ctx context.Context) (<-chan whatsapp.Pairing, error) {
 			return
 		}
 
+		// Each QR link is a new device, as WhatsApp gives.
 		p.mu.Lock()
-		p.linked = waDevice
+		device := "15550100000:" + strconv.Itoa(7+p.links) + "@s.whatsapp.net"
+		p.links++
+		p.linked = device
 		p.mu.Unlock()
 
-		steps <- whatsapp.Pairing{Device: waDevice, Number: waBot.User}
+		steps <- whatsapp.Pairing{Device: device, Number: waBot.User}
 	}()
 
 	return steps, nil
@@ -994,6 +998,22 @@ func TestAWhatsAppReplyShowsTheQuotedMessageToTheBot(t *testing.T) {
 		"a direct reply quoting the bot names it as you")
 }
 
+// ownerInbox is the owner's Inbox, failing while world.failNotices says, so a test can see a notice retried.
+type ownerInbox struct {
+	*inboxstore.Store
+	w *world
+}
+
+func (i ownerInbox) TellAccount(ctx context.Context, n inboxstore.AccountNotice) (inboxstore.Todo, bool, error) {
+	if i.w.failNotices.Load() > 0 {
+		i.w.failNotices.Add(-1)
+
+		return inboxstore.Todo{}, false, errors.New("database is locked")
+	}
+
+	return i.Store.TellAccount(ctx, n)
+}
+
 // notices are the items the control plane told the owner of his accounts, every one, closed or not.
 func (w *world) notices(t *testing.T) []inboxstore.Todo {
 	t.Helper()
@@ -1287,6 +1307,25 @@ func TestATimedWhatsAppBanAcrossARestartIsToldOnceAndStillHeld(t *testing.T) {
 	assert.False(t, w.channels.State(waChannel).Connected)
 	assert.Contains(t, w.channels.State(waChannel).LastError, "2h")
 	assert.Len(t, w.phone.devices(), opened, "the timed ban's hold survives a restart")
+}
+
+// A notice that failed to write is told by the next look from the stored loss, without a second event.
+func TestAWhatsAppLossNoticeThatFailsIsToldOnTheNextLook(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.failNotices.Store(1)
+	w.phone.logOut()
+	w.lostChannel(t)
+	require.Eventually(t, func() bool { return w.failNotices.Load() == 0 }, eventual, tick)
+	assert.Empty(t, w.notices(t), "the failed write tells nobody")
+
+	w.channels.Look()
+	require.Eventually(t, func() bool { return len(w.notices(t)) == 1 }, eventual, tick,
+		"the next look tells the owner once from the stored loss")
+	assert.Len(t, w.notices(t), 1)
 }
 
 // Switching a Channel off and on after a loss clears the hold: a later loss is a new event and a second notice.
