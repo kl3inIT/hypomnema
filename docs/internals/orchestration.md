@@ -10,6 +10,9 @@ worker itself.
   through `internal/shared/sqlite`. Every write transaction takes the write lock at `BEGIN IMMEDIATE`, so concurrent
   claimers cannot both win without row locks. Read-only queries may use the read pool (`read_pool_test.go`), never
   mutating state.
+- **Look before taking the writer.** A pass that usually finds nothing to write (`Reap`, `Schedule`, the sweep that
+  finishes settled Runs) looks on the read pool first and judges again inside its transaction. A long read inside a
+  write transaction makes the pins and limit readings, which wait one second for the writer, fail (issue #2892).
 - **Facade over domain stores.** A domain whose writes do not span other tables lives in its own `*store` package under
   `internal/controlplane/orchestration/` (`alertingstore`, `channelstore`, `githubstore`, `inboxstore`, `meetingstore`,
   `memorystore`, `profilestore`, `routinestore`, `userstore`) and is reached through accessors on
