@@ -34,7 +34,6 @@ type WriteTx struct {
 	*sql.Tx
 
 	db     *sql.DB
-	ctx    context.Context
 	waited time.Duration
 	began  time.Time
 	ended  bool
@@ -51,7 +50,7 @@ func BeginWrite(ctx context.Context, db *sql.DB) (*WriteTx, error) {
 
 	began := time.Now()
 
-	return &WriteTx{Tx: tx, db: db, ctx: ctx, waited: began.Sub(asked), began: began}, nil
+	return &WriteTx{Tx: tx, db: db, waited: began.Sub(asked), began: began}, nil
 }
 
 // Commit commits the transaction.
@@ -89,7 +88,7 @@ func (t *WriteTx) end() {
 		return
 	}
 
-	report.logger.WarnContext(context.WithoutCancel(t.ctx), "a write transaction held the database long",
+	report.logger.Warn("a write transaction held the database long",
 		slog.String("event", "sqlite.slow_write"), slog.String("operation", operationName()),
 		slog.Int64("held_ms", held.Milliseconds()), slog.Int64("waited_ms", t.waited.Milliseconds()))
 }
