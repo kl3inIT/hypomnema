@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Scenario: a Bot that names no model runs on Claude Opus 5.5 under the Claude subscription (owner, 2026-11-15): pi
+// Scenario: a Bot that names no model runs on Claude Opus 5.6 under the Claude subscription (owner, 2026-12-22): pi
 // is given it as its default when the gateway serves it, and is given none otherwise.
 func TestPiDefaultsToClaudeOpus(t *testing.T) {
 	t.Parallel()
@@ -36,10 +36,10 @@ func TestPiDefaultsToClaudeOpus(t *testing.T) {
 
 	provider, model := settingsOf(`{"providers": {"hypomnema": {"models": [
 		{"id": "antigravity-subscription/claude-opus-4-6-thinking"},
-		{"id": "claude-subscription/claude-opus-5-5"}
+		{"id": "claude-subscription/claude-opus-5-6"}
 	]}}}`)
 	assert.Equal(t, "hypomnema", provider)
-	assert.Equal(t, "claude-subscription/claude-opus-5-5", model, "not the first model of the list")
+	assert.Equal(t, "claude-subscription/claude-opus-5-6", model, "not the first model of the list")
 
 	provider, model = settingsOf(`{"providers": {"hypomnema": {"models": [{"id": "codex-subscription/gpt-6.1-sol"}]}}}`)
 	assert.Empty(t, provider+model, "without the Claude subscription pi takes the first model it is given")

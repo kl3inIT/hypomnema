@@ -85,6 +85,11 @@
     "nanos": 10000000
   },
   {
+    "name": "anthropic/claude-opus-5-6",
+    "unit": "web_search",
+    "nanos": 10000000
+  },
+  {
     "name": "anthropic/claude-sonnet-4-5",
     "unit": "web_search",
     "nanos": 10000000
@@ -106,6 +111,11 @@
   },
   {
     "name": "anthropic/claude-sonnet-5-5",
+    "unit": "web_search",
+    "nanos": 10000000
+  },
+  {
+    "name": "anthropic/claude-sonnet-5-6",
     "unit": "web_search",
     "nanos": 10000000
   },
