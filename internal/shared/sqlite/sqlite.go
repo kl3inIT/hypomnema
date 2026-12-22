@@ -139,6 +139,8 @@ func (d *DB) Close() error {
 
 	var writeErr error
 	if d.write != nil {
+		slowReports.Delete(d.write)
+
 		writeErr = d.write.Close()
 	}
 

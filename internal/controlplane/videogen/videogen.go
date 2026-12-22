@@ -31,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/compose"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // ProviderSeedance is ByteDance's Seedance, asked through Volcengine Ark.
@@ -987,12 +988,12 @@ func (s *Service) record(ctx context.Context, u Usage) {
 }
 
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	if err := fn(store.New(tx), s.cfg.Clock.Now().UnixMilli()); err != nil {
+	if err := fn(store.New(tx.Tx), s.cfg.Clock.Now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 

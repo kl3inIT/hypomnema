@@ -238,3 +238,7 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   whose hash differed from the previous Claude chat request on the same key and account within the hour (NULL when
   there was no prior request or the shared prefix was identical); `gateway_usage.prompt_messages` records the request's
   message count.
+- The daily clean-up (`Purge`) deletes in batches of 200, each its own transaction, so other writers get in between.
+  It reads the revoked keys no request names on a read connection and checks the rule again in each batch. A batch
+  stays deleted when a later one fails; the next clean-up does the rest. `gateway.purged` carries `duration_ms`.
+

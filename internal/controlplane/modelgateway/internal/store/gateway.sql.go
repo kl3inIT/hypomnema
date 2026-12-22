@@ -431,11 +431,17 @@ func (q *Queries) DeleteGatewayModelTargets(ctx context.Context, model string) e
 }
 
 const deleteGatewayUsageBefore = `-- name: DeleteGatewayUsageBefore :execrows
-DELETE FROM gateway_usage WHERE created_at < ?1
+DELETE FROM gateway_usage WHERE rowid IN (
+  SELECT u.rowid FROM gateway_usage u WHERE u.created_at < ?1 ORDER BY u.created_at LIMIT ?2)
 `
 
-func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, before int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteGatewayUsageBefore, before)
+type DeleteGatewayUsageBeforeParams struct {
+	Before int64
+	Batch  int64
+}
+
+func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, arg DeleteGatewayUsageBeforeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGatewayUsageBefore, arg.Before, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
@@ -444,17 +450,25 @@ func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, before int64) (i
 
 const deleteUnusedRevokedGatewayKeys = `-- name: DeleteUnusedRevokedGatewayKeys :execrows
 DELETE FROM gateway_keys
-WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+WHERE gateway_keys.id IN (/*SLICE:ids*/?) AND revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
   AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
       SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
       ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
 `
 
-// A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
-// coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
-// once the token is revoked (issue #996).
-func (q *Queries) DeleteUnusedRevokedGatewayKeys(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteUnusedRevokedGatewayKeys)
+// ListUnusedRevokedGatewayKeys's rule again, for what changed since it was read.
+func (q *Queries) DeleteUnusedRevokedGatewayKeys(ctx context.Context, ids []string) (int64, error) {
+	query := deleteUnusedRevokedGatewayKeys
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
 	if err != nil {
 		return 0, err
 	}
@@ -1939,6 +1953,42 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnusedRevokedGatewayKeys = `-- name: ListUnusedRevokedGatewayKeys :many
+SELECT id FROM gateway_keys
+WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
+ORDER BY created_at, rowid
+`
+
+// A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
+// coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
+// once the token is revoked (issue #996). Oldest first, so deleting them a batch at a time never makes an older
+// one the newest of its chat before it is deleted.
+func (q *Queries) ListUnusedRevokedGatewayKeys(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnusedRevokedGatewayKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
