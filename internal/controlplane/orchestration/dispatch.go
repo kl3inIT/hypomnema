@@ -1182,7 +1182,8 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 	// issue #2895) closes the unstarted
 	// Conversation too so placement moves on to another account or the next routing entry.
 	case (d.DeclinedLowDisk == 1 ||
-		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited || class == FailureNeedsAuth))) &&
+		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited ||
+			class == FailureNeedsAuth))) &&
 		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool

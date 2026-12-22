@@ -189,7 +189,8 @@ func refusedLogins(ctx context.Context, q *store.Queries, task store.Task, last 
 	}
 
 	for cur, left := last, task.Attempts; left > 0; {
-		if status := DispatchStatus(cur.Status); cur.ID == last.ID || status == DispatchFailed || status == DispatchAbandoned {
+		status := DispatchStatus(cur.Status)
+		if cur.ID == last.ID || status == DispatchFailed || status == DispatchAbandoned {
 			left--
 		}
 		if FailureClass(cur.FailureClass.String) == FailureNeedsAuth {
@@ -216,7 +217,8 @@ func refusedLogins(ctx context.Context, q *store.Queries, task store.Task, last 
 }
 
 // refusedLoginsOfTask is refusedLogins from the Task's last Dispatch.
-func refusedLoginsOfTask(ctx context.Context, q *store.Queries, task store.Task) (map[profilestore.RoleEntry]int64, error) {
+func refusedLoginsOfTask(ctx context.Context, q *store.Queries, task store.Task,
+) (map[profilestore.RoleEntry]int64, error) {
 	if task.Attempts == 0 {
 		return map[profilestore.RoleEntry]int64{}, nil
 	}
