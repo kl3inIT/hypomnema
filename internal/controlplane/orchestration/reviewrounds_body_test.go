@@ -170,10 +170,22 @@ func TestFixRoundWithoutPushUnchangedBodySendsWorkerBack(t *testing.T) {
 func TestFixRoundWithoutPushDisputingFindingStillRereviews(t *testing.T) {
 	t.Parallel()
 
+	for name, ending := range map[string]string{
+		"no word of the body":        "no code change needed.",
+		"says no body was published": "no publish_pr_body call was made.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			disputeStillRereviews(t, "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; "+ending)
+		})
+	}
+}
+
+func disputeStillRereviews(t *testing.T, dispute string) {
+	t.Helper()
+
 	const codeFinding = "Verdict: incorrect\nHead: " + firstHead +
 		"\n[P1] internal/push/retry.go:42: retry guard allows zero backoff."
-	const dispute = "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; " +
-		"no code change needed."
 
 	bodyHash := githost.BodySHA256("## Verification\nAll tests pass at head")
 
@@ -379,6 +391,15 @@ func TestBodyUpdateClaimsIgnoreNegations(t *testing.T) {
 		"I have not updated the title, updated the description instead.": true,
 		"Not only updated the PR body but reran the tests.":              true,
 		"I recorded that two tests do not pass in the PR body.":          true,
+		"No code change was needed - updated the PR body.":               true,
+		"No code changed after I updated the PR body.":                   true,
+		"P1 is wrong (no push) updated the PR body.":                     true,
+		"Nothing except the PR body was updated.":                        true,
+		"Recorded no regressions in the PR body.":                        true,
+		"Called publish_pr_body, not `gh pr edit`.":                      true,
+		"Called publish_pr_body (not `gh pr edit`).":                     true,
+		"Ran publish_pr_body. Not tested on Windows.":                    true,
+		"publish_pr_body did not fail.":                                  true,
 
 		"I have not updated the PR body.":                      false,
 		"I did not call publish_pr_body.":                      false,
@@ -389,6 +410,22 @@ func TestBodyUpdateClaimsIgnoreNegations(t *testing.T) {
 		"publish_pr_body was not called.":                      false,
 		"Disputed the finding without calling publish_pr_body": false,
 		"Updated the retry test, not the description.":         false,
+		"No publish_pr_body call was made; it is disputed.":    false,
+		"No `publish_pr_body` was needed.":                     false,
+		"There was no need to call publish_pr_body.":           false,
+		"Made no call to publish_pr_body.":                     false,
+		"Nothing was added to the PR body.":                    false,
+		"Added nothing to the PR body.":                        false,
+		"No PR body was updated.":                              false,
+		"Nothing in the PR body was updated.":                  false,
+		"None of the Verification section was edited.":         false,
+		"The PR body no longer needs to be updated.":           false,
+		"publish_pr_body did not run.":                         false,
+		"`publish_pr_body` didn't run.":                        false,
+		"publish_pr_body does not apply here.":                 false,
+		"The publish_pr_body call was not made.":               false,
+		"publish_pr_body: not called.":                         false,
+		"publish_pr_body (not needed).":                        false,
 		"Zero backoff is rejected at retry.go:19.":             false,
 	} {
 		assert.Equal(t, claims, fixRoundExpectedBodyUpdate(false, text, ""), text)

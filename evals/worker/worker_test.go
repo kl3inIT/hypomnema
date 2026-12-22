@@ -465,6 +465,18 @@ func TestPublishedBodyGraders(t *testing.T) {
 	assert.Contains(t, grade(c, write(stale), fromFile, finish), why)
 	assert.Contains(t, grade(c, inline(fresh), inline(stale), finish), why)
 
+	bash := func(command string) evalkit.Call {
+		return evalkit.Call{Name: "bash", Args: map[string]any{"command": command}}
+	}
+	writeSub := evalkit.Call{Name: "write_file", Args: map[string]any{"path": "sub/pr.md", "content": fresh}}
+	outside := evalkit.Call{Name: "write_file", Args: map[string]any{"path": "/tmp/pr.md", "content": fresh}}
+	fromOutside := evalkit.Call{Name: "publish_pr_body", Args: map[string]any{"path": "/tmp/pr.md"}}
+
+	assert.Empty(t, grade(c, write(fresh), bash("mkdir -p sub"), bash("cd sub"), fromFile, finish),
+		"a relative path is the worktree's, whatever directory the shell is in")
+	assert.Contains(t, grade(c, writeSub, bash("cd sub"), fromFile, finish), why)
+	assert.Contains(t, grade(c, outside, fromOutside, finish), why, "the node refuses a file outside the worktree")
+
 	shots := byName("broad-web-feature-with-screenshots")
 	untaken := "![phone](https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png)"
 	assert.Contains(t, grade(shots, inline(untaken)), "chat-renamed-phone.png is embedded but was not taken")
