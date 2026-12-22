@@ -233,9 +233,13 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 		return
 	}
 
-	// 2. Monthly allowance exhausted: cool whole account until reset (>= 300s).
+	overloaded := strings.EqualFold(parsed.reason, "MODEL_CAPACITY_EXHAUSTED") ||
+		modelOverloadedPattern.MatchString(detail)
+
+	// 2. Monthly allowance exhausted: cool whole account until reset (>= 300s). A long wait alone does not say so
+	// when Google names the model as out of capacity (issue #2863).
 	if allowanceText || len(sanitized) > 0 || (parsed.hasQuota && parsed.quotaAllow) ||
-		(hasWait && wait >= MinResetCountdown) {
+		(!overloaded && hasWait && wait >= MinResetCountdown) {
 		f.Class = ClassQuotaAllowance
 		f.Retryable = false
 		f.CoolAccount = true
@@ -252,7 +256,7 @@ func classify429(f *Failure, parsed parsedError, detail string, headers http.Hea
 	}
 
 	// 3. Model-specific high demand / overload: cool that model only, not the account (issue #2860).
-	if strings.EqualFold(parsed.reason, "MODEL_CAPACITY_EXHAUSTED") || modelOverloadedPattern.MatchString(detail) {
+	if overloaded {
 		f.Class = ClassModelOverloaded
 		f.Retryable = true
 		f.CoolAccount = false
