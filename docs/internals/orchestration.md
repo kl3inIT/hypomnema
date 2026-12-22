@@ -97,10 +97,10 @@ worker itself.
   where the combo is a model of the gateway's table (`gateway_models`), read there with no `models:` line under the
   gateway's provider (`CheckModelTx`, `profilestore/combo.go`). Its vendor (`EntryVendorTx`, which every vendor check
   of the scheduler uses) and its effort (`EntryEffortTx`) are its first target's, where every request starts. A combo
-  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry, when the routing is applied and when the
-  combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records its entry's vendor in `role_chain`, so a
-  refusal stays that vendor's after the combo is edited (`dispatchVendor`). An
-  alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
+  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry,
+  when the routing is applied and when the combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records
+  its entry's vendor in `role_chain`, so a refusal stays that vendor's after the combo is edited (`dispatchVendor`).
+  An alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
   (`gateway_model_cooling`, a rate-limited Task's `not_before`, an exhausted entry) ends early when an account of any

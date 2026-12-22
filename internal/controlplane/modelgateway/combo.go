@@ -53,9 +53,9 @@ var errModelChanged = errors.New("the model changed meanwhile")
 
 // editModel replaces keys of a model's YAML by the fields of set and applies it. sourceOf gives the YAML to edit, from
 // GetModel's answer. The YAML is stored only while the table still holds the one that was edited, else the edit is made
-// again on the new one, so overlapping edits are both kept (issue #2872), as Kubernetes clients repeat an update that met a
-// conflict (client-go util/retry/util.go, RetryOnConflict). The targets are checked outside the write, since the check reads providers through
-// the database's one writing connection.
+// again on the new one, so overlapping edits are both kept (issue #2872), as Kubernetes clients repeat an update that
+// met a conflict (client-go util/retry/util.go, RetryOnConflict). The targets are checked outside the write, since the
+// check reads providers through the database's one writing connection.
 func (s *Service) editModel(
 	ctx context.Context, name string, keys []string, set any, sourceOf func(m Model, err error) (string, error),
 ) (Model, error) {

@@ -256,7 +256,8 @@ func TestARefusalStaysItsVendorsWhenTheComboIsEdited(t *testing.T) {
 	require.NoError(t, w.finish(w.begin(created[0]),
 		Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
 
-	_, err := service.SetTargets(ctx, dsCombo, []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "glm-5.3-flash"}})
+	_, err := service.SetTargets(ctx, dsCombo,
+		[]modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "glm-5.3-flash"}})
 	require.NoError(t, err)
 
 	created = w.schedule().Created

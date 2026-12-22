@@ -68,8 +68,9 @@ var servedKinds = slices.Sorted(maps.Keys(chatAdapters))
 var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 
 // newModelNamePattern is the name a model made in the table now takes (issue #2868): bare, as 9router checks a combo's
-// name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/), of at most the 100 characters the API takes. A slash would read as "<provider>/<model>" to a worker's
-// wire (profilestore.ModelAPITx); a name the table already holds with one stays.
+// name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/), of at most the 100 characters the API takes. A slash
+// would read as "<provider>/<model>" to a worker's wire (profilestore.ModelAPITx); a name the table already holds with
+// one stays.
 var newModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
