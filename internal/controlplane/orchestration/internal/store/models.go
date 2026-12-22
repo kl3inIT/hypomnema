@@ -759,6 +759,7 @@ type GatewayModelCooling struct {
 	Model      string
 	ObservedAt int64
 	ResetsAt   int64
+	Reason     string
 }
 
 type GatewayModelTarget struct {

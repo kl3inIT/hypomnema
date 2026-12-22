@@ -754,6 +754,16 @@ func TestTurnOutcomeClassifiesOrgDisabledAsNeedsAuth(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2895): Claude Code ends on Anthropic's 429 for a model its plan does not cover without credits. It is
+// a limit, which moves a Task on, never the worker's failure or a login.
+func TestTurnOutcomeReadsAModelThatNeedsCreditsAsALimit(t *testing.T) {
+	t.Parallel()
+
+	tr := &turn{result: &event{Type: "result", Subtype: "success", IsError: true, APIErrorStatus: 429,
+		Result: "API Error: 429 Usage credits are required for this model."}}
+	assert.Equal(t, "rate_limited", tr.Outcome(nodeproto.Exit{}).Class)
+}
+
 // Scenario (issue #2626): a result Claude Code marks as an error is a runtime error, never "stopped without finish",
 // which is kept for a turn that ended cleanly in the model's own words.
 func TestTurnOutcomeLabelsRuntimeErrorsApart(t *testing.T) {

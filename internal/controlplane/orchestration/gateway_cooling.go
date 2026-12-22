@@ -135,3 +135,6 @@ func (p *placement) mayAsk(model string, since int64) bool {
 func gatewayCoolingReason(model string, until int64) string {
 	return fmt.Sprintf("no account free for %s until %s", model, millis(until).Format(time.RFC3339))
 }
+
+// pinnedWait is why a Task that names its model waits for it rather than going down a chain (issue #2895).
+const pinnedWait = "the Task names this model, so no other runs it"
