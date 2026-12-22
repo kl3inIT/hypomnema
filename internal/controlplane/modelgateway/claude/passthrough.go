@@ -58,6 +58,8 @@ func PassThrough(raw []byte, opt PassOptions) (PassResult, error) {
 	}
 
 	body["model"] = opt.Model
+	downgradeForcedChoice(body, opt.Model)
+	stopNoThinking(body, opt.Model)
 
 	extraBetas := ExtractAndRemoveBetas(body)
 	requested := RequestedBetas(opt.Incoming.Get("Anthropic-Beta"), extraBetas)
