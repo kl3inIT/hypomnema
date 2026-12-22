@@ -312,7 +312,6 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 		return []string{"web_fetch", "tools of " + dispatchID}
 	})
 
-	// And how many tools its tools server is listed, which decides how an omp worker is told to finish (issue #2886).
 	p.api.WithListedTools(func(context.Context, string, string) *int { return new(7) })
 
 	conn := p.connect()
@@ -321,7 +320,7 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 	var offer nodeproto.Offer
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, task.ID, offer.TaskID)
-	assert.Equal(t, new(7), offer.ListedTools)
+	assert.Nil(t, offer.ListedTools, "only an omp worker's prompt reads it")
 	assert.Equal(t, []string{"web_fetch", "tools of " + offer.DispatchID}, offer.Tools)
 	assert.Equal(t, offer.AgentKey, <-keyed, "the tools are read with the key the offer carries")
 

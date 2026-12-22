@@ -811,7 +811,7 @@ func TestPromptOffersPublishPRBodyAndForbidsGHPREdit(t *testing.T) {
 func TestOmpPromptNamesTheFinishCallThatExists(t *testing.T) {
 	t.Parallel()
 
-	const eval, bash = "`await hypomnema.finish(summary=...)`", "`mcp__hypomnema_finish -j -`"
+	const eval, bash = "`await hypomnema.finish(summary=...)`", "`mcp__hypomnema_finish -j - <<'JSON'`"
 
 	for name, c := range map[string]struct {
 		listed  int

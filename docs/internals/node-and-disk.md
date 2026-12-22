@@ -12,17 +12,21 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Runtime registry (`internal/node`).** `runner.Supervisor` owns lifecycle mechanics (worktree, shim, journal
   forwarding, bridge mailbox, stop/release) once and delegates CLI specifics to `Runtime` implementations: `claude`,
   `codex`, and `acp` (`omp`, `opencode`, `agy`).
-- **omp's tools (issue #2875).** omp presents an MCP server of more than `mcp.namespaceThreshold` (12) tools as one
-  eval namespace and an `mcp-<server>` command, not as tools of its schema, so `finish` and `ask` are reached as
-  `await hypomnema.finish(summary=...)` in `eval` (Python). The omp worker's prompt (`runner.Prompt`) names that
-  call. A second server of the two tools stays in omp's Tool Commands of `bash`, not the schema, and
-  `tools.commands: false` also changes how omp's built-in discoverable tools are shown, so neither is used.
+- **omp's tools (issues #2875, #2886).** `finish` and `ask` are never tools of omp's schema. With more than
+  `mcp.namespaceThreshold` (12) tools in the server, omp binds it to `eval` and they are reached as
+  `await hypomnema.finish(summary=...)` (Python); with 12 or fewer there is no `hypomnema` namespace and each tool
+  is a command of `bash`, `mcp__hypomnema_finish`. The omp worker's prompt (`runner.Prompt`) names the one that
+  exists: the count is the node's own tools plus `Offer.ListedTools`, which the control plane reads from the two
+  lists it serves; an offer with a key and no count is taken as the larger server. A second server of the two tools
+  stays in the `bash` commands, not the schema, and `tools.commands: false` also changes how omp's built-in
+  discoverable tools are shown, so neither is used.
 
   | Source (omp v19.8.4, `packages/coding-agent`) | Fact |
   |---|---|
   | `src/mcp/settings.ts:93-103` | `mcp.namespaceThreshold`, default 12 |
   | `src/mcp/namespaces.ts` `namespacedMCPToolNames` | servers above it are bound to eval |
   | `src/tools/settings.ts:1439-1448`, `src/session/session-tools.ts:1844-1877` | `tools.commands` mounts any discoverable tool, MCP or built-in, as a bash command |
+  | `src/tools/tool-timeouts.ts:9` | `bash` defaults to 300 s, at most 3600 |
 - **Reviewer instructions.** Review worktrees can start at the Run's base. Before opening a harness session, the
   node reads the review's pinned Git tree and includes root rules and scoped `AGENTS.md` for the changed paths
   in the first message. Automatic reviews use the request's target branch for the diff. For fork reviews, the
