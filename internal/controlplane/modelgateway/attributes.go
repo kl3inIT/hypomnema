@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 )
@@ -147,9 +145,8 @@ const (
 // A model of the gateway's table (table) is priced at the target that served it (issue #2868), as OpenRouter bills
 // the model that served a fallback (docs/guides/routing/model-fallbacks, "Pricing"), 9router-go its served target
 // (internal/handlers/chat/usage.go:115) and sub2api a hosted upstream's forwarded model
-// (backend/internal/service/gateway_usage_billing.go:967-996): the book's price of the served model comes before the
-// alias's, and the alias's name never makes a paid target free. A combo named like a free model, served by its paid
-// target, is so counted at the paid price, and at none when the book has none for it.
+// (backend/internal/service/gateway_usage_billing.go:967-996): the alias's name neither prices it nor makes a paid
+// target free, and a paid target the book has no row for has no price (issue #2872).
 func priceOf(
 	own *ModelPrice, free bool, catalog *bool, kind, name, upstream string, table bool,
 ) (prices.Price, PriceSource, bool) {
@@ -174,12 +171,6 @@ func priceOf(
 		return p, PriceModelsDev, true
 	}
 
-	// An alias the book prices while its served model has no row keeps its own row, but not a 0 that only its name
-	// earns.
-	if p, ok := prices.Lookup(kind, name); table && ok && (freeModel || !zeroBooked(p)) {
-		return p, PriceModelsDev, true
-	}
-
 	if catalog != nil {
 		freeModel = *catalog
 	}
@@ -189,11 +180,6 @@ func priceOf(
 	}
 
 	return prices.Price{}, "", false
-}
-
-// zeroBooked reports whether the book prices a model at 0 in and out.
-func zeroBooked(p prices.Price) bool {
-	return p.Input != nil && *p.Input == 0 && p.Output != nil && *p.Output == 0
 }
 
 func zeroPrice(model string) prices.Price {
@@ -743,46 +729,15 @@ func checkAttributes(a Attributes, kind, upstream string) error {
 // again: a nil or empty one is taken out, to come from models.dev. The rest
 // of the document stays as it was.
 func (s *Service) SetAttributes(ctx context.Context, name string, a Attributes) (Model, error) {
-	m, err := s.GetModel(ctx, name)
-	if err != nil {
-		return Model{}, err
-	}
-
-	if m.Source == "" {
-		return Model{}, fmt.Errorf("%w: model %q is a subscription's, served with no row in the gateway's table: "+
-			"its attributes are its provider's", ErrInvalid, name)
-	}
-
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(m.Source), &doc); err != nil || len(doc.Content) != 1 ||
-		doc.Content[0].Kind != yaml.MappingNode {
-		return Model{}, fmt.Errorf("reading the YAML of model %q: %w", name, errors.Join(ErrInvalid, err))
-	}
-
-	root := doc.Content[0]
-
-	kept := make([]*yaml.Node, 0, len(root.Content))
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if !slices.Contains(attributeKeys, root.Content[i].Value) {
-			kept = append(kept, root.Content[i], root.Content[i+1])
+	return s.editModel(ctx, name, attributeKeys, a, func(m Model, err error) (string, error) {
+		switch {
+		case err != nil:
+			return "", err
+		case !m.InTable():
+			return "", fmt.Errorf("%w: model %q is a subscription's, served with no row in the gateway's table: "+
+				"its attributes are its provider's", ErrInvalid, name)
+		default:
+			return m.Source, nil
 		}
-	}
-
-	var set yaml.Node
-	if err := set.Encode(a); err != nil {
-		return Model{}, fmt.Errorf("encoding the attributes of model %q: %w", name, err)
-	}
-
-	root.Content = append(kept, set.Content...)
-
-	var source strings.Builder
-
-	enc := yaml.NewEncoder(&source)
-	enc.SetIndent(2)
-
-	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
-		return Model{}, fmt.Errorf("encoding model %q: %w", name, err)
-	}
-
-	return s.ApplyModel(ctx, source.String())
+	})
 }

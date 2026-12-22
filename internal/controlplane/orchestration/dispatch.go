@@ -130,11 +130,10 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 	chainSource := ""
 	var chainEntry sql.NullInt64
 	if len(r.chain) > 0 {
-		raw, err := json.Marshal(r.chain)
-		if err != nil {
+		if chainSource, err = recordedChain(ctx, q, r.chain, r.chainIndex); err != nil {
 			return err
 		}
-		chainSource, chainEntry = string(raw), sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
+		chainEntry = sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
 	}
 	if err := q.InsertDispatch(ctx, store.InsertDispatchParams{
 		ID: id, TaskID: task.ID, ConversationID: conv, NodeID: node, Recovery: boolInt(recovery),

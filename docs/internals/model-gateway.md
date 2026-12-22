@@ -60,11 +60,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Combos (issue #2868).** A combo is a model of the gateway's table whose targets fall from one provider to the
   next, such as OpenCode Free and then OpenCode Go for the same model. A new name made in the table is bare
-  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
+  (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
   worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
   `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
   model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
-  table row. On the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes,
+  table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise
+  (`editModel`), and a write that breaks a reviewer's chain naming the combo is refused (`CheckReviewerComboTx`). On the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes,
   reorders and deletes them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other
   models but not it is marked "Not offered", and nothing is marked for a provider the catalog lists none of
   (OmniRoute's fail-open rule). The profile and Bot model pickers offer each combo under every `model_gateway`
@@ -196,10 +197,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for an OpenRouter
   model its catalog says is free (`prices.CatalogFree`), or, where no catalog says, a model whose name says it is
   free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. A model of the
-  gateway's table is priced at the target that served (issue #2868): the book's price of the served upstream first,
-  then the alias's own row unless that row is a 0 the served model does not earn, and only the served model's name
-  can make it free. A combo named `x-free` served by its paid Go target is counted at Go's price, and a paid target
-  the book has no row for stays unpriced, never 0. The model's settings show the price with its
+  gateway's table is priced at the target that served (issue #2868): its own price, else the book's price of the served
+  upstream; the alias's name neither prices it nor makes it free (issue #2872). A combo named `x-free` served by its
+  paid Go target is counted at Go's price, and a paid target the book has no row for stays unpriced, never 0. The
+  model is the one the request read, so a combo edited or deleted while it answers is priced as it was. The model's settings show the price with its
   `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
   a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
   audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:

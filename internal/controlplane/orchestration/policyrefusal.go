@@ -280,10 +280,16 @@ func entryVendors(ctx context.Context, q *store.Queries, chain []profilestore.Ro
 	return vendors, nil
 }
 
+// dispatchVendor is the vendor of the entry a Dispatch ran, as recorded when it was made; read from the entry as it is
+// now for a Dispatch made before it was recorded.
 func dispatchVendor(ctx context.Context, q *store.Queries, d store.Dispatch) (string, error) {
 	if d.RoleChain != "" {
-		if stored, err := dispatchRoleChain(d); err == nil {
-			return profilestore.EntryVendorTx(ctx, q, stored[d.ChainEntry.Int64-1])
+		if stored, err := dispatchRecordedChain(d); err == nil {
+			entry := stored[d.ChainEntry.Int64-1]
+			if entry.Vendor != nil {
+				return *entry.Vendor, nil
+			}
+			return profilestore.EntryVendorTx(ctx, q, entry.RoleEntry)
 		}
 	}
 
