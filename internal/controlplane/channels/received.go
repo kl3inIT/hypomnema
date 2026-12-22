@@ -101,8 +101,8 @@ func (cn *conn) keep(ctx context.Context, d Downloader, bot, chatID, messageID s
 	}
 
 	name := fileName(f, i, data)
-	dir := orchestration.AttachmentsDir(chatID)
-	rel := dir + "/" + safeName(messageID) + "-" + name
+	// The place in the message keeps apart two files of one name, such as a reply's own and the one it quotes.
+	rel := fmt.Sprintf("%s/%s-%d-%s", orchestration.AttachmentsDir(chatID), safeName(messageID), i+1, name)
 
 	if err := cn.all.put(ctx, bot, rel, data); err != nil {
 		return orchestration.ChatAttachment{}, err
