@@ -40,11 +40,17 @@ func (q *Queries) ClearExhaustedSubscriptionLimitWindow(ctx context.Context, arg
 }
 
 const deleteSubscriptionLimitReadingsBefore = `-- name: DeleteSubscriptionLimitReadingsBefore :execrows
-DELETE FROM subscription_limit_readings WHERE read_at < ?
+DELETE FROM subscription_limit_readings WHERE rowid IN (
+  SELECT r.rowid FROM subscription_limit_readings r WHERE r.read_at < ?1 ORDER BY r.read_at LIMIT ?2)
 `
 
-func (q *Queries) DeleteSubscriptionLimitReadingsBefore(ctx context.Context, readAt int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteSubscriptionLimitReadingsBefore, readAt)
+type DeleteSubscriptionLimitReadingsBeforeParams struct {
+	Before int64
+	Batch  int64
+}
+
+func (q *Queries) DeleteSubscriptionLimitReadingsBefore(ctx context.Context, arg DeleteSubscriptionLimitReadingsBeforeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSubscriptionLimitReadingsBefore, arg.Before, arg.Batch)
 	if err != nil {
 		return 0, err
 	}

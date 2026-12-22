@@ -88,3 +88,7 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   readiness; run `hypomnema doctor [--json]` (`internal/controlplane/doctor`) on the control plane host.
 - **Self-update (`internal/controlplane/selfupdate`).** Replaces the binary from verified SHA-256 release manifests
   (`internal/shared/release`), runs migrations, and rolls back on failure.
+- **Slow write transactions** (#2902). The database has one writer connection. A transaction started with
+  `sqlite.BeginWrite` that holds it for over 1 s logs `sqlite.slow_write` with `operation` (the Go function that
+  asked, never data), `held_ms` and `waited_ms` (the wait for the connection, not counted in the hold). A new write
+  transaction on the main database starts with `BeginWrite`; single statements outside a transaction are not timed.

@@ -58,4 +58,5 @@ WHERE rn = 1
 ORDER BY account_id, window_name;
 
 -- name: DeleteSubscriptionLimitReadingsBefore :execrows
-DELETE FROM subscription_limit_readings WHERE read_at < ?;
+DELETE FROM subscription_limit_readings WHERE rowid IN (
+  SELECT r.rowid FROM subscription_limit_readings r WHERE r.read_at < @before ORDER BY r.read_at LIMIT @batch);

@@ -31,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // Errors callers match with errors.Is.
@@ -298,12 +299,12 @@ func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64
 }
 
 func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, now int64) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	if err := fn(tx, s.clock.Now().UnixMilli()); err != nil {
+	if err := fn(tx.Tx, s.clock.Now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 

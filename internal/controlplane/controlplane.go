@@ -370,6 +370,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer pool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
 
 	db, readDB := pool.WriteDB(), pool.ReadDB()
+	sqlite.ReportSlowWrites(db, logger, sqlite.SlowWrite)
 
 	if err := orchestration.CheckSchema(ctx, db); err != nil {
 		return err
