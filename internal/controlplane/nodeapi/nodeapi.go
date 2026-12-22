@@ -61,6 +61,8 @@ type Server struct {
 	// toolNames are the tools a Dispatch's worker gets, read with its key, for its "Tools" block (issues #723,
 	// #789).
 	toolNames func(ctx context.Context, dispatchID, key string) []string
+	// listedTools counts the tools a Dispatch's tools server is listed (issue #2886).
+	listedTools func(ctx context.Context, dispatchID, key string) *int
 	// tools names the tools a node of a system should have; nil when the
 	// control plane wired none.
 	tools func(ctx context.Context, os, arch string) []nodeproto.Tool
@@ -296,6 +298,13 @@ func (s *Server) tellDiskAlerts(ctx context.Context, nodeID string) {
 // WithPhone sets how an offer learns whether workers are given a phone.
 func (s *Server) WithPhone(held func(ctx context.Context) bool) *Server {
 	s.phoneHeld = held
+
+	return s
+}
+
+// WithListedTools sets where an offer's count of listed tools comes from (agentapi.Server.WorkerListedTools).
+func (s *Server) WithListedTools(listed func(ctx context.Context, dispatchID, key string) *int) *Server {
+	s.listedTools = listed
 
 	return s
 }
@@ -992,6 +1001,10 @@ func (c *session) push(ctx context.Context) error {
 		// of its rules (issues #723, #789).
 		if c.srv.toolNames != nil && o.AgentKey != "" {
 			o.Tools = c.srv.toolNames(ctx, o.DispatchID, o.AgentKey)
+		}
+
+		if c.srv.listedTools != nil && o.Runtime == "omp" && o.AgentKey != "" {
+			o.ListedTools = c.srv.listedTools(ctx, o.DispatchID, o.AgentKey)
 		}
 
 		// This control plane keeps a question's several decisions, so the node lets the worker ask them (issue #1219).

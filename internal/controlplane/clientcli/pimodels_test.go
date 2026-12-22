@@ -268,3 +268,49 @@ func TestPiIsGivenEachModelsAttributes(t *testing.T) {
 	require.NotNil(t, opus.Cost)
 	assert.InDelta(t, float64(*claude.Input)/1e6, opus.Cost.Input, 1e-9)
 }
+
+// Scenario: pi is given Opus 5.6 and Sonnet 5.6 (issue #2890). They refuse a thinking budget and disabled thinking,
+// which pi sends a custom model over Messages, so pi is told to think adaptively and that thinking cannot be off, as
+// its own catalog says. Opus 5.5 is given as before, and the fallback provider speaks chat, which needs neither.
+func TestPiThinksAdaptivelyOnClaude56(t *testing.T) {
+	t.Parallel()
+
+	g := newGatewayModels(t, true)
+	w := newWorldWith(t, nil, func(srv *clientapi.Server) { srv.WithGatewayModels(g) })
+	w.login(t, bearertoken.Coordinator)
+
+	out, err := w.cmd(t, "pi-models")
+	require.NoError(t, err)
+
+	var file piModelsFile
+	require.NoError(t, json.Unmarshal([]byte(out), &file))
+
+	find := func(provider, id string) piModel {
+		for _, m := range file.Providers[provider].Models {
+			if m.ID == id {
+				return m
+			}
+		}
+
+		require.Fail(t, "pi is not given the model", id)
+
+		return piModel{}
+	}
+
+	for _, id := range []string{"claude-subscription/claude-opus-5-6", "claude-subscription/claude-sonnet-5-6"} {
+		m := find("hypomnema", id)
+		require.NotNil(t, m.Compat, id)
+		assert.True(t, m.Compat.ForceAdaptiveThinking, id)
+
+		off, said := m.ThinkingLevelMap["off"]
+		assert.True(t, said && off == nil, "%s: off is null", id)
+		require.NotNil(t, m.ThinkingLevelMap["high"], id)
+		assert.Equal(t, "high", *m.ThinkingLevelMap["high"], id)
+
+		fallback := find("hypomnema-fallback", id)
+		assert.Nil(t, fallback.Compat, id)
+		assert.NotContains(t, fallback.ThinkingLevelMap, "off", id)
+	}
+
+	assert.Nil(t, find("hypomnema", "claude-subscription/claude-opus-5-5").Compat)
+}

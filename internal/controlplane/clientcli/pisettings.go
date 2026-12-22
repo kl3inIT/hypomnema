@@ -22,10 +22,10 @@ import (
 // give them by default.
 var piDefaultTools = []string{"+grep", "+find", "+ls"}
 
-// piDefaultModel is the model of a Bot that names none (owner, 2026-11-15): Claude Opus 5.5 under the Claude
-// subscription, given to pi as its default (pi docs/settings.md, defaultProvider and defaultModel). Where the
+// piDefaultModel is the model of a Bot that names none (owner, 2026-11-15): Claude Opus 5.6 under the Claude
+// subscription (owner, 2026-12-22, issue #2890), given to pi as its default (pi docs/settings.md, defaultProvider and defaultModel). Where the
 // gateway does not serve it, pi takes the first model it is given (model-resolver.ts findInitialModel).
-const piDefaultModel = "claude-subscription/claude-opus-5-5"
+const piDefaultModel = "claude-subscription/claude-opus-5-6"
 
 // piSettingsFile is the part of pi's settings.json written here (pi
 // docs/settings.md).

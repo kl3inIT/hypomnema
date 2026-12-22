@@ -50,9 +50,9 @@ export function botNameOf(bots: { data: Named[]; removed?: Named[] } | undefined
 // 64 characters, any letters.
 const maxName = 64
 
-// defaultBotModel is the model of a Bot that names none (owner, 2026-11-15): Claude Opus 5.5 under the Claude
-// subscription, which pi is given as its default (clientcli pisettings.go, piDefaultModel).
-export const defaultBotModel = "claude-opus-5-5"
+// defaultBotModel is the model of a Bot that names none (owner, 2026-11-15): Claude Opus 5.6 under the Claude
+// subscription (owner, 2026-12-22, issue #2890), which pi is given as its default (clientcli pisettings.go, piDefaultModel).
+export const defaultBotModel = "claude-opus-5-6"
 
 // defaultModelLabel says which model a Bot with none runs on.
 export const defaultModelLabel = `Default (${modelName(defaultBotModel)})`
@@ -81,7 +81,7 @@ export function memoryLine(bot: Pick<Bot, "memory" | "memory_limit">) {
   return `${memoryUsed(bot.memory).toLocaleString("en")} of ${bot.memory_limit.toLocaleString("en")} characters`
 }
 
-// A Draft is a Bot as its form holds it. model is "provider/name", a bare name, or "" for the default (Claude Opus 5.5).
+// A Draft is a Bot as its form holds it. model is "provider/name", a bare name, or "" for the default (Claude Opus 5.6).
 // skills and skillsOff are the skills the Bot adds and the ones for everyone it turns off (issue #21); tools and
 // toolsOff the Hypomnema tools it keeps and turns off (issue #536).
 export type Draft = {

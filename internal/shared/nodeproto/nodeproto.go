@@ -1091,6 +1091,9 @@ type Offer struct {
 	// node writes the "Tools" block of its rules from them
 	// (agenttool.ToolGuide).
 	Tools []string `json:"tools,omitempty"`
+	// ListedTools is how many tools the control plane lists to an omp worker's tools server, which decides how the
+	// worker is told to call finish and ask (issue #2886). Nil from a control plane that does not say.
+	ListedTools *int `json:"listed_tools,omitempty"`
 	// QuestionParts says the control plane keeps a question's several
 	// decisions, their headers and their options' descriptions (issue #1219):
 	// the node then lets the worker ask them. A control plane of an earlier
