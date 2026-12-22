@@ -211,13 +211,13 @@ const table = () => json({ data: [{ name: "team-fast", in_table: true, targets: 
 
 test("an agent is not edited while the gateway's catalog is pending, then offers its combo", async () => {
   const user = userEvent.setup()
-  let answer = (_: Response) => {}
+  let answer: (response: Response) => void = () => {}
   const pending = new Promise<Response>((resolve) => (answer = resolve))
   const applied = server([combo()], { gateway: () => pending })
   open("/settings/agents/writer")
 
   await screen.findByRole("heading", { name: "writer" })
-  await screen.findByRole("status", { name: "Loading models" })
+  await screen.findByText("Loading models")
   expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument()
 
   answer(table())

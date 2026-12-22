@@ -18,6 +18,7 @@ import { useProfileMemory, useSetProfileMemory } from "@/features/memory/use-mem
 import { PageHeader } from "@/components/page-header"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { StandingText } from "./agents-screen"
+import { PickerModelsWait } from "./picker-models-wait"
 import { ProfileEditor, type RoleRoutingFeed } from "./profile-editor"
 import { copyName, draftOf, emptyDraft, runtimeName, savedAgo, type Draft } from "./profiles-state"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
@@ -123,15 +124,19 @@ export function ProfileScreen({ name }: { name: string }) {
               {/* The editor stays mounted while the versions show, so unsaved edits are kept (Omnara keeps its
                   Configuration tab mounted and hidden). */}
               <div hidden={view !== "configuration"}>
-                <ProfileEditor
-                  key={p.version_id}
-                  start={draftOf(p)}
-                  startSource={p.source}
-                  models={models.data ?? []}
-                  stored={p}
-                  roleRouting={routingFeed}
-                  onSaved={() => undefined}
-                />
+                {models.data ? (
+                  <ProfileEditor
+                    key={p.version_id}
+                    start={draftOf(p)}
+                    startSource={p.source}
+                    models={models.data}
+                    stored={p}
+                    roleRouting={routingFeed}
+                    onSaved={() => undefined}
+                  />
+                ) : (
+                  <PickerModelsWait error={models.error} retry={models.retry} />
+                )}
               </div>
               {view === "versions" && <Versions profile={p} />}
               {view === "memory" && <AgentMemory name={p.name} />}
@@ -358,10 +363,12 @@ export function NewAgentScreen({ from }: { from?: string }) {
           </header>
           {waiting ? (
             <DetailSkeleton />
+          ) : !models.data ? (
+            <PickerModelsWait error={models.error} retry={models.retry} />
           ) : (
             <NewAgentForm
               initial={start}
-              models={models.data ?? []}
+              models={models.data}
               roleRouting={routingFeed}
               onSaved={(p) =>
                 void navigate({ to: "/settings/agents/$name", params: { name: p.name } })

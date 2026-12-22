@@ -396,6 +396,9 @@ async function fakeServer(
         return json({ data: [{ id: "dep_ops", name: "Operations", position: 0 }] })
       case "GET /models":
         return json({ data: models })
+      case "GET /gateway/models":
+      case "GET /providers":
+        return json({ data: [] })
       case "GET /skills":
         return json({ data: skills })
       case "GET /tools":

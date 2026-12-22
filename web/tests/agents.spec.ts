@@ -467,6 +467,9 @@ async function fakeServer(page: Page, extras: ReturnType<typeof profile>[] = [])
         return json({ roles: roleRoutingChains })
       case "GET /models":
         return json({ data: models })
+      case "GET /gateway/models":
+      case "GET /providers":
+        return json({ data: [] })
       case "GET /skills":
         return json({ data: skills })
       case "GET /tools":
@@ -759,6 +762,33 @@ test("a refused save says why, and a saved one becomes the next version", async 
   await page.getByRole("button", { name: "Save revision" }).click()
   await expect(page.getByText("Version 4 · Claude Code")).toBeVisible()
   expect(applied.at(-1)?.source).toContain("  name: claude-sonnet-5-5\n")
+})
+
+// Scenario (issue #2874): the gateway's table cannot be read, so the page says so and offers no save, as a model
+// could not be put under its provider; read again, the editor is there.
+test("an agent is not edited while the gateway's catalog cannot be read", async ({ page }) => {
+  await fakeServer(page)
+  let fail = true
+  await page.route("**/api/v1/gateway/models", (route) =>
+    fail
+      ? route.fulfill({
+          status: 500,
+          json: { code: "internal", message: "the gateway's models could not be read" },
+        })
+      : route.fulfill({ json: { data: [] } }),
+  )
+  await page.goto("/settings/agents/reviewer")
+
+  // The read is retried before it fails.
+  await expect(page.getByText("the gateway's models could not be read")).toBeVisible({
+    timeout: 20_000,
+  })
+  await expect(page.getByRole("button", { name: "Save revision" })).toHaveCount(0)
+  await shot(page, "agent-models-unread")
+
+  fail = false
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(page.getByRole("button", { name: "Save revision" })).toBeVisible()
 })
 
 // Scenario: the owner makes a new agent on Codex.

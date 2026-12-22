@@ -60,11 +60,7 @@ const sampleModels: Model[] = [
   { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
 ]
 
-function mockApi(
-  initial: Bot = sampleBot(),
-  models: Model[] = sampleModels,
-  catalogDown = false,
-) {
+function mockApi(initial: Bot = sampleBot(), models: Model[] = sampleModels, catalogDown = false) {
   let current = { ...initial }
   const saved: BotSettings[] = []
 
