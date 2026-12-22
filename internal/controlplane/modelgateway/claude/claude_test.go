@@ -1101,3 +1101,41 @@ func TestBuildRequestExplicitCacheModeSkipsGatewayBreakpoints(t *testing.T) {
 	assert.Equal(t, []string{"1h", "1h", "1h"}, ttlsInOrder(t, decode(t, built)),
 		"normal chat request keeps all three gateway breakpoints")
 }
+
+// Opus 5.6 and Sonnet 5.6 take a JSON schema (issue #2890).
+func TestClaude56TakesAJSONSchema(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, claude.SupportsJSONSchema("claude-opus-5-6"))
+	assert.True(t, claude.SupportsJSONSchema("claude-sonnet-5-6"))
+}
+
+// Scenario: Opus 5.6 stops because its output never matched the schema. The chat client is told the answer is not
+// whole, with the finish_reason Anthropic's own chat completions API gives, streamed or not (issue #2890).
+func TestAnAnswerThatNeverMatchedItsSchemaIsNotComplete(t *testing.T) {
+	t.Parallel()
+
+	s := claude.NewStream("chatcmpl-1", 1700000000, "bot-model", claude.Names{})
+
+	var chunks []map[string]any
+
+	for _, payload := range []string{
+		`{"type":"message_start","message":{"id":"msg_1","model":"claude-opus-5-6","usage":{"input_tokens":12}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"quote\":"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"schema_enforcement_failed"},"usage":{"output_tokens":9}}`,
+		`{"type":"message_stop"}`,
+	} {
+		for _, raw := range s.Event(msg(payload)) {
+			var chunk map[string]any
+			require.NoError(t, json.Unmarshal(raw, &chunk))
+			chunks = append(chunks, chunk)
+		}
+	}
+
+	assert.Equal(t, "length", finishReason(chunks))
+
+	var whole map[string]any
+	require.NoError(t, json.Unmarshal(s.Completion(), &whole))
+	assert.Equal(t, "length", finishReason([]map[string]any{whole}))
+}

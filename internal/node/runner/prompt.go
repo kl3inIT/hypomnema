@@ -249,10 +249,7 @@ func Prompt(d statedb.Dispatch) string {
 	}
 	b.WriteString(rules)
 	if o.Runtime == "omp" {
-		// Issue #2875: omp presents the tools server's tools as an eval namespace, not as tools of its schema (omp
-		// src/mcp/namespaces.ts namespacedMCPToolNames), and a model that does not look there never calls finish.
-		b.WriteString("- `finish` and `ask` are not in your tool list: call them from `eval`, in Python, awaited: " +
-			"`await hypomnema.finish(summary=...)`, `await hypomnema.ask(...)`. Without the `await` nothing is sent.\n")
+		b.WriteString(ompCalls(o))
 	}
 	if o.ModelKey != "" {
 		// Issue #2400: a Dispatch's gateway key reaches every gateway model (inference, no reference).
@@ -468,6 +465,42 @@ func autoMerge(kind, host, path, base, branch string, followed, app, fork bool) 
 		m.Merged, watch)
 
 	return b.String()
+}
+
+// ompNamespaceThreshold is omp's default mcp.namespaceThreshold, which the node
+// leaves as it is (omp v19.8.4 src/mcp/settings.ts:93-103).
+const ompNamespaceThreshold = 12
+
+// ompCalls tells an omp worker how to call finish and ask, which are never tools of its schema (issues #2875, #2886).
+// omp binds a server of more than ompNamespaceThreshold tools to eval (src/mcp/namespaces.ts namespacedMCPToolNames)
+// and mounts a smaller one's tools as bash commands (src/session/session-tools.ts:1844-1877, tools.commands), so each
+// call exists on one side of the threshold only.
+func ompCalls(o nodeproto.Offer) string {
+	// The server's own tools (internal/node/workertools config).
+	tools := 2
+	if canPublish(o) {
+		tools++
+	}
+	if canPublishPRBody(o) {
+		tools++
+	}
+
+	// Without a key the server lists its own tools only. A control plane that gives a key and no count predates it
+	// (issue #2886): its workers have the full inventory, above the threshold.
+	known := o.AgentKey == ""
+	if o.ListedTools != nil {
+		known, tools = true, tools+*o.ListedTools
+	}
+
+	if known && tools <= ompNamespaceThreshold {
+		// `ask` waits for hours and omp's bash backgrounds a call after 300 s by default (src/tools/tool-timeouts.ts).
+		return "- `finish` and `ask` are not in your tool list: they are commands you run with `bash`, their JSON " +
+			"arguments on stdin: `mcp__hypomnema_finish -j - <<'JSON'`, the object, `JSON`; `mcp__hypomnema_ask` " +
+			"the same way, with `timeout: 3600` on that `bash` call. `--help` prints a command's arguments.\n"
+	}
+
+	return "- `finish` and `ask` are not in your tool list: call them from `eval`, in Python, awaited: " +
+		"`await hypomnema.finish(summary=...)`, `await hypomnema.ask(...)`. Without the `await` nothing is sent.\n"
 }
 
 // followUp tells the worker of a Task that had succeeded, or had stopped at a

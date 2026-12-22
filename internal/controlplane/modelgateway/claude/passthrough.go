@@ -106,6 +106,8 @@ func passCountTokens(body item, opt PassOptions, entrypoint string, requested ma
 }
 
 func passDisguised(body item, opt PassOptions, entrypoint string, requested map[string]bool) (PassResult, error) {
+	defaultBlockBinding(body, opt.Model)
+
 	plan := PlanBilling(opt.AccountID, opt.Session, body, true, entrypoint, opt.Incoming, false)
 
 	caller := cloak(body, opt.Token, opt.Session, plan.Text)

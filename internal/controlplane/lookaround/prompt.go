@@ -155,13 +155,19 @@ var errUnreadable = errors.New("the model's answer is not the suggestions asked 
 func readAnswer(completion []byte) ([]suggestion, error) {
 	var chat struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
 
 	if err := json.Unmarshal(completion, &chat); err != nil || len(chat.Choices) == 0 {
+		return nil, errUnreadable
+	}
+
+	// An answer the model did not finish is not read, even where its text is JSON (issue #2890, as meetings/notes.go).
+	if chat.Choices[0].FinishReason == "length" {
 		return nil, errUnreadable
 	}
 

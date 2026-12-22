@@ -332,6 +332,19 @@ func (a agent) who() Who { return Who{DispatchID: a.dispatchID, ChatID: a.chatID
 
 func (a agent) isBotPi() bool { return a.chatID != "" && a.bot != "" }
 
+// sessionAgent is the worker whose Dispatch's key the session is.
+func sessionAgent(session orchestration.AgentSession) agent {
+	return agent{
+		name: "dispatch " + session.DispatchID, dispatchID: session.DispatchID, key: "d-" + session.DispatchID,
+		// A Run a coordinator created was given only what the coordinator may use, and keeps it only while
+		// the coordinator may: the owner's switch and its Bot's scopes are read now, not when the Run was
+		// made (AgentSession.May). The owner's own sign-in is never a worker's.
+		may:           session.May,
+		ownerReadOnly: session.OwnerReadOnly,
+		readOnly:      session.ReadOnly,
+	}
+}
+
 func (a agent) hasAgentTools() bool { return a.owner || a.dispatchID != "" || a.isBotPi() }
 
 func (a agent) proxyCaller() serviceproxy.Caller {
@@ -383,15 +396,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			return agent{}, errNoCredential
 		}
 
-		return agent{
-			name: "dispatch " + session.DispatchID, dispatchID: session.DispatchID, key: "d-" + session.DispatchID,
-			// A Run a coordinator created was given only what the coordinator may use, and keeps it only while
-			// the coordinator may: the owner's switch and its Bot's scopes are read now, not when the Run was
-			// made (AgentSession.May). The owner's own sign-in is never a worker's.
-			may:           session.May,
-			ownerReadOnly: session.OwnerReadOnly,
-			readOnly:      session.ReadOnly,
-		}, nil
+		return sessionAgent(session), nil
 	}
 
 	token, err := s.store.AuthenticateToken(r.Context(), secret)
