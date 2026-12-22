@@ -1067,7 +1067,8 @@ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
 func waitsForReattach(r nodeproto.Report) bool {
 	return r.Kind == nodeproto.ReportQuestion ||
 		r.Kind == nodeproto.ReportAnswerAck ||
-		r.Kind == nodeproto.ReportMessageAck
+		r.Kind == nodeproto.ReportMessageAck ||
+		r.Kind == nodeproto.ReportPublishedPRBody
 }
 
 // withdrawn says a queued question's ask was withdrawn, checked just before it is sent: it is taken out of the

@@ -484,19 +484,6 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return statusMoved, nil
 	}
 
-	if row.TaskID.Valid && st.BodySHA256 != "" &&
-		(row.Reason == "correct" || row.Reason == "incorrect" || row.Reason == "blocked") {
-		if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-			return q.SetReviewVerdictBody(ctx, store.SetReviewVerdictBodyParams{
-				BodySha256: nullString(st.BodySHA256),
-				TaskID:     row.TaskID.String,
-				HeadSha:    row.HeadSha,
-			})
-		}); err != nil {
-			return "", fmt.Errorf("recording the body hash of verdict %s: %w", row.TaskID.String, err)
-		}
-	}
-
 	var task store.Task
 	if row.TaskID.Valid {
 		if task, err = q.GetTask(ctx, row.TaskID.String); err != nil {

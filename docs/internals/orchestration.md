@@ -192,6 +192,12 @@ worker itself.
   When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
   that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
   `ready_to_merge` wake waits until that queued status finishes (issue #2837).
+- **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
+  Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
+  takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
+  makes the fix round: an edit made after the reviewer read would then pass for the body it judged. Unknown means a fix
+  round without a push is reviewed again. `fixRoundBodyChanged` compares it with the newer of the last
+  `publish_pr_body` record and the body the host holds.
 - **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
   is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
   turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the

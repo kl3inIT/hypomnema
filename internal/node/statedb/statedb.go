@@ -121,7 +121,7 @@ func (s *DB) AddOffer(ctx context.Context, o nodeproto.Offer, accept nodeproto.R
 // ended, and its final report, queued at the epoch held before, is queued again at the new epoch, in the same
 // transaction: the reattach proved the same process, and a report at the old epoch would be refused as stale (issue
 // #1497). With moveAsks, which the daemon gives for a reattach's answer from a control plane that said
-// asks_across_epochs at hello, every question and answer-ack still queued for the Dispatch at an earlier epoch takes
+// asks_across_epochs at hello, every report of movedKinds still queued for the Dispatch at an earlier epoch takes
 // the new one in the same transaction, keeping its report id and its place in the queue (issue #1553, Q1 and Q6;
 // Omnara keeps a report's one id, statedb/report.go:204-226, and Kafka's producer an attempt's identity,
 // RecordAccumulator.java:1036-1048). It returns the reports moved and the reports queued again, in queue order, for
@@ -150,7 +150,7 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted, moveAs
 		}
 
 		if moveAsks {
-			if again, err = moveQueuedAsks(ctx, tx, id, a.Epoch); err != nil {
+			if again, err = moveQueued(ctx, tx, id, a.Epoch); err != nil {
 				return err
 			}
 		}
@@ -168,19 +168,20 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted, moveAs
 	return again, err
 }
 
-// askKinds are the reports of a worker's questions that a reattach moves to its epoch (issue #1553, Q1).
-var askKinds = []string{nodeproto.ReportQuestion, nodeproto.ReportAnswerAck}
+// movedKinds are the reports a reattach moves to its epoch: a worker's questions and answer-acks (issue #1553, Q1), and
+// the pull request bodies the node published for it, whose evidence would else be refused as stale (issue #2848).
+var movedKinds = []string{nodeproto.ReportQuestion, nodeproto.ReportAnswerAck, nodeproto.ReportPublishedPRBody}
 
-// moveQueuedAsks gives every question and answer-ack of a Dispatch queued at an epoch before epoch that epoch, in
+// moveQueued gives every report of movedKinds of a Dispatch queued at an epoch before epoch that epoch, in
 // place: the same report id and the same place in the queue, so a control plane that kept one at the earlier epoch
 // finds it by its id (issue #1553, Q1 and Q3).
-func moveQueuedAsks(ctx context.Context, tx *sql.Tx, id string, epoch int) ([]nodeproto.Report, error) {
+func moveQueued(ctx context.Context, tx *sql.Tx, id string, epoch int) ([]nodeproto.Report, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT seq, report FROM outbox
-		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') IN (?, ?)
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') IN (?, ?, ?)
 		  AND json_extract(report, '$.epoch') < ?
-		ORDER BY seq`, id, askKinds[0], askKinds[1], epoch)
+		ORDER BY seq`, id, movedKinds[0], movedKinds[1], movedKinds[2], epoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports queued for %s: %w", id, err)
 	}
 
 	defer func() { _ = rows.Close() }()
@@ -210,11 +211,11 @@ func moveQueuedAsks(ctx context.Context, tx *sql.Tx, id string, epoch int) ([]no
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports queued for %s: %w", id, err)
 	}
 
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports queued for %s: %w", id, err)
 	}
 
 	for i, r := range moved {

@@ -37,7 +37,7 @@ type UpdatedBody struct {
 }
 
 // UpdateRequestBody resolves the open pull or merge request for branch on repo
-// (using headRepo's owner when the pull request lives on a fork), updates its
+// (of the fork headRepo when it lives on one), updates its
 // body via REST, reads it back via REST, and verifies the normalized body
 // equals what was sent (issue #2833).
 func UpdateRequestBody(ctx context.Context, client *http.Client, kind Kind, repo Repo, headRepo, branch, body,
@@ -98,8 +98,12 @@ func canonicalRequestURL(kind Kind, r Request) string {
 func branchRequestWithHeadRepo(ctx context.Context, client *http.Client, kind Kind, repo Repo, headRepo, branch,
 	token string,
 ) (Request, error) {
-	if kind != GitHub || headRepo == "" || strings.EqualFold(headRepo, repo.Path) {
+	if headRepo == "" || strings.EqualFold(headRepo, repo.Path) {
 		return branchRequest(ctx, client, kind, repo, branch, token)
+	}
+
+	if kind == GitLab {
+		return gitlabForkRequest(ctx, client, repo, headRepo, branch, token)
 	}
 
 	headOwner, _, ok := strings.Cut(headRepo, "/")
@@ -143,6 +147,69 @@ func branchRequestWithHeadRepo(ctx context.Context, client *http.Client, kind Ki
 	}
 
 	return Request{Repo: repo, Number: found[0].Number}, nil
+}
+
+// gitlabForkRequest finds the open merge request to repo from branch of the fork headRepo. GitLab names a fork by its
+// project id, which source_project_id filters on (lib/api/helpers/merge_requests_helpers.rb).
+func gitlabForkRequest(ctx context.Context, client *http.Client, repo Repo, headRepo, branch, token string,
+) (Request, error) {
+	project := func(path, rest string, query url.Values) *url.URL {
+		return &url.URL{
+			Scheme: "https", Host: repo.Host, RawQuery: query.Encode(),
+			Path: "/api/v4/projects/" + path + rest, RawPath: "/api/v4/projects/" + url.PathEscape(path) + rest,
+		}
+	}
+
+	get := func(u *url.URL, into any) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return fmt.Errorf("asking %s for a merge request: %w", repo.Host, err)
+		}
+
+		raw, err := askBodyAPI(client, req, GitLab, token, repo.Host)
+		if err != nil {
+			return err
+		}
+
+		if err := json.Unmarshal(raw, into); err != nil {
+			return fmt.Errorf("reading %s's merge requests of a branch: %w", repo.Host, err)
+		}
+
+		return nil
+	}
+
+	var fork struct {
+		ID int `json:"id"`
+	}
+	if err := get(project(headRepo, "", nil), &fork); err != nil {
+		return Request{}, fmt.Errorf("finding the fork %s: %w", headRepo, err)
+	}
+
+	if fork.ID <= 0 {
+		return Request{}, fmt.Errorf("%s answered the project %s without an id", repo.Host, headRepo)
+	}
+
+	var found []struct {
+		IID             int `json:"iid"`
+		SourceProjectID int `json:"source_project_id"`
+	}
+	if err := get(project(repo.Path, "/merge_requests", url.Values{
+		"source_branch": {branch}, "source_project_id": {strconv.Itoa(fork.ID)}, "state": {"opened"},
+		"order_by": {"updated_at"}, "sort": {"desc"}, "per_page": {"1"},
+	}), &found); err != nil {
+		return Request{}, err
+	}
+
+	// A host that ignores the filter answers another project's request, whose body is not this Task's to write.
+	if len(found) == 0 || found[0].SourceProjectID != fork.ID {
+		return Request{}, ErrNoRequest
+	}
+
+	if found[0].IID <= 0 {
+		return Request{}, fmt.Errorf("%s answered a merge request without a number", repo.Host)
+	}
+
+	return Request{Repo: repo, Number: found[0].IID}, nil
 }
 
 func requestRestURL(kind Kind, r Request) (*url.URL, error) {

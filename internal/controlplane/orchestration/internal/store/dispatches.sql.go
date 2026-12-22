@@ -820,7 +820,7 @@ func (q *Queries) LatestConversationOfTask(ctx context.Context, taskID string) (
 }
 
 const latestPublishedPRBodyOfTask = `-- name: LatestPublishedPRBodyOfTask :one
-SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload
+SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload, e.updated_at AS recorded_at
 FROM dispatches d
 JOIN dispatch_effects e ON e.dispatch_id = d.id
 WHERE d.task_id = ?1 AND e.kind = 'pr_body_update' AND e.phase = 'done' AND e.payload IS NOT NULL
@@ -837,12 +837,13 @@ type LatestPublishedPRBodyOfTaskParams struct {
 type LatestPublishedPRBodyOfTaskRow struct {
 	PullRequest string
 	Payload     string
+	RecordedAt  int64
 }
 
 func (q *Queries) LatestPublishedPRBodyOfTask(ctx context.Context, arg LatestPublishedPRBodyOfTaskParams) (LatestPublishedPRBodyOfTaskRow, error) {
 	row := q.db.QueryRowContext(ctx, latestPublishedPRBodyOfTask, arg.TaskID, arg.PullRequest)
 	var i LatestPublishedPRBodyOfTaskRow
-	err := row.Scan(&i.PullRequest, &i.Payload)
+	err := row.Scan(&i.PullRequest, &i.Payload, &i.RecordedAt)
 	return i, err
 }
 
@@ -2069,8 +2070,10 @@ const recordPublishedPRBody = `-- name: RecordPublishedPRBody :exec
 INSERT INTO dispatch_effects (dispatch_id, seq, kind, ref, phase, payload, created_at, updated_at)
 SELECT ?1, (SELECT coalesce(max(seq), 0) + 1 FROM dispatch_effects WHERE dispatch_id = ?1),
        'pr_body_update', ?2, 'done', ?3, ?4, ?4
-WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects WHERE dispatch_id = ?1
-                  AND kind = 'pr_body_update' AND ref = ?2 AND phase = 'done' AND payload = ?3)
+WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects e WHERE e.dispatch_id = ?1
+                  AND e.kind = 'pr_body_update' AND e.ref = ?2 AND e.phase = 'done' AND e.payload = ?3
+                  AND e.seq = (SELECT max(l.seq) FROM dispatch_effects l WHERE l.dispatch_id = ?1
+                               AND l.kind = 'pr_body_update' AND l.ref = ?2))
 `
 
 type RecordPublishedPRBodyParams struct {
@@ -2080,6 +2083,7 @@ type RecordPublishedPRBodyParams struct {
 	Now         int64
 }
 
+// Only the body published last is not recorded again: A, B, A are three changes.
 func (q *Queries) RecordPublishedPRBody(ctx context.Context, arg RecordPublishedPRBodyParams) error {
 	_, err := q.db.ExecContext(ctx, recordPublishedPRBody,
 		arg.DispatchID,
