@@ -113,6 +113,16 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
   Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
   completion.
+- **Opus 5.6 and Sonnet 5.6 drop thinking bound to a changed prefix** (issue #2890). Their API answers 400 when what
+  comes before a thinking block has changed, so the gateway sends `thinking.block_binding.prefix_mismatch_behavior:
+  "drop_block"` with its beta, on the chat route and on the Messages route of a client that is not Claude Code
+  (`defaultBlockBinding`, `claude/reasoning.go`). A caller's own `block_binding` stays. Only adaptive thinking takes the
+  field: a budget or disabled thinking passes as it came and Claude refuses it, so `pi-models` tells pi to think
+  adaptively on these two models and that thinking cannot be off (`forceAdaptiveThinking`, `clientcli/pimodels.go`).
+  Another vendor's Messages API (`Plain`) is sent no beta and so no default.
+- **An answer that never matched its schema is not whole** (issue #2890). Claude's `schema_enforcement_failed` is
+  `finish_reason: "length"` on the chat route, as on Anthropic's own chat completions API; the Messages route passes
+  the stop reason as it is.
 - **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
   OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
   compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;

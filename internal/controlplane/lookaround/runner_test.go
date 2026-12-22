@@ -476,3 +476,17 @@ func TestARestartEndsTheLooksItCutAndTheTickStartsWhatIsDue(t *testing.T) {
 		assert.True(t, next.Equal(at(4, 16, 0)))
 	})
 }
+
+// Scenario: the model stops before its answer is whole (finish_reason length, which the gateway also gives a Claude
+// answer that never matched its schema). What it wrote is JSON, and is still not read as its suggestions (issue #2890).
+func TestAnAnswerTheModelDidNotFinishIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	const content = `"message":{"content":"{\"suggestions\":[]}"}`
+
+	_, err := readAnswer([]byte(`{"choices":[{"finish_reason":"length",` + content + `}]}`))
+	require.ErrorIs(t, err, errUnreadable)
+
+	_, err = readAnswer([]byte(`{"choices":[{"finish_reason":"stop",` + content + `}]}`))
+	require.NoError(t, err)
+}
