@@ -37,3 +37,25 @@ func TestPRBodyRequestsIgnoresTempFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "## Verification\nOK", req.Body)
 }
+
+// Scenario (issue #2848): several publish_pr_body calls wait at once, as when the worker canceled one and sent another.
+// The node must apply them in the order they were asked, so the last body asked for is the one the host keeps.
+func TestPRBodyRequestsAreListedInTheOrderAsked(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.EnablePublishPRBody(dir))
+
+	var asked []string
+
+	for range 12 {
+		id, err := bridge.RequestPublishPRBody(dir, bridge.PRBodyRequest{Body: "body"})
+		require.NoError(t, err)
+
+		asked = append(asked, id)
+	}
+
+	pending, err := bridge.PRBodyRequests(dir)
+	require.NoError(t, err)
+	assert.Equal(t, asked, pending)
+}

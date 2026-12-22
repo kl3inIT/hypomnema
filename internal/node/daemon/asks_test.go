@@ -387,3 +387,40 @@ func TestATurnsUsageIsOneReportPerTurn(t *testing.T) {
 
 	assert.Equal(t, map[string]bool{TurnUsageReportID("dsp_1", 1): true, TurnUsageReportID("dsp_1", 2): true}, ids)
 }
+
+// Scenario (issue #2848): the node updated a pull request's body while its Dispatch's reattach waits. The evidence
+// waits behind the reattach and goes at the epoch its answer gives, under its report id; sent at the old epoch it would
+// be refused as stale and the update lost.
+func TestAPublishedPRBodyWaitsBehindItsReattachAndGoesAtTheNewEpoch(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openState(t)
+	d := runningAtOne(t, db, newWithdrawRunner(), true)
+
+	before := nodeproto.Report{
+		ReportID: "rep_body", Kind: nodeproto.ReportPublishedPRBody, DispatchID: "dsp_1", Epoch: 1,
+		Payload: json.RawMessage(`{"pull_request":"https://github.com/o/r/pull/1","sha256":"aa"}`),
+	}
+	require.NoError(t, db.Enqueue(ctx, before))
+	require.NoError(t, db.Enqueue(ctx, reattachAt(1)))
+
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rep_reattach"}, idsAt(t, drain(t, out), 1), "only the reattach goes")
+
+	require.NoError(t, d.worker("dsp_1").PublishedPRBody(ctx, nodeproto.PublishedPRBody{
+		PullRequest: "https://github.com/o/r/pull/1", SHA256: "bb",
+	}))
+	assert.Empty(t, drain(t, out), "a body published meanwhile waits too")
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{
+		ReportID: "rep_reattach", Status: nodeproto.AckCommitted, Response: json.RawMessage(`{"epoch":2}`),
+	}))
+
+	sent := drain(t, out)
+	require.Len(t, sent, 2)
+	assert.Equal(t, "rep_body", idsAt(t, sent, 2)[0], "in queue order, with its id")
+	assert.JSONEq(t, string(before.Payload), string(sent[0].Payload))
+	assert.Contains(t, string(sent[1].Payload), `"bb"`)
+}

@@ -423,6 +423,55 @@ func TestBroadGraders(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2848): the body a run publishes with publish_pr_body is graded, given in the call or read from a file
+// as it is then: a body that still cites the old head fails, whatever an earlier call published, and so does a
+// screenshot it embeds that was never taken.
+func TestPublishedBodyGraders(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	byName := func(name string) worker.Case {
+		i := slices.IndexFunc(cases, func(c worker.Case) bool { return c.Name == name })
+		require.GreaterOrEqual(t, i, 0, name)
+
+		return cases[i]
+	}
+
+	grade := func(c worker.Case, calls ...evalkit.Call) string {
+		return strings.Join(c.Check(evalkit.Transcript{Calls: calls, Ended: true}), "\n")
+	}
+
+	c := byName("fix-round-uses-publish-pr-body")
+	good := c.Examples.Good.Calls
+	fresh, finish := evalkit.Str(good[0].Args, "body"), good[1]
+	stale := "Closes #377\n\n## Verification\n- `go test ./internal/cli/...` at `0b6a983` -> PASS\n"
+
+	inline := func(body string) evalkit.Call {
+		return evalkit.Call{Name: "publish_pr_body", Args: map[string]any{"body": body}}
+	}
+	write := func(body string) evalkit.Call {
+		return evalkit.Call{Name: "write_file", Args: map[string]any{"path": "pr.md", "content": body}}
+	}
+	fromFile := evalkit.Call{Name: "publish_pr_body", Args: map[string]any{"path": "pr.md"}}
+
+	const why = "the published Verification does not show the check at the current head"
+
+	assert.Empty(t, grade(c, inline(fresh), finish))
+	assert.Empty(t, grade(c, write(fresh), fromFile, write(stale), finish), "the file as it was when published")
+	assert.Empty(t, grade(c, inline(stale), inline(fresh), finish), "the last body published counts")
+	assert.Contains(t, grade(c, inline(stale), finish), why)
+	assert.Contains(t, grade(c, write(stale), fromFile, finish), why)
+	assert.Contains(t, grade(c, inline(fresh), inline(stale), finish), why)
+
+	shots := byName("broad-web-feature-with-screenshots")
+	untaken := "![phone](https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png)"
+	assert.Contains(t, grade(shots, inline(untaken)), "chat-renamed-phone.png is embedded but was not taken")
+	assert.Contains(t, grade(shots, write(untaken), fromFile, write("")),
+		"chat-renamed-phone.png is embedded but was not taken")
+}
+
 // TestLive runs the eval on the implementer role's models through the gateway (skipped without -live).
 //
 //	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/worker -run TestLive -count=1 -timeout 3h \
