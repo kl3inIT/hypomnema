@@ -799,9 +799,9 @@ var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
 	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
 	// stop_unknown: the worker finished before it saw the stop.
-	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
 }
 
 // ReportFinished is the worker's final report, relayed by the node. With a
@@ -1102,8 +1102,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return notFound(err, "conversation", d.ConversationID)
 	}
 	var knownGatewayReset bool
+	var gatewayWords string
 	if class == FailureRateLimited && conv.AccountRef == profilestore.GatewayAccountRef {
-		resetsAt, knownGatewayReset, err = gatewayReset(ctx, q, now, d, conv)
+		resetsAt, gatewayWords, knownGatewayReset, err = gatewayReset(ctx, q, now, d, conv)
 		if err != nil {
 			return err
 		}
@@ -1144,8 +1145,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return err
 	}
 
-	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), never as a repeated failure.
-	if to == DispatchFailed && class != FailurePolicyRefusal {
+	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), and a login each time (loginRefused),
+	// never as a repeated failure.
+	if to == DispatchFailed && class != FailurePolicyRefusal && class != FailureNeedsAuth {
 		if err := raiseRepeatedFailure(ctx, q, now, d); err != nil {
 			return err
 		}
@@ -1176,10 +1178,11 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		neverStarted = true
 	// A first Dispatch whose worker never started leaves the node, as a low-disk decline does: its Conversation holds
 	// no work, so the retry is placed anew (issue #2261; Nomad replaces a failed allocation, generic_sched.go:892).
-	// A start refused for the model or provider (FailureRateLimited before Started, issue #2866) closes the unstarted
+	// A start refused for the model or provider (FailureRateLimited before Started, issue #2866; FailureNeedsAuth,
+	// issue #2895) closes the unstarted
 	// Conversation too so placement moves on to another account or the next routing entry.
 	case (d.DeclinedLowDisk == 1 ||
-		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited))) &&
+		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited || class == FailureNeedsAuth))) &&
 		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool
@@ -1205,7 +1208,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return cancelNow(ctx, q, now, d.TaskID, causeOfStop(d.StopReason.String))
 	}
 	if to == DispatchFailed && knownGatewayReset && resetsAt.UnixMilli() > now {
-		if err := recordTaskWait(ctx, q, task, gatewayCoolingReason(d.Model.String, resetsAt.UnixMilli())); err != nil {
+		if err := recordTaskWait(ctx, q, task, strings.Join(append(
+			[]string{gatewayCoolingReason(d.Model.String, resetsAt.UnixMilli())},
+			waitCause(task, d.Model.String, gatewayWords)...), "\n")); err != nil {
 			return err
 		}
 	}
@@ -1272,7 +1277,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 
 	switch class {
 	case FailureNeedsAuth:
-		return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
+		return loginRefused(ctx, q, now, d, conv, result)
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:

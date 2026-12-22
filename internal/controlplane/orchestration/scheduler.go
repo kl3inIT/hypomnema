@@ -253,6 +253,17 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	host := hostOf(run, task)
 	r = p.sized(r, host)
 
+	if len(r.chain) > 0 && !task.Runtime.Valid && !task.Model.Valid {
+		entry := r.chain[r.chainIndex]
+		logins, err := refusedLoginsOfTask(ctx, q, task)
+		if err != nil {
+			return err
+		}
+		if p.loginStillRefused(r, logins[entry]) {
+			r.loginRefused, r.handoffFrom, r.handoffReason = true, entryName(entry), ChainHandoffNeedsAuth
+		}
+	}
+
 	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
 		return err
@@ -293,7 +304,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			if first == "" || (first == ReasonUsageLimit && !heldUsageLimit) {
 				first = heldReason
 			}
-			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
+			lines := append(p.causeOfWait(task, r), p.withOwnLine(task, r, true, first, tried, earlier)...)
+			shown, err := chainWait(ctx, q, task, first, lines)
 			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
 			}
@@ -312,13 +324,17 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			!(r.gateway && p.freedSince(r.freedBy(), r.gatewayObserved)) &&
 			!(!r.gateway && p.hasUntriedFreeAccount(r.runtime, r.model, r.rateLimitTriedAccounts))
 		// An entry whose Dispatch ended worker_error lately is skipped by the Tasks of its role and kind (issue #1997).
-		exhausted = exhausted || p.failedEntryUntil(r) != 0
+		exhausted = exhausted || p.failedEntryUntil(r) != 0 || r.loginRefused
 		triedBackup := false
 		if exhausted && len(r.chain) > 0 {
 			triedBackup = true
-			spec, r, _, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
+			var why string
+			spec, r, why, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
 			if err != nil {
 				return err
+			}
+			if r.loginRefused {
+				reason = why // it is not placed on its own entry, so this is why it waits
 			}
 		}
 
@@ -326,7 +342,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// An entry whose Dispatch failed lately is not placed again by a Task no backup took: it waits there, as it
 			// does for a cooling account (issue #1997).
 			pinned := task.Runtime.Valid || task.Model.Valid
-			if pinned || p.failedEntryUntil(r) == 0 {
+			if !r.loginRefused && (pinned || p.failedEntryUntil(r) == 0) {
 				spec, reason, err = placeTask(ctx, q, p, task, &r, host.asking(r), avoided)
 				if err != nil {
 					return err
@@ -370,7 +386,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			}
 
 			if spec == nil {
-				cooling := p.gatewayCoolingUntil(r) != 0
+				cooling := p.gatewayCoolingUntil(r) != 0 && !r.loginRefused
 				if full {
 					// Its own entry frees when one of its workers ends, whatever its chain found.
 					reason = p.fullReason(r)
@@ -385,8 +401,17 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 						shown = gatewayCoolingReason(r.model, wait.until)
 					}
 				}
-				if triedChain || triedBackup || len(tried) > 0 {
-					lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
+				if r.loginRefused {
+					shown = ReasonLoginRequired
+					tried = append(tried, entryName(r.chain[r.chainIndex])+loginSkipped)
+				}
+				var cause []string
+				if cooling || shown == ReasonAccountsCooling || shown == ReasonUsageLimit ||
+					shown == ReasonLoginRequired || shown == ReasonNoAccount {
+					cause = p.causeOfWait(task, r)
+				}
+				if triedChain || triedBackup || len(tried) > 0 || len(cause) > 0 {
+					lines := append(cause, p.withOwnLine(task, r, held && !stale, shown, tried, earlier)...)
 					if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
 						return err
 					}
@@ -1079,6 +1104,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	if err != nil {
 		return nil, r, err
 	}
+	logins, err := refusedLogins(ctx, q, task, last)
+	if err != nil {
+		return nil, r, err
+	}
 	exhausted, err := exhaustedRateLimitEntries(ctx, q, last, len(r.chain))
 	if err != nil {
 		return nil, r, err
@@ -1100,6 +1129,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		}
 		if err != nil {
 			return nil, r, err
+		}
+		if p.loginStillRefused(earlier, logins[r.chain[index]]) {
+			*tried = append(*tried, name+loginSkipped)
+			continue
 		}
 		earlier = p.sized(earlier, host)
 		// The Task's last rate limit came after the entry's: a rest of the entry that ended since is news to it, as an

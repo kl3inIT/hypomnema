@@ -53,6 +53,15 @@ test("a Task waiting on its chain says its own reason first, then each other ent
   expect(waitingText("no_account\nb/two: no node or account fits")).toBe(
     "Waiting: no account can run its agent",
   )
+  // A Task that names its model says the provider's words and that nothing else runs it (issue #2895).
+  const pinned =
+    "no account free for opencode-go/deepseek-v4-pro until 2026-12-22T15:05:14Z\n" +
+    "opencode-go/deepseek-v4-pro: This OpenCode Go model is hosted outside Europe and the United States.\n" +
+    "opencode-go/deepseek-v4-pro: the Task names this model, so no other runs it"
+  expect(waitingText(pinned)).toBe(
+    "Waiting: no account free for opencode-go/deepseek-v4-pro until 2026-12-22T15:05:14Z",
+  )
+  expect(chainWaits(pinned)).toHaveLength(2)
   expect(chainWaits("nodes_full")).toEqual([])
   expect(chainWaits(undefined)).toEqual([])
 })

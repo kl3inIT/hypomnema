@@ -69,6 +69,9 @@ describe("a wake-up's line", () => {
     expect(wakeLine({ event: "escalation", task_id: "tsk_9", escalation: "stalled" }).text).toBe(
       "A task stalled",
     )
+    expect(wakeLine({ event: "escalation", task_id: "tsk_9", escalation: "needs_login" }).text).toBe(
+      "A task goes on without an account that needs signing in again",
+    )
     expect(
       wakeLine({
         event: "escalation",

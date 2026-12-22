@@ -163,7 +163,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		p.fullTooLong(task, current)
 	// An entry with no active account moves a Task that has not started, as a cooling one does (issue #2888).
 	noAccount := reason == ReasonNoAccount && (open || !started)
-	if until == 0 && !noAccount && !current.rateLimitExhausted && !fullTooLong {
+	if until == 0 && !noAccount && !current.rateLimitExhausted && !current.loginRefused && !fullTooLong {
 		return nil, current, reason, nil
 	}
 	if started {
@@ -180,6 +180,10 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		return nil, current, reason, err
 	}
 	refused, err := refusedVendorsOfTask(ctx, q, task.ID)
+	if err != nil {
+		return nil, current, reason, err
+	}
+	logins, err := refusedLoginsOfTask(ctx, q, task)
 	if err != nil {
 		return nil, current, reason, err
 	}
@@ -233,6 +237,10 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		}
 		backup = p.sized(backup, host)
 		if backup.runtime == current.runtime && backup.model == current.model {
+			continue
+		}
+		if p.loginStillRefused(backup, logins[entry]) {
+			*tried = append(*tried, name+loginSkipped)
 			continue
 		}
 		// An earlier entry whose rate limit kept moving is not gone back to, unless its account was freed or its rest

@@ -35,8 +35,9 @@ account and does not count. The Task's `result` names the attempts and the last 
 - `gate`: a decision the worker asked of the owner. The Task continues when the owner answers; tell the owner it
   waits. When the owner, or a review, gives the worker more to do meanwhile, send it as a follow-up (`hypomnema
   tasks follow-up`): it replaces the gate.
-- `needs_auth`: an account on a node needs a login. Tell the owner; once the owner has logged in, run
-  `hypomnema tasks reopen <task_id> --json`.
+- `needs_auth`: an account needs a login, and no other account or model of the Task's chain is left. Tell the owner;
+  once the owner has logged in, run `hypomnema tasks reopen <task_id> --json`. (An escalation `needs_login` is
+  another matter: the Task went on by itself; only tell the owner which account needs a login.)
 - `policy_refusal`: the provider refused the worker's request for its safety policy. Tell the owner what the
   wake-up gives: the provider's message, the Task, the model, the account and the provider's access page. Do not
   reopen the Task, create a replacement or reword the work to get past the refusal; only the owner can let it

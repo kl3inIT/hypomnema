@@ -163,7 +163,13 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.
 - **Account refusal and verification.** `claude_refused.go` and orchestration's `account_refused.go` /
   `account_verification.go` isolate policy refusals and account-level blocks from transient errors so bad accounts are
-  taken out of rotation instead of retried in a loop.
+  taken out of rotation instead of retried in a loop. A disabled organization is read on a 400 as on a 403 (issue
+  #2895).
+- **A refusal of one model rests that model, not the account** (issue #2895). Claude's 429 "Usage credits are required
+  for this model" (`claudeNeedsCredits`, code `billing`) and OpenCode Go's 400 for a model hosted outside the allowed
+  regions (`openCodeRegionText`, code `auth`) rest the model on that account for an hour (`restModel`); the account
+  serves its other models, and the resting one is not asked again meanwhile. An answer whose adapter read `auth` or
+  `billing` sends the request to the next account whatever its status.
 
 ## Usage ledger and pricing
 

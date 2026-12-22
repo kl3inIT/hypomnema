@@ -35,16 +35,16 @@ func gatewayRoute(ctx context.Context, q *store.Queries, runtime, model string) 
 
 func gatewayReset(
 	ctx context.Context, q *store.Queries, now int64, d store.Dispatch, conv store.Conversation,
-) (resetAt *time.Time, known bool, err error) {
+) (resetAt *time.Time, words string, known bool, err error) {
 	route, err := gatewayRoute(ctx, q, conv.Runtime, d.Model.String)
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	fact, err := q.GetGatewayModelCooling(ctx, store.GetGatewayModelCoolingParams{
 		Route: route, Model: d.Model.String,
 	})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, fmt.Errorf("reading cooldown of gateway model %s: %w", d.Model.String, err)
+		return nil, "", false, fmt.Errorf("reading cooldown of gateway model %s: %w", d.Model.String, err)
 	}
 
 	until := now + RateLimitCooldown.Milliseconds()
@@ -54,11 +54,15 @@ func gatewayReset(
 	}
 	reset := time.UnixMilli(until)
 
-	return &reset, known, nil
+	return &reset, fact.Reason, known, nil
 }
 
-// storedWait is a time until which no account served a model, and when that was found (issue #1424).
-type storedWait struct{ until, observed int64 }
+// storedWait is a time until which no account served a model, when that was found (issue #1424), and why in the
+// provider's words or the gateway's (issue #2895).
+type storedWait struct {
+	until, observed int64
+	words           string
+}
 
 // gatewayCoolingUntil is until when a Task waits for the gateway's model: the time the gateway stored for the model
 // and the reset of the Task's last rate-limited Dispatch, 0 when it need not wait.
@@ -136,5 +140,46 @@ func gatewayCoolingReason(model string, until int64) string {
 	return fmt.Sprintf("no account free for %s until %s", model, millis(until).Format(time.RFC3339))
 }
 
-// pinnedWait is why a Task that names its model waits for it rather than going down a chain (issue #2895).
-const pinnedWait = "the Task names this model, so no other runs it"
+// Why a Task that names its model or runtime waits for it rather than going down a chain (issue #2895).
+const (
+	pinnedWait        = "the Task names this model, so no other runs it"
+	pinnedRuntimeWait = "the Task names this runtime, so no other runs it"
+)
+
+// waitCause is the lines that say why a Task waits for a model: the words the wait was found with, on one line, and
+// that the Task may run on nothing else.
+func waitCause(task store.Task, name, words string) []string {
+	var lines []string
+	if words = OffReason(words); words != "" {
+		lines = append(lines, name+": "+words)
+	}
+	switch {
+	case task.Model.Valid:
+		lines = append(lines, name+": "+pinnedWait)
+	case task.Runtime.Valid:
+		lines = append(lines, name+": "+pinnedRuntimeWait)
+	}
+	return lines
+}
+
+// causeOfWait is waitCause for the entry a Task waits on, from what this pass found.
+func (p *placement) causeOfWait(task store.Task, r resolved) []string {
+	var words string
+	if r.gateway {
+		if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > p.now {
+			words = wait.words
+		}
+	} else if task.Runtime.Valid || task.Model.Valid {
+		// Its only accounts are its entry's: the words the first resting one was refused with.
+		for _, a := range p.accounts {
+			if !workerAccount(r.runtime, a) {
+				continue
+			}
+			if _, _, reason, ok := p.accountCoolingFor(r.runtime, a.ID, r.model); ok {
+				words = reason
+				break
+			}
+		}
+	}
+	return waitCause(task, or(r.model, r.runtime), words)
+}

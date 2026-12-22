@@ -258,6 +258,9 @@ type resolved struct {
 	// accounts on the same entry are still preferred (issue #2866).
 	rateLimitExhausted     bool
 	rateLimitTriedAccounts map[string]bool
+	// loginRefused says the login of this chain entry was refused in the Task's attempts in a row, and no account of
+	// it was signed in since, so the Task runs on any other entry (issue #2895).
+	loginRefused bool
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {

@@ -350,7 +350,8 @@ func TestCodexStreamUsageLimitDoesNotLoop(t *testing.T) {
 					require.Equal(t, http.StatusTooManyRequests, refused.Code)
 					assert.Equal(t, fmt.Sprint(int(scenario.wait.Seconds())), refused.Header().Get("Retry-After"))
 					require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
-					wantReason := "no account free for " + dispatch.Model + " until " + reset.Format(time.RFC3339)
+					wantReason := "no account free for " + dispatch.Model + " until " + reset.Format(time.RFC3339) +
+						"\n" + dispatch.Model + ": " + pinnedRuntimeWait
 					assert.Equal(t, wantReason, w.task(task.ID).WaitingReason)
 				} else {
 					require.Empty(t, created, "at %s", minute)

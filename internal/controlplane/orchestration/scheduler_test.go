@@ -487,7 +487,8 @@ func TestUnplaceableTaskIsEscalatedOnce(t *testing.T) {
 	require.Len(t, out.Escalations, 2)
 	assert.Equal(t, ReasonNoNode, out.Escalations[0].Reason)
 	assert.Equal(t, ReasonNoAccount, out.Escalations[1].Reason)
-	assert.Equal(t, []string{ReasonNoNode, ReasonNoAccount}, waiting(w, w.run.ID, "a", "g"),
+	assert.Equal(t, []string{ReasonNoNode, ReasonNoAccount + "\npi: " + pinnedRuntimeWait},
+		waiting(w, w.run.ID, "a", "g"),
 		"each Task says why it waits")
 	assert.Equal(t, []string{"escalation a unplaceable", "escalation g unplaceable"}, w.events(before, EventFilter{}))
 

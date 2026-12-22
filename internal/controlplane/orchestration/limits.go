@@ -67,7 +67,10 @@ const (
 	// rests an Antigravity account for the same words (modelgateway antigravityQuotaWait, from omp and the opencode
 	// plugin; antigravitySuspended, from 9router-go).
 	UsageLimitCooldown = 30 * time.Minute
-	SuspendedCooldown  = 24 * time.Hour
+	// NeedsAuthCooldown is how long a worker's account whose sign-in was refused rests when its Task goes on without
+	// it: the hour the gateway rests one (modelgateway quotaCooldown; issue #2895).
+	NeedsAuthCooldown = time.Hour
+	SuspendedCooldown = 24 * time.Hour
 	// RateLimitEntryRetries: consecutive rate_limited Dispatches on the same
 	// chain entry before the scheduler advances to the next entry instead of
 	// retrying it again when its reset passes (issue #1827). From:

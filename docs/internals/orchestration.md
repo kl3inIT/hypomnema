@@ -163,8 +163,22 @@ worker itself.
   does not refuse Claude. A retry after a refusal picks a free account not yet tried in the streak before one that was. A never-started first Conversation closes
   `never_started`, while a follow-up refused at startup on a live Conversation hands off in the same worktree to
   preserve prior work; `not_before` is skipped for non-gateway accounts, untried free accounts on the same entry are
-  preferred before advancing down the chain, and `failure_count` does not rise. Existing `needs_auth` reports keep
-  `blocked:needs_auth`, and ordinary startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+  preferred before advancing down the chain, and `failure_count` does not rise. Ordinary
+  startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+- **A refused login moves the Task on; it blocks only when nothing is left** (issue #2895, `login_fallback.go`). A
+  Dispatch that ends `needs_auth` under an account of its own (`agy`) rests that account for `auth`
+  (`NeedsAuthCooldown`, 1h, still in use), and the Task goes to another account of the same entry, a pinned Task
+  included, else down its chain. Through the gateway, which had already tried every account of the entry, the entry is
+  skipped by placement (`refusedLogins`, "skipped, its login was refused") until an account of it is signed in, added
+  or turned on (`freedSince`) or the owner reopens the Task, which starts its attempts again. Any other entry counts as
+  left, an earlier or a resting one too. The Task blocks with `needs_auth`, its event naming the message, the model and
+  the account, when no account or entry is left (`leftAfterLogin`), at `MaxTaskAttempts`, or once a request to a
+  service was approved for it. When it moves on, the escalation `needs_login` still tells the owner which account needs
+  a login; it is never a `repeated_failure`.
+- **A waiting Task says the cause in words** (issue #2895). `gateway_model_cooling.reason` keeps the provider's words
+  (or `egress node unreachable`, `model circuit breaker open`); the waiting reason puts them on the line after its
+  first (`waitCause`), and for a Task that names its model or runtime a line saying that nothing else runs it: a
+  pinned Task never leaves its model.
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
   that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as

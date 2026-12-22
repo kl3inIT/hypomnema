@@ -366,3 +366,42 @@ func TestAPinnedTaskBlocksOnALoginWithTheCause(t *testing.T) {
 	assert.Contains(t, wakeText(store.Event{Kind: last.Kind, RunID: last.RunID, TaskID: last.TaskID,
 		Payload: last.Payload}), loginWords)
 }
+
+// Scenario (issue #2895): the node was silent, so its Dispatch is unknown, when its worker ends on a refused login. The
+// report settles it and the Task moves on, as every other failure class does; it was refused, and the Task stood still.
+func TestALoginReportedAfterTheNodeWasSilentMovesTheTask(t *testing.T) {
+	t.Parallel()
+
+	w := unusableWorld(t)
+	w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "work"})
+	first := w.next()
+	c := w.begin(first.ID)
+	w.advance(LeaseDuration + time.Second)
+	_, err := w.s.Reap(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, DispatchUnknown, w.dispatchOf(first.ID).Status)
+
+	w.endsNeedsAuth(c)
+	assert.Equal(t, unusableSecond, w.next().Model)
+}
+
+// Scenario (issue #2895): the owner is told which account needs a login, in the provider's words, though its Task goes
+// on and nothing blocks.
+func TestTheWakeNamesTheAccountThatNeedsALogin(t *testing.T) {
+	t.Parallel()
+
+	w, accounts, _ := newAgyOpusWorld(t, 2)
+	task := w.tasks(NewTask{Ref: "a", Kind: "narrow", Spec: "work"})[0]
+	w.endsNeedsAuth(w.begin(w.next().ID))
+
+	var texts []string
+	for _, e := range w.taskEvents(task.ID) {
+		if text := wakeText(e); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	require.Len(t, texts, 1)
+	assert.Contains(t, texts[0], accounts[0].ID)
+	assert.Contains(t, texts[0], loginWords)
+	assert.Contains(t, texts[0], "needs a login")
+}
