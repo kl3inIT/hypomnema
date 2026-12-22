@@ -878,6 +878,35 @@ func TestClassifyError_429ThreeWay(t *testing.T) {
 		assert.Equal(t, 5*time.Hour+18*time.Minute+24*time.Second, f.RetryAfter)
 	})
 
+	// A wait of MinResetCountdown or more reads as the allowance countdown only when Google does not say the model
+	// is out of capacity (issue #2863).
+	for _, tc := range []struct {
+		name    string
+		headers http.Header
+		body    string
+	}{
+		{
+			name: "capacity reason with 300s RetryInfo",
+			body: `{"error":{"code":429,"message":"No capacity available","details":[` +
+				`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"},` +
+				`{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"300s"}]}}`,
+		},
+		{
+			name:    "high demand with 300s Retry-After",
+			headers: http.Header{"Retry-After": []string{"300"}},
+			body:    `{"error":{"code":429,"message":"gemini-4-hydrogen is currently experiencing high demand"}}`,
+		},
+	} {
+		t.Run(tc.name+" is model overload", func(t *testing.T) {
+			t.Parallel()
+
+			f := ClassifyError(429, tc.headers, []byte(tc.body), "gemini-4-hydrogen")
+			assert.Equal(t, ClassModelOverloaded, f.Class)
+			assert.False(t, f.CoolAccount)
+			assert.Equal(t, 300*time.Second, f.RetryAfter)
+		})
+	}
+
 	t.Run("burst with Retry-After header", func(t *testing.T) {
 		t.Parallel()
 
