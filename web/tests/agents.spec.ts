@@ -766,7 +766,12 @@ test("a refused save says why, and a saved one becomes the next version", async 
 
 // Scenario (issue #2874): the gateway's table cannot be read, so the page says so and offers no save, as a model
 // could not be put under its provider; read again, the editor is there.
-test("an agent is not edited while the gateway's catalog cannot be read", async ({ page }) => {
+test("an agent is not edited while the gateway's catalog cannot be read", async ({
+  page,
+}, info) => {
+  await page.setViewportSize(
+    info.project.name === "phone" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+  )
   await fakeServer(page)
   let fail = true
   await page.route("**/api/v1/gateway/models", (route) =>
