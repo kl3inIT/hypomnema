@@ -38,7 +38,9 @@ func TestTheNodeSaysWhenItConnectsAndWhy(t *testing.T) {
 		case 1:
 			http.Error(w, "starting", http.StatusServiceUnavailable)
 		case 2:
-			_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+			if err := json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.Error(w, "revoked", http.StatusUnauthorized)
 		}

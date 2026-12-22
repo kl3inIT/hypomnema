@@ -34,7 +34,9 @@ func TestAVendorsCallLeavesThroughTheAccountsNode(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "a", "refresh_token": "r"})
+		if err := json.NewEncoder(w).Encode(map[string]string{"access_token": "a", "refresh_token": "r"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

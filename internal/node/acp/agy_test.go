@@ -1946,13 +1946,15 @@ func TestAnAgyWorkerReceivesMCPToolResultImage(t *testing.T) {
 			mu.Unlock()
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"content": []map[string]any{
 					{"type": "text", "text": "captured screen"},
 					{"type": "image", "data": wantB64, "mimeType": "image/png"},
 				},
 				"isError": false,
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

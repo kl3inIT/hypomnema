@@ -149,7 +149,7 @@ func TestTriageCheckLarkGmailMeetingsAndDecisions(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/search"):
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[],"has_more":false}}`))
 		case strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages"):
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{
 					"items": []map[string]any{
@@ -163,7 +163,9 @@ func TestTriageCheckLarkGmailMeetingsAndDecisions(t *testing.T) {
 					},
 					"has_more": false,
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -175,16 +177,18 @@ func TestTriageCheckLarkGmailMeetingsAndDecisions(t *testing.T) {
 		case r.URL.Path == "/gmail/v1/users/me/messages":
 			_, _ = w.Write([]byte(`{"messages":[{"id":"m1"},{"id":"m2"}]}`))
 		case r.URL.Path == "/gmail/v1/users/me/messages/m1":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"id": "m1", "threadId": "th1", "labelIds": []string{"INBOX"},
 				"internalDate": "1796356500000", "snippet": "need quote",
 				"payload": map[string]any{"headers": []map[string]string{
 					{"name": "From", "value": "client@example.com"},
 					{"name": "Subject", "value": "Quote"},
 				}},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case r.URL.Path == "/gmail/v1/users/me/messages/m2":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"id": "m2", "threadId": "th2", "labelIds": []string{"INBOX"},
 				"internalDate": "1796356500000", "snippet": "weekly digest",
 				"payload": map[string]any{"headers": []map[string]string{
@@ -192,9 +196,11 @@ func TestTriageCheckLarkGmailMeetingsAndDecisions(t *testing.T) {
 					{"name": "Subject", "value": "Digest"},
 					{"name": "List-Unsubscribe", "value": "<mailto:u@example.com>"},
 				}},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case r.URL.Path == "/gmail/v1/users/me/threads/th1":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"messages": []map[string]any{{
 					"id": "m1", "threadId": "th1", "labelIds": []string{"INBOX"}, "snippet": "thanks!",
 					"payload": map[string]any{"headers": []map[string]string{
@@ -202,7 +208,9 @@ func TestTriageCheckLarkGmailMeetingsAndDecisions(t *testing.T) {
 						{"name": "Subject", "value": "Quote"},
 					}},
 				}},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -338,13 +346,19 @@ func TestTriageCheckGmailDecisionSortsByInternalDate(t *testing.T) {
 	gmailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/gmail/v1/users/me/messages":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"messages": []map[string]string{{"id": "m54", "threadId": "th_sort"}},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/gmail/v1/users/me/messages/m54":
-			_ = json.NewEncoder(w).Encode(threadMsgs[0])
+			if err := json.NewEncoder(w).Encode(threadMsgs[0]); err != nil {
+				t.Error(err)
+			}
 		case "/gmail/v1/users/me/threads/th_sort":
-			_ = json.NewEncoder(w).Encode(map[string]any{"messages": threadMsgs})
+			if err := json.NewEncoder(w).Encode(map[string]any{"messages": threadMsgs}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}

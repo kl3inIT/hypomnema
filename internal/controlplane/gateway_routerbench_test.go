@@ -92,7 +92,7 @@ func TestGatewayRouterBenchCLI(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": "opencode-free/jev-1.13-free",
 				"answers": map[string]any{
 					"difficulty": map[string]any{
@@ -101,7 +101,9 @@ func TestGatewayRouterBenchCLI(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string `json:"model"`
@@ -123,13 +125,15 @@ func TestGatewayRouterBenchCLI(t *testing.T) {
 					}
 				}
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
 				"choices": []map[string]any{
 					{"message": map[string]any{"role": "assistant", "content": reply}},
 				},
 				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -249,9 +253,11 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"error": map[string]any{"message": "upstream rejected state: " + body.State["message"]},
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer fakeDecisionUpstream.Close()
 
@@ -635,7 +641,7 @@ func TestGatewayRouterBenchContextAndHistoryCapped(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": "opencode-free/jev-1.13-free",
 				"answers": map[string]any{
 					"difficulty": map[string]any{
@@ -644,7 +650,9 @@ func TestGatewayRouterBenchContextAndHistoryCapped(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string        `json:"model"`
@@ -668,13 +676,15 @@ func TestGatewayRouterBenchContextAndHistoryCapped(t *testing.T) {
 				cheapMsgs = req.Messages
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
 				"choices": []map[string]any{
 					{"message": map[string]any{"role": "assistant", "content": reply}},
 				},
 				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -743,7 +753,7 @@ func TestGatewayRouterBenchToolTurnsCountedApart(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": "opencode-free/jev-1.13-free",
 				"answers": map[string]any{
 					"difficulty": map[string]any{
@@ -752,7 +762,9 @@ func TestGatewayRouterBenchToolTurnsCountedApart(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string `json:"model"`
@@ -782,13 +794,15 @@ func TestGatewayRouterBenchToolTurnsCountedApart(t *testing.T) {
 				sawToolInCheap.Store(true)
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
 				"choices": []map[string]any{
 					{"message": map[string]any{"role": "assistant", "content": reply}},
 				},
 				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -857,7 +871,7 @@ func TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": "opencode-free/jev-1.13-free",
 				"answers": map[string]any{
 					"difficulty": map[string]any{
@@ -866,7 +880,9 @@ func TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string `json:"model"`
@@ -900,13 +916,15 @@ func TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory(t *testing.T) {
 				}
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
 				"choices": []map[string]any{
 					{"message": map[string]any{"role": "assistant", "content": reply}},
 				},
 				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -986,7 +1004,7 @@ func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *tes
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": "opencode-free/jev-1.13-free",
 				"answers": map[string]any{
 					"difficulty": map[string]any{
@@ -995,7 +1013,9 @@ func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *tes
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string `json:"model"`
@@ -1020,13 +1040,15 @@ func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *tes
 			} else if gotSystemPrompt == "" && len(req.Messages) > 0 && req.Messages[0].Role == "system" {
 				gotSystemPrompt = req.Messages[0].Content
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
 				"choices": []map[string]any{
 					{"message": map[string]any{"role": "assistant", "content": reply}},
 				},
 				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -1127,7 +1149,7 @@ func TestGatewayRouterBenchRefusesNonBenchmarkKey(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
 					"difficulty": map[string]any{
 						"choice":        "easy",
@@ -1135,13 +1157,17 @@ func TestGatewayRouterBenchRefusesNonBenchmarkKey(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model":   "claude-sonnet-5-5",
 				"choices": []map[string]any{{"message": map[string]any{"content": "[[SAME]]"}}},
 				"usage":   map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

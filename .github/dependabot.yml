@@ -36,6 +36,10 @@ updates:
       # which the exports of 0.53 and later refuse); Omnara stays on 0.52 too. Taken again once monaco-yaml follows.
       - dependency-name: "monaco-editor"
         versions: [">=0.53.0"]
+      # jsdom 31.3 moved the bindings through which Vitest reads a jsdom Blob, so uploads fail in tests
+      # (vitest-dev/vitest#12288). Remove once the Vitest in use has its fix (vitest-dev/vitest#12353).
+      - dependency-name: "jsdom"
+        versions: [">=31.3.0"]
   - package-ecosystem: npm
     # pi, the coordinator on the server; a new version is installed by running deploy/coordinator/setup-coordinator.sh.
     directory: /deploy/coordinator

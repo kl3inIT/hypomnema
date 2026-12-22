@@ -974,7 +974,7 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/systemone":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
 					"difficulty": map[string]any{
 						"choice":        "easy",
@@ -982,7 +982,9 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 					},
 				},
 				"usage": map[string]any{"cost": 0.0},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1/chat/completions":
 			var req struct {
 				Model    string `json:"model"`
@@ -1003,18 +1005,20 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 						reply = "[[A_CLEARLY_BETTER]]"
 					}
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				if err := json.NewEncoder(w).Encode(map[string]any{
 					"model":   req.Model,
 					"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
 					"usage":   map[string]any{"cost": 0.0},
-				})
+				}); err != nil {
+					t.Error(err)
+				}
 
 				return
 			}
 
 			// Return usage with no explicit cost, 1,000,000 prompt tokens of which 800,000 are cache_read and
 			// 100,000 are cache_write, plus 100,000 completion tokens.
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"model":   "claude-sonnet-4-6",
 				"choices": []map[string]any{{"message": map[string]any{"content": "ok"}}},
 				"usage": map[string]any{
@@ -1023,7 +1027,9 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 					"prompt_tokens_details":       map[string]any{"cached_tokens": 800_000},
 					"cache_creation_input_tokens": 100_000,
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
