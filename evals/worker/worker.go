@@ -608,7 +608,7 @@ func (c Case) publishedBodies(calls []evalkit.Call) []string {
 		if call.Name == "publish_pr_body" {
 			body := evalkit.Str(call.Args, "body")
 			if p := evalkit.Str(call.Args, "path"); p != "" {
-				body, _ = sh.Read(p)
+				body, _ = sh.WorktreeFile(p)
 			}
 
 			out = append(out, body)

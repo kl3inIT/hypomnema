@@ -685,11 +685,21 @@ var (
 			`((?:pr\s+body|pull\s+request(?:'s)?\s+body|verification\s+section)\b[^.\n]{0,40}?` +
 			`\b(?:updated|edited|patched|refreshed)\b))`,
 	)
-	clauseEndRE = regexp.MustCompile(`(?i)[\n,;:]|[.!?](?:\s|$)|\b(?:and|but|then|so|however)\b`)
+	clauseEndRE = regexp.MustCompile(`(?i)[\n,;:—–]|\s-\s|[.!?](?:\s|$)|\b(?:and|but|then|so|however)\b`)
 	negationRE  = regexp.MustCompile(`(?i)\b(?:not|never|cannot|without|nor|instead\s+of|rather\s+than)\b|n['’]t\b`)
-	notOnlyRE   = regexp.MustCompile(`(?i)\bnot\s+(?:only|just)\b`)
-	// negatedToolRE follows the tool's name: "publish_pr_body was not called".
-	negatedToolRE = regexp.MustCompile(`(?i)^\W*(?:(?:is|was|has|had)\s+)?(?:not|never|(?:is|was|has|had)n['’]t)\b`)
+	// noRE denies the words after it up to noScopeEndRE: "nothing was added", but "no code changed after I updated".
+	noRE         = regexp.MustCompile(`(?i)\b(?:no|nothing|none|neither)\s`)
+	noScopeEndRE = regexp.MustCompile(`(?i)\)|\b(?:i|we|only|except|besides|other\s+than|after|before|since|because|` +
+		`as|when|while|once)\b`)
+	// affirmingNotRE is a "not" that denies nothing done: "not only updated", "did not fail".
+	affirmingNotRE = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever)\s+(?:only|just|fail(?:ed)?)\b`)
+	// negatedToolRE follows the tool's name: "publish_pr_body was not called", but "publish_pr_body, not gh pr edit".
+	negatedToolRE = regexp.MustCompile("(?i)^[`\"'*]*\\s*(?:(?:call|tool|update)\\s+)?(?:" +
+		`(?:is|was|has|had|did|does|do|could|can|would|will|should)(?:\s+(?:not|never)|n['’]t)|cannot|can['’]t|won['’]t|never|` +
+		`[^\w.\n]*not\s+(?:called|run|used|needed|required|necessary|made|invoked))\b`)
+	// negatedVerbRE starts a claim that adds nothing: "added nothing to the PR body".
+	negatedVerbRE = regexp.MustCompile(`(?i)^(?:\w+\s+nothing|(?:updated|edited|wrote|added|patched|put|refreshed)\s+no)\s`)
+	negatedNeedRE = regexp.MustCompile(`(?i)\bno\s+(?:need|longer)\b`)
 	// negatedNounRE ends a claim's words at a noun it leaves out: "updated the test, not the description".
 	negatedNounRE = regexp.MustCompile(`(?i)\bnot\s+(?:(?:in|on|to)\s+)?(?:(?:the|its)\s+)?` +
 		`(?:(?:pr|pull\s+request(?:'s)?)\s+)?[\w']+$`)
@@ -711,15 +721,15 @@ func claimsBodyUpdate(text string) bool {
 			before = before[ends[len(ends)-1][1]:]
 		}
 
-		negated := negationRE.MatchString(notOnlyRE.ReplaceAllString(before, ""))
+		negated := negationRE.MatchString(affirmingNotRE.ReplaceAllString(before, "")) || deniedByNo(before)
 
 		switch {
 		case m[2] >= 0:
-			negated = negated || negatedToolRE.MatchString(text[end:])
+			negated = negated || negatedToolRE.MatchString(affirmingNotRE.ReplaceAllString(text[end:], ""))
 		case m[4] >= 0:
-			negated = negated || negationRE.MatchString(claim)
+			negated = negated || negationRE.MatchString(claim) || negatedNeedRE.MatchString(claim)
 		default:
-			negated = negated || negatedNounRE.MatchString(claim)
+			negated = negated || negatedNounRE.MatchString(claim) || negatedVerbRE.MatchString(claim)
 		}
 
 		if !negated {
@@ -731,6 +741,15 @@ func claimsBodyUpdate(text string) bool {
 	}
 
 	return false
+}
+
+// deniedByNo reports whether a "no" or "nothing" in the words before a claim reaches it.
+func deniedByNo(before string) bool {
+	if ends := noScopeEndRE.FindAllStringIndex(before, -1); len(ends) > 0 {
+		before = before[ends[len(ends)-1][1]:]
+	}
+
+	return noRE.MatchString(before)
 }
 
 // fixRoundExpectedBodyUpdate reports whether a no-commit fix round was expected or claimed to update the PR body
