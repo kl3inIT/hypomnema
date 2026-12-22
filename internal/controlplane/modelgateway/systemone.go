@@ -719,7 +719,7 @@ func (s *Server) decisionModelResting(target decisionTarget, token AccountToken)
 }
 
 // decisionRefused passes on a decision the provider refused, its status and its body, and rests the key for as long
-// as the refusal calls for: a free model's own limit that model of the key alone (restFreeModel), anything else the
+// as the refusal calls for: a free model's own limit that model of the key alone (restModel), anything else the
 // key, as every built-in provider's account rests (cool); a refusal of the request itself rests nothing.
 func (s *Server) decisionRefused(
 	ctx context.Context, target decisionTarget, token AccountToken, resp *http.Response, free bool,
@@ -739,7 +739,7 @@ func (s *Server) decisionRefused(
 	usedUp := code == CoolingUsageLimit
 
 	if free && !ownersToFix(code) {
-		s.restFreeModel(ctx, token, target.name, resp.StatusCode, usedUp, reset, code, providerMessage(body))
+		s.restModel(ctx, token, target.name, resp.StatusCode, usedUp, reset, code, providerMessage(body))
 	} else {
 		s.cool(ctx, target.p.runtime, token, resp.StatusCode, usedUp, reset, code, providerMessage(body))
 	}

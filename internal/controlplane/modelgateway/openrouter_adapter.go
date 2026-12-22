@@ -139,7 +139,7 @@ func (s *Server) openRouterRefused(
 	if ownersToFix(code) {
 		s.cool(ctx, openRouterRuntime, token, resp.StatusCode, usedUp, reset, code, message)
 	} else {
-		until = s.restFreeModel(ctx, token, model, resp.StatusCode, usedUp, reset, code, message)
+		until = s.restModel(ctx, token, model, resp.StatusCode, usedUp, reset, code, message)
 	}
 
 	out := &http.Response{

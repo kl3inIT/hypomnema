@@ -278,17 +278,13 @@ func (s *Server) underOpenCode(
 	// that model's alone (issue #1424).
 	free := s.svc.openCodeFree(ctx, p, model)
 
-	var modelReset func(string) Rest
 	if free {
 		ctx = withFreeModel(ctx, model)
-		modelReset = s.modelReset(model)
 	}
 
 	attempt := func(token AccountToken) (*http.Response, error) {
-		if free {
-			if resting := s.openCodeModelResting(p, token, model); resting != nil {
-				return resting, nil
-			}
+		if resting := s.openCodeModelResting(p, token, model); resting != nil {
+			return resting, nil
 		}
 
 		resp, err := s.openCodePost(ctx, p, token, session, wire, body, accept)
@@ -307,7 +303,7 @@ func (s *Server) underOpenCode(
 
 		return answer(token, resp, opened)
 	}
-	return s.underModelAccounts(ctx, p.runtime, forModel{}, session, nil, modelReset, attempt)
+	return s.underModelAccounts(ctx, p.runtime, forModel{}, session, nil, s.modelReset(model), attempt)
 }
 
 // openCodeFree says OpenCode Go gives a model free: its list prices it 0 in and out (issue #1424; Service.free). A
@@ -316,7 +312,7 @@ func (s *Service) openCodeFree(ctx context.Context, p openCodeProvider, model st
 	return s.ServedFree(ctx, p.kind, model)
 }
 
-// openCodeModelResting is the answer of a key whose free model rests (openCodeCool): a 429 Go is not asked for, so
+// openCodeModelResting is the answer of a key whose model rests (openCodeCool): a 429 Go is not asked for, so
 // the request goes on to the next key, as a Codex model that rests answers (codexResting); nil when it does not rest.
 func (s *Server) openCodeModelResting(p openCodeProvider, token AccountToken, model string) *http.Response {
 	now := s.svc.clock.Now()
@@ -421,6 +417,14 @@ func (s *Server) openCodeCool(
 	code := classifyFailure(status, providerCodes(body), string(body))
 	message := providerMessage(body)
 
+	// Only the workspace's owner opens a region, so the model rests as a refused key would, and the key serves its
+	// other models (issue #2895).
+	if status == http.StatusBadRequest && openCodeRegionText.MatchString(message) {
+		noteRefusalCode(ctx, CoolingAuth)
+
+		return s.restModel(ctx, token, model, status, false, reset, CoolingAuth, message)
+	}
+
 	// Any of Go's windows used up, 5-hour, weekly or monthly: its typed GoUsageLimitError, or a 429 whose words say a
 	// usage limit (opencode provider-error.ts:152 QUOTA_TEXT; issue #1305).
 	// A GoUsageLimitError on a 402 is labeled usage_limit, not billing as a 402 otherwise is, and keeps the used-up
@@ -433,7 +437,7 @@ func (s *Server) openCodeCool(
 	}
 
 	if s.svc.openCodeFree(ctx, p, model) && !ownersToFix(code) {
-		return s.restFreeModel(ctx, token, model, status, usedUp, reset, code, message)
+		return s.restModel(ctx, token, model, status, usedUp, reset, code, message)
 	}
 
 	if usedUp && reset.After(now) {
@@ -447,10 +451,10 @@ func (s *Server) openCodeCool(
 	return reset
 }
 
-// restFreeModel rests a free Go model of a key after its own refusal, for as long as a key would rest for it
+// restModel rests one model of an account, such as a free Go model of a key, after its own refusal, for as long as a key would rest for it
 // (openCodeCool, cool): until the reset Go names for a used-up limit, else as coolingUntil says. A refusal that costs
 // a key nothing, such as one of the request's content, rests nothing (issue #1413).
-func (s *Server) restFreeModel(
+func (s *Server) restModel(
 	ctx context.Context, token AccountToken, model string, status int, usedUp bool, reset time.Time,
 	code CoolingCode, reason string,
 ) time.Time {
@@ -470,6 +474,9 @@ func (s *Server) restFreeModel(
 
 	return until
 }
+
+// openCodeRegionText is OpenCode Go's 400 for a model hosted in a region the workspace does not allow.
+var openCodeRegionText = regexp.MustCompile(`(?i)hosted outside .+ to use it`)
 
 // openCodeLabel is the `[code]` OpenCode keeps at the start of a message whose
 // upstream code it rewrote (provider-error.ts GATEWAY_CODE_LABEL).

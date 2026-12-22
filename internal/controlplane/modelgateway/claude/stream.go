@@ -19,10 +19,12 @@ import (
 
 // Failure is an error from Anthropic, in the chat format's shape.
 type Failure struct {
-	Status   int
-	Type     string
-	Code     string
-	Message  string
+	Status  int
+	Type    string
+	Code    string
+	Message string
+	// Detail is Anthropic's error.details.error_code, when it gives one.
+	Detail   string
 	ResetsAt time.Time
 }
 
@@ -502,10 +504,14 @@ func ParseFailure(status int, body []byte) *Failure {
 		Error struct {
 			Type    string `json:"type"`
 			Message string `json:"message"`
+			Details struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
 		} `json:"error"`
 	}
 
 	if json.Unmarshal(body, &envelope) == nil && envelope.Error.Type != "" {
+		f.Detail = envelope.Error.Details.ErrorCode
 		f.Type = envelope.Error.Type
 		f.Code = envelope.Error.Type
 		f.Message = envelope.Error.Message

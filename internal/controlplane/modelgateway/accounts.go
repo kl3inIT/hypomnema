@@ -285,7 +285,10 @@ func (s *Server) tryAccounts(
 			return nil, false, nil
 		}
 
-		if err != nil || !movesOn(resp.StatusCode) {
+		// An adapter that read the account or its model as the owner's to fix sends the request on whatever the
+		// status: Anthropic says a disabled organization, and OpenCode Go a model its region does not allow, with a
+		// 400 (issue #2895; 9router-go internal/errclass/classify.go:97-104 reads a rejected credential so).
+		if err != nil || !movesOn(resp.StatusCode) && !ownersToFix(refusalCodeOf(ctx)) {
 			return resp, true, err
 		}
 
