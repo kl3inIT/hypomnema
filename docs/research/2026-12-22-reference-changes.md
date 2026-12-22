@@ -6,7 +6,8 @@ and what do we do today?
 ## What was read
 
 Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted after this note); full history to
-2026-12-22. No tracked file was changed. Last-read commit → commit read:
+2026-12-22. No tracked file was changed. Paths and lines of ours are on main at `91fec150e`. Corrected after review
+on 2026-12-23. Last-read commit → commit read:
 
 | Reference | Rev (last read → read) | What it did since | Where |
 |---|---|---|---|
@@ -19,13 +20,15 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
 | openclaw | `43b561c8e` → `72c9deb02e6d` | Slow SQLite transaction operation labels and statement timing; WAL filesystem policy; retention sweeps; SQLite compaction docs | `src/infra/client-credential-store.ts:199-219,325-327`; #229553, #229362, #230022, #209969 |
 | hermes-agent | `3de79b08f` → `e0ddf47d2d1e` | Chunked SQLite prunes; read before taking the writer; blank stop/metered empty reply; Claude 5.6 mandatory thinking | `persistence/sqlite/housekeeping/maintenance.py:62,385-390`; `persistence/sqlite/conversation/_store/detached_results.py:52-67,100-108`; `agent/turn_response_check.py:90-124,206-215`; `agent/anthropic_adapter.py:104-118,200-205` |
 | opencode | `ed4b46763` → `394524c50432` | ACP quota exhaustion gets error `-32003` with reset/usage data; removed idle compaction | `packages/cli/src/acp/error.ts:121-130`; `packages/core/src/plugin/provider/claude-agent/language-model/claude-agent-error.ts:49-58`; #73743, #72241, #74413 |
-| oh-my-pi | `925afcc83` → `acf6d9ef279a` | Claude 5.6 cannot turn thinking off; `schema_enforcement_failed` own error/retry; forced tool choice unsupported; shared GPT-5.6+ prompt cache head | `packages/catalog/src/compat/rules/classes/anthropic.kdl:246,252,261,267,271`; `packages/ai/src/error/flags.ts:257-260`; `packages/ai/src/providers/anthropic.ts:2706-2707` |
+| oh-my-pi | `925afcc83` → `acf6d9ef279a` | Claude 5.6 cannot turn thinking off; `schema_enforcement_failed` own error/retry; forced tool choice unsupported; shared GPT-5.6+ prompt cache head | `packages/catalog/src/compat/rules/classes/anthropic.kdl:246,252,261,267,271`; `packages/ai/src/providers/anthropic.ts:2706-2707,2750` |
 | pi (pi-mono) | `b097416cc` → `fae3cd3f980d` | Claude 5.6 strict-tool 400 → send non-strict and retry; `schema_enforcement_failed` retryable; model section patched in system prompt | `packages/ai/src/api/strict-tool-rejections.ts:22-38`; `packages/ai/src/utils/retry.ts:125`; #12969 |
 | 9router | `44e0aa4ff` → `e6214d74f583` | Persisted signed-thinking replay in SQLite, scoped by provider/model/connection/session | `src/lib/db/schema.js:119-127`; `src/lib/db/repos/thinkingRepo.js:47-105`; `open-sse/services/claudeThinkingStore.js:19-24,96-105`; `2156c989`, `128e7a34` |
 | t3code | `68d4f9860` → `17fe0204405c` | Batched WAL checkpoint worker off the event loop; purge scans backed by fork-chain indexes | `packages/shared/src/nodeSqliteClient.ts:38,456-490`; #56063, #58958, #58492, #60161 |
-| 9router-go | `03d58c54e` → `9d407bda5589` | Claude 5.5/5.6 forced `tool_choice` unsupported in caps; header-quota cache pruning; SQLite read-modify-write fixes | `internal/providers/caps_tables.go:32,59-70`; `internal/headerquota/headerquota.go:281-322`; `bf89c7e3`, `1da63046` |
+| 9router-go | `03d58c54e` → `9d407bda5589` | Claude 5.5/5.6 forced `tool_choice` unsupported in caps; header-quota cache pruning; SQLite read-modify-write fixes | `internal/providers/caps_tables.go:32,59-70`; `internal/headerquota/headerquota.go:281-322`; `bf89c7e3`, `ee81b7e2`, `1da63046` |
 
 ## Candidates
+
+The numbers are kept as first ranked, because #2902, #2903 and #2904 refer to them.
 
 ### 1. ACP quota exhaustion: own error code and reset time
 
@@ -36,33 +39,35 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   (`opencode/packages/core/src/plugin/provider/claude-agent/language-model/claude-agent-error.ts:49-58`,
   `convert-claude-stream.ts:33-37` @ `4fecc60d52`, PR #72241).
 - **Ours today:** every ACP request error is flattened to message + raw data text
-  (`internal/node/acp/runner.go:564-568`), and classification is substring search
-  (`internal/node/acp/runner.go:1961-1980`: only text containing "usage limit/429/rate limit/quota" becomes
-  `rate_limited`). A structured `-32003` with `retryAfterMs` is not read, so an opencode quota stop either
-  lands as `worker_error` or gets the default cooldown (`internal/controlplane/orchestration/dispatch.go:1452-1463`)
-  instead of the reset time; only agy sets `ResetsAt`/`CoolingCode` (`internal/node/acp/runner.go:1987-2058`).
-- **Recommendation:** **learn**. Parse the ACP error code/data (and the usage window if present) to classify
-  quota exhaustion and park the account until its reset, so the Task moves on. Not covered by #2895 (auth)
-  or #2868 (combos).
+  (`internal/node/acp/runner.go:564-568`) and classified by substring (`:1961-1980`). The data holds
+  `errorName=provider.quota`, so the stop **is** classed `rate_limited` and the Task moves on. For a gateway account
+  the reset comes from the gateway (`internal/controlplane/orchestration/dispatch.go:1105`) and `coolAccount`
+  leaves the cooling to it (`:1475`); OpenCode runs only against gateway providers
+  (`internal/controlplane/orchestration/profilestore/providers.go:189`). Reading `retryAfterMs`, which is
+  optional, in the ACP runner alone would therefore change nothing.
+- **Recommendation:** **skip**. #2904 checked production read-only on 2026-12-22, found that no path loses the
+  reset of an OpenCode quota stop, and is closed; reopen it with a Dispatch that shows one.
 - **From:** opencode `#73743`, `#72241`.
 
 ### 2. Retention purge in bounded batches
 
 - **What changed:** Hermes chunks bulk session prunes into lineage-grouped batches, each in its own short write
   transaction, so concurrent writers interleave between batches
-  (`hermes-agent/persistence/sqlite/housekeeping/maintenance.py:62,385-390` @ `e0ddf47d2d1e`, commit `6ec48db36b`).
+  (`hermes-agent/persistence/sqlite/housekeeping/maintenance.py:62,385-390` @ `e0ddf47d2d1e`, commit `6ec48db36b`,
+  PR #164625).
   omnigent bounds deleted-task history purge pages to 20 runs
   (`omnigent/stores/scheduled_task_store/sqlalchemy_store.py:1298,2054` @ `471a35b48791`, #16871).
 - **Ours today:** the daily gateway purge deletes every `gateway_usage` row older than 31 days, leftover revoked
   keys, and all old `subscription_limit_readings` inside one `s.write` transaction
   (`internal/controlplane/modelgateway/purge.go:15-19,27-49`). The control-plane DB allows one writer connection
   (`internal/shared/sqlite/sqlite.go:229-232`), so the whole delete holds every other writer
-  (`internal/controlplane/modelgateway/gateway.go:287-305`). On the 2.8 GB DB of #2892 this is a long writer
-  hold; the bursts in #2892 happen while pins/limit-history writes time out.
-- **Recommendation:** **learn**, and put the retention design in #2892 first (that issue asks for a retention
-  proposal before code). Batch by rows (id/created_at page) and commit each batch, with the same index the
-  delete uses today (`gateway_usage_created`).
-- **From:** Hermes `6ec48db36b`; omnigent #16871.
+  (`internal/controlplane/modelgateway/gateway.go:287-305`). #2902 measured it from `serve.log` on zm: the daily
+  purge took about 5.4 s on 20 December (14,218 rows) and 7.8 s on 21 December (11,164 rows), and a pin and a
+  limit-history write failed inside the second window. The time may include waiting for the connection, so it is an
+  upper bound on the hold.
+- **Recommendation:** **learn**; approved as #2902 (bounded batches, each its own short transaction; retention
+  stays 31 days).
+- **From:** Hermes `6ec48db36b` (#164625); omnigent #16871.
 
 ### 3. Name the slow SQLite transaction and its statement
 
@@ -71,11 +76,10 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   and attributes statement time inside slow appends (`a34ffd16b8c`, #229362).
 - **Ours today:** `writeTx` opens a transaction, calls an anonymous callback, commits, and returns only an error
   (`internal/controlplane/modelgateway/gateway.go:291-305`); there is no operation label or slow-transaction
-  log in the SQLite wrapper (`internal/shared/sqlite/sqlite.go` has no timing/logging). #2892 reports bursts of
-  timeouts with the cause still unknown.
-- **Recommendation:** **learn**: one fixed operation label plus duration on `writeTx` / `recordUsage` / pin and
-  limit-history writes, logged only when above a threshold. Cheap, and answers which transaction holds the
-  writer.
+  log in the SQLite wrapper (`internal/shared/sqlite/sqlite.go` has no timing/logging). The holds behind #2892's
+  timeouts had to be inferred from `serve.log`.
+- **Recommendation:** **learn**; approved as #2902 row 2: a fixed operation name on write transactions, logged
+  with its duration only above a threshold, with waiting for the connection told apart from holding it.
 - **From:** openclaw #229553, #229362.
 
 ### 4. Do long reads outside the single writer transaction
@@ -83,15 +87,17 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
 - **What changed:** Hermes reads a detached-result dedupe lineage on a pooled reader first, records the
   `messages.id` horizon, then inside the writer transaction re-checks only rows above the horizon
   (`hermes-agent/persistence/sqlite/conversation/_store/detached_results.py:52-67,100-108` @ `e0ddf47d2d1e`,
-  #157132), waiting for a pooled reader rather than degrading to the writer
-  (`persistence/sqlite/_holder.py:763-776,823-826`, commit `c566a23edc`). The commit exists because a slow read
-  inside the writer transaction blocked every other writer until timeout.
+  issue #157132), waiting for a pooled reader rather than degrading to the writer
+  (`persistence/sqlite/_holder.py:763-776,823-826`, commit `c566a23edc`, PR #172406). The change exists because a
+  slow read inside the writer transaction blocked every other writer until timeout. It does not remove every long
+  hold: with no pooled reader (all still busy when the wait ends, a rollback-journal store), nothing is pre-read and
+  the writer transaction scans the whole lineage (`detached_results.py:52-66`).
 - **Ours today:** one writer connection serializes all writes (`internal/shared/sqlite/sqlite.go:229-232`), and
   any read inside a `write` callback holds it (`internal/controlplane/modelgateway/gateway.go:287-305`).
-  There is no pre-read/horizon pattern. We have not identified a long read inside a write transaction; if the
-  #2892 investigation finds one, this is the pattern to apply.
-- **Recommendation:** **later**, if #2892 points at a read held inside a write transaction.
-- **From:** Hermes #157132.
+  There is no pre-read/horizon pattern. #2892 found that the minute's sweep held the writer about 1.4 s to judge a
+  Run with 209 pull requests; its fix is in PR #2900, open on 2026-12-23.
+- **Recommendation:** **later**, if a read is still held inside a write transaction after #2900.
+- **From:** Hermes #157132, PR #172406.
 
 ### 5. Claude 5.6: forced tool choice, mandatory thinking, strict tools
 
@@ -99,33 +105,42 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   thinking off: `disabled` and `between_tools` are 400s, and an omitted `thinking` is adaptive. They also reject
   forced tool selection (`tool_choice` type `tool`/`any`).
   - CLIProxyAPI downgrades forced tool choice to `auto` on 5.5/5.6
-    (`CLIProxyAPI/internal/runtime/executor/helps/claude_tool_choice.go:11-43` @ `49290bdec9e0`, commit `0a50e349`)
-    and checks adaptive-only `block_binding` (`claude_executor_request.go:386-399`).
-  - 9router-go marks `ForcedToolChoice: false` for 5.6 (and 5.5) caps
-    (`9router-go/internal/providers/caps_tables.go:32,59-70` @ `9d407bda5589`, `bf89c7e3`).
+    (`CLIProxyAPI/internal/runtime/executor/helps/claude_tool_choice.go:11-43` @ `49290bdec9e0`, commit `0a50e349`,
+    PR #9248) and checks adaptive-only `block_binding` (`claude_executor_request.go:386-399`).
+  - 9router-go marks `ForcedToolChoice: false` for 5.5 and 5.6
+    (`9router-go/internal/providers/caps_tables.go:32,59-70` @ `9d407bda5589`; `bf89c7e3`, PR #3031, for 5.5 and
+    `ee81b7e2`, PR #3029, for 5.6).
   - Hermes omits `thinking` entirely on mandatory-thinking Claude 5.6 when the client asks for off
-    (`hermes-agent/agent/anthropic_adapter.py:104-118,200-205` @ `e0ddf47d2d1e`, `f586bcb245`).
-  - omp marks 5.6 `thinking-requires-effort` and `supports-forced-tool-choice #false`, resolves an explicit off
-    to the lowest effort (`oh-my-pi/packages/catalog/src/compat/rules/classes/anthropic.kdl:246,252,261,267,271`;
-    `packages/coding-agent/src/thinking/levels.ts:146-166` @ `acf6d9ef279a`, `1810e9cf95`/`2d96579ee9`), and
-    maps `schema_enforcement_failed` to its bounded retry (`packages/ai/src/error/flags.ts:257-260`).
+    (`hermes-agent/agent/anthropic_adapter.py:104-118,200-205` @ `e0ddf47d2d1e`, `f586bcb245`, PR #174277).
+  - omp marks 5.6 `thinking-requires-effort` and `supports-forced-tool-choice #false`, resolves an explicit off to
+    the lowest effort (`oh-my-pi/packages/catalog/src/compat/rules/classes/anthropic.kdl:246,252,261,267,271`;
+    `packages/coding-agent/src/thinking/levels.ts:146-166` @ `acf6d9ef279a`), and gives
+    `schema_enforcement_failed` its own error kind (`packages/ai/src/providers/anthropic.ts:2706-2707,2750`). Direct
+    commits `1810e9cf95` and `2d96579ee9`, with no linked PR or issue; their messages give Claude 5.6's API changes
+    as the reason.
   - pi makes `schema_enforcement_failed` retryable and, on a 5.6 strict-tool 400 for non-JSON-Schema keywords
     (`nullable`, `x-order`), sends strict tools non-strict and retries
     (`pi/packages/ai/src/api/strict-tool-rejections.ts:22-38`, `packages/ai/src/utils/retry.ts:125` @
-    `fae3cd3f980d`, `0f4cef67b`).
-- **Ours today:** 5.6 is absent from the progress-display/per-turn-effort model checks
-  (`internal/controlplane/modelgateway/claude/beta.go:612-620`) and from `SupportsJSONSchema`
-  (`internal/controlplane/modelgateway/claude/request.go:245`); `applyThinking` returns with no thinking or
-  effort for `off`/`none` (`internal/controlplane/modelgateway/claude/thinking.go:90-98`), so a 5.6 request that
-  asks off gets omitted thinking (adaptive default) instead of the lowest effort, and a caller-sent
-  `thinking: disabled/between_tools` is forwarded as-is (`claude/request.go:137-138`, `claude/wire.go:352-358`).
-  Forced tool choice is forwarded unchanged from chat (`claude/frommessages.go:157-163`, `:489-496`).
-- **Recommendation:** **learn** the parts not already listed in #2890: downgrade forced tool choice on 5.5/5.6,
-  map off to the lowest effort for mandatory-thinking 5.6 (never send `disabled`/`between_tools`), and the
-  strict-tool 400 fallback. #2890 already holds the 5.6 beta capability tables and the JSON-schema /
-  `schema_enforcement_failed` row, so do not re-file those.
-- **From:** CLIProxyAPI `0a50e349`; 9router-go `bf89c7e3`; Hermes `f586bcb245`; omp `1810e9cf95`/`2d96579ee9`;
-  pi `0f4cef67b`.
+    `fae3cd3f980d`). Direct commit `0f4cef67b`, with no linked PR or issue; its message says Claude 5.6 rejects
+    those keywords with a 400.
+- **Ours today**, Opus and Sonnet apart:
+  - Sonnet 5.6 matches the Sonnet 5 prefix (`internal/controlplane/modelgateway/claude/beta.go:566-573`), so it
+    already takes the progress-display branch; Opus 5.6 does not (`:612-615`). Neither has a per-turn effort rule
+    (`:617-620`) or is in `SupportsJSONSchema` (`claude/request.go:245-256`).
+  - Chat route: only `block_binding` is read from a `thinking` object (`claude/request.go:95-97`), so a caller's
+    `type` is dropped; `off`/`none` sends no thinking or effort (`claude/thinking.go:90-98`), which on 5.6 means
+    adaptive thinking.
+  - Messages route: the body is passed on (`internal/controlplane/modelgateway/messages.go:713`), so
+    `thinking: disabled`/`between_tools` and a forced `tool_choice` reach Anthropic as sent.
+  - Forced tool choice on the chat route never leaves the gateway, on any Claude model: `BuildRequest` passes
+    `len(names) > 0` as "has tools" (`claude/request.go:133`) while `convertTools` leaves `names` empty
+    (`claude/tools.go:10`), so `convertToolChoice` returns nil (`:103-105`). `parallel_tool_calls: false` is lost
+    with it. This looks like a bug of its own, not a safeguard.
+- **Recommendation:** **learn**; approved as #2903 (forced choice to `auto` on 5.5/5.6, off to the lowest effort on
+  the chat route, strict-tool fallback). #2890 holds the 5.6 beta capability tables and the JSON-schema /
+  `schema_enforcement_failed` row.
+- **From:** CLIProxyAPI `0a50e349` (#9248); 9router-go `bf89c7e3` (#3031), `ee81b7e2` (#3029); Hermes `f586bcb245`
+  (#174277); omp `1810e9cf95`/`2d96579ee9`; pi `0f4cef67b`.
 
 ### 6. Return purged space on disk with incremental auto-vacuum
 
@@ -145,7 +160,8 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
 
 - **What changed:** Hermes treats a Chat `stop` with no tool call, no reasoning and no visible text as
   `blank_stop`, sends it to the empty-response retry, and books its usage ledger-only rather than accepting it as
-  the context anchor (`hermes-agent/agent/turn_response_check.py:90-124,206-215` @ `e0ddf47d2d1e`, `994ac8caa0`).
+  the context anchor (`hermes-agent/agent/turn_response_check.py:90-124,206-215` @ `e0ddf47d2d1e`, `994ac8caa0`,
+  PR #172494: such replies were billed but not booked, and a blank one inflated the context anchor).
   A metered reply with `choices=[]` is booked on the original route before retry/fallback.
 - **Ours today:** a blank `end_turn` from an ACP worker reaches the finish nudge because `outcomeOf` returns
   `prose=true` for empty text (`internal/node/acp/runner.go:1955-1980`), and the nudge sent is the normal
@@ -154,7 +170,7 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   the model said nothing. #2626 (closed) introduced that one nudge; this is a refinement, not a duplicate.
 - **Recommendation:** **learn**: classify blank stops separately, retry once as an empty/malformed answer rather
   than the finish nudge wording, and confirm an empty metered reply still counts toward usage before any retry.
-- **From:** Hermes `994ac8caa0`.
+- **From:** Hermes `994ac8caa0` (#172494).
 
 ### 8. Persisted, scoped signed-thinking replay store
 
@@ -162,10 +178,15 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   SQLite, bounded by TTL/size (`9router/src/lib/db/schema.js:119-127`,
   `src/lib/db/repos/thinkingRepo.js:47-105` @ `e6214d74f583`, `2156c989`). Replay is bound to
   provider + model + connection + session (`open-sse/services/claudeThinkingStore.js:19-24,96-105`) and the
-  replay scope/recovery is configurable per provider/endpoint (`128e7a34`).
-- **Ours today:** `applyBlockBinding` only forwards the caller's `block_binding` unchanged
-  (`internal/controlplane/modelgateway/claude/reasoning.go:171-189`); there is no server-side Claude thinking
-  store. Antigravity thought signatures already have an in-memory store
+  replay scope/recovery is configurable per provider/endpoint (`128e7a34`). Both are direct commits with no linked
+  PR or issue; `128e7a34`'s message gives the aim: bind replay to the conversation's history and keep signed turns
+  on their connection.
+- **Ours today:** on the chat route `applyBlockBinding` keeps the caller's `block_binding` only if the request
+  already has a `thinking` object (an effort was asked) or the model is in `modelUsesProgressDisplay`, which then
+  gets `thinking.type=adaptive`
+  (`internal/controlplane/modelgateway/claude/reasoning.go:174-189`). With no effort, Opus 5.6 therefore drops the
+  binding and Sonnet 5.6 keeps it. There is no server-side Claude thinking store.
+  Antigravity thought signatures already have an in-memory store
   (`internal/controlplane/modelgateway/antigravity_signatures.go:8-18`).
 - **Recommendation:** **later**: overlaps open #2890 (5.6 `block_binding`) and closed #2528 (signed thinking over
   the chat route); only take this if forward-only binding proves insufficient across turns/connections.
@@ -190,13 +211,16 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
   (`pi/packages/coding-agent/src/core/system-prompt.ts:234-248` @ `fae3cd3f980d`, #12969). omp marks the tools
   and static system prompt as one cache head for GPT-5.6+ Responses requests and shares it across sessions,
   subagents and forks (`oh-my-pi/packages/ai/src/providers/openai-responses.ts:1711,1796-1797` @
-  `acf6d9ef279a`, `e68c89a358`).
+  `acf6d9ef279a`, `e68c89a358`: a direct commit with no linked PR or issue; its message says it lets sessions,
+  subagents and forks read one head).
 - **Ours today:** a worker's prompt is built per Dispatch (`internal/node/runner/prompt.go:257-259` names the
   gateway models, no model identity section); an ACP
-  `session/set_model` switches the model without rebuilding the prompt (`internal/node/acp/runner.go:553-568`). The gateway only places caller-supplied Claude
-  `cache_control` breakpoints (`internal/controlplane/modelgateway/claude/cache.go:58-66`) and had no `prompt_cache_key`
-  handling in Go (grep). The prompt surface was audited in
-  closed #2498.
+  `session/set_model` switches the model without rebuilding the prompt (`internal/node/acp/runner.go:553-568`). On
+  the chat route the gateway by default places Claude breakpoints on the system, the last tool and the last message
+  (`internal/controlplane/modelgateway/claude/cache.go:26-31`); `prompt_cache_options.mode=explicit` keeps only the
+  caller's (`claude/request.go:199-204`). For Codex it also reads and sets `prompt_cache_key`
+  (`internal/controlplane/modelgateway/codex/request.go:187-193`, `codex/passthrough.go:68-71`). The prompt surface
+  was audited in closed #2498.
 - **Recommendation:** **later**; the changes live in the pi/omp CLIs we spawn, and our worker prompt does not
   change with the model.
 - **From:** pi #12969; omp `e68c89a358`.
@@ -218,7 +242,9 @@ Clones were fetched blob-less into the worker's scratch (`$TMPDIR`, deleted afte
 
 ## Issues checked before proposing
 
-#2890 (open: 5.6 gateway items), #2895 (open: auth-error fallback), #2868 (open: combos free→paid), #2892 (open:
-SQLite deadlines/retention), #2830 (open: draft PRs), #2626 (closed: finish nudge), #2552 (closed: lower
-compaction trigger), #2550 (closed: idle compaction), #2528 (closed: signed thinking over chat route), #2539
-(closed: cost audit), #2498 (closed: prompt/harness audit), #1919 (closed: SQLite statement cache/PRAGMAs).
+States on 2026-12-23. #2890 (open: 5.6 gateway items, PR #2897 open), #2895 (open: auth-error fallback), #2868 (open:
+combos free→paid), #2892 (open: SQLite deadlines; causes found, PR #2900 open), #2830 (open: draft PRs), #2626
+(closed: finish nudge), #2552 (closed: lower compaction trigger), #2550 (closed: idle compaction), #2528 (closed:
+signed thinking over chat route), #2539 (closed: cost audit), #2498 (closed: prompt/harness audit), #1919 (closed:
+SQLite statement cache/PRAGMAs), #1928 (closed: coordinator idle compaction). Filed from this note: #2902 (open:
+candidates 2 and 3), #2903 (open: candidate 5), #2904 (closed: candidate 1).
