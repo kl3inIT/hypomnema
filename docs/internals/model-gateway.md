@@ -60,8 +60,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Combos (issue #2868).** A combo is a model of the gateway's table whose targets fall from one provider to the
   next, such as OpenCode Free and then OpenCode Go for the same model. A new name made in the table is bare
-  (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
-  worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
+  (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`; not `.` or `..`, `isModelName`), since a slash
+  reads as `<provider>/<model>` to a worker's wire (`profilestore.ModelAPITx`); a name the table already holds with
+  one stays. A key takes every name a model may have (`isModelName`). The owner makes one with
   `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
   model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
   table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise

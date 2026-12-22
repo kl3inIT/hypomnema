@@ -64,14 +64,20 @@ const AllModels = "*"
 // servedKinds are the provider kinds the gateway has an adapter for.
 var servedKinds = slices.Sorted(maps.Keys(chatAdapters))
 
-// A public model name may carry a vendor-style path, as "cx/gpt-6.1-sol".
-var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
+// A public model name may carry a vendor-style path, as "cx/gpt-6.1-sol". It takes every name newModelNamePattern does.
+var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-][A-Za-z0-9._:/-]{0,99}$`)
 
 // newModelNamePattern is the name a model made in the table now takes (issue #2868): bare, as 9router checks a combo's
 // name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/), of at most the 100 characters the API takes. A slash
 // would read as "<provider>/<model>" to a worker's wire (profilestore.ModelAPITx); a name the table already holds with
 // one stays.
 var newModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+// isModelName says name may be a model's. "." and ".." may not: HTTP clients and servers drop them from a path, so
+// /gateway/models/{model} could not reach such a model.
+func isModelName(name string) bool {
+	return modelNamePattern.MatchString(name) && name != "." && name != ".."
+}
 
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -350,8 +356,8 @@ func (s *Service) applyModel(ctx context.Context, source string, was *string) (M
 	bare := newModelNamePattern.MatchString(in.Name)
 
 	switch {
-	case !bare && !modelNamePattern.MatchString(in.Name):
-		return Model{}, fmt.Errorf("%w: a model's name is letters, digits and . _ : / -", ErrInvalid)
+	case !isModelName(in.Name):
+		return Model{}, fmt.Errorf("%w: a model's name is letters, digits and . _ : / -, and not . or ..", ErrInvalid)
 	case in.Capability != string(CapabilityChat):
 		return Model{}, fmt.Errorf("%w: capability is %s", ErrInvalid, CapabilityChat)
 	case len(in.Targets) == 0:
@@ -892,7 +898,7 @@ func validateKeyPolicy(p KeyPolicy) error {
 
 func validateKeyAccess(models []string, endpoints []Endpoint) error {
 	for _, m := range models {
-		if m != AllModels && !modelNamePattern.MatchString(m) {
+		if m != AllModels && !isModelName(m) {
 			return fmt.Errorf("%w: %q is not a model name", ErrInvalid, m)
 		}
 	}
@@ -948,7 +954,7 @@ func (s *Service) AddBenchmarkKey(
 // Each resend gets a new key. Earlier keys stay live because the node keeps
 // the first offer it stored for the Dispatch (issue #1500).
 func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) (string, error) {
-	if dispatchID == "" || !modelNamePattern.MatchString(model) {
+	if dispatchID == "" || !isModelName(model) {
 		return "", fmt.Errorf("%w: a dispatch's key needs the dispatch and its model", ErrInvalid)
 	}
 
@@ -974,7 +980,7 @@ func (s *Service) AddChatKey(ctx context.Context, chatID, botID, model string) (
 // token ends the key (issue #996), as it ends the pi's Bot token.
 func (s *Service) AddChatKeyUnder(ctx context.Context, coordinatorTokenID, chatID, botID, model string,
 ) (Key, string, error) {
-	if chatID == "" || (model != "" && !modelNamePattern.MatchString(model)) {
+	if chatID == "" || (model != "" && !isModelName(model)) {
 		return Key{}, "", fmt.Errorf("%w: a chat's key needs the chat, and a model name when it names one", ErrInvalid)
 	}
 
