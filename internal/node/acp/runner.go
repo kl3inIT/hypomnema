@@ -96,7 +96,7 @@ type ACPRuntime struct {
 	URL string
 	// Env is added to each worker's environment (tests).
 	Env []string
-	// Now is the clock agy's token files and its limits' resets are read by; nil is the wall clock.
+	// Now is the clock agy's token files, limits' resets and startup deadline are read by; nil is the wall clock.
 	Now func() time.Time
 	// startupDeadline overrides agyStartupDeadline in tests; zero uses agyStartupDeadline.
 	startupDeadline time.Duration
@@ -1016,13 +1016,14 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return changed, ""
 	}
 
+	at := t.now()
 	if t.startupBy.IsZero() {
-		t.startupBy = now.Add(t.deadline())
+		t.startupBy = at.Add(t.deadline())
 
 		return true, ""
 	}
 
-	if !caughtUp || now.Before(t.startupBy) {
+	if !caughtUp || at.Before(t.startupBy) {
 		return changed, ""
 	}
 
@@ -1045,7 +1046,7 @@ func (t *turn) advanceStartup(step string) {
 	}
 
 	t.startupStep = step
-	t.startupBy = time.Now().Add(t.deadline())
+	t.startupBy = t.now().Add(t.deadline())
 }
 
 func (t *turn) clearStartupLocked() {
