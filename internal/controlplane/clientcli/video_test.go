@@ -52,13 +52,15 @@ func newTheArk(t *testing.T) *theArk {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"id": "cgt-1", "model": "doubao-seedance-2-5-260628", "status": a.status,
 			"content":    map[string]any{"video_url": a.srv.URL + "/video.mp4"},
 			"error":      map[string]any{"code": "InputTextSensitiveContentDetected", "message": a.failure},
 			"usage":      map[string]any{"completion_tokens": 108900},
 			"resolution": "720p", "ratio": "16:9", "duration": 5,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("GET /video.mp4", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("mp4")) })
 	a.srv = httptest.NewServer(mux)
@@ -289,11 +291,13 @@ func TestTheVideoModeCommands(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"cgt-` + strconv.Itoa(len(bodies)) + `"}`))
 	})
 	mux.HandleFunc("GET /api/v3/contents/generations/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"id": r.PathValue("id"), "model": "doubao-seedance-2-5-260628", "status": "succeeded",
 			"content": map[string]any{"video_url": "http://" + r.Host + "/video.mp4"}, "resolution": "480p",
 			"ratio": "16:9", "duration": 5,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("DELETE /api/v3/contents/generations/tasks/{id}", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()

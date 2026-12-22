@@ -437,9 +437,11 @@ func TestPrintBotSkipsListBotsWhenNoNamedPeers(t *testing.T) {
 				if r.Method == http.MethodGet && r.URL.Path == "/bots" {
 					listCalls.Add(1)
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(openapi.BotList{
+					if err := json.NewEncoder(w).Encode(openapi.BotList{
 						Data: []openapi.Bot{{Id: "bot_reader", Name: "reader"}},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 
 					return
 				}

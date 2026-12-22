@@ -56,7 +56,9 @@ func archiveOf(t *testing.T, posts map[string]struct {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": rows})
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": rows}); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
@@ -181,8 +183,9 @@ func TestReviewWebCallsDoNotOverlapOnARoute(t *testing.T) {
 		calls.Add(1)
 		time.Sleep(30 * time.Millisecond)
 
-		text, _ := json.Marshal("Title: VETC trừ tiền\nURL: https://www.reddit.com/r/VietNam/comments/abc123/x/\n" +
+		text, err := json.Marshal("Title: VETC trừ tiền\nURL: https://www.reddit.com/r/VietNam/comments/abc123/x/\n" +
 			"Published: 2026-11-25\nText: VETC trừ tiền hai lần")
+		assert.NoError(t, err)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n",
 			`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}]}}`)
@@ -404,10 +407,12 @@ func TestRoundTwoNoCleanZeroWhenTopicCannotBeHydrated(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
 			"id": "abc123", "title": "VETC trừ tiền hai lần", "subreddit": "VietNam",
 			"permalink": "/r/VietNam/comments/abc123/x/", "created_utc": start.AddDate(0, 0, -2).Unix(), "score": 5,
-		}}})
+		}}}); err != nil {
+			t.Error(err)
+		}
 	})
 	s := redditOnly(t, c, redditURL, arcticURL)
 	web := threadsWeb([2]string{"abc123", "Reddit"})
@@ -445,7 +450,8 @@ func TestRoundTwoListeningUsesKeylessRoutesOnly(t *testing.T) {
 	_, exaKeyless := startSite(t, func(w http.ResponseWriter, _ *http.Request) {
 		keyless.Add(1)
 
-		text, _ := json.Marshal("Title: VETC trừ tiền\nURL: https://example.com/b\nText: VETC trừ tiền hai lần")
+		text, err := json.Marshal("Title: VETC trừ tiền\nURL: https://example.com/b\nText: VETC trừ tiền hai lần")
+		assert.NoError(t, err)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n",
 			`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}]}}`)

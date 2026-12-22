@@ -89,7 +89,7 @@ func (o *owner) gatewayCommand(ctx context.Context, args []string) error {
 
 		return nil
 	case "keys add":
-		if len(rest) == 0 {
+		if len(rest) < 1 {
 			return usage
 		}
 

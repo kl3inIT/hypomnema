@@ -226,7 +226,9 @@ func TestALegacyQueuedExitDoesNotGainTheConfirmation(t *testing.T) {
 		mu.Lock()
 		said = append(said, raw["confirms_exits"])
 		mu.Unlock()
-		_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+		if err := json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 

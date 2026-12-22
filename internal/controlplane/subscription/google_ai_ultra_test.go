@@ -166,12 +166,14 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 
 			w.Header().Set("DPoP-Nonce", "refresh-nonce-1")
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"access_token":  "at-verified",
 				"refresh_token": "rt-initial",
 				"scope":         "openid email profile " + subscription.GoogleAIUltraQuotaScope,
 				"expires_in":    3600,
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 
@@ -195,13 +197,15 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 
 		w.Header().Set("DPoP-Nonce", "exchange-only-nonce")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "at-initial",
 			"refresh_token": "rt-initial",
 			"id_token":      idToken,
 			"scope":         "openid email profile " + subscription.GoogleAIUltraQuotaScope,
 			"expires_in":    3600,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 
@@ -360,13 +364,15 @@ func TestGoogleAIUltraRejectsOIDCNonceMismatchAndBadIDTokens(t *testing.T) {
 				mu.Unlock()
 
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				if err := json.NewEncoder(w).Encode(map[string]any{
 					"access_token":  "at-1",
 					"refresh_token": "rt-1",
 					"id_token":      makeUnsignedTestJWT(t, tc.claims(n)),
 					"scope":         tc.scope,
 					"expires_in":    3600,
-				})
+				}); err != nil {
+					t.Error(err)
+				}
 			}))
 			t.Cleanup(srv.Close)
 
@@ -470,22 +476,28 @@ func TestGoogleAIUltraRefreshNonceAndClockSkewRetries(t *testing.T) {
 			assert.NotContains(t, payload, "nonce")
 			w.Header().Set("DPoP-Nonce", "fresh-nonce-1")
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "use_dpop_nonce"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"error": "use_dpop_nonce"}); err != nil {
+				t.Error(err)
+			}
 		case 2:
 			// Second call: carries fresh-nonce-1, fail with clock-skew invalid_dpop_proof + Date.
 			assert.Equal(t, "fresh-nonce-1", payload["nonce"])
 			w.Header().Set("Date", serverClock.UTC().Format(http.TimeFormat))
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_dpop_proof"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"error": "invalid_dpop_proof"}); err != nil {
+				t.Error(err)
+			}
 		case 3:
 			// Third call: carries fresh-nonce-1 AND iat adjusted to serverClock.
 			assert.Equal(t, "fresh-nonce-1", payload["nonce"])
 			assert.InDelta(t, float64(serverClock.Unix()), payload["iat"], 1)
 			w.Header().Set("DPoP-Nonce", "fresh-nonce-2")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "at-refreshed",
 				"expires_in":   3600,
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			assert.Failf(t, "unexpected refresh attempt", "attempt %d", n)
 		}
@@ -535,7 +547,9 @@ func TestGoogleAIUltraRefreshDeadGrantWrapsErrLoginRejected(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": errCode})
+				if err := json.NewEncoder(w).Encode(map[string]string{"error": errCode}); err != nil {
+					t.Error(err)
+				}
 			}))
 			t.Cleanup(srv.Close)
 
@@ -619,27 +633,33 @@ func TestGoogleAIUltraModelsFixedRosterAndUsagePolling(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"quotaItems": []map[string]any{
 					{"type": "TOKENS", "resetTime": resetStr, "remainingPercentage": 99.9},
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1alpha/models/gemini-4-neon:getUsagePerUserQuota":
 			// Proto3 JSON omits remainingPercentage when 0.
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"quotaItems": []map[string]any{
 					{"type": "TOKENS", "resetTime": resetStr},
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1alpha/models/gemini-4-carbon:getUsagePerUserQuota":
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/v1alpha/models/gemini-3.5-flash-lite:getUsagePerUserQuota":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"quotaItems": []map[string]any{
 					{"type": "REQUESTS", "resetTime": resetStr, "remainingPercentage": 50},
 					{"type": "TOKENS", "resetTime": resetStr, "remainingPercentage": 42.5},
 				},
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/v1alpha/models/gemini-flash-lite-latest:getUsagePerUserQuota":
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -717,7 +737,9 @@ func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

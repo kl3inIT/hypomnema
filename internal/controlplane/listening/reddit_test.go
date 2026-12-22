@@ -96,14 +96,16 @@ func archive(t *testing.T) (*site, string) {
 
 	return startSite(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 			{"id": "abc123", "title": "VETC trừ tiền hai lần", "selftext": "Qua trạm Long Thành bị trừ 2 lần",
 				"author": "minh", "subreddit": "VietNam", "permalink": "/r/VietNam/comments/abc123/vetc_tru_tien/",
 				"created_utc": start.AddDate(0, 0, -3).Unix(), "score": 120, "num_comments": 30},
 			{"id": "def456", "title": "App VETC lỗi đăng nhập", "selftext": "", "author": "[deleted]",
 				"subreddit": "vozforums", "permalink": "/r/vozforums/comments/def456/app_vetc/",
 				"created_utc": start.Add(-10 * time.Hour).Unix(), "score": 1, "num_comments": 4},
-		}})
+		}}); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
@@ -227,13 +229,15 @@ func TestRedditJSONServesWhenItAnswers(t *testing.T) {
 	c := newClock()
 	_, redditURL := startSite(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"children": []map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"children": []map[string]any{
 			{"data": map[string]any{
 				"id": "zz9", "title": "Cốc Cốc có còn ai dùng không", "selftext": "Mình vẫn dùng", "author": "lan",
 				"subreddit": "VietNam", "permalink": "/r/VietNam/comments/zz9/coc_coc/",
 				"created_utc": start.AddDate(0, 0, -2).Unix(), "score": 42, "num_comments": 17, "upvote_ratio": 0.9,
 			}},
-		}}})
+		}}}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	s := listening.New(listening.Config{
