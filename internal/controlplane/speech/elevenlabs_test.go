@@ -86,7 +86,9 @@ func (f *elevenLabs) serve(t *testing.T) *httptest.Server {
 			}
 		}
 
-		_ = json.NewEncoder(w).Encode(answer)
+		if err := json.NewEncoder(w).Encode(answer); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

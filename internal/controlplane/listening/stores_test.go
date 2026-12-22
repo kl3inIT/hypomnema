@@ -166,9 +166,11 @@ func TestAppStoreReadsThePublicReviewsFeed(t *testing.T) {
 		case r.URL.Path == "/search":
 			// Apple answers its search's JSON as text/javascript.
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
 				{"trackId": 1179408386, "trackName": "VETC"},
-			}})
+			}}); err != nil {
+				t.Error(err)
+			}
 		case strings.HasSuffix(r.URL.Path, "/xml"):
 			emptyAppStoreXML(w)
 		case strings.Contains(r.URL.Path, "/page=1/"):

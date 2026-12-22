@@ -102,10 +102,15 @@ func agentAPI(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 
 		switch r.URL.Path {
 		case agenttool.PathGitHubPRCreateToken:
-			_ = json.NewEncoder(w).Encode(agenttool.GitHubToken{Token: "owner-connection-token"})
+			if err := json.NewEncoder(w).Encode(agenttool.GitHubToken{Token: "owner-connection-token"}); err != nil {
+				t.Error(err)
+			}
 		case agenttool.PathGitHubToken:
 			asked.Add(1)
-			_ = json.NewEncoder(w).Encode(agenttool.GitHubToken{Token: token, ExpiresAt: time.Now().Add(time.Hour)})
+			answer := agenttool.GitHubToken{Token: token, ExpiresAt: time.Now().Add(time.Hour)}
+			if err := json.NewEncoder(w).Encode(answer); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -234,7 +239,10 @@ func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	// The App covers the worker's repository (its gh gets a token) but not the pull request's, which the wait asks of.
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == agenttool.PathGitHubToken {
-			_ = json.NewEncoder(w).Encode(agenttool.GitHubToken{Token: "ghs_x", ExpiresAt: time.Now().Add(time.Hour)})
+			answer := agenttool.GitHubToken{Token: "ghs_x", ExpiresAt: time.Now().Add(time.Hour)}
+			if err := json.NewEncoder(w).Encode(answer); err != nil {
+				t.Error(err)
+			}
 
 			return
 		}
@@ -333,9 +341,11 @@ func TestEveryWorkerReadsAVaultSecretWithItsDispatchKey(t *testing.T) {
 			return
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"content": []map[string]string{{"type": "text", "text": fakeKey}}, "isError": false,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

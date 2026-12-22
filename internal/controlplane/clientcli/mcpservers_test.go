@@ -243,10 +243,12 @@ func TestReviewReturnedStatusDoesNotPrintHeader(t *testing.T) {
 	w, remote, _ := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{
 			"code": -32600, "message": "bad credential " + r.Header.Get("Authorization") + " for " +
 				r.Header.Get("X-Api-Key"),
-		}})
+		}}); err != nil {
+			t.Error(err)
+		}
 	}))
 
 	out, err := w.cmdIn(t, "Authorization: Bearer "+token+"\nX-Api-Key: other-key-abcdefgh\n",

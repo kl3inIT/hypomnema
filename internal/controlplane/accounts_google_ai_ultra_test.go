@@ -47,18 +47,22 @@ func googleForUltra(t *testing.T, resetsAt time.Time) (*httptest.Server, func(no
 		assert.NoError(t, err)
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "access-never-printed", "refresh_token": "refresh-never-printed",
 			"id_token": "e30." + base64.RawURLEncoding.EncodeToString(claims) + ".sig",
 			"scope":    "openid email profile " + subscription.GoogleAIUltraQuotaScope, "expires_in": 3600,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("GET /v1alpha/models/{call}", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer access-never-printed", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"quotaItems": []map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{"quotaItems": []map[string]any{
 			{"type": "TOKENS", "resetTime": resetsAt.Format(time.RFC3339), "remainingPercentage": 42.5},
-		}})
+		}}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	srv := httptest.NewServer(mux)

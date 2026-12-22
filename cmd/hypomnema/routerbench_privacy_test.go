@@ -97,14 +97,16 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"id":    "chatcmpl_fake_judge",
 			"model": req.Model,
 			"choices": []map[string]any{
 				{"index": 0, "message": map[string]any{"role": "assistant", "content": verdict}},
 			},
 			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 5},
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(fakeJudgeUpstream.Close)
 

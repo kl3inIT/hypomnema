@@ -56,8 +56,11 @@ func agentAPI(t *testing.T) *httptest.Server {
 			return
 		}
 
+		key := agenttool.GitSSHKey{PrivateKey: privateKey, PublicKey: publicKey, HostKeys: known}
 		//nolint:gosec // A fake key, as the agent API answers.
-		_ = json.NewEncoder(w).Encode(agenttool.GitSSHKey{PrivateKey: privateKey, PublicKey: publicKey, HostKeys: known})
+		if err := json.NewEncoder(w).Encode(key); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

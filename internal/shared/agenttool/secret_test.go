@@ -50,9 +50,11 @@ func secretAPI(t *testing.T) *httptest.Server {
 			}
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"content": []map[string]string{{"type": "text", "text": text}}, "isError": isError,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 

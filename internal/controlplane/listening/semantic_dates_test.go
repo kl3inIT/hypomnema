@@ -176,12 +176,16 @@ func TestAThreadOnlySearchedIsDatedByTheArchive(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/api/posts/ids":
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
+			if err := json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
 				"id": "abc123", "title": "VETC trừ tiền", "selftext": "Bị trừ 2 lần ở trạm Long Thành.",
 				"author": "an", "subreddit": "VietNam", "created_utc": day(20).Unix(),
-			}}})
+			}}}); err != nil {
+				t.Error(err)
+			}
 		case "/api/comments/tree":
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+			if err := json.NewEncoder(w).Encode(map[string]any{"data": []any{}}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
