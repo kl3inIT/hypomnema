@@ -89,11 +89,13 @@ func Runtimes() []string { return []string{"omp", "opencode", "agy"} }
 
 // prepareOmp names the gateway in models.yml of an agent directory of the
 // Conversation's own (PI_CODING_AGENT_DIR, as Orca gives an account its
-// own), with sessions kept beside it (--session-dir). tools.xdev keeps omp's
-// default, on: rarely used tools, the tools server's among them, are reached as
-// xd:// devices through read and write instead of a schema on every request
-// (omp src/tools/settings.ts; owner, 2026-11-21, issue #1015; plain tools,
-// xdev: false, until then). omp's own web_search
+// own), with sessions kept beside it (--session-dir). omp keeps its default of
+// presenting an MCP server of more than 12 tools (mcp.namespaceThreshold) as one
+// eval namespace and an mcp-<server> command, not as tools of the schema (omp
+// src/mcp/settings.ts:93-103, src/mcp/namespaces.ts namespacedMCPToolNames; owner,
+// 2026-11-21, issue #1015), so the tools server's tools, finish and ask among them,
+// are reached as `await hypomnema.<tool>(...)` in eval, which the omp worker's
+// prompt names (issue #2875). omp's own web_search
 // and generate_image are off (web_search.enabled, generate_image.enabled,
 // omp src/tools/settings.ts), so that the worker has one search and one image
 // tool, the tools server's (issues #354, #492): a CLI's own tool is off when

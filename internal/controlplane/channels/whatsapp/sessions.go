@@ -86,3 +86,5 @@ func (m meow) Upload(ctx context.Context, data []byte, kind whatsmeow.MediaType)
 func (m meow) Download(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error) {
 	return m.c.Download(ctx, msg)
 }
+
+func (m meow) IsLoggedIn() bool { return m.c.IsLoggedIn() }

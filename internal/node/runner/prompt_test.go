@@ -803,3 +803,17 @@ func TestPromptOffersPublishPRBodyAndForbidsGHPREdit(t *testing.T) {
 	assert.False(t, canPublishPRBody(d.Offer))
 	assert.NotContains(t, Prompt(d), "publish_pr_body")
 }
+
+// Scenario (issue #2875): omp reaches the tools server only through its eval namespace, so its prompt names the
+// awaited call; another runtime's does not.
+func TestOmpPromptNamesTheAwaitedFinishCall(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Runtime = "omp"
+	assert.Contains(t, Prompt(d), "`await hypomnema.finish(summary=...)`")
+	assert.Contains(t, Prompt(d), "`await hypomnema.ask(...)`")
+
+	d.Offer.Runtime = "opencode"
+	assert.NotContains(t, Prompt(d), "await hypomnema.finish")
+}
