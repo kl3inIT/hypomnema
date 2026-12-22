@@ -86,6 +86,15 @@ func (q *Queries) DeleteChannelGroup(ctx context.Context, arg DeleteChannelGroup
 	return result.RowsAffected()
 }
 
+const deleteChannelLoss = `-- name: DeleteChannelLoss :exec
+DELETE FROM channel_losses WHERE channel = ?1
+`
+
+func (q *Queries) DeleteChannelLoss(ctx context.Context, channel string) error {
+	_, err := q.db.ExecContext(ctx, deleteChannelLoss, channel)
+	return err
+}
+
 const deleteChannelMessagesBefore = `-- name: DeleteChannelMessagesBefore :exec
 DELETE FROM channel_messages WHERE created_at < ?1
 `
@@ -240,6 +249,27 @@ func (q *Queries) GetChannelGroup(ctx context.Context, arg GetChannelGroupParams
 	return i, err
 }
 
+const getChannelLoss = `-- name: GetChannelLoss :one
+SELECT channel, device, kind, reason, "action", loss_id, expires_at, notice_done, created_at FROM channel_losses WHERE channel = ?1
+`
+
+func (q *Queries) GetChannelLoss(ctx context.Context, channel string) (ChannelLoss, error) {
+	row := q.db.QueryRowContext(ctx, getChannelLoss, channel)
+	var i ChannelLoss
+	err := row.Scan(
+		&i.Channel,
+		&i.Device,
+		&i.Kind,
+		&i.Reason,
+		&i.Action,
+		&i.LossID,
+		&i.ExpiresAt,
+		&i.NoticeDone,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getChannelPerson = `-- name: GetChannelPerson :one
 SELECT channel, person_id, email, name, created_at FROM channel_people WHERE channel = ?1 AND person_id = ?2
 `
@@ -341,6 +371,37 @@ func (q *Queries) InsertChannelChat(ctx context.Context, arg InsertChannelChatPa
 		arg.Channel,
 		arg.PersonID,
 		arg.ChatID,
+		arg.Now,
+	)
+	return err
+}
+
+const insertChannelLoss = `-- name: InsertChannelLoss :exec
+INSERT INTO channel_losses (channel, device, kind, reason, action, loss_id, expires_at, notice_done, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
+ON CONFLICT (channel) DO NOTHING
+`
+
+type InsertChannelLossParams struct {
+	Channel   string
+	Device    string
+	Kind      string
+	Reason    string
+	Action    string
+	LossID    string
+	ExpiresAt sql.NullInt64
+	Now       int64
+}
+
+func (q *Queries) InsertChannelLoss(ctx context.Context, arg InsertChannelLossParams) error {
+	_, err := q.db.ExecContext(ctx, insertChannelLoss,
+		arg.Channel,
+		arg.Device,
+		arg.Kind,
+		arg.Reason,
+		arg.Action,
+		arg.LossID,
+		arg.ExpiresAt,
 		arg.Now,
 	)
 	return err
@@ -722,6 +783,21 @@ func (q *Queries) SetChannelGroupEnabled(ctx context.Context, arg SetChannelGrou
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setChannelLossNotified = `-- name: SetChannelLossNotified :exec
+UPDATE channel_losses SET notice_done = 1
+WHERE channel = ?1 AND loss_id = ?2
+`
+
+type SetChannelLossNotifiedParams struct {
+	Channel string
+	LossID  string
+}
+
+func (q *Queries) SetChannelLossNotified(ctx context.Context, arg SetChannelLossNotifiedParams) error {
+	_, err := q.db.ExecContext(ctx, setChannelLossNotified, arg.Channel, arg.LossID)
+	return err
 }
 
 const upsertChannel = `-- name: UpsertChannel :exec

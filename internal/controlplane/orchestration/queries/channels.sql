@@ -18,6 +18,21 @@ SELECT * FROM channels ORDER BY created_at, name;
 -- name: DeleteChannel :execrows
 DELETE FROM channels WHERE name = @name;
 
+-- name: GetChannelLoss :one
+SELECT * FROM channel_losses WHERE channel = @channel;
+
+-- name: InsertChannelLoss :exec
+INSERT INTO channel_losses (channel, device, kind, reason, action, loss_id, expires_at, notice_done, created_at)
+VALUES (@channel, @device, @kind, @reason, @action, @loss_id, @expires_at, 0, @now)
+ON CONFLICT (channel) DO NOTHING;
+
+-- name: SetChannelLossNotified :exec
+UPDATE channel_losses SET notice_done = 1
+WHERE channel = @channel AND loss_id = @loss_id;
+
+-- name: DeleteChannelLoss :exec
+DELETE FROM channel_losses WHERE channel = @channel;
+
 -- name: CountChannelsOfBot :one
 SELECT count(*) FROM channels WHERE bot_id = @bot;
 

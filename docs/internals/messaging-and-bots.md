@@ -86,7 +86,21 @@ Routines, Inbox workflows, and media/meeting pipelines.
   admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
   participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
   (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
-  logging on read failure); Lark and Zalo keep refusing `groups`.
+  logging on read failure); Lark and Zalo keep refusing `groups`. A WhatsApp reply carries the image or file of the
+  message it quotes as a `channels.File` with `Quoted` set (issue #2882): the quoted id is looked up among the
+  kept messages (Hermes), else the media in the reply's own `QuotedMessage` is kept under that id and downloaded
+  (OpenClaw), under the same size limits; a file that cannot be read is named in the message as unread, and the
+  quoted text or a `<media:image>` placeholder stays.
+- **A WhatsApp Channel the service ended is dropped and told once (issue #2880).** `events.LoggedOut`,
+  `TemporaryBan` and `StreamReplaced` (and `ErrNotLinked` at start, whose keys whatsmeow deleted on a logout) end the
+  connection through `Events.Lost`: `State` is not connected, `LastError` says why, and the Channel is not retried
+  until the owner links another device or switches it off and on, or a ban's time is up. The loss is stored in
+  `channel_losses` (the Channel, its device, kind, reason, action, ban expiry and a loss id) so the hold survives a
+  restart; on start and on each look the Channel does not connect while that loss is held. Linking another device,
+  switching the Channel off and on, or a timed ban's expiry clears it; a settings edit leaves it. The owner is told
+  through `inboxstore.TellAccount`, keyed by the Channel, its device and the loss id, so a settings edit, a retry or a
+  restart is the same notice and a second loss is a new one; a failed notice write is tried again on the next look.
+  `State` also asks the device `IsLoggedIn()`.
 - **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
   the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address

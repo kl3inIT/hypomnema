@@ -248,6 +248,12 @@ func Prompt(d statedb.Dispatch) string {
 		b.WriteString("- Do not start subagents, and do not work outside " + here + ".\n")
 	}
 	b.WriteString(rules)
+	if o.Runtime == "omp" {
+		// Issue #2875: omp presents the tools server's tools as an eval namespace, not as tools of its schema (omp
+		// src/mcp/namespaces.ts namespacedMCPToolNames), and a model that does not look there never calls finish.
+		b.WriteString("- `finish` and `ask` are not in your tool list: call them from `eval`, in Python, awaited: " +
+			"`await hypomnema.finish(summary=...)`, `await hypomnema.ask(...)`. Without the `await` nothing is sent.\n")
+	}
 	if o.ModelKey != "" {
 		// Issue #2400: a Dispatch's gateway key reaches every gateway model (inference, no reference).
 		b.WriteString("- Other gateway models can be called with the same model gateway key; `GET /v1/models` lists them.\n")
