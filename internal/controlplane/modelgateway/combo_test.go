@@ -371,9 +371,57 @@ func TestANewCombosNameMayStartWithADotADashOrAnUnderscore(t *testing.T) {
 		assert.Equal(t, name, m.Name)
 	}
 
-	for _, name := range []string{"", "a/b", "a:b", "a b", "é", "a\n", strings.Repeat("a", 101)} {
+	for _, name := range []string{"", ".", "..", "a/b", "a:b", "a b", "é", "a\n", strings.Repeat("a", 101)} {
 		_, err := g.svc.SetTargets(t.Context(), name, targets)
 		require.ErrorIs(t, err, modelgateway.ErrInvalid, "%q", name)
+	}
+}
+
+// Scenario (#2872): whatever name a new combo may have, the keys that name a model take it too: an owner's key limited
+// to it, a benchmark's, a chat's and a Dispatch's. Each calls the combo.
+func TestAComboIsUsableByEveryKeyWhateverItsNameStartsWith(t *testing.T) {
+	t.Parallel()
+
+	for i, name := range []string{"_fast", ".fast", "-fast"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire)
+			_, err := g.svc.SetTargets(ctx, name,
+				[]modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}})
+			require.NoError(t, err)
+
+			chat := fmt.Sprintf("cht_%d", i)
+			chatFor(t, g.db, chat, "")
+
+			for kind, add := range map[string]func() (string, error){
+				"owner": func() (string, error) {
+					_, secret, err := g.svc.AddKey(ctx, "laptop", []string{name}, nil)
+
+					return secret, err
+				},
+				"benchmark": func() (string, error) {
+					_, secret, err := g.svc.AddBenchmarkKey(ctx, "bench", []string{name}, nil)
+
+					return secret, err
+				},
+				"chat": func() (string, error) {
+					_, secret, err := g.svc.AddChatKey(ctx, chat, "", name)
+
+					return secret, err
+				},
+				"dispatch": func() (string, error) { return g.svc.AddDispatchKey(ctx, "dsp_1", name) },
+			} {
+				secret, err := add()
+				if !assert.NoError(t, err, kind) {
+					continue
+				}
+
+				status, _, body := g.call(t, secret, fmt.Sprintf(askCombo, name))
+				assert.Equal(t, http.StatusOK, status, "%s: %s", kind, body)
+			}
+		})
 	}
 }
 
