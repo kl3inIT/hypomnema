@@ -130,19 +130,30 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 		body["tools"] = tools
 	}
 
-	if choice := convertToolChoice(in.ToolChoice, in.ParallelToolCalls, len(names) > 0); choice != nil {
+	_, hasTools := body["tools"]
+	if choice := convertToolChoice(in.ToolChoice, in.ParallelToolCalls, hasTools); choice != nil {
 		body["tool_choice"] = choice
 	}
 
-	applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
-	applyBlockBinding(body, opt.Model, in.Thinking.BlockBinding)
+	downgradeForcedChoice(body, opt.Model)
+	// A choice still forced is one the model takes, but not beside thinking.
+	forced := forcesTool(body)
 
-	// Another vendor's Messages API is sent no beta header, without which the field is refused.
-	if !opt.Plain {
-		defaultBlockBinding(body, opt.Model)
+	if !forced {
+		applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
+		applyBlockBinding(body, opt.Model, in.Thinking.BlockBinding)
+
+		// Another vendor's Messages API is sent no beta header, without which the field is refused.
+		if !opt.Plain {
+			defaultBlockBinding(body, opt.Model)
+		}
 	}
 
 	applyResponseFormat(body, opt.Model, in.ResponseFormat, in.OutputConfig)
+
+	if forced {
+		dropEffort(body)
+	}
 
 	if supportsSampling(opt.Model) {
 		if in.Temperature != nil {

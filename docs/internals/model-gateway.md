@@ -120,9 +120,19 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   comes before a thinking block has changed, so the gateway sends `thinking.block_binding.prefix_mismatch_behavior:
   "drop_block"` with its beta, on the chat route and on the Messages route of a client that is not Claude Code
   (`defaultBlockBinding`, `claude/reasoning.go`). A caller's own `block_binding` stays. Only adaptive thinking takes the
-  field: a budget or disabled thinking passes as it came and Claude refuses it, so `pi-models` tells pi to think
+  field: a Messages caller's budget passes as it came and Claude refuses it, so `pi-models` tells pi to think
   adaptively on these two models and that thinking cannot be off (`forceAdaptiveThinking`, `clientcli/pimodels.go`).
   Another vendor's Messages API (`Plain`) is sent no beta and so no default.
+- **Newer Claude models refuse what older ones took** (issue #2903, `claude/refusals.go`). On a Claude subscription:
+  - A forced `tool_choice` (`any`, or a named tool) becomes `auto` on Opus and Sonnet 5.5 and 5.6, Fable and Mythos,
+    keeping `disable_parallel_tool_use` (CLIProxyAPI, omp). The chat route also does this for another vendor's
+    Messages API. A chat choice forced on an older model is sent with no thinking and no effort, as CLIProxyAPI does,
+    since Claude refuses the two together; a Messages caller's own pair passes as it came.
+  - On Opus 5.5, Opus and Sonnet 5.6 and Fable, which cannot stop thinking, the chat route's effort `none`/`off` is
+    `low` (omp), and a Messages caller's `thinking: disabled` becomes adaptive at effort `low`, display omitted
+    (CLIProxyAPI).
+  - A 400 about strict tools (the schema keyword, or a strict-tool limit) is asked once more with no tool strict (pi).
+    Only tools in Messages' shape can be strict here: the chat route sends no `function.strict`.
 - **An answer that never matched its schema is not whole** (issue #2890). Claude's `schema_enforcement_failed` is
   `finish_reason: "length"` on the chat route, as on Anthropic's own chat completions API; the Messages route passes
   the stop reason as it is.

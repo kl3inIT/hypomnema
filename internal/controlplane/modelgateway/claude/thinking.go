@@ -91,8 +91,16 @@ func applyThinking(body item, model, effort string, outputConfig item, hasSampli
 	effort = strings.ToLower(strings.TrimSpace(effort))
 
 	switch effort {
-	case "", "none", "off", "minimal_off":
+	case "":
 		return
+	case "none", "off", "minimal_off":
+		// omp clamps "off" to the lowest effort on a model that cannot stop
+		// thinking (thinking/levels.ts, resolveThinkingLevelForModel).
+		if !alwaysThinks(model) {
+			return
+		}
+
+		effort = "low"
 	case "auto":
 		effort = "high"
 	}

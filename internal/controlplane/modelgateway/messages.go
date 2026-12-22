@@ -542,6 +542,17 @@ func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstrea
 				return nil, err
 			}
 
+			if raw, refused := withoutRefusedStrictTools(resp, call.raw); refused {
+				drain(resp)
+
+				call.raw = raw
+
+				resp, stood, err = s.messagesCall(ctx, "", &token, call, upstreamModel)
+				if err != nil {
+					return nil, err
+				}
+			}
+
 			if resp.StatusCode != http.StatusOK {
 				return s.claudeRefused(ctx, token, resp, stood), nil
 			}
