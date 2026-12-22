@@ -563,9 +563,27 @@ func isSonnet55Model(model string) bool {
 		strings.HasPrefix(model, "claude-sonnet-5-5[")
 }
 
+// isClaude56Model reports whether the model is Opus 5.6 or Sonnet 5.6, plain, dated or with a [1m] window, as
+// CLIProxyAPI matches them (claude_executor_request.go:337-345, 49290bd; issue #2890).
+func isClaude56Model(model string) bool {
+	model = canonicalModel(model)
+
+	for _, name := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		if model == name || strings.HasPrefix(model, name+"-") || strings.HasPrefix(model, name+"[") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// RequiresAdaptiveThinking reports whether a Claude model refuses a thinking budget and disabled thinking, and binds
+// its thinking to the conversation it was made in: Opus 5.6 and Sonnet 5.6 (issue #2890).
+func RequiresAdaptiveThinking(model string) bool { return isClaude56Model(model) }
+
 func isSonnet5Model(model string) bool {
 	model = canonicalModel(model)
-	if isSonnet55Model(model) {
+	if isSonnet55Model(model) || isClaude56Model(model) {
 		return false
 	}
 
@@ -611,12 +629,12 @@ func isFable51Model(model string) bool {
 
 func modelUsesProgressDisplay(model string) bool {
 	return isOpus55Model(model) || isFable51Model(model) || isFable52Model(model) ||
-		isSonnet5Model(model) || isSonnet55Model(model) || isHaiku55Model(model)
+		isSonnet5Model(model) || isSonnet55Model(model) || isHaiku55Model(model) || isClaude56Model(model)
 }
 
 func modelHasPerTurnEffort(model string) bool {
 	return isOpus55Model(model) || strings.HasPrefix(canonicalModel(model), "claude-fable-5-1") ||
-		isFable52Model(model) || isSonnet55Model(model) || isHaiku55Model(model)
+		isFable52Model(model) || isSonnet55Model(model) || isHaiku55Model(model) || isClaude56Model(model)
 }
 
 func modelHasPerTurnTiming(model string) bool {

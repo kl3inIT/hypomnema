@@ -487,7 +487,7 @@ test("the Bots show as cards and as a table, each with its model and its memory"
   await expect(first).toContainText("Memory:108 of 2,200 characters")
   await expect(first).toContainText("Works with:Everything you switched on")
   const second = page.getByRole("article", { name: "researcher" })
-  await expect(second).toContainText("Model:Default (Claude Opus 5.5)")
+  await expect(second).toContainText("Model:Default (Claude Opus 5.6)")
   // The Connections a Bot is limited to, each as its Integration's mark and name (owner, 2026-11-13).
   await expect(second.getByRole("listitem")).toHaveText(["Google · work", "Lark · main"])
   expect(await fits(page)).toBe(true)

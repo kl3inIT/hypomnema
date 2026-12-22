@@ -484,7 +484,9 @@ func finishReason(reason string) string {
 	switch reason {
 	case "tool_use":
 		return "tool_calls"
-	case "max_tokens":
+	case "max_tokens", "schema_enforcement_failed":
+		// Output that never matched its schema is not a whole answer; Anthropic's own chat completions API says
+		// length for it (docs, structured outputs, output that never matches; issue #2890).
 		return "length"
 	case "refusal":
 		return "content_filter"

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
@@ -63,6 +65,13 @@ type piModel struct {
 	Cost             *piCost            `json:"cost,omitempty"`
 	ContextWindow    int64              `json:"contextWindow,omitempty"`
 	MaxTokens        int64              `json:"maxTokens,omitempty"`
+	Compat           *piCompat          `json:"compat,omitempty"`
+}
+
+// piCompat is what pi must know of a model's Messages API (pi docs/models-configuration.md, compat).
+type piCompat struct {
+	// ForceAdaptiveThinking sends thinking as adaptive instead of a budget.
+	ForceAdaptiveThinking bool `json:"forceAdaptiveThinking"`
 }
 
 // piCost is a model's price in dollars per million tokens, every rate given
@@ -129,6 +138,10 @@ func piModels(ctx context.Context, e *env, _ *flag.FlagSet) error {
 		switch wire {
 		case "anthropic-messages":
 			pm.API, pm.BaseURL = wire, root
+
+			if claude.RequiresAdaptiveThinking(m.Name) {
+				pm = piAdaptiveOnly(pm)
+			}
 		case "openai-responses":
 			pm.API = wire
 		}
@@ -155,6 +168,23 @@ func piModels(ctx context.Context, e *env, _ *flag.FlagSet) error {
 	e.printf("%s\n", out)
 
 	return nil
+}
+
+// piAdaptiveOnly is a model that refuses a thinking budget and disabled thinking, as pi's own catalog has Opus 5.6 and
+// Sonnet 5.6 (pi-ai 1.11.0 providers/data/anthropic.json): pi sends a custom model a budget otherwise, and disabled
+// thinking when it is off, each a 400 (issue #2890).
+func piAdaptiveOnly(m piModel) piModel {
+	m.Compat = &piCompat{ForceAdaptiveThinking: true}
+
+	levels := maps.Clone(m.ThinkingLevelMap)
+	if levels == nil {
+		levels = map[string]*string{}
+	}
+
+	levels["off"] = nil
+	m.ThinkingLevelMap = levels
+
+	return m
 }
 
 // piModelOf is a model as pi is given it: each attribute the gateway knows, its window capped for a Bot or Worker

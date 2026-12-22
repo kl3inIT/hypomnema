@@ -162,9 +162,12 @@ func TestMigrationRemovesClaudesShortNames(t *testing.T) {
 
 	claude, err := s.Profiles().GetProvider(ctx, "claude-subscription")
 	require.NoError(t, err)
-	assert.ElementsMatch(t,
-		[]string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"}, claude.Models)
-	assert.Contains(t, claude.Source, "models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5]\n")
+	assert.ElementsMatch(t, []string{
+		"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+		"claude-fable-5-2",
+	}, claude.Models)
+	assert.Contains(t, claude.Source,
+		"models: [claude-opus-5-6, claude-sonnet-5-6, claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5]\n")
 
 	var models, upstream string
 	require.NoError(t, db.QueryRowContext(ctx,
