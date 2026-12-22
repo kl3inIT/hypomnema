@@ -357,7 +357,7 @@ func (s *Service) applyModel(ctx context.Context, source string, was *string) (M
 
 	switch {
 	case !isModelName(in.Name):
-		return Model{}, fmt.Errorf("%w: a model's name is letters, digits and . _ : / -, and not . or ..", ErrInvalid)
+		return Model{}, fmt.Errorf("%w: a model's name is not . or .. and is letters, digits and . _ : / -", ErrInvalid)
 	case in.Capability != string(CapabilityChat):
 		return Model{}, fmt.Errorf("%w: capability is %s", ErrInvalid, CapabilityChat)
 	case len(in.Targets) == 0:

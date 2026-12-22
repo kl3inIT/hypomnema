@@ -414,9 +414,7 @@ func TestAComboIsUsableByEveryKeyWhateverItsNameStartsWith(t *testing.T) {
 				"dispatch": func() (string, error) { return g.svc.AddDispatchKey(ctx, "dsp_1", name) },
 			} {
 				secret, err := add()
-				if !assert.NoError(t, err, kind) {
-					continue
-				}
+				require.NoError(t, err, kind)
 
 				status, _, body := g.call(t, secret, fmt.Sprintf(askCombo, name))
 				assert.Equal(t, http.StatusOK, status, "%s: %s", kind, body)
