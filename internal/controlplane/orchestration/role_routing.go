@@ -422,8 +422,43 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	return r, nil
 }
 
+// recordedEntry is an entry of the chain a Dispatch records. Vendor is set on the one it runs: a combo's vendor is its
+// first target's, which the owner may change after (issue #2872); nil on the others and on a Dispatch made before.
+type recordedEntry struct {
+	profilestore.RoleEntry
+
+	Vendor *string `json:"vendor,omitempty"`
+}
+
+// recordedChain is the chain as a Dispatch that runs its entry at index records it.
+func recordedChain(ctx context.Context, q *store.Queries, chain []profilestore.RoleEntry, index int) (string, error) {
+	vendor, err := profilestore.EntryVendorTx(ctx, q, chain[index])
+	if err != nil {
+		return "", err
+	}
+	recorded := make([]recordedEntry, len(chain))
+	for i, e := range chain {
+		recorded[i].RoleEntry = e
+	}
+	recorded[index].Vendor = &vendor
+	raw, err := json.Marshal(recorded)
+	return string(raw), err
+}
+
 func dispatchRoleChain(last store.Dispatch) ([]profilestore.RoleEntry, error) {
-	var chain []profilestore.RoleEntry
+	recorded, err := dispatchRecordedChain(last)
+	if err != nil {
+		return nil, err
+	}
+	chain := make([]profilestore.RoleEntry, len(recorded))
+	for i, e := range recorded {
+		chain[i] = e.RoleEntry
+	}
+	return chain, nil
+}
+
+func dispatchRecordedChain(last store.Dispatch) ([]recordedEntry, error) {
+	var chain []recordedEntry
 	if err := json.Unmarshal([]byte(last.RoleChain), &chain); err != nil {
 		return nil, fmt.Errorf("decoding dispatch %s chain: %w", last.ID, err)
 	}

@@ -27,6 +27,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -62,13 +64,20 @@ const AllModels = "*"
 // servedKinds are the provider kinds the gateway has an adapter for.
 var servedKinds = slices.Sorted(maps.Keys(chatAdapters))
 
-// A public model name may carry a vendor-style path, as "cx/gpt-6.1-sol".
-var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
+// A public model name may carry a vendor-style path, as "cx/gpt-6.1-sol". It takes every name newModelNamePattern does.
+var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-][A-Za-z0-9._:/-]{0,99}$`)
 
 // newModelNamePattern is the name a model made in the table now takes (issue #2868): bare, as 9router checks a combo's
-// name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/). A slash would read as "<provider>/<model>" to a worker's
-// wire (profilestore.ModelAPITx); a name the table already holds with one stays.
-var newModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+// name (src/app/api/combos/route.js:7, /^[a-zA-Z0-9_.\-]+$/), of at most the 100 characters the API takes. A slash
+// would read as "<provider>/<model>" to a worker's wire (profilestore.ModelAPITx); a name the table already holds with
+// one stays.
+var newModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+// isModelName says name may be a model's. "." and ".." may not: HTTP clients and servers drop them from a path, so
+// /gateway/models/{model} could not reach such a model.
+func isModelName(name string) bool {
+	return modelNamePattern.MatchString(name) && name != "." && name != ".."
+}
 
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -325,6 +334,12 @@ type modelSource struct {
 // provider offers, so a model that cannot be served is refused here and not
 // at the first request.
 func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) {
+	return s.applyModel(ctx, source, nil)
+}
+
+// applyModel is ApplyModel, but stores nothing and returns errModelChanged when the table's YAML of the model is no
+// longer was, "" for no row; a nil was replaces whatever is there.
+func (s *Service) applyModel(ctx context.Context, source string, was *string) (Model, error) {
 	var in modelSource
 
 	dec := yaml.NewDecoder(strings.NewReader(source))
@@ -338,16 +353,18 @@ func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) 
 		in.Capability = string(CapabilityChat)
 	}
 
+	bare := newModelNamePattern.MatchString(in.Name)
+
 	switch {
-	case !modelNamePattern.MatchString(in.Name):
-		return Model{}, fmt.Errorf("%w: a model's name is letters, digits and . _ : / -", ErrInvalid)
+	case !isModelName(in.Name):
+		return Model{}, fmt.Errorf("%w: a model's name is not . or .. and is letters, digits and . _ : / -", ErrInvalid)
 	case in.Capability != string(CapabilityChat):
 		return Model{}, fmt.Errorf("%w: capability is %s", ErrInvalid, CapabilityChat)
 	case len(in.Targets) == 0:
 		return Model{}, fmt.Errorf("%w: a model needs at least one target", ErrInvalid)
 	}
 
-	if !newModelNamePattern.MatchString(in.Name) {
+	if !bare {
 		exists, err := s.inTable(ctx, in.Name)
 		if err != nil {
 			return Model{}, err
@@ -371,7 +388,20 @@ func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) 
 		}
 	}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	err := s.writeTx(ctx, func(tx *sql.Tx, now int64) error {
+		q := store.New(tx)
+
+		if was != nil {
+			row, err := q.GetGatewayModel(ctx, in.Name)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("reading model %q: %w", in.Name, err)
+			}
+
+			if row.Source != *was {
+				return errModelChanged
+			}
+		}
+
 		if err := q.UpsertGatewayModel(ctx, store.UpsertGatewayModelParams{
 			Name: in.Name, Capability: in.Capability, Source: source, Now: now,
 		}); err != nil {
@@ -390,7 +420,13 @@ func (s *Service) ApplyModel(ctx context.Context, source string) (Model, error) 
 			}
 		}
 
-		return nil
+		// A reviewer's chain that names the model was checked against its targets when the routing was applied.
+		err := profilestore.CheckReviewerComboTx(ctx, tx, in.Name)
+		if errors.Is(err, storeerr.ErrInvalid) {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+
+		return err
 	})
 	if err != nil {
 		return Model{}, fmt.Errorf("applying a model: %w", err)
@@ -862,7 +898,7 @@ func validateKeyPolicy(p KeyPolicy) error {
 
 func validateKeyAccess(models []string, endpoints []Endpoint) error {
 	for _, m := range models {
-		if m != AllModels && !modelNamePattern.MatchString(m) {
+		if m != AllModels && !isModelName(m) {
 			return fmt.Errorf("%w: %q is not a model name", ErrInvalid, m)
 		}
 	}
@@ -918,7 +954,7 @@ func (s *Service) AddBenchmarkKey(
 // Each resend gets a new key. Earlier keys stay live because the node keeps
 // the first offer it stored for the Dispatch (issue #1500).
 func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) (string, error) {
-	if dispatchID == "" || !modelNamePattern.MatchString(model) {
+	if dispatchID == "" || !isModelName(model) {
 		return "", fmt.Errorf("%w: a dispatch's key needs the dispatch and its model", ErrInvalid)
 	}
 
@@ -944,7 +980,7 @@ func (s *Service) AddChatKey(ctx context.Context, chatID, botID, model string) (
 // token ends the key (issue #996), as it ends the pi's Bot token.
 func (s *Service) AddChatKeyUnder(ctx context.Context, coordinatorTokenID, chatID, botID, model string,
 ) (Key, string, error) {
-	if chatID == "" || (model != "" && !modelNamePattern.MatchString(model)) {
+	if chatID == "" || (model != "" && !isModelName(model)) {
 		return Key{}, "", fmt.Errorf("%w: a chat's key needs the chat, and a model name when it names one", ErrInvalid)
 	}
 

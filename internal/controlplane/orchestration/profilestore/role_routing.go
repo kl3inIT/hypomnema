@@ -19,7 +19,10 @@ import (
 var DefaultRoleRouting string
 
 // Roles are the profiles a Task's kind routes, by role routing, to a chain of runtimes and models.
-var Roles = []string{"implementer", "architect", "explorer", "reviewer"}
+var Roles = []string{"implementer", "architect", "explorer", reviewerRole}
+
+// reviewerRole is the role whose chain is kept from its author's vendor.
+const reviewerRole = "reviewer"
 
 // TaskKinds are the Task kinds role routing defines chains for, in display order.
 var TaskKinds = []string{"broad", "narrow", "quick"}
@@ -149,7 +152,6 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting,
 				return fmt.Errorf("%w: %s/%s must have 1 to %d entries (HYPOMNEMA_ROLE_CHAIN_MAX on the control plane)",
 					storeerr.ErrInvalid, role, kind, chainMax)
 			}
-			vendors := map[string]bool{}
 			for index, entry := range chain {
 				if entry.Provider == "" || entry.Model == "" || entry.Runtime == BotRuntime ||
 					slices.ContainsFunc(chain[:index], func(e ChainEntry) bool { return e.RoleEntry == entry.RoleEntry }) {
@@ -162,19 +164,16 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting,
 				if err := CheckRoleEntryTx(ctx, q, entry.RoleEntry, entry.Effort); err != nil {
 					return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
 				}
-				if role == "reviewer" {
+				if role == reviewerRole {
 					if err := checkComboVendor(ctx, q, entry.RoleEntry); err != nil {
 						return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
 					}
 				}
-				vendor, err := EntryVendorTx(ctx, q, entry.RoleEntry)
-				if err != nil {
+			}
+			if role == reviewerRole {
+				if err := checkReviewerVendors(ctx, q, kind, chain); err != nil {
 					return err
 				}
-				vendors[vendor] = true
-			}
-			if role == "reviewer" && (vendors[""] || len(vendors) < 2) {
-				return fmt.Errorf("%w: reviewer/%s needs at least two identified vendors", storeerr.ErrInvalid, kind)
 			}
 		}
 	}

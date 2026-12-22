@@ -138,6 +138,9 @@ type Usage struct {
 	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
 	// a turn of a worker that called its model from its node.
 	Source UsageSource
+	// serving is the model Model names, as the request read it; nil for one that names none of the gateway's models. The
+	// owner may edit or delete it before the row is priced (issue #2872).
+	serving *Model
 	// failure is why the attempt just made failed, which MovedOnReason keeps if the request moves on.
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.

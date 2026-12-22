@@ -60,20 +60,23 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Combos (issue #2868).** A combo is a model of the gateway's table whose targets fall from one provider to the
   next, such as OpenCode Free and then OpenCode Go for the same model. A new name made in the table is bare
-  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
-  worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
+  (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`; not `.` or `..`, `isModelName`), since a slash
+  reads as `<provider>/<model>` to a worker's wire (`profilestore.ModelAPITx`); a name the table already holds with
+  one stays. A key takes every name a model may have (`isModelName`). The owner makes one with
   `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
   model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
-  table row. On the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes,
-  reorders and deletes them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other
-  models but not it is marked "Not offered", and nothing is marked for a provider the catalog lists none of
-  (OmniRoute's fail-open rule). The profile and Bot model pickers offer each combo under every `model_gateway`
-  provider. Every request starts at target 0; a resting target is skipped and counts as an attempt. The move happens
-  only before the first SSE event (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain
-  400 or a context-too-long. Free answers chat-only models on chat completions and Muse Ember on Responses, and Go
-  serves the client's chat request on the model's own wire, so a combo works for omp, which speaks chat completions
-  for a bare name. `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its
-  Go target. How a chain entry names one: [orchestration.md](orchestration.md).
+  table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise
+  (`editModel`), and a write that breaks a reviewer's chain naming the combo is refused (`CheckReviewerComboTx`). On
+  the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes, reorders and deletes
+  them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other models but not it is
+  marked "Not offered", and nothing is marked for a provider the catalog lists none of (OmniRoute's fail-open rule).
+  The profile and Bot model pickers offer each combo under every `model_gateway` provider. Every request starts at
+  target 0; a resting target is skipped and counts as an attempt. The move happens only before the first SSE event
+  (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain 400 or a context-too-long.
+  Free answers chat-only models on chat completions and Muse Ember on Responses, and Go serves the client's chat
+  request on the model's own wire, so a combo works for omp, which speaks chat completions for a bare name.
+  `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its Go target. How a
+  chain entry names one: [orchestration.md](orchestration.md).
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
   the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
@@ -206,16 +209,16 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for an OpenRouter
   model its catalog says is free (`prices.CatalogFree`), or, where no catalog says, a model whose name says it is
   free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. A model of the
-  gateway's table is priced at the target that served (issue #2868): the book's price of the served upstream first,
-  then the alias's own row unless that row is a 0 the served model does not earn, and only the served model's name
-  can make it free. A combo named `x-free` served by its paid Go target is counted at Go's price, and a paid target
-  the book has no row for stays unpriced, never 0. The model's settings show the price with its
-  `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
-  a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
-  audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:
-  `hypomnema models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`,
-  `hypomnema models price <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the
-  model's Edit dialog and the "Free" switch on an API provider's page.
+  gateway's table is priced at the target that served (issue #2868): the book is read for the served upstream alone,
+  and the alias's name neither prices it nor makes it free (issue #2872). A combo named `x-free` served by its paid Go
+  target is counted at Go's price, and a paid target the book has no row for stays unpriced, never 0. The model is the
+  one the request read, so a combo edited or deleted while it answers is priced as it was. The model's settings show
+  the price with its `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's
+  table can set a price; a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's
+  mark instead. Search, audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal: `hypomnema
+  models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`, `hypomnema models price
+  <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the model's Edit dialog and
+  the "Free" switch on an API provider's page.
 - **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
   (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
   field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,
