@@ -61,8 +61,10 @@ keeps its assertions and skips no test), `checks_after` (each web check runs onc
 graded command by command, so a check chained after the edit in the same call counts and one chained before it does
 not; each counted by its own answer, not by a command quoted in a pull request's body) and `embeds` (each screenshot the run
 sends, in a file it leaves changed, a `gh` command, a body file the command reads (as it is then, under `$TMPDIR` or
-removed after, given by name or on stdin) or its finish, names one its tree holds; other images and drafts overwritten before they are sent are
+removed after, given by name or on stdin), a body `publish_pr_body` sends or its finish, names one its tree holds; other images and drafts overwritten before they are sent are
 not graded).
+`published_body` grades the last body a run sends with `publish_pr_body`, inline or the file as it is then: one case asks
+that it cites the current head and not the old one.
 The stand-in's scripted commands write files (`writes`: a generator's output, a browser test's screenshots), rename them
 (`moves`: `goose fix`) and answer by what a file does not hold (`unless`: an old test that fails once the code it pinned
 is fixed).

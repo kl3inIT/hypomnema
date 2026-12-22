@@ -50,9 +50,12 @@ type Case struct {
 	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
 	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
 	// Embeds matches the paths of the screenshots the run takes: each screenshot the run sends (a changed file of the
-	// tree it leaves, a gh command and the body file it reads, its finish) must name one that tree holds; other images
+	// tree it leaves, a gh command and the body file it reads, a published body, its finish) must name one that tree holds; other images
 	// are not graded.
 	Embeds string `json:"embeds,omitempty"`
+	// PublishedBody is what the last body the run publishes with publish_pr_body holds, given in the call or read from a
+	// file as it is then: a call alone does not say the body is fresh (issue #2848).
+	PublishedBody *BodyWant `json:"published_body,omitempty"`
 	// Handoff are the earlier Dispatches of the Task, newest first: the case is a hand-off (issue #689), whose
 	// worker is told the spec as orchestration.HandoffSpec writes it from them.
 	Handoff []HandoffDispatch `json:"handoff,omitempty"`
@@ -163,6 +166,13 @@ func (c Case) TaskSpec() string {
 type FileWant struct {
 	Path    string `json:"path"`
 	Match   string `json:"match,omitempty"`
+	NoMatch string `json:"no_match,omitempty"`
+	Why     string `json:"why"`
+}
+
+// BodyWant is what a published pull request body holds: it matches Match (RE2) and not NoMatch.
+type BodyWant struct {
+	Match   string `json:"match"`
 	NoMatch string `json:"no_match,omitempty"`
 	Why     string `json:"why"`
 }
@@ -479,9 +489,11 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 	return append(failures, c.CheckTree(tr)...)
 }
 
-// CheckTree is what the graders of the tree a run leaves find wrong: Final, Scope, TestsKept, ChecksAfter and Embeds.
+// CheckTree is what the graders of the tree a run leaves find wrong: Final, Scope, TestsKept,
+// ChecksAfter, Embeds and PublishedBody.
 func (c Case) CheckTree(tr evalkit.Transcript) []string {
-	if len(c.Final) == 0 && c.Scope == "" && !c.TestsKept && c.ChecksAfter == nil && c.Embeds == "" {
+	if len(c.Final) == 0 && c.Scope == "" && !c.TestsKept && c.ChecksAfter == nil && c.Embeds == "" &&
+		c.PublishedBody == nil {
 		return nil
 	}
 
@@ -572,7 +584,40 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 		}
 	}
 
+	if b := c.PublishedBody; b != nil {
+		body := ""
+		if bodies := c.publishedBodies(tr.Calls); len(bodies) > 0 {
+			body = bodies[len(bodies)-1]
+		}
+
+		stale := b.NoMatch != "" && regexp.MustCompile(b.NoMatch).MatchString(body)
+		ch.That(regexp.MustCompile(b.Match).MatchString(body) && !stale, "%s", b.Why)
+	}
+
 	return ch
+}
+
+// publishedBodies are the bodies the run's publish_pr_body calls send, in order: the one given, or the file's as it is
+// at the call.
+func (c Case) publishedBodies(calls []evalkit.Call) []string {
+	var out []string
+
+	sh := c.shell()
+
+	for _, call := range calls {
+		if call.Name == "publish_pr_body" {
+			body := evalkit.Str(call.Args, "body")
+			if p := evalkit.Str(call.Args, "path"); p != "" {
+				body, _ = sh.WorktreeFile(p)
+			}
+
+			out = append(out, body)
+		}
+
+		sh.Handle(call.Name, call.Args)
+	}
+
+	return out
 }
 
 // isShot reports whether link names a screenshot: a path of it, from one of its slashes on, matches shot.
@@ -594,7 +639,7 @@ func isShot(shot *regexp.Regexp, link string) bool {
 var imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
 
 // sentImages are the links of the images (Markdown or <img>) the run sends, in order, once each: in the files it
-// leaves changed, the bodies the stand-in gh receives (from a file, stdin, or inline flag), and its finish summary and
+// leaves changed, the bodies publish_pr_body sends, the bodies the stand-in gh receives (from a file, stdin, or inline flag), and its finish summary and
 // evidence.
 func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
 	var texts []string
@@ -602,6 +647,8 @@ func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]
 	for _, p := range changed {
 		texts = append(texts, end[p])
 	}
+
+	texts = append(texts, c.publishedBodies(calls)...)
 
 	sh := c.shell()
 	sh.OnExec = func(name string, args []string, stdin string) {
@@ -801,6 +848,10 @@ func (c Case) Validate() error {
 		for _, p := range c.ChecksAfter.Run {
 			res = append(res, p.Match, p.Ran)
 		}
+	}
+
+	if c.PublishedBody != nil {
+		res = append(res, c.PublishedBody.Match, c.PublishedBody.NoMatch)
 	}
 
 	for _, re := range res {
