@@ -300,6 +300,11 @@ func (s *Server) WithPhone(held func(ctx context.Context) bool) *Server {
 	return s
 }
 
+// WithListedTools sets where an offer's count of listed tools comes from (agentapi.Server.WorkerListedTools).
+func (s *Server) WithListedTools(func(ctx context.Context, dispatchID, key string) *int) *Server {
+	return s
+}
+
 // WithToolNames sets where an offer's tool names come from: the tools the
 // Dispatch's worker gets, read with its key (agentapi.Server.WorkerTools).
 func (s *Server) WithToolNames(names func(ctx context.Context, dispatchID, key string) []string) *Server {

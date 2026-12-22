@@ -56,6 +56,10 @@ func (s *Server) WorkerTools(ctx context.Context, dispatchID, key string) []stri
 	return s.standingTools(ctx, a)
 }
 
+// WorkerListedTools is how many tools a Dispatch's tools server is listed by the
+// control plane; nil when it cannot be read.
+func (s *Server) WorkerListedTools(context.Context, string, string) *int { return nil }
+
 // BotTools are the names of the tools a Bot's pi gets in any chat, after the
 // Bot's switches: those of the Connections on its list, as pi lists them
 // whoever's turn it is (agent.offered).

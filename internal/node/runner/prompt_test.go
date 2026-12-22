@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -804,16 +806,50 @@ func TestPromptOffersPublishPRBodyAndForbidsGHPREdit(t *testing.T) {
 	assert.NotContains(t, Prompt(d), "publish_pr_body")
 }
 
-// Scenario (issue #2875): omp reaches the tools server only through its eval namespace, so its prompt names the
-// awaited call; another runtime's does not.
-func TestOmpPromptNamesTheAwaitedFinishCall(t *testing.T) {
+// Scenario (issues #2875, #2886): omp puts a tools server of more than 12 tools in its eval namespace and mounts a
+// smaller one's tools as bash commands, so its prompt names the call that exists for the Dispatch's inventory.
+func TestOmpPromptNamesTheFinishCallThatExists(t *testing.T) {
 	t.Parallel()
+
+	const eval, bash = "`await hypomnema.finish(summary=...)`", "`mcp__hypomnema_finish -j -`"
+
+	for name, c := range map[string]struct {
+		listed  int
+		publish bool
+		want    string
+		not     string
+	}{
+		"no tool from the control plane": {listed: 0, want: bash, not: eval},
+		"a report preset":                {listed: 6, want: bash, not: eval},
+		"twelve with ask and finish":     {listed: 10, want: bash, not: eval},
+		"thirteen with ask and finish":   {listed: 11, want: eval, not: bash},
+		"publishing adds two":            {listed: 9, publish: true, want: eval, not: bash},
+		"a full inventory with browser":  {listed: 40, want: eval, not: bash},
+	} {
+		d := offered()
+		d.Offer.Runtime = "omp"
+		d.Offer.AgentKey = "key"
+		d.Offer.ListedTools = &c.listed
+		if c.publish {
+			d.Offer.Repo, d.Offer.RepoHost, d.Offer.RepoKind = "o/r", githost.GitHubHost, string(githost.GitHub)
+			d.Offer.GitHubApp = true
+		}
+		require.Equal(t, c.publish, canPublish(d.Offer), name)
+		require.Equal(t, c.publish, canPublishPRBody(d.Offer), name)
+
+		assert.Contains(t, Prompt(d), c.want, name)
+		assert.NotContains(t, Prompt(d), c.not, name)
+
+		d.Offer.Runtime = "opencode"
+		assert.NotContains(t, Prompt(d), eval, name)
+		assert.NotContains(t, Prompt(d), bash, name)
+	}
 
 	d := offered()
 	d.Offer.Runtime = "omp"
-	assert.Contains(t, Prompt(d), "`await hypomnema.finish(summary=...)`")
-	assert.Contains(t, Prompt(d), "`await hypomnema.ask(...)`")
+	d.Offer.AgentKey = ""
+	assert.Contains(t, Prompt(d), bash, "without the agent API the server has the node's own tools only")
 
-	d.Offer.Runtime = "opencode"
-	assert.NotContains(t, Prompt(d), "await hypomnema.finish")
+	d.Offer.AgentKey = "key"
+	assert.Contains(t, Prompt(d), eval, "a control plane that does not say the count")
 }
