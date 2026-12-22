@@ -176,7 +176,8 @@ func TestFixRoundWithoutPushDisputingFindingStillRereviews(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			disputeStillRereviews(t, "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; "+ending)
+			disputeStillRereviews(t,
+				"Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; "+ending)
 		})
 	}
 }

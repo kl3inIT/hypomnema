@@ -698,7 +698,8 @@ var (
 		`(?:is|was|has|had|did|does|do|could|can|would|will|should)(?:\s+(?:not|never)|n['’]t)|cannot|can['’]t|won['’]t|never|` +
 		`[^\w.\n]*not\s+(?:called|run|used|needed|required|necessary|made|invoked))\b`)
 	// negatedVerbRE starts a claim that adds nothing: "added nothing to the PR body".
-	negatedVerbRE = regexp.MustCompile(`(?i)^(?:\w+\s+nothing|(?:updated|edited|wrote|added|patched|put|refreshed)\s+no)\s`)
+	negatedVerbRE = regexp.MustCompile(`(?i)^(?:\w+\s+nothing|` +
+		`(?:updated|edited|wrote|added|patched|put|refreshed)\s+no)\s`)
 	negatedNeedRE = regexp.MustCompile(`(?i)\bno\s+(?:need|longer)\b`)
 	// negatedNounRE ends a claim's words at a noun it leaves out: "updated the test, not the description".
 	negatedNounRE = regexp.MustCompile(`(?i)\bnot\s+(?:(?:in|on|to)\s+)?(?:(?:the|its)\s+)?` +
