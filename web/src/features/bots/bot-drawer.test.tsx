@@ -60,7 +60,11 @@ const sampleModels: Model[] = [
   { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
 ]
 
-function mockApi(initial: Bot = sampleBot(), models: Model[] = sampleModels) {
+function mockApi(
+  initial: Bot = sampleBot(),
+  models: Model[] = sampleModels,
+  catalogDown = false,
+) {
   let current = { ...initial }
   const saved: BotSettings[] = []
 
@@ -84,6 +88,9 @@ function mockApi(initial: Bot = sampleBot(), models: Model[] = sampleModels) {
       return json(current)
     }
     if (path === "/models") return json({ data: models })
+    if (path === "/gateway/models" && catalogDown) {
+      return json({ code: "internal", message: "catalog unavailable" }, 500)
+    }
     if (path === "/skills") return json({ data: [] })
     if (path === "/tools") return json({ data: [] })
     if (path === "/profiles") return json({ data: [] })
@@ -249,4 +256,17 @@ test("shows an OpenCode Free fallback as offered", async () => {
   const row = await within(dialog).findByRole("list", { name: "Fallback models, in order" })
   await waitFor(() => expect(within(row).getByText("opencode-free")).toBeInTheDocument())
   expect(within(row).queryByText("not offered")).not.toBeInTheDocument()
+})
+
+// Every save sends the Bot's model, so one that cannot be placed under its provider yet must not be saved.
+test("BotDrawer offers no save while the gateway's catalog cannot be read", async () => {
+  const user = userEvent.setup()
+  mockApi(sampleBot(), sampleModels, true)
+  renderHarness()
+
+  await user.click(await screen.findByRole("button", { name: "researcher settings" }))
+  const dialog = await screen.findByRole("dialog")
+
+  expect(await within(dialog).findByText(/catalog unavailable/)).toBeInTheDocument()
+  expect(within(dialog).queryByRole("button", { name: "Save" })).not.toBeInTheDocument()
 })

@@ -80,7 +80,7 @@ const catalog = [
   model("opencode-go/deepseek-v4.1-flash", false, [["opencode-go", "deepseek-v4.1-flash"]]),
 ]
 
-function renderScreen(table: GatewayModel[], refuse?: string) {
+function renderScreen(table: GatewayModel[], refuse?: string, unread = false) {
   let current = [...catalog, ...table]
   const sent: { method: string; path: string; body?: unknown }[] = []
 
@@ -88,7 +88,11 @@ function renderScreen(table: GatewayModel[], refuse?: string) {
     const request = input as Request
     const path = new URL(request.url).pathname.replace("/api/v1", "")
 
-    if (request.method === "GET" && path === "/gateway/models") return json({ data: current })
+    if (request.method === "GET" && path === "/gateway/models") {
+      return unread
+        ? json({ code: "internal", message: "catalog unavailable" }, 500)
+        : json({ data: current })
+    }
     if (request.method === "GET" && path === "/providers") return json({ data: providers })
     if (path.startsWith("/gateway/models/")) {
       const name = decodeURIComponent(path.slice("/gateway/models/".length))
@@ -245,4 +249,30 @@ test("says the server's refusal of a name, in its words", async () => {
   expect(
     await screen.findByText(/a new model's name is letters, digits and \. _ -, with no slash/),
   ).toBeInTheDocument()
+})
+
+// PUT replaces the combo of that name, so a new one must not take it.
+test("refuses a new combo with the name of one that exists, sending nothing", async () => {
+  const user = userEvent.setup()
+  const { sent } = renderScreen([
+    model("muse-ember-1.1", true, [["opencode-free", "deepseek-v4.1-flash-free"]]),
+  ])
+
+  await user.click(await screen.findByRole("button", { name: "New combo" }))
+  await user.type(screen.getByLabelText("Name"), " muse-ember-1.1 ")
+  await user.click(screen.getByRole("button", { name: "Add target" }))
+  await user.click(await screen.findByText("opencode-go/deepseek-v4.1-flash"))
+  await user.click(screen.getByRole("button", { name: "Make combo" }))
+
+  expect(await screen.findByText("A combo named muse-ember-1.1 exists. Edit it instead.")).toBe(
+    screen.getByRole("alert"),
+  )
+  expect(sent).toEqual([])
+})
+
+test("offers no new combo while the combos cannot be read", async () => {
+  renderScreen([], undefined, true)
+
+  expect(await screen.findByText(/catalog unavailable/)).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "New combo" })).not.toBeInTheDocument()
 })

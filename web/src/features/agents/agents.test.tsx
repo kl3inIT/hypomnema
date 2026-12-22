@@ -87,6 +87,8 @@ function server(
     apply?: (name: string, source: string) => Response
     skills?: Skill[]
     roleRouting?: RoleRoutingRole[]
+    // gateway answers GET /gateway/models, the combos' table.
+    gateway?: () => Response | Promise<Response>
   } = {},
 ) {
   const applied: { name: string; source: string }[] = []
@@ -98,6 +100,12 @@ function server(
 
     if (request.method === "GET" && path === "/profiles") return json({ data: profiles })
     if (request.method === "GET" && path === "/models") return json({ data: models })
+    if (request.method === "GET" && path === "/gateway/models") {
+      return opts.gateway?.() ?? json({ data: [] })
+    }
+    if (request.method === "GET" && path === "/providers") {
+      return json({ data: [{ name: "gateway", kind: "model_gateway" }] })
+    }
     if (request.method === "GET" && path === "/role-routing/chains") {
       return json({ roles: opts.roleRouting ?? [] })
     }
@@ -196,6 +204,49 @@ const agent = (name: string) => screen.findByRole("article", { name })
 
 // Scenario: three workers' profiles. Each card says its model and whether a worker can start now, in words; the
 // View menu's Status group counts them.
+// A combo is offered only once the gateway's table is read: before that, saving would send it with no provider,
+// which the server refuses.
+const combo = () => profile("writer", { provider: "gateway", model: "team-fast" })
+const table = () => json({ data: [{ name: "team-fast", in_table: true, targets: [] }] })
+
+test("an agent is not edited while the gateway's catalog is pending, then offers its combo", async () => {
+  const user = userEvent.setup()
+  let answer = (_: Response) => {}
+  const pending = new Promise<Response>((resolve) => (answer = resolve))
+  const applied = server([combo()], { gateway: () => pending })
+  open("/settings/agents/writer")
+
+  await screen.findByRole("heading", { name: "writer" })
+  await screen.findByRole("status", { name: "Loading models" })
+  expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument()
+
+  answer(table())
+  const picker = await screen.findByLabelText("Model")
+  expect(picker).not.toHaveTextContent("not offered")
+  await user.type(screen.getByLabelText("Description"), " More.")
+  await user.click(screen.getByRole("button", { name: "Save revision" }))
+  await vi.waitFor(() =>
+    expect(applied[0]?.source).toContain("model:\n  provider: gateway\n  name: team-fast\n"),
+  )
+})
+
+test("a gateway catalog that fails is said and read again, with nothing to save", async () => {
+  const user = userEvent.setup()
+  let fail = true
+  server([combo()], {
+    gateway: () =>
+      fail ? json({ code: "internal", message: "catalog unavailable" }, 500) : table(),
+  })
+  open("/settings/agents/writer")
+
+  expect(await screen.findByText(/catalog unavailable/)).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument()
+
+  fail = false
+  await user.click(screen.getByRole("button", { name: "Try again" }))
+  expect(await screen.findByLabelText("Model")).not.toHaveTextContent("not offered")
+})
+
 test("a card says what the agent runs on and whether it can run now", async () => {
   server([
     profile("implementer", {
