@@ -15,6 +15,7 @@ export const repoSchema = z
     sshHostKey: z.string().trim(),
     reviewStatus: z.enum(["default", "on", "off"]),
     mergeOutside: z.enum(["on", "off"]),
+    gitlabComments: z.enum(["on", "off"]),
   })
   .superRefine((value, ctx) => {
     if (value.over !== "ssh") return
@@ -45,6 +46,15 @@ export function repoRef(repo: Pick<Repo, "host" | "path">): string {
   return repo.host === "github.com" ? repo.path : `https://${repo.host}/${repo.path}`
 }
 
+// hostOf is the host of a repository as it is typed: github.com for owner/name, nothing while it is neither that nor
+// a URL.
+export function hostOf(typed: string): string | undefined {
+  const text = typed.trim()
+  if (/^[\w.-]+\/[\w.-]+$/.test(text)) return "github.com"
+
+  return /^https?:\/\/([^/\s]+)\/./i.exec(text)?.[1]?.toLowerCase()
+}
+
 // formOf is what the dialog starts from: empty to add one, what the repository is now to edit it.
 export function formOf(repo?: Repo): RepoForm {
   if (!repo) {
@@ -57,6 +67,7 @@ export function formOf(repo?: Repo): RepoForm {
       sshHostKey: "",
       reviewStatus: "default",
       mergeOutside: "off",
+      gitlabComments: "off",
     }
   }
 
@@ -69,13 +80,15 @@ export function formOf(repo?: Repo): RepoForm {
     sshHostKey: repo.ssh_host_key ?? "",
     reviewStatus: repo.review_status ? "on" : "off",
     mergeOutside: repo.merge_outside_on_correct ? "on" : "off",
+    gitlabComments: repo.gitlab_review_comments ? "on" : "off",
   }
 }
 
 // bodyOf is what is sent: the server registers a name whole (PUT /repos/{name}), so an edit sends what it keeps too,
 // the Connection among it, as `repos set` does (internal/controlplane/clientcli/hosts.go, reposSet). Over HTTPS
-// the SSH address and the host's keys go.
-export function bodyOf(value: RepoForm, connection?: string): NewRepo {
+// the SSH address and the host's keys go. onGitLab says whether the form offered the GitLab review comments; elsewhere
+// they are left as they are.
+export function bodyOf(value: RepoForm, connection?: string, onGitLab = false): NewRepo {
   return {
     repo: value.repo.trim(),
     ...(value.base.trim() ? { base: value.base.trim() } : {}),
@@ -85,6 +98,7 @@ export function bodyOf(value: RepoForm, connection?: string): NewRepo {
       : {}),
     ...(value.reviewStatus === "default" ? {} : { review_status: value.reviewStatus === "on" }),
     merge_outside_on_correct: value.mergeOutside === "on",
+    ...(onGitLab ? { gitlab_review_comments: value.gitlabComments === "on" } : {}),
   }
 }
 

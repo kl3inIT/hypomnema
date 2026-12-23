@@ -603,7 +603,7 @@ func TestAHeadWithoutTheQuickTasksPushRecordGetsNoNoReviewStatus(t *testing.T) {
 	var err error
 
 	// Enable review status explicitly so this test exercises the missing-push-record guard, not the GitLab default.
-	_, err = w.s.AddRepo(ctx, "project", "https://gitlab.com/group/project.git", "", "", "", "", new(true), nil)
+	_, err = w.s.AddRepo(ctx, "project", "https://gitlab.com/group/project.git", "", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 
 	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Rename it", CreatedBy: "pi",
@@ -718,7 +718,7 @@ func TestRepoReviewStatusControlsPosting(t *testing.T) {
 	require.NoError(t, err)
 
 	infra, err := w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure", "", "", "", "",
-		nil, nil)
+		nil, nil, nil)
 	require.NoError(t, err)
 	assert.False(t, infra.ReviewStatus, "GitLab repositories default to review status off")
 
@@ -741,7 +741,7 @@ func TestRepoReviewStatusControlsPosting(t *testing.T) {
 
 	// Turning review_status on for the GitLab repository posts on the next reviewed head.
 	infraOn, err := w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure",
-		"", "", "", "", new(true), nil)
+		"", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 	assert.True(t, infraOn.ReviewStatus)
 
@@ -757,7 +757,7 @@ func TestRepoReviewStatusControlsPosting(t *testing.T) {
 	assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
 
 	// GitHub defaults to on and still posts.
-	hyp, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil, nil)
+	hyp, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil, nil, nil)
 	require.NoError(t, err)
 	assert.True(t, hyp.ReviewStatus, "GitHub repositories default to review status on")
 
@@ -773,7 +773,7 @@ func TestRepoReviewStatusControlsPosting(t *testing.T) {
 	assert.Equal(t, githost.StatusSuccess, h.posted[1].State)
 
 	// Turning review_status off on GitHub stops both webhook and verdict statuses while keeping the verdict.
-	hypOff, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false), nil)
+	hypOff, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false), nil, nil)
 	require.NoError(t, err)
 	assert.False(t, hypOff.ReviewStatus)
 
@@ -833,6 +833,7 @@ func TestRepoReviewStatusMigrationSetsGitLabOffAndGitHubOn(t *testing.T) {
 	got := make(map[string]bool, len(repos))
 	for _, r := range repos {
 		got[r.Name] = r.ReviewStatus
+		assert.False(t, r.GitLabReviewComments, "existing repositories get no GitLab review comments (issue #2930)")
 	}
 
 	assert.Equal(t, map[string]bool{
@@ -852,9 +853,9 @@ func TestRepoReviewStatusAliasesFailClosed(t *testing.T) {
 	ctx := t.Context()
 	w := newWorld(t)
 
-	_, err := w.s.AddRepo(ctx, "a", "kl3inIT/hypomnema", "", "", "", "", new(true), nil)
+	_, err := w.s.AddRepo(ctx, "a", "kl3inIT/hypomnema", "", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(false), nil)
+	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(false), nil, nil)
 	require.NoError(t, err)
 
 	ghPR := "https://github.com/kl3inIT/hypomnema/pull/10"
@@ -871,7 +872,7 @@ func TestRepoReviewStatusAliasesFailClosed(t *testing.T) {
 	assert.Zero(t, h.reads, "no host read is made when an alias disables review_status")
 
 	// Turning the second alias on enables posting again.
-	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(true), nil)
+	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 
 	review2 := w.tasks(NewTask{Ref: "review-2", Profile: "reviewer",
@@ -897,7 +898,7 @@ func TestRepoReviewStatusDisableDuringReadSkipsPost(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure",
-		"", "", "", "", new(true), nil)
+		"", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 
 	glMR := "https://gitlab.company.example/mobility/infrastructure/-/merge_requests/49"
@@ -913,7 +914,7 @@ func TestRepoReviewStatusDisableDuringReadSkipsPost(t *testing.T) {
 			reads++
 			// Simulate the owner saving Off while the merge request read is in flight.
 			_, disableErr := w.s.AddRepo(readCtx, "infra", "https://gitlab.company.example/mobility/infrastructure",
-				"", "", "", "", new(false), nil)
+				"", "", "", "", new(false), nil, nil)
 			require.NoError(t, disableErr)
 
 			return githost.RequestState{Status: githost.RequestOpen, Head: statusHead}, nil
@@ -943,7 +944,7 @@ func TestDoubleHeadReadFailureQueuesPendingStatusWithoutSuperseding(t *testing.T
 	ctx := t.Context()
 	w := newWorld(t)
 
-	_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(true), nil)
+	_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 
 	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 42}
@@ -1118,7 +1119,7 @@ func TestCorrectVerdictWakeWaitsForReviewStatusPost(t *testing.T) {
 
 		ctx := t.Context()
 		w := newWorld(t)
-		_, err := w.s.AddRepo(ctx, "repo", "owner/repo", "", "", "", "", new(false), nil)
+		_, err := w.s.AddRepo(ctx, "repo", "owner/repo", "", "", "", "", new(false), nil, nil)
 		require.NoError(t, err)
 
 		chat, err := w.s.CreateChat(ctx, "", "Review a PR")

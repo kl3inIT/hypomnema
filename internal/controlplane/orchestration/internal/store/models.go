@@ -897,6 +897,22 @@ type GithubDelivery struct {
 	ReceivedAt int64
 }
 
+type GitlabReviewNote struct {
+	PullRequest     string
+	HeadSha         string
+	RepoHost        string
+	Repo            string
+	TaskID          string
+	Verdict         string
+	Reason          string
+	Unplaced        string
+	EarlierUnplaced string
+	QueuedAt        int64
+	DoneAt          sql.NullInt64
+	Outcome         sql.NullString
+	Error           string
+}
+
 type HiddenModel struct {
 	Provider string
 	Model    string
@@ -1393,6 +1409,7 @@ type Repo struct {
 	SshHostKey            sql.NullString
 	ReviewStatus          int64
 	MergeOutsideOnCorrect int64
+	GitlabReviewComments  int64
 }
 
 type RestartBoot struct {

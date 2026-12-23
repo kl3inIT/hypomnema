@@ -281,9 +281,10 @@ func reposList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				bot = cmp.Or(bots[id], id)
 			}
 
-			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\treview status: %s\tmerge outside on correct: %s\n", r.Name,
+			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\treview status: %s\tmerge outside on correct: %s\t"+
+				"GitLab review comments: %s\n", r.Name,
 				githost.Repo{Host: r.Host, Path: r.Path}.String(), val(r.Base), val(r.Connection), val(r.SshUrl),
-				bot, onOff(r.ReviewStatus), onOff(r.MergeOutsideOnCorrect))
+				bot, onOff(r.ReviewStatus), onOff(r.MergeOutsideOnCorrect), onOff(r.GitlabReviewComments))
 		}
 	})
 }
@@ -317,9 +318,15 @@ func reposAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
+	gitLabComments, err := optionalOnOff(fs, "gitlab-review-comments")
+	if err != nil {
+		return err
+	}
+
 	resp, err := e.api.PutRepoWithResponse(ctx, name, openapi.NewRepo{
 		Repo: repo, Base: optional(fs, "base"), Connection: optional(fs, "connection"), SshUrl: optional(fs, "ssh-url"),
 		SshHostKey: hostKey, ReviewStatus: reviewStatus, MergeOutsideOnCorrect: mergeOutside,
+		GitlabReviewComments: gitLabComments,
 	})
 	if err != nil {
 		return fmt.Errorf("registering repository %s: %w", name, err)
@@ -404,7 +411,7 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	body := openapi.NewRepo{
 		Repo: githost.Repo{Host: r.Host, Path: r.Path}.String(), Base: r.Base, Connection: r.Connection,
 		SshUrl: r.SshUrl, SshHostKey: r.SshHostKey, ReviewStatus: new(r.ReviewStatus),
-		MergeOutsideOnCorrect: new(r.MergeOutsideOnCorrect),
+		MergeOutsideOnCorrect: new(r.MergeOutsideOnCorrect), GitlabReviewComments: new(r.GitlabReviewComments),
 	}
 
 	var flagErr error
@@ -420,7 +427,7 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			if body.SshUrl = optional(fs, "ssh-url"); body.SshUrl == nil {
 				body.SshHostKey = nil
 			}
-		case "review-status", "merge-outside-on-correct":
+		case "review-status", "merge-outside-on-correct", "gitlab-review-comments":
 			v, err := optionalOnOff(fs, f.Name)
 			if err != nil || v == nil {
 				flagErr = fmt.Errorf("--%s takes on or off", f.Name)
@@ -428,10 +435,13 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				return
 			}
 
-			if f.Name == "review-status" {
+			switch f.Name {
+			case "review-status":
 				body.ReviewStatus = v
-			} else {
+			case "merge-outside-on-correct":
 				body.MergeOutsideOnCorrect = v
+			default:
+				body.GitlabReviewComments = v
 			}
 		}
 	})
@@ -463,9 +473,10 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			over = "over SSH from " + *changed.SshUrl
 		}
 
-		e.printf("repository %s is %s, cloned %s, review status %s, merge outside on correct %s\n", changed.Name,
+		e.printf("repository %s is %s, cloned %s, review status %s, merge outside on correct %s, "+
+			"GitLab review comments %s\n", changed.Name,
 			githost.Repo{Host: changed.Host, Path: changed.Path}.String(), over, onOff(changed.ReviewStatus),
-			onOff(changed.MergeOutsideOnCorrect))
+			onOff(changed.MergeOutsideOnCorrect), onOff(changed.GitlabReviewComments))
 		printHostKeys(e, changed.SshHostKey)
 	})
 }
@@ -606,6 +617,8 @@ func reposCommands() []command {
 				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
 					"request no worker made once its current head is reviewed correct, when the repository requires "+
 					"checks and it is not a draft; a new push turns it off (default: off)")
+				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
+					"request; GitLab only, no effect on a GitHub repository (default: off)")
 				jsonFlag(fs)
 			},
 			run: reposAdd,
@@ -623,6 +636,8 @@ func reposCommands() []command {
 				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
 					"request no worker made once its current head is reviewed correct, when the repository requires "+
 					"checks and it is not a draft; a new push turns it off")
+				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
+					"request; GitLab only, no effect on a GitHub repository")
 				jsonFlag(fs)
 			},
 			run: reposSet,

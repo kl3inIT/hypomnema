@@ -32,7 +32,7 @@ func newMergeWorld(t *testing.T, on bool) *mergeWorld {
 	w.withReviewer()
 	w.gh.RequireChecks("Required")
 
-	_, err := w.svc.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, new(on))
+	_, err := w.svc.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, new(on), nil)
 	require.NoError(t, err)
 
 	return &mergeWorld{mainWorld: w, h: &reviewHost{heads: map[int]githost.RequestState{}, gh: w.gh}, number: 1810}
@@ -94,7 +94,7 @@ func TestAnOutsidePullRequestReviewedCorrectIsAutoMergedWhenItsRepositorySaysSo(
 	assert.Empty(t, m.gh.AutoMerges(), "the switch is off: nothing is asked of GitHub's auto-merge")
 	assert.NotContains(t, m.summary(), "Auto-merge")
 
-	_, err := m.svc.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, new(true))
+	_, err := m.svc.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, new(true), nil)
 	require.NoError(t, err)
 
 	pending := m.push("synchronize", outsideNext)

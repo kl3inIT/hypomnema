@@ -579,6 +579,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         ssh_host_key?: string
         review_status?: boolean
         merge_outside_on_correct?: boolean
+        gitlab_review_comments?: boolean
       }
       // owner/name is on GitHub, as the server reads it; anything else stands for the company's GitLab.
       const onGitHub = /^[\w.-]+\/[\w.-]+$/.test(body.repo)
@@ -591,6 +592,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         ssh_host_key: body.ssh_host_key,
         review_status: body.review_status ?? false,
         merge_outside_on_correct: body.merge_outside_on_correct ?? false,
+        gitlab_review_comments: body.gitlab_review_comments ?? false,
         created_at: now,
       }
       repos = [...repos, added]
@@ -1179,6 +1181,7 @@ const registered = (name: string, host: string, over: Partial<Repo> = {}): Repo 
   path: host === "github.com" ? `kl3inIT/${name}` : `mobility/${name}`,
   review_status: host === "github.com",
   merge_outside_on_correct: false,
+  gitlab_review_comments: false,
   created_at: now,
   ...over,
 })
@@ -1387,6 +1390,88 @@ test("the owner toggles review commit status on a repository", async ({ page }) 
   await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
   expect(await fits(page)).toBe(true)
   await shot(page, "repositories-review-status-on")
+  expect(calls).toEqual(["PUT /repos/app"])
+})
+
+// Scenario (issue #2930): the owner turns on review comments for a GitLab repository, whose review commit status stays
+// off. The Edit dialog of a GitHub repository does not offer it.
+test("the owner turns review comments on merge requests on", async ({ page }) => {
+  const calls = await fakeServer(page, {
+    repos: [
+      registered("beyondpilot", "github.com", { base: "main" }),
+      registered("app", "git.company.example", { path: "team/app", base: "main" }),
+    ],
+  })
+  await page.goto("/settings/repositories")
+
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", { name: "Review comments on merge requests" })
+  await page.getByRole("button", { name: "Edit beyondpilot" }).click()
+  const status = dialog.getByRole("group", { name: "Review commit status" })
+  await status.scrollIntoViewIfNeeded()
+  await expect(toggle).toHaveCount(0)
+  await shot(page, "repositories-edit-review-comments-github")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+
+  await page.getByRole("button", { name: "Edit app" }).click()
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-edit-review-comments-off")
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await shot(page, "repositories-edit-review-comments-on")
+  await dialog.getByRole("button", { name: "Save" }).click()
+
+  await expect(dialog).toBeHidden()
+  const row = page.locator("[data-slot=item]").filter({ hasText: "team/app" })
+  await expect(row).toContainText("Review comments on")
+  await expect(row).toContainText("Review status off")
+  if (process.env.UI_CHECK) {
+    await expect(page.getByText("app was saved")).toBeHidden({ timeout: 15_000 })
+  }
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "repositories-review-comments-on")
+  expect(calls).toEqual(["PUT /repos/app"])
+})
+
+// Scenario (issue #2930): the Add dialog offers review comments once the typed address is a GitLab repository's, off by
+// default, and not for a GitHub one; turned on, it is saved with the new repository.
+test("the owner adds a GitLab repository with review comments on", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/settings/repositories")
+  await page.getByRole("button", { name: "Add repository" }).click()
+
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", { name: "Review comments on merge requests" })
+  const status = dialog.getByRole("group", { name: "Review commit status" })
+  await dialog.getByLabel("Repository").fill("https://github.com/team/app")
+  await status.scrollIntoViewIfNeeded()
+  await expect(toggle).toHaveCount(0)
+  await shot(page, "repositories-add-review-comments-github")
+
+  await dialog.getByLabel("Repository").fill("https://git.company.example/team/app.git")
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-add-review-comments-off")
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await shot(page, "repositories-add-review-comments-on")
+  await dialog.getByRole("button", { name: "Add", exact: true }).click()
+
+  await expect(page.locator("[data-slot=item]")).toContainText("Review comments on")
   expect(calls).toEqual(["PUT /repos/app"])
 })
 

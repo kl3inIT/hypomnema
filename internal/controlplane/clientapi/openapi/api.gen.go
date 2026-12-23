@@ -9088,6 +9088,9 @@ type NewRepo struct {
 	// Connection The label of a Connection of the repository's host.
 	Connection *string `json:"connection,omitempty"`
 
+	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request (issue #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+	GitlabReviewComments *bool `json:"gitlab_review_comments,omitempty"`
+
 	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
 	MergeOutsideOnCorrect *bool `json:"merge_outside_on_correct,omitempty"`
 
@@ -9808,7 +9811,10 @@ type Repo struct {
 	// Connection The label of the host's Connection work on it uses; absent for the host's only one.
 	Connection *string   `json:"connection,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
-	Host       string    `json:"host"`
+
+	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request, as one note it edits in place (issue #2930), whether or not review_status is on. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
+	GitlabReviewComments bool   `json:"gitlab_review_comments"`
+	Host                 string `json:"host"`
 
 	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
 	MergeOutsideOnCorrect bool   `json:"merge_outside_on_correct"`

@@ -4,6 +4,7 @@ import {
   bodyOf,
   fingerprints,
   formOf,
+  hostOf,
   repoRef,
   repoSchema,
   sshHostOf,
@@ -77,6 +78,7 @@ test("a registered repository is named again as the server took it", () => {
       path: "team/app",
       review_status: false,
       merge_outside_on_correct: false,
+      gitlab_review_comments: true,
       created_at,
     }),
   ).toEqual({
@@ -88,6 +90,7 @@ test("a registered repository is named again as the server took it", () => {
     sshHostKey: "",
     reviewStatus: "off",
     mergeOutside: "off",
+    gitlabComments: "on",
   })
   expect(
     bodyOf(
@@ -97,6 +100,7 @@ test("a registered repository is named again as the server took it", () => {
         path: "team/app",
         review_status: true,
         merge_outside_on_correct: true,
+        gitlab_review_comments: true,
         created_at,
       }),
     ),
@@ -105,4 +109,21 @@ test("a registered repository is named again as the server took it", () => {
     review_status: true,
     merge_outside_on_correct: true,
   })
+})
+
+test("the GitLab review comments are sent only for a repository on GitLab", () => {
+  const form = {
+    ...formOf(),
+    repo: "https://git.company.example/team/app",
+    gitlabComments: "on" as const,
+  }
+  expect(bodyOf(form, undefined, true)).toMatchObject({ gitlab_review_comments: true })
+  expect(bodyOf(form)).not.toHaveProperty("gitlab_review_comments")
+})
+
+test("a typed repository names its host once it is one", () => {
+  expect(hostOf(" owner/app ")).toBe("github.com")
+  expect(hostOf("https://Git.Company.example/team/app.git")).toBe("git.company.example")
+  expect(hostOf("https://git.company.example")).toBeUndefined()
+  expect(hostOf("own")).toBeUndefined()
 })
