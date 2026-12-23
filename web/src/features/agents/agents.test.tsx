@@ -89,6 +89,8 @@ function server(
     roleRouting?: RoleRoutingRole[]
     // gateway answers GET /gateway/models, the combos' table.
     gateway?: () => Response | Promise<Response>
+    // routing is the role routing's YAML; a PUT of it is kept in put, and refused with refuse's words.
+    routing?: { source: string; put: string[]; refuse?: string }
   } = {},
 ) {
   const applied: { name: string; source: string }[] = []
@@ -108,6 +110,17 @@ function server(
     }
     if (request.method === "GET" && path === "/role-routing/chains") {
       return json({ roles: opts.roleRouting ?? [] })
+    }
+
+    if (path === "/role-routing" && opts.routing) {
+      if (request.method === "GET") return json({ source: opts.routing.source })
+
+      const { source } = (await request.clone().json()) as { source: string }
+      opts.routing.put.push(source)
+      if (opts.routing.refuse) return json({ code: "invalid", message: opts.routing.refuse }, 400)
+      opts.routing.source = source
+
+      return new Response(null, { status: 204 })
     }
 
     // An agent's memory (issue #21): the writer's, read and replaced by the owner.
@@ -245,6 +258,42 @@ test("a gateway catalog that fails is said and read again, with nothing to save"
   fail = false
   await user.click(screen.getByRole("button", { name: "Try again" }))
   expect(await screen.findByLabelText("Model")).not.toHaveTextContent("not offered")
+})
+
+// A combo gets into a role's chain by editing the routing's YAML, as `hypomnema roles routing-apply` does.
+test("a role's chain is edited on the agent's page, and a refusal keeps the edit", async () => {
+  const user = userEvent.setup()
+  const routing: { source: string; put: string[]; refuse?: string } = {
+    source: "implementer: {}\n",
+    put: [],
+    refuse: "routing must contain architect",
+  }
+  server([profile("implementer", { runtime: "" })], { routing })
+  open("/settings/agents/implementer")
+
+  await user.click(await screen.findByRole("button", { name: "Edit routing" }))
+  const sheet = await screen.findByRole("dialog")
+  const yaml = await within(sheet).findByLabelText("Role routing (YAML)")
+  expect(yaml).toHaveValue("implementer: {}\n")
+  expect(within(sheet).getByRole("button", { name: "Save routing" })).toBeDisabled()
+
+  await user.type(yaml, "# team-fast")
+  await user.click(within(sheet).getByRole("button", { name: "Save routing" }))
+  expect(await within(sheet).findByText("routing must contain architect")).toBeInTheDocument()
+
+  await user.click(within(sheet).getByRole("button", { name: "Cancel" }))
+  await user.click(await screen.findByRole("button", { name: "Keep editing" }))
+  expect(yaml).toHaveValue("implementer: {}\n# team-fast")
+
+  delete routing.refuse
+  await user.click(within(sheet).getByRole("button", { name: "Save routing" }))
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(routing.put.at(-1)).toBe("implementer: {}\n# team-fast")
+
+  await user.click(screen.getByRole("button", { name: "Edit routing" }))
+  expect(await screen.findByLabelText("Role routing (YAML)")).toHaveValue(
+    "implementer: {}\n# team-fast",
+  )
 })
 
 test("a card says what the agent runs on and whether it can run now", async () => {
