@@ -206,6 +206,43 @@ func TestALoginRefusedOnTheLastEntryGoesBackUpTheChain(t *testing.T) {
 	assert.True(t, back.Handoff)
 }
 
+// Scenario (issue #2895): the first entry needs a login, and the Dispatch on the second expires in the queue while that
+// entry's model starts to rest. An expired Dispatch is no attempt, so the refused login still counts: the Task goes to
+// the last entry, and with that one resting too it waits rather than going back to the first.
+func TestAnExpiredDispatchKeepsTheRefusedLoginSkipped(t *testing.T) {
+	t.Parallel()
+
+	for name, lastRests := range map[string]bool{"the last entry is free": false, "the last entry rests": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := unusableWorld(t)
+			task := w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "work"})[0]
+			first := w.next()
+			require.Equal(t, unusableFirst, first.Model)
+			w.endsNeedsAuth(w.begin(first.ID))
+
+			queued := w.next()
+			require.Equal(t, unusableSecond, queued.Model)
+			w.restModel(unusableSecond, "used up", w.clock.Now().Add(time.Hour))
+			if lastRests {
+				w.restModel(unusableLast, "used up", w.clock.Now().Add(2*time.Hour))
+			}
+			w.advance(QueueTimeout)
+			require.Equal(t, []string{queued.ID}, w.reap().Expired)
+
+			if !lastRests {
+				assert.Equal(t, unusableLast, w.next().Model)
+				return
+			}
+
+			w.alive(w.node)
+			require.Empty(t, w.schedule().Created)
+			assert.Contains(t, w.task(task.ID).WaitingReason, unusableFirst+loginSkipped)
+		})
+	}
+}
+
 // Scenario (issue #2895): the owner signs the first entry's account in again while the Task runs further down. The
 // entry is left again, so a login refused on the last one does not block the Task.
 func TestAnAccountSignedInAgainIsLeftForTheTask(t *testing.T) {
