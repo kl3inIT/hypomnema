@@ -618,7 +618,9 @@ func reposCommands() []command {
 					"request no worker made once its current head is reviewed correct, when the repository requires "+
 					"checks and it is not a draft; a new push turns it off (default: off)")
 				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
-					"request; GitLab only, no effect on a GitHub repository (default: off)")
+					"request and open a thread for each P0 or P1 finding; if the project requires all threads to be "+
+					"resolved, an open thread holds the merge; GitLab only, no effect on a GitHub repository "+
+					"(default: off)")
 				jsonFlag(fs)
 			},
 			run: reposAdd,
@@ -637,7 +639,8 @@ func reposCommands() []command {
 					"request no worker made once its current head is reviewed correct, when the repository requires "+
 					"checks and it is not a draft; a new push turns it off")
 				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
-					"request; GitLab only, no effect on a GitHub repository")
+					"request and open a thread for each P0 or P1 finding; if the project requires all threads to be "+
+					"resolved, an open thread holds the merge; GitLab only, no effect on a GitHub repository")
 				jsonFlag(fs)
 			},
 			run: reposSet,

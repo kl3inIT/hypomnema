@@ -27,10 +27,12 @@ const (
 )
 
 type gitLabNote struct {
-	ID     int64          `json:"id"`
-	Body   string         `json:"body"`
-	System bool           `json:"system"`
-	Author map[string]int `json:"author"`
+	ID         int64          `json:"id"`
+	Body       string         `json:"body"`
+	System     bool           `json:"system"`
+	Author     map[string]int `json:"author"`
+	Resolvable bool           `json:"resolvable"`
+	Resolved   bool           `json:"resolved"`
 }
 
 // noteGitLab answers GitLab's API for one merge request, through the same client code production uses.
@@ -46,6 +48,7 @@ type noteGitLab struct {
 	loseAnswer bool
 	// onRead and onList run once, as the merge request is read and as its notes are listed.
 	onRead, onList func()
+	gitLabThreads
 }
 
 func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -62,18 +65,32 @@ func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 
 	const mr = "/api/v4/projects/data%2Fplatform/merge_requests/49"
 
-	var sent struct {
-		Body string `json:"body"`
-	}
+	var sent gitLabSent
 	if r.Body != nil {
 		require.NoError(g.t, json.NewDecoder(r.Body).Decode(&sent))
 	}
 
 	path := r.URL.EscapedPath()
 
+	if rest, ok := strings.CutPrefix(path, mr); ok {
+		if status, body, ok := g.threadCall(r.Method, rest, r.URL.Query(), sent); ok {
+			if status == 0 {
+				return nil, errors.New("connection reset by peer")
+			}
+
+			return answer(status, body)
+		}
+	}
+
 	switch {
 	case r.Method == http.MethodGet && path == "/api/v4/user":
-		return answer(http.StatusOK, map[string]int{"id": noteAuthor})
+		return answer(http.StatusOK, map[string]any{"id": noteAuthor, "bot": g.bot})
+	case r.Method == http.MethodGet && path == "/api/v4/version":
+		if g.version == "" {
+			return answer(http.StatusForbidden, map[string]string{"message": "no"})
+		}
+
+		return answer(http.StatusOK, map[string]string{"version": g.version})
 	case r.Method == http.MethodGet && path == mr:
 		g.reads++
 		runOnce(&g.onRead)
@@ -139,8 +156,8 @@ func (g *noteGitLab) host() ReviewStatusHost {
 
 			return nil
 		},
-		Note: func(ctx context.Context, n ReviewNote) error {
-			return githost.KeepNote(ctx, client, n.Request, ReviewSummaryMarker, n.Body, noteBearer, n.Due)
+		Note: func(ctx context.Context, n githost.ReviewNote) error {
+			return githost.KeepReviewNote(ctx, client, n, noteBearer)
 		},
 	}
 }
@@ -584,7 +601,7 @@ func TestTheGitLabSwitchChangesNothingOnGitHub(t *testing.T) {
 
 		return nil
 	}
-	host.Note = func(context.Context, ReviewNote) error {
+	host.Note = func(context.Context, githost.ReviewNote) error {
 		t.Error("no note on GitHub")
 
 		return nil

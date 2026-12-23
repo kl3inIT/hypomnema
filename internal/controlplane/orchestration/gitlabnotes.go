@@ -14,11 +14,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
-// A review's result on a GitLab merge request (issue #2930): one plain note, edited in place, behind its repository's
-// own switch, as CodeRabbit keeps commit_status apart from its review. It does not hang on the review status, which is
-// off on GitLab (issue #2265), so it has a queue of its own: a verdict recorded while the switch is on queues a row,
-// and each pass of the follower tries it until it is written, no longer applies, is refused, or
-// gitLabNoteWindow has passed. GitHub's comments (reviewcomments.go) do not use any of this.
+// A review's result on a GitLab merge request (issue #2930): one plain note, edited in place, and a thread at the line
+// of each open P0 or P1 finding (githost.KeepReviewNote), behind its repository's own switch, as CodeRabbit keeps
+// commit_status apart from its review. It does not hang on the review status, which is off on GitLab (issue #2265), so
+// it has a queue of its own: a verdict recorded while the switch is on queues a row, and each pass of the follower
+// tries it until it is written, no longer applies, is refused, or gitLabNoteWindow has passed. GitHub's comments (reviewcomments.go) do not use any of this.
 
 // gitLabNoteWindow is how long a queued note is tried, as a review status is.
 const gitLabNoteWindow = reviewStatusWindow
@@ -34,25 +34,18 @@ const (
 	noteExpired     = "expired"
 )
 
-// The most bytes of a note, of one open finding in it, and of any other text. A finding that no longer fits is
-// counted, never dropped quietly.
+// The most bytes of a note, of one open finding in it, of one that has a thread, and of any other text. A
+// finding that no longer fits is counted, never dropped quietly.
 const (
-	maxGitLabNoteBytes    = 30000
-	maxGitLabFindingBytes = 1500
-	maxGitLabShortBytes   = 300
+	maxGitLabNoteBytes     = 30000
+	maxGitLabFindingBytes  = 1500
+	maxGitLabThreadedBytes = 120
+	maxGitLabShortBytes    = 300
 )
 
-// ReviewNote is the note to keep on a merge request: Body starts with ReviewSummaryMarker. Due is asked right before
-// the note is written, after everything read for it; its error means that nothing may be written.
-type ReviewNote struct {
-	Request githost.Request
-	Head    string
-	Body    string
-	Due     func(context.Context) error
-}
-
-// errNoteEnded says that a note's row ended or was replaced while GitLab was asked.
-var errNoteEnded = errors.New("the queued note no longer waits")
+// errNoteEnded says that a note's row ended or was replaced, or its merge request closed or moved, while GitLab was
+// asked.
+var errNoteEnded = errors.New("the queued note no longer applies")
 
 // The note's fixed words, for the team that reads the merge request. No setting says a repository's language, so they
 // are English.
@@ -70,6 +63,11 @@ const (
 	noteFixedTitle       = "**Fixed since (%d)**"
 	noteWithdrawnTitle   = "**Withdrawn (%d)**"
 	noteOmitted          = "%d more not shown here."
+	noteInThread         = "%s ([thread](%s#note_%d))"
+	noteInResolvedThread = "%s ([thread, resolved](%s#note_%d))"
+	noteThreadTitle      = "**Automated review** · %s"
+	noteFixedReply       = "Fixed in `%s`."
+	noteWithdrawnReply   = "Withdrawn: %s"
 	noteFooter           = "This note is written automatically and updated after each new review."
 )
 
@@ -155,6 +153,23 @@ func assignedFindings(ctx context.Context, q *store.Queries, l findingLedger, pr
 	}
 
 	return out, nil
+}
+
+// mayCloseFindings reports whether review task may close pr's findings. While its repository's switch is on, a review
+// that was not given a GitLab merge request may not: the ledger decides which of its threads are resolved (issue
+// #2932).
+func mayCloseFindings(ctx context.Context, q *store.Queries, task, pr string) (bool, error) {
+	r, ok := gitLabRequest(ctx, q, pr)
+	if !ok {
+		return true, nil
+	}
+
+	on, err := gitLabCommentsEnabled(ctx, q, r.Repo)
+	if err != nil || !on {
+		return true, err
+	}
+
+	return assignedRequest(ctx, q, task, pr)
 }
 
 // queueGitLabNote queues the note of review task's verdict on head when pr is the merge request the Task was given,
@@ -290,7 +305,7 @@ func reviewReason(result string) string {
 			listItem.MatchString(line):
 			return ""
 		default:
-			return cutLine(line, maxFindingBytes)
+			return cutText(line, maxFindingBytes)
 		}
 	}
 
@@ -364,21 +379,6 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return endedUnless(err, noteSwitchedOff)
 	}
 
-	st, err := host.Read(ctx, githost.GitLab, r)
-
-	switch {
-	case errors.Is(err, ErrCannotFollow):
-		return noteUnfollowed, nil
-	case errors.Is(err, githost.ErrRequestGone):
-		return noteRefused, err
-	case err != nil:
-		return "", err
-	case st.Status != githost.RequestOpen:
-		return noteClosed, nil
-	case !strings.EqualFold(st.Head, row.HeadSha):
-		return noteMoved, nil
-	}
-
 	ledger, err := findingsAsOf(ctx, q, row.PullRequest, row.QueuedAt)
 	if err != nil {
 		return "", err
@@ -388,12 +388,36 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return "", err
 	}
 
-	body, err := gitLabNoteBody(row, ledger, s.mask.String)
-	if err != nil {
-		return "", err
+	note := gitLabThreadsOf(ledger, s.mask.String)
+	note.Request, note.Marker = r, ReviewSummaryMarker
+	note.Text = func(threads map[string]githost.ThreadNote) (string, error) {
+		return gitLabNoteBody(row, ledger, threads, s.mask.String)
 	}
 
-	due := func(ctx context.Context) error {
+	outcome, err := gitLabNoteState(ctx, host, r, row.HeadSha)
+
+	switch {
+	case errors.Is(err, githost.ErrRequestGone):
+		return noteRefused, err
+	case err != nil:
+		return "", err
+	case outcome != "":
+		return endGitLabNote(ctx, host, note, outcome)
+	}
+
+	ended := ""
+	note.Due = func(ctx context.Context) error {
+		now, err := gitLabNoteState(ctx, host, r, row.HeadSha)
+		if err != nil {
+			return err
+		}
+
+		if now != "" {
+			ended = now
+
+			return errNoteEnded
+		}
+
 		n, err := q.GitLabReviewNoteWaits(ctx, store.GitLabReviewNoteWaitsParams{
 			PullRequest: row.PullRequest, HeadSha: row.HeadSha, TaskID: row.TaskID, Verdict: row.Verdict,
 			QueuedAt: row.QueuedAt,
@@ -409,21 +433,106 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return nil
 	}
 
-	err = host.Note(ctx, ReviewNote{Request: r, Head: row.HeadSha, Body: body, Due: due})
+	err = host.Note(ctx, note)
 
 	switch {
 	case errors.Is(err, errNoteEnded):
-		// What ended or replaced the row has already said what becomes of it.
-		return "", nil
+		// When the row ended or was replaced, what did it has already said what becomes of it: ended is "".
+		return endGitLabNote(ctx, host, note, ended)
 	case errors.Is(err, ErrCannotFollow):
 		return noteUnfollowed, nil
-	case errors.Is(err, githost.ErrNoteRefused):
+	case errors.Is(err, githost.ErrThreadsNotClosed):
+		return notePosted, err
+	case errors.Is(err, githost.ErrNoteRefused), errors.Is(err, githost.ErrRequestGone):
 		return noteRefused, err
 	case err != nil:
 		return "", err
 	}
 
 	return notePosted, nil
+}
+
+// gitLabNoteState is the outcome that ends a note for head on merge request r as it is now, "" while it applies.
+func gitLabNoteState(ctx context.Context, host ReviewStatusHost, r githost.Request, head string) (string, error) {
+	st, err := host.Read(ctx, githost.GitLab, r)
+
+	switch {
+	case errors.Is(err, ErrCannotFollow):
+		return noteUnfollowed, nil
+	case err != nil:
+		return "", err
+	case st.Status != githost.RequestOpen:
+		return noteClosed, nil
+	case !strings.EqualFold(st.Head, head):
+		return noteMoved, nil
+	}
+
+	return "", nil
+}
+
+// endGitLabNote ends a note that no longer applies with outcome, once the drafts a stopped attempt may have left in the
+// account are deleted.
+func endGitLabNote(ctx context.Context, host ReviewStatusHost, note githost.ReviewNote, outcome string,
+) (string, error) {
+	if outcome == noteUnfollowed || len(note.Open)+len(note.Closed) == 0 {
+		return outcome, nil
+	}
+
+	note.Ended = true
+
+	err := host.Note(ctx, note)
+	if err == nil || errors.Is(err, githost.ErrNoteRefused) || errors.Is(err, ErrCannotFollow) {
+		return outcome, nil
+	}
+
+	return "", err
+}
+
+// serious reports whether a priority is one whose findings hold a thread. The others are in the note only, as
+// CodeRabbit's quiet profile and Open Code Review's severity routing keep them out of the threads (issue #2930).
+func serious(priority string) bool { return priority == "P0" || priority == "P1" }
+
+// gitLabThreadsOf are the threads l's findings hold: one for each serious finding, the most serious first, and what is
+// said in it once the finding is closed.
+func gitLabThreadsOf(l findingLedger, mask func(string) string) githost.ReviewNote {
+	var n githost.ReviewNote
+
+	for _, p := range notePriorities {
+		if !serious(p.priority) {
+			continue
+		}
+
+		for _, f := range l.findings {
+			if f.Priority != p.priority {
+				continue
+			}
+
+			marker := FindingMarker(f.ID)
+
+			if f.open() {
+				n.Open = append(n.Open, githost.ReviewThread{
+					Marker: marker, Head: f.head, Path: f.Path, Line: f.Line,
+					Body: marker + "\n" + fmt.Sprintf(noteThreadTitle, p.title) + "\n\n" +
+						noteText(mask, uncut(f.Body), maxFindingBytes, ""),
+				})
+
+				continue
+			}
+
+			reply := fmt.Sprintf(noteFixedReply, short(f.closed.Head))
+			if f.closed.State == FindingWithdrawn {
+				reply = fmt.Sprintf(noteWithdrawnReply,
+					noteLine(mask, f.closed.Reason, maxGitLabShortBytes, ""))
+			}
+
+			n.Closed = append(n.Closed, githost.ClosedThread{
+				Marker: marker, ReplyMarker: FindingClosedMarker(f.ID),
+				Reply: FindingClosedMarker(f.ID) + "\n" + reply,
+			})
+		}
+	}
+
+	return n
 }
 
 func endedUnless(err error, outcome string) (string, error) {
@@ -436,8 +545,13 @@ func endedUnless(err error, outcome string) (string, error) {
 
 // gitLabNoteBody is the note of row's verdict: its result, the findings still open and those closed since, from the
 // ledger as the verdict left it. mask hides secrets again, as one may have been read after the result was kept masked
-// (Service.maskResult).
-func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(string) string) (string, error) {
+// (Service.maskResult). A finding with a thread, by its marker in threads, is one short line that links it: its text is
+// in the thread. One whose thread a person resolved stays listed as open and is not opened again, as pr-agent posts no
+// finding again whose marker is in any thread, resolved ones too (pr_agent/git_providers/gitlab_provider.py:2532-2556,
+// b35091629675).
+func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[string]githost.ThreadNote,
+	mask func(string) string,
+) (string, error) {
 	var unplaced, earlier []string
 	if err := json.Unmarshal([]byte(row.Unplaced), &unplaced); err != nil {
 		return "", fmt.Errorf("reading the findings of the review note: %w", err)
@@ -447,7 +561,7 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(strin
 		return "", fmt.Errorf("reading the earlier findings of the review note: %w", err)
 	}
 
-	open, serious, fresh := map[string][]string{}, false, len(unplaced)
+	open, seriousOpen, fresh := map[string][]string{}, false, len(unplaced)
 
 	for _, f := range l.findings {
 		if f.at == row.QueuedAt && f.task == row.TaskID {
@@ -458,24 +572,37 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(strin
 			continue
 		}
 
-		serious = serious || f.Priority == "P0" || f.Priority == "P1"
-		open[f.Priority] = append(open[f.Priority],
-			"- "+notePlace(mask, f.ReviewFinding)+": "+noteText(mask, uncut(f.Body), maxGitLabFindingBytes, "  "))
+		seriousOpen = seriousOpen || serious(f.Priority)
+
+		var text string
+		if t, ok := threads[FindingMarker(f.ID)]; ok {
+			format := noteInThread
+			if t.Resolved {
+				format = noteInResolvedThread
+			}
+
+			text = fmt.Sprintf(format, noteLine(mask, uncut(f.Body), maxGitLabThreadedBytes, ""),
+				row.PullRequest, t.ID)
+		} else {
+			text = noteText(mask, uncut(f.Body), maxGitLabFindingBytes, "  ")
+		}
+
+		open[f.Priority] = append(open[f.Priority], "- "+notePlace(mask, f.ReviewFinding)+": "+text)
 	}
 
 	for _, text := range unplaced {
 		p := priority.FindString(text)
-		serious = serious || p == "P0" || p == "P1"
+		seriousOpen = seriousOpen || serious(p)
 		open[p] = append(open[p], "- "+noteNoLine+" "+noteText(mask, uncut(text), maxGitLabFindingBytes, "  "))
 	}
 
 	b := &noteBuilder{}
 	b.line(ReviewSummaryMarker)
 	b.line(fmt.Sprintf(noteTitle, short(row.HeadSha)) + "\n")
-	b.line(noteResult(row.Verdict, serious, fresh))
+	b.line(noteResult(row.Verdict, seriousOpen, fresh))
 
 	if row.Reason != "" {
-		b.line("\n" + noteSaid + noteText(mask, row.Reason, maxGitLabShortBytes, ""))
+		b.line("\n" + noteSaid + noteLine(mask, uncut(row.Reason), maxGitLabShortBytes, ""))
 	}
 
 	total := 0
@@ -494,7 +621,7 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(strin
 	if len(earlier) > 0 {
 		var items []string
 		for _, text := range earlier {
-			items = append(items, "- "+noteText(mask, cutLine(uncut(text), maxFindingBytes), maxGitLabShortBytes, "  "))
+			items = append(items, "- "+noteLine(mask, uncut(text), maxGitLabShortBytes, "  "))
 		}
 
 		b.section(fmt.Sprintf(noteEarlierTitle, len(items)), items)
@@ -508,10 +635,10 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(strin
 		switch f.closed.State {
 		case FindingFixed:
 			fixed = append(fixed, item+" in `"+short(f.closed.Head)+"`: "+
-				noteText(mask, cutLine(uncut(f.Body), maxFindingBytes), maxGitLabShortBytes, "  "))
+				noteLine(mask, uncut(f.Body), maxGitLabShortBytes, "  "))
 		case FindingWithdrawn:
 			withdrawn = append(withdrawn, item+": "+
-				noteText(mask, cutLine(f.closed.Reason, maxFindingBytes), maxGitLabShortBytes, "  "))
+				noteLine(mask, f.closed.Reason, maxGitLabShortBytes, "  "))
 		}
 	}
 
@@ -529,15 +656,15 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, mask func(strin
 }
 
 // noteResult is the verdict in plain words. It never says that the review blocks: a note does not.
-func noteResult(verdict string, serious bool, fresh int) string {
+func noteResult(verdict string, seriousOpen bool, fresh int) string {
 	switch {
 	case verdict == "blocked":
 		return noteBlocked
-	case verdict == "incorrect" && fresh == 0 && !serious:
+	case verdict == "incorrect" && fresh == 0 && !seriousOpen:
 		return noteIncorrectNoList
 	case verdict == "incorrect":
 		return noteIncorrect
-	case serious:
+	case seriousOpen:
 		return noteCorrectStillOpen
 	default:
 		return noteCorrect

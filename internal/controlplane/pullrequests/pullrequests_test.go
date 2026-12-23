@@ -155,12 +155,24 @@ func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
 
 			answer, code := "[]", http.StatusOK
 
+			const thread = `{"id":"d1","notes":[{"id":1,"body":"<closed>","author":{"id":7}}]}`
+
 			switch {
 			case r.URL.Path == "/api/v4/user":
 				answer = `{"id":7}`
 			case r.Method == http.MethodPost:
 				body, _ := io.ReadAll(r.Body)
-				posted, answer, code = string(body), `{"message":"glpat_tok"}`, status
+				posted += string(body)
+				answer, code = `{"message":"glpat_tok"}`, status
+			case strings.HasSuffix(r.URL.Path, "/discussions"):
+				answer = "[" + thread + "]"
+			case strings.HasSuffix(r.URL.Path, "/discussions/d1"):
+				answer = thread
+			case strings.HasSuffix(r.URL.Path, "/versions"):
+				answer = `[{"id":1,"head_commit_sha":"h"}]`
+			case strings.HasSuffix(r.URL.Path, "/versions/1"):
+				answer = `{"head_commit_sha":"h","base_commit_sha":"b","start_commit_sha":"s",` +
+					`"diffs":[{"old_path":"a.go","new_path":"a.go","diff":"@@ -0,0 +1 @@\n+x"}]}`
 			}
 
 			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(answer)),
@@ -170,14 +182,23 @@ func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
 	host := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
 		return client, "glpat_tok", nil
 	}, "", nil).ReviewStatusHost()
-	note := orchestration.ReviewNote{
+	note := githost.ReviewNote{
 		Request: githost.Request{Repo: githost.Repo{Host: "gitlab.example", Path: "team/app"}, Number: 7},
-		Body:    orchestration.ReviewSummaryMarker + "\nprints glpat_tok",
-		Due:     func(context.Context) error { return nil },
+		Marker:  orchestration.ReviewSummaryMarker,
+		Open: []githost.ReviewThread{{
+			Marker: "<open>", Body: "<open> thread glpat_tok", Head: "h", Path: "a.go", Line: 1,
+		}},
+		Closed: []githost.ClosedThread{{Marker: "<closed>", ReplyMarker: "<said>", Reply: "<said> reply glpat_tok"}},
+		Text: func(map[string]githost.ThreadNote) (string, error) {
+			return orchestration.ReviewSummaryMarker + "\nprints glpat_tok", nil
+		},
+		Due: func(context.Context) error { return nil },
 	}
 
 	require.NoError(t, host.Note(t.Context(), note))
 	assert.Contains(t, posted, "prints ***")
+	assert.Contains(t, posted, "thread ***")
+	assert.Contains(t, posted, "reply ***")
 	assert.NotContains(t, posted, "glpat_tok")
 
 	status = http.StatusForbidden

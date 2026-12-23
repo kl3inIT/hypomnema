@@ -439,19 +439,38 @@ func TestUpdateLoopWaitsForWhatBecameBusyDuringTheDownload(t *testing.T) {
 		return "v0.4.1", nil
 	}
 
+	// The loop asks whether the node is busy only before the download and after the replace, so the first yes
+	// comes once the replace was tried.
+	tried := make(chan struct{})
+	sayTried := sync.OnceFunc(func() { close(tried) })
+	isBusy := func() bool {
+		if !busy.Load() {
+			return false
+		}
+
+		sayTried()
+
+		return true
+	}
+
 	done := make(chan error, 1)
 
 	go func() {
-		done <- u.updateLoop(t.Context(), newControlPlane(r.srv.URL, "v0.4.0"), busy.Load,
+		done <- u.updateLoop(t.Context(), newControlPlane(r.srv.URL, "v0.4.0"), isBusy,
 			fast,
 			slog.New(slog.DiscardHandler))
 	}()
 
-	require.Eventually(t, func() bool {
-		data, err := os.ReadFile(exe) //nolint:gosec // a file this test wrote
+	select {
+	case <-tried:
+	case err := <-done:
+		t.Fatalf("the node ended while its phone was starting: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the node did not try to replace its binary")
+	}
 
-		return err == nil && string(data) == "the newer node" // Windows refuses a read during the rename.
-	}, 10*time.Second, 10*time.Millisecond)
+	// Not read before: on Windows an open handle on the binary makes the rename over it fail.
+	require.Equal(t, "the newer node", contentOf(t, exe))
 
 	select {
 	case err := <-done:

@@ -130,9 +130,12 @@ On GitLab a verdict goes on the merge request only when the repository's own swi
 <name> --gitlab-review-comments on|off`, API `gitlab_review_comments`, the web Repositories form; issue #2930).
 It is off by default, works with the review status off, and has no effect on a GitHub repository. The control
 plane then keeps one plain note, with the Connection's token and so under that account's name: the result in
-plain words, the head, the findings still open by priority, and what was fixed or withdrawn since. The token
-needs the `api` scope and a role that may comment. The note's fixed words are English, in
-`internal/controlplane/orchestration/gitlabnotes.go`. It opens no thread and blocks nothing.
+plain words, the head, the findings still open by priority, and what was fixed or withdrawn since. Each open P0 or
+P1 finding whose line is in the merge request's diff also gets one thread there, which the control plane answers and
+resolves once a review says fixed or withdrawn, unless someone else wrote in it. If the project requires all threads
+to be resolved before a merge, an open thread holds the merge until then or until a person resolves it. The token
+needs the `api` scope and a role that may comment; resolving a thread takes Developer, or being the merge request's
+author. The fixed words are English, in `internal/controlplane/orchestration/gitlabnotes.go`.
 
 Later rounds follow up the earlier findings instead of posting them again (issue #2503). Each finding has
 an id, in a hidden `<!-- hypomnema-finding <id> -->` marker in its line comment; the next reviewer gets the

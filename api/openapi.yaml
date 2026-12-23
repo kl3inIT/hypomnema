@@ -12287,8 +12287,9 @@ components:
           type: boolean
           description: >-
             Whether the control plane writes the result of each review on the merge request, as one note it edits in
-            place (issue #2930), whether or not review_status is on. GitLab only: it has no effect on a GitHub
-            repository, whose review comments follow review_status. Defaults to false.
+            place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on.
+            If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no
+            effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
         bot:
           type: string
           description: >-
@@ -12396,8 +12397,9 @@ components:
         gitlab_review_comments:
           type: boolean
           description: >-
-            Whether the control plane writes the result of each review on the merge request (issue #2930). GitLab
-            only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing
+            Whether the control plane writes the result of each review on the merge request, with a thread for each P0
+            or P1 finding on the diff, which holds the merge if the project requires all threads to be resolved (issue
+            #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing
             repository on the same host keeps its setting.
     NodeList:
       type: object

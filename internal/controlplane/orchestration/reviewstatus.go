@@ -63,9 +63,9 @@ type ReviewStatusHost struct {
 	// Review posts a verdict's summary and line comments on a GitHub pull request (issue #2262), with the GitHub
 	// App's token; ErrCannotFollow when the App does not cover its repository. Nil posts none.
 	Review func(ctx context.Context, c ReviewComments) error
-	// Note keeps the one note of a review on a GitLab merge request (issue #2930), with the Connection's token;
-	// githost.ErrNoteRefused when trying again would not help. Nil writes none.
-	Note func(ctx context.Context, n ReviewNote) error
+	// Note keeps a review's note and threads on a GitLab merge request (issue #2930, githost.KeepReviewNote), with the
+	// Connection's token; githost.ErrNoteRefused when trying again would not help. Nil writes none.
+	Note func(ctx context.Context, n githost.ReviewNote) error
 	// AutoMerge turns the host's auto-merge on or off for a pull request no worker made (issue #2510), with the
 	// GitHub App's token on GitHub; ErrCannotFollow when it holds none. Nil turns none on.
 	AutoMerge func(ctx context.Context, a AutoMergeChange) (githost.AutoMergeResult, error)
