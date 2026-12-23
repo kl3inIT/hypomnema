@@ -202,6 +202,17 @@ func recordFindings(ctx context.Context, q *store.Queries, now int64, task, pr, 
 	l.at = now
 	closed, found := l.apply(task, head, result)
 
+	if len(closed) > 0 {
+		may, err := mayCloseFindings(ctx, q, task, pr)
+		if err != nil {
+			return err
+		}
+
+		if !may {
+			closed = nil
+		}
+	}
+
 	for _, f := range closed {
 		if err := q.CloseReviewFinding(ctx, store.CloseReviewFindingParams{
 			State: f.closed.State, ClosedBy: sql.NullString{String: task, Valid: true}, ClosedHead: f.closed.Head,

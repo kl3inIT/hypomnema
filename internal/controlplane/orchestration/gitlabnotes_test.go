@@ -150,8 +150,8 @@ func (g *noteGitLab) host() ReviewStatusHost {
 
 			return nil
 		},
-		Note: func(ctx context.Context, n ReviewNote) error {
-			return githost.KeepNote(ctx, client, n.Request, ReviewSummaryMarker, n.Body, noteBearer, n.Due)
+		Note: func(ctx context.Context, n githost.ReviewNote) error {
+			return githost.KeepReviewNote(ctx, client, n, noteBearer)
 		},
 	}
 }
@@ -595,7 +595,7 @@ func TestTheGitLabSwitchChangesNothingOnGitHub(t *testing.T) {
 
 		return nil
 	}
-	host.Note = func(context.Context, ReviewNote) error {
+	host.Note = func(context.Context, githost.ReviewNote) error {
 		t.Error("no note on GitHub")
 
 		return nil

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,8 +24,9 @@ const FollowEvery = time.Minute
 // account.
 const RequestTimeout = 10 * time.Second
 
-// noteTimeout bounds the keeping of a merge request's note: whose token it is, the pages of its notes and the write.
-const noteTimeout = 3 * RequestTimeout
+// noteTimeout bounds one pass over a merge request's note and threads. The calls of a pass are bounded in githost
+// (KeepReviewNote); a pass cut short is taken up by the next one.
+const noteTimeout = 2 * time.Minute
 
 // App is the optional GitHub App used for repositories it covers (githubapp.App).
 type App interface {
@@ -249,8 +251,8 @@ func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
 	}
 }
 
-// keepNote keeps a review's note on its merge request.
-func (f *Follower) keepNote(ctx context.Context, n orchestration.ReviewNote) error {
+// keepNote keeps a review's note and threads on its merge request, without the Connection's own token in any text.
+func (f *Follower) keepNote(ctx context.Context, n githost.ReviewNote) error {
 	client, token, err := f.repoClient(ctx, n.Request.Repo)
 	if err != nil {
 		return err
@@ -259,13 +261,27 @@ func (f *Follower) keepNote(ctx context.Context, n orchestration.ReviewNote) err
 	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
 	defer cancel()
 
-	body := n.Body
 	if token != "" {
-		body = strings.ReplaceAll(body, token, secretmask.Mask)
+		hide := func(text string) string { return strings.ReplaceAll(text, token, secretmask.Mask) }
+
+		n.Open, n.Closed = slices.Clone(n.Open), slices.Clone(n.Closed)
+		for i := range n.Open {
+			n.Open[i].Body = hide(n.Open[i].Body)
+		}
+
+		for i := range n.Closed {
+			n.Closed[i].Reply = hide(n.Closed[i].Reply)
+		}
+
+		text := n.Text
+		n.Text = func(threads map[string]githost.ThreadNote) (string, error) {
+			body, err := text(threads)
+
+			return hide(body), err
+		}
 	}
 
-	return hideToken(githost.KeepNote(ctx, client, n.Request, orchestration.ReviewSummaryMarker, body, token, n.Due),
-		token)
+	return hideToken(githost.KeepReviewNote(ctx, client, n, token), token)
 }
 
 // autoMerge turns auto-merge on or off: on GitHub with the App, which alone may (a repository it does not cover gets

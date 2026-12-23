@@ -637,7 +637,7 @@ func TestAGitLabReviewThatStopsApplyingBetweenStepsWritesNoMore(t *testing.T) {
 			change        func(w *world, g *noteGitLab)
 		}{
 			{"off", noteSwitchedOff, func(w *world, _ *noteGitLab) { w.switchNotes(false) }},
-			{"a newer verdict", "", func(w *world, _ *noteGitLab) { w.reviewMR("three", "blocked", statusNewHead, "No.") }},
+			{"a newer verdict", "", func(w *world, _ *noteGitLab) { w.reviewMR("three", "correct", statusNewHead, "") }},
 			{"a push", noteMoved, func(_ *world, g *noteGitLab) { g.head = threadBase }},
 			{"closed", noteClosed, func(_ *world, g *noteGitLab) { g.state = "closed" }},
 		} {
@@ -650,7 +650,7 @@ func TestAGitLabReviewThatStopsApplyingBetweenStepsWritesNoMore(t *testing.T) {
 				require.Len(t, g.threads, 1)
 
 				g.push()
-				w.reviewMR("two", "incorrect", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+
+				w.reviewMR("two", "blocked", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+
 					"`: fixed "+statusNewHead+"\n\n## Findings\n\n- P1 `internal/load.go:41` new.")
 
 				g.writes = nil
@@ -664,10 +664,9 @@ func TestAGitLabReviewThatStopsApplyingBetweenStepsWritesNoMore(t *testing.T) {
 
 				require.NoError(t, w.post(g))
 
-				seen := map[string][]string{"versions": nil, "draft": nil, "note": {"bulk"}, "reply": {"bulk", "reply"}}[step]
-				assert.Equal(t, seen, slices.DeleteFunc(slices.Clone(g.writes), func(s string) bool {
-					return s == "draft" || s == "undraft"
-				}))
+				assert.Equal(t, step == "note" || step == "reply", g.count("bulk") == 1)
+				assert.Equal(t, step == "reply", g.count("reply") == 1)
+				assert.Zero(t, g.count("publish")+g.count("resolve"))
 				assert.Empty(t, g.drafts)
 				assert.Equal(t, step == "reply", g.puts == 1)
 				assert.False(t, g.threads[0].Notes[0].Resolved)
@@ -757,7 +756,7 @@ func TestManyGitLabThreadsAreBounded(t *testing.T) {
 	assert.Contains(t, g.notes[0].Body, "loses row 25.")
 
 	g.push()
-	w.reviewMR("two", "incorrect", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+"`: open")
+	w.reviewMR("two", "blocked", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+"`: open")
 	require.NoError(t, w.post(g))
 	assert.Len(t, g.threads, 155, "the next review opens the others")
 
@@ -827,7 +826,7 @@ func TestAGitLabReviewClosesFindingsOnlyOfTheMergeRequestItWasGiven(t *testing.T
 	finishReview(w, stray.ID, "Review pull request: "+noteMR+"\nVerdict: correct\nHead: "+statusHead+"\n\n"+closing, nil)
 
 	g.push()
-	w.reviewMR("two", "incorrect", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+"`: open")
+	w.reviewMR("two", "blocked", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+"`: open")
 	require.NoError(t, w.post(g))
 	assert.Contains(t, g.notes[0].Body, "**Open findings (1)**")
 	assert.False(t, g.threads[0].Notes[0].Resolved)

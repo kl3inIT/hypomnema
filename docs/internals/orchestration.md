@@ -233,18 +233,30 @@ worker itself.
   When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
   that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
   `ready_to_merge` wake waits until that queued status finishes (issue #2837).
-- **A review's note on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
+- **A review's note and threads on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
   apart from `review_status`; on GitHub it does nothing. While it is on, each verdict on a full head SHA queues a row
   in `gitlab_review_notes` (`gitlabnotes.go`), so a verdict from before it was on is never posted, and turning it off
   ends the waiting rows. A review's result may name another pull request than its Task was given, and its verdict is
   recorded there; the note is queued only for the one in the Task's spec, and leaves out the findings of reviews given
-  another (`assignedRequest`). Right before the write, after GitLab's notes are listed, the row must still wait as it
-  was read (`ReviewNote.Due`); only a change made during that one request can come too late. `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
+  another (`assignedRequest`). While the switch is on, such a review closes none of that merge request's findings
+  either (`mayCloseFindings`). Before each write others can see, after GitLab's notes are listed, the merge request is
+  read again: it must still be open at that head, and then the row must still wait as it was read (`ReviewNote.Due`).
+  Only a change made during that write, or during the one read of the drafts or the thread between, can come too late.
+  `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
   `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
   `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
   tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the
   `<!-- hypomnema-review -->` marker, which makes a retry after a lost answer safe. Every text a model wrote goes
   through `noteText` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
+  The threads (`githost/reviewthreads.go`) keep no state of ours: each pass lists GitLab's threads and drafts and does
+  what is missing, first the threads, then the note that links them, then the replies and resolving. A thread is ours
+  by the token's own user and the finding's `<!-- hypomnema-finding <id> -->` marker at its start. One a person
+  resolved is neither reopened nor opened again; one a person deleted leaves no trace and is opened again by the next
+  review. A finding is placed on the diff version of the head it was found at; what has no place, or is refused, stays
+  in the note with its text. New threads are draft notes published in one batch. GitLab before 19.7 publishes every
+  draft of the account in a batch, so when it holds one that is not ours, ours are published one by one; there, a draft
+  a person starts during the batch request itself would go out with it. Our own drafts are deleted when the note ends,
+  except when the switch went off after a stop: then the next review deletes them.
 - **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
   Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
   takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or

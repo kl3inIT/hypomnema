@@ -498,9 +498,11 @@ function RepoDialog({ repo }: { repo?: Repo }) {
                           </ToggleGroup>
                           <FieldDescription>
                             Writes each review's result in one note on the merge request, updated
-                            after every review, as the account of this repository's connection.
-                            Works with the review commit status off. Reviews finished before you
-                            turn it on are not posted.
+                            after every review, and opens a thread at the line of each serious
+                            finding (P0 or P1), as the account of this repository's connection. If
+                            the project requires all threads to be resolved, an open thread holds
+                            the merge. Works with the review commit status off. Reviews finished
+                            before you turn it on are not posted.
                           </FieldDescription>
                         </Field>
                       )}
