@@ -131,19 +131,79 @@ func (f *Follower) Follow(ctx context.Context, lookUp, every time.Duration) {
 	}
 }
 
-// OutsideHost reads the merge requests of a GitLab repository; it does nothing yet.
+// FollowOutside reviews, until ctx ends, the merge requests no worker made of the GitLab repositories whose switch is on
+// (orchestration.ReviewOutsideRequests, issue #2930), every interval. It is apart from Follow: a slow GitLab does not
+// delay the workers' merge requests.
+func (f *Follower) FollowOutside(ctx context.Context, every time.Duration) {
+	host := f.OutsideHost()
+
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+
+	for {
+		if err := f.svc.ReviewOutsideRequests(ctx, host); err != nil && ctx.Err() == nil {
+			f.logger.WarnContext(ctx, "reviewing the merge requests no worker made",
+				slog.String("event", "controlplane.outside_reviews_failed"), slog.String("error", err.Error()))
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// OutsideHost reads the merge requests of a GitLab repository with its Connection's token.
 func (f *Follower) OutsideHost() orchestration.OutsideHost {
 	return orchestration.OutsideHost{
-		List: func(ctx context.Context, repo githost.Repo, page int) (githost.RequestPage, error) {
-			return githost.ListOpenRequests(ctx, nil, repo, page, "")
+		List: func(ctx context.Context, repo githost.Repo, page int) (out githost.RequestPage, err error) {
+			err = f.asConnection(ctx, repo, func(ctx context.Context, client *http.Client, token string) error {
+				out, err = githost.ListOpenRequests(ctx, client, repo, page, token)
+
+				return err
+			})
+
+			return out, err
 		},
-		Read: func(ctx context.Context, r githost.Request) (githost.OpenRequest, error) {
-			return githost.ReadOpenRequest(ctx, nil, r, "")
+		Read: func(ctx context.Context, r githost.Request) (out githost.OpenRequest, err error) {
+			err = f.asConnection(ctx, r.Repo, func(ctx context.Context, client *http.Client, token string) error {
+				out, err = githost.ReadOpenRequest(ctx, client, r, token)
+
+				return err
+			})
+
+			return out, err
 		},
-		Diff: func(ctx context.Context, r githost.Request) (string, bool, error) {
-			return githost.RequestDiff(ctx, nil, r, "")
+		Diff: func(ctx context.Context, r githost.Request) (diff string, cut bool, err error) {
+			err = f.asConnection(ctx, r.Repo, func(ctx context.Context, client *http.Client, token string) error {
+				diff, cut, err = githost.RequestDiff(ctx, client, r, token)
+
+				return err
+			})
+
+			return diff, cut, err
 		},
 	}
+}
+
+// listTimeout bounds one call for the merge requests no worker made, as a page of 100 is slower than one of them.
+const listTimeout = 30 * time.Second
+
+// asConnection runs one call with the client and token of repo's Connection. Its error never holds the token; githost's
+// say only the host's status, so what they wrap stays readable.
+func (f *Follower) asConnection(ctx context.Context, repo githost.Repo,
+	call func(ctx context.Context, client *http.Client, token string) error,
+) error {
+	client, token, err := f.repoClient(ctx, repo)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+
+	return hideToken(call(ctx, client, token), token)
 }
 
 // finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).

@@ -52,6 +52,7 @@ import {
   fingerprints,
   formOf,
   hostOf,
+  outsideReviewLines,
   repoSchema,
   sshHostOf,
   sshKeysPage,
@@ -263,6 +264,12 @@ function RepoRow({ repo }: { repo: Repo }) {
           {repo.base ? ` · starts from ${repo.base}` : ""}
           {repo.ssh_url ? ` · cloned over SSH from ${sshHostOf(repo.ssh_url)}` : ""}
         </ItemDescription>
+        {repo.outside_reviews &&
+          outsideReviewLines(repo.outside_reviews).map(({ text, failed }) => (
+            <ItemDescription key={text}>
+              {failed ? <span className="text-destructive">{text}</span> : text}
+            </ItemDescription>
+          ))}
       </ItemContent>
       <ItemActions>
         <RepoDialog repo={repo} />
@@ -502,7 +509,10 @@ function RepoDialog({ repo }: { repo?: Repo }) {
                             finding (P0 or P1), as the account of this repository's connection. If
                             the project requires all threads to be resolved, an open thread holds
                             the merge. Works with the review commit status off. Reviews finished
-                            before you turn it on are not posted.
+                            before you turn it on are not posted. Merge requests opened or changed
+                            by anyone from then on are reviewed too, against the base branch, up to
+                            five times each; that reviewer reads with the connection's token, which
+                            can also write.
                           </FieldDescription>
                         </Field>
                       )}

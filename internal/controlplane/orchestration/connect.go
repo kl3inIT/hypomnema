@@ -11,6 +11,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -380,10 +381,13 @@ type StopRequest struct {
 
 // Pending is what a connected node is to be told now.
 type Pending struct {
-	Offers   []Offer
-	Stops    []StopRequest
-	Answers  []Question
-	Messages []DispatchMessage
+	Offers []Offer
+	// HostTokens are the Dispatches, by id, whose read-only offer keeps its repository's Connection token: the
+	// automatic reviews of GitLab merge requests no worker made (issue #2930; the owner's decision of 2026-12-24).
+	HostTokens map[string]bool
+	Stops      []StopRequest
+	Answers    []Question
+	Messages   []DispatchMessage
 }
 
 // NodePending returns the node's queued Dispatches, the stops asked of it and
@@ -397,7 +401,10 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		return Pending{}, fmt.Errorf("listing queued dispatches of %s: %w", nodeID, err)
 	}
 
-	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}, Messages: []DispatchMessage{}}
+	out := Pending{
+		HostTokens: map[string]bool{}, Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{},
+		Messages: []DispatchMessage{},
+	}
 
 	for _, d := range queued {
 		o, err := offerOf(ctx, q, d)
@@ -406,6 +413,17 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		}
 
 		out.Offers = append(out.Offers, o)
+
+		if o.ReadOnly && o.RepoKind == string(githost.GitLab) {
+			outside, err := isOutsideReview(ctx, q, o.TaskID)
+			if err != nil {
+				return Pending{}, err
+			}
+
+			if outside {
+				out.HostTokens[o.DispatchID] = true
+			}
+		}
 	}
 
 	stops, err := q.ListStoppingDispatchesOfNode(ctx, nodeID)
@@ -522,8 +540,11 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 
 		kind = string(h.Kind)
 
-		if sshURL, err = sshURLOf(ctx, q, host, run.Repo.String); err != nil {
-			return Offer{}, err
+		// A read-only review is refused the control plane's SSH key, which writes: it clones over HTTPS (issue #2930).
+		if task.ReadOnly == 0 {
+			if sshURL, err = sshURLOf(ctx, q, host, run.Repo.String); err != nil {
+				return Offer{}, err
+			}
 		}
 	}
 

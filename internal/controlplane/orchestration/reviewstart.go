@@ -217,6 +217,14 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		return plan, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
 	}
 
+	// An automatic review from before a worker took the merge request is being stopped: the worker's waits for it
+	// (issue #2930).
+	if live, err := liveOutsideReviews(ctx, q); err != nil || live.of(f.URL) {
+		plan.outcome = reviewWaiting
+
+		return plan, err
+	}
+
 	if plan.verdicts, err = q.ListReviewVerdicts(ctx, f.URL); err != nil {
 		return plan, fmt.Errorf("reading the review verdicts of %s: %w", f.URL, err)
 	}

@@ -960,6 +960,14 @@ func (s *Service) settleGated(ctx context.Context, q *store.Queries, now int64, 
 		return nil
 	}
 
+	// Refusing the report itself would leave the Dispatch without an end, as its node forgets a refused one, and the
+	// review would run again.
+	if outside, err := isOutsideReview(ctx, q, task.ID); err != nil {
+		return err
+	} else if outside {
+		return failTask(ctx, q, now, task.ID, "An automatic review may not end with a question: nobody answers it.")
+	}
+
 	if _, err := s.insertQuestion(ctx, q, now, d, task, QuestionGate, *o.Gate); err != nil {
 		return err
 	}

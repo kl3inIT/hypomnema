@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import type { GitHostKind, NewRepo, OutsideReviews, Repo } from "@/api/generated/types.gen"
+import { since } from "@/lib/time"
 
 // repoSchema is the form that adds a repository and edits one (issue #647): where it is, the name to call it by,
 // the branch work starts from, and how workers clone it. Over SSH it needs the address and the host's key: a host is
@@ -169,10 +170,50 @@ function decode(base64: string): Uint8Array<ArrayBuffer> | undefined {
   }
 }
 
-// outsideReviewLines says in words where the automatic review of a repository's merge requests is; nothing yet.
+// What became of a note, as OutsideReviews.last_note names it (api/openapi.yaml).
+const lastNotes: Record<NonNullable<OutsideReviews["last_note"]>, string> = {
+  waiting: "is waiting to be posted",
+  posted: "was posted",
+  closed: "was not posted: the merge request was closed",
+  moved: "was not posted: the merge request changed",
+  switched_off: "was not posted: the switch was turned off",
+  unfollowed: "was not posted: the repository has no connection",
+  refused: "was refused by GitLab",
+  expired: "was not posted: it waited too long",
+}
+
+// outsideReviewLines says in words where the automatic review of a repository's merge requests is (issue #2930): what
+// waits, what became of the last note, and what fails.
 export function outsideReviewLines(
-  _state: OutsideReviews,
-  _now = Date.now(),
+  state: OutsideReviews,
+  now = Date.now(),
 ): { text: string; failed?: boolean }[] {
-  return []
+  const count = (n: number, one: string, many: string) =>
+    n > 0 ? [`${n} ${n === 1 ? one : many}`] : []
+  const counts = [
+    ...count(state.waiting_quiet, "waits until no new push comes", "wait until no new push comes"),
+    ...count(state.waiting_capacity, "waits for a free place", "wait for a free place"),
+    ...count(state.stopped, "had its last automatic review", "had their last automatic review"),
+  ]
+  const lines: { text: string; failed?: boolean }[] = [
+    state.initializing
+      ? "Automatic reviews start once the merge requests are listed"
+      : "Automatic reviews on",
+    ...counts,
+  ].map((text) => ({ text }))
+
+  if (state.last_note) {
+    const at = state.last_note_at ? ` (${since(state.last_note_at, now)})` : ""
+    lines.push({
+      text: `Last note ${lastNotes[state.last_note]}${at}${state.last_note_error ? `: ${state.last_note_error}` : ""}`,
+      failed: state.last_note === "refused" || Boolean(state.last_note_error),
+    })
+  }
+
+  if (state.error) {
+    const from = state.error_at ? ` (first failed ${since(state.error_at, now)})` : ""
+    lines.push({ text: `Merge requests cannot be listed${from}: ${state.error}`, failed: true })
+  }
+
+  return lines
 }

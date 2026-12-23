@@ -91,6 +91,8 @@ type Service struct {
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
 	// not to belong to that Task, so subsequent follower ticks do not re-query the host (issue #2278).
 	summaryRejected sync.Map
+	// outsideWaits are the repositories whose merge requests are not listed for now (issue #2930).
+	outsideWaits outsideWaits
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -293,6 +295,11 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 	objective, createdBy := nr.Objective, nr.CreatedBy
 	if strings.TrimSpace(objective) == "" || createdBy == "" {
 		return Run{}, fmt.Errorf("%w: a run needs an objective and its creator", ErrInvalid)
+	}
+
+	if createdBy == outsideGitLabCreatedBy {
+		return Run{}, fmt.Errorf("%w: only the automatic reviews of merge requests are created by %q; use a token of "+
+			"another name", ErrInvalid, createdBy)
 	}
 
 	var id string
@@ -607,7 +614,11 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 		if err := reviewUnderway(ctx, q, nt); err != nil {
 			return nil, err
 		}
-		if nt.Spec, err = reviewedHead(ctx, q, nt); err != nil {
+		admit := reviewedHead
+		if nt.outsideGitLab {
+			admit = outsideReviewedHead
+		}
+		if nt.Spec, err = admit(ctx, q, nt); err != nil {
 			return nil, err
 		}
 
