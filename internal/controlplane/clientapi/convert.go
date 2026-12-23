@@ -232,6 +232,7 @@ func toDispatch(d orchestration.Dispatch) openapi.Dispatch {
 		Model: ptr(d.Model), Effort: ptr(d.Effort), ProfileVersionId: ptr(d.ProfileVersionID),
 		ChainEntry: d.ChainEntry, Runtime: ptr(d.Runtime),
 		FallbackFor: ptr(d.FallbackFor), FallbackUntil: d.FallbackUntil, Handoff: ptr(d.Handoff),
+		LeftModel: ptr(d.LeftModel), LeftReason: ptr(d.LeftReason),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		StartedAt: d.StartedAt, ProgressAt: d.ProgressAt, SettledAt: d.SettledAt, WaitingSince: d.WaitingSince,
 		Activity:            ptr(d.Activity),

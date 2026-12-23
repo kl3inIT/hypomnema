@@ -75,6 +75,7 @@ const escalations: Record<string, string> = {
   unplaceable: "has no machine that can take it",
   account_cooling: "waits for its account to cool down",
   fallback: "runs on a fallback agent",
+  needs_login: "goes on without an account that needs signing in again",
   repeated_failure: "keeps failing for the same reason",
   pull_request: "has news of its pull request",
   merged_ci: "has CI news after merge",

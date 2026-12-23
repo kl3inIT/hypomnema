@@ -144,6 +144,10 @@ type Dispatch struct {
 	// when its account met a limit (issue #187). It runs in that worker's
 	// worktree with a session of its own, and its worker is told so.
 	Handoff bool
+	// LeftModel is the model the Task names when the Dispatch runs on another of its chain, and LeftReason why that
+	// model could not be used, in the provider's words (issue #2895).
+	LeftModel  string
+	LeftReason string
 	// Activity is one line about the newest thing the worker said or did.
 	Activity string
 	// WorkerLost says the node reported that the worker's shim is gone while live processes of its verified scope
@@ -353,6 +357,9 @@ const (
 	// Dispatch (issue #856). Raised at each such failure from the second; the
 	// Task is not stopped, its retries go on.
 	EscalationRepeatedFailure EscalationKind = "repeated_failure"
+	// EscalationNeedsLogin: the provider refused the sign-in of the account a Task ran under, and the Task goes on
+	// under another account or entry; Reason is the provider's words (issue #2895).
+	EscalationNeedsLogin EscalationKind = "needs_login"
 	// EscalationPullRequest: the pull request a succeeded Task left with auto-merge on merged, was closed,
 	// conflicts or failed a required check (issue #1053, pullrequests.go).
 	EscalationPullRequest EscalationKind = "pull_request"

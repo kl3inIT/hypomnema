@@ -82,6 +82,10 @@ a role: its worker may write and publish on every model of that chain, where a r
 version those profiles' models that the version's runtime can run, and nothing to a version with no model of its
 own.
 
+A Task that names its own model runs it first, then goes down its role's chain, or its profile's, when that model
+cannot be used; it shows which model it left and why. A Task that names only its runtime stays on that runtime (issue
+#2895; owner, 2026-12-23).
+
 ## Owner-confirmed cutover
 
 Apart from the conversion of the profiles' fallbacks (issue #1336) and the rename of `planner` to `architect` (issue

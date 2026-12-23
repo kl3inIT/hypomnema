@@ -29,10 +29,11 @@ UPDATE conversations SET cli_session_ref = @cli_session_ref, updated_at = @now W
 -- name: InsertDispatch :exec
 INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, recovery, gate_question_id, follow_up_id,
                         model, effort, profile_version_id, fallback_for, fallback_until, handoff, cpu_millis,
-                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry)
+                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry,
+                        left_model, left_reason)
 VALUES (@id, @task_id, @conversation_id, @node_id, 'queued', @recovery, @gate_question_id, @follow_up_id,
         @model, @effort, @profile_version_id, @fallback_for, @fallback_until, @handoff, @cpu_millis, @memory_bytes,
-        @memory_max_bytes, @now, @now, @role_chain, @chain_entry);
+        @memory_max_bytes, @now, @now, @role_chain, @chain_entry, @left_model, @left_reason);
 
 -- name: PreviousDispatchOfTask :one
 -- The Dispatch of a Task before this one: the worker a hand-off takes over from.

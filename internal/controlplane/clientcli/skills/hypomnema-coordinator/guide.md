@@ -125,7 +125,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   `review` reference has the commands.
 - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
-  explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.
+  explicit model starts on it, then walks its role's chain; one with only an explicit runtime waits instead. Report
+  fallbacks from the Dispatch's model, `chain_entry`, `left_model` and `left_reason`.
 - A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused (issue #1002). Take the name from
   `hypomnema models list` or the Dispatch's model.
 - A started Task and its follow-ups stay on their vendor unless its accounts run out. The next chain entry

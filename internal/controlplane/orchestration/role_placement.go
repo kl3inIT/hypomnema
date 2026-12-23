@@ -142,7 +142,7 @@ func (p *placement) asksAlone(r resolved) bool {
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
 	avoided map[string]avoid, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
-	if task.Runtime.Valid || task.Model.Valid || len(current.routing) < 2 {
+	if strictRuntime(task) || len(current.routing) < 2 {
 		return nil, current, reason, nil
 	}
 	conv, open, err := openConversation(ctx, q, task.ID)
@@ -163,7 +163,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		p.fullTooLong(task, current)
 	// An entry with no active account moves a Task that has not started, as a cooling one does (issue #2888).
 	noAccount := reason == ReasonNoAccount && (open || !started)
-	if until == 0 && !noAccount && !current.rateLimitExhausted && !fullTooLong {
+	if until == 0 && !noAccount && !current.rateLimitExhausted && !current.loginRefused && !fullTooLong {
 		return nil, current, reason, nil
 	}
 	if started {
@@ -180,6 +180,10 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		return nil, current, reason, err
 	}
 	refused, err := refusedVendorsOfTask(ctx, q, task.ID)
+	if err != nil {
+		return nil, current, reason, err
+	}
+	logins, err := refusedLoginsOfTask(ctx, q, task)
 	if err != nil {
 		return nil, current, reason, err
 	}
@@ -233,6 +237,10 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		}
 		backup = p.sized(backup, host)
 		if backup.runtime == current.runtime && backup.model == current.model {
+			continue
+		}
+		if p.loginStillRefused(backup, logins[entry]) {
+			*tried = append(*tried, name+loginSkipped)
 			continue
 		}
 		// An earlier entry whose rate limit kept moving is not gone back to, unless its account was freed or its rest
@@ -340,7 +348,7 @@ func (p *placement) unplacedLine(name string, r resolved, wait string) string {
 // authorVendorSkips are the entries of a review's role chain the reviewer rule left out, the author's vendor's, as
 // chosenRoleChain leaves them out, and the role's whole chain, by which the lines are put in the chain's order.
 func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) ([]string, []string, error) {
-	if task.Profile != "reviewer" || task.AuthorVendor == "" || task.Model.Valid {
+	if task.Profile != "reviewer" || task.AuthorVendor == "" {
 		return nil, nil, nil
 	}
 	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
@@ -355,7 +363,7 @@ func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) (
 	for _, entry := range chain {
 		names = append(names, entryName(entry))
 		if vendors[entry] == task.AuthorVendor &&
-			(!task.Runtime.Valid || entry.Runtime == task.Runtime.String) {
+			(!strictRuntime(task) || entry.Runtime == task.Runtime.String) {
 			lines = append(lines, entryName(entry)+": skipped, the same vendor as the author ("+task.AuthorVendor+")")
 		}
 	}

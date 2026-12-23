@@ -49,6 +49,39 @@ func (q *Queries) GatewayRefusalOfDispatch(ctx context.Context, dispatchID strin
 	return items, nil
 }
 
+const lastRefusedAccountOfDispatch = `-- name: LastRefusedAccountOfDispatch :many
+SELECT u.account_id
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.outcome <> 'ok' AND u.account_id <> ''
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT 1
+`
+
+// The account of the newest request of a Dispatch's keys no provider answered (issue #2895); none when the gateway
+// recorded no such request, or none under an account.
+func (q *Queries) LastRefusedAccountOfDispatch(ctx context.Context, dispatchID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, lastRefusedAccountOfDispatch, dispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDispatchUsage = `-- name: ListDispatchUsage :many
 SELECT d.id, d.task_id,
        CAST(COALESCE(l.requests, 0) AS INTEGER) AS live_requests,

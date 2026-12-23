@@ -56,8 +56,12 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 
 	resp, err := s.underModelAccounts(
 		withConversationPrefix(ctx, call.req.raw), claudeAccountRuntime, unlistedModel(call.upstream.Model), session,
-		nil, nil,
+		nil, s.modelReset(call.upstream.Model),
 		func(token AccountToken) (*http.Response, error) {
+			if resting := s.claudeModelResting(ctx, token, call.upstream.Model); resting != nil {
+				return resting, nil
+			}
+
 			built, err := claude.BuildRequest(call.req.raw, claude.Options{
 				Model: call.upstream.Model, Token: token.AccessToken, AccountID: token.AccountID, Session: session,
 				Betas: call.req.betas,
@@ -94,7 +98,7 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				return s.claudeRefused(ctx, token, resp, stood), nil
+				return s.claudeRefused(ctx, token, call.upstream.Model, resp, stood), nil
 			}
 
 			return s.claudeAnswer(ctx, call, token, built, resp)
@@ -206,19 +210,27 @@ func (s *Server) claudeDo(
 // The account cools down for as long as the kind of failure calls for, or, refused for good, is taken out of use
 // (claudeRefusedForGood; stood says a 401 stood after the refresh).
 func (s *Server) claudeRefused(
-	ctx context.Context, token AccountToken, resp *http.Response, stood bool,
+	ctx context.Context, token AccountToken, model string, resp *http.Response, stood bool,
 ) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 
 	failure := claude.ParseFailure(resp.StatusCode, body)
 	code := claudeCode(failure, resp.Header)
-	noteRefusalCode(ctx, code)
 	var windowReset bool
 	failure.ResetsAt, windowReset = claudeResetsAt(resp, body, failure, s.svc.clock.Now(), code)
 
-	if label, message, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
-		!s.takeAccountOff(ctx, claudeAccountRuntime, token, label, message) {
+	label, message, gone := claudeRefusedForGood(resp.StatusCode, body, stood)
+	if gone {
+		code = CoolingAuth
+	}
+
+	noteRefusalCode(ctx, code)
+
+	switch {
+	case claudeNeedsCredits(failure):
+		failure.ResetsAt = s.restModel(ctx, token, model, failure.Status, false, failure.ResetsAt, code, failure.Message)
+	case !gone || !s.takeAccountOff(ctx, claudeAccountRuntime, token, label, message):
 		s.claudeCool(ctx, token, failure, code, windowReset)
 
 		// Note the answer's headers after claudeCool so a 100% window header's reason and reset stand over
@@ -286,6 +298,10 @@ var (
 // isClaudeUsageWall), else what classifyFailure reads of its type, status and message. h is nil for a failure inside
 // the stream.
 func claudeCode(failure *claude.Failure, h http.Header) CoolingCode {
+	if claudeNeedsCredits(failure) {
+		return CoolingBilling
+	}
+
 	if failure.Status == http.StatusTooManyRequests && h != nil &&
 		strings.EqualFold(strings.TrimSpace(h.Get("Anthropic-Ratelimit-Unified-Status")), "rejected") {
 		return CoolingUsageLimit
@@ -329,6 +345,12 @@ func (s *Server) claudeAnswer(
 			if rest {
 				code := claudeCode(failure, nil)
 				noteRefusalCode(ctx, code)
+				if claudeNeedsCredits(failure) {
+					failure.ResetsAt = s.restModel(ctx, token, call.upstream.Model, failure.Status, false,
+						failure.ResetsAt, code, failure.Message)
+
+					return claudeRefusal(failure, now)
+				}
 				s.claudeCool(ctx, token, failure, code, false)
 				if code == CoolingUsageLimit {
 					s.refreshLimits(ctx, token.AccountID)

@@ -120,8 +120,8 @@ worker itself.
   on `usage_limit` (`accountOnUsageLimit`) also hands its Task off in its worktree with `handoffSpec` to another free
   account of the same entry (`placeHandoff`, when no service write was approved for the Task) or down its chain
   (`placeRoleBackup`) when the entry has none, while keeping its own-account `usage_limit` wait reason when nothing can
-  take it (issue #2859). This holds for a Task that names its runtime and model, or is on its chain's last entry: settle
-  holds no `not_before` for it, and a pinned Task never leaves its model. A usage_limit account does not keep its Task
+  take it (issue #2859). This holds for a Task that names its model, or is on its chain's last entry: settle
+  holds no `not_before` for it. A usage_limit account does not keep its Task
   on a full entry: it goes down its chain after `EntryFullWait`. A short `rate_limit` still waits on its account unless every account of its entry rests, which sends it down its chain as before.
 - **A hand-off tells the next worker what every earlier worker of the Task did** (issue #689). `handoffSpec`
   (`handoff.go`) reads each earlier Dispatch, newest first, and keeps, within 36,000 characters and no count of items,
@@ -168,8 +168,30 @@ worker itself.
   does not refuse Claude. A retry after a refusal picks a free account not yet tried in the streak before one that was. A never-started first Conversation closes
   `never_started`, while a follow-up refused at startup on a live Conversation hands off in the same worktree to
   preserve prior work; `not_before` is skipped for non-gateway accounts, untried free accounts on the same entry are
-  preferred before advancing down the chain, and `failure_count` does not rise. Existing `needs_auth` reports keep
-  `blocked:needs_auth`, and ordinary startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+  preferred before advancing down the chain, and `failure_count` does not rise. Ordinary
+  startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+- **A refused login moves the Task on; it blocks only when nothing is left** (issue #2895, `login_fallback.go`). A
+  Dispatch that ends `needs_auth` under an account of its own (`agy`) rests that account for `auth`
+  (`NeedsAuthCooldown`, 1h, still in use), and the Task goes to another account of the same entry,
+  else down its chain. Through the gateway, which had already tried every account of the entry, the entry is
+  skipped by placement (`refusedLogins`, "skipped, its login was refused") until an account of it is signed in, added
+  or turned on (`freedSince`) or the owner reopens the Task, which starts its attempts again. Any other entry counts as
+  left, an earlier or a resting one too. The Task blocks with `needs_auth`, its event naming the message, the model and
+  the account, when no account or entry is left (`leftAfterLogin`), at `MaxTaskAttempts`, or once a request to a
+  service was approved for it. When it moves on, the escalation `needs_login` still tells the owner which account needs
+  a login; it is never a `repeated_failure`.
+- **A waiting Task says the cause in words** (issue #2895). `gateway_model_cooling.reason` keeps the provider's words
+  (or `egress node unreachable`, `model circuit breaker open`); the waiting reason puts them on the line after its
+  first (`waitCause`), and for a Task that names only its runtime a line saying that nothing else runs it.
+- **A Task that names its model goes down its role's chain too** (issue #2895; owner, 2026-12-23). The model is the
+  chain's first entry, once, and the role's entries follow it in their order, on their own runtimes
+  (`chosenRoleChain`, `pinFirst`); a profile with fallbacks is the same (`profileChain`), and one without has nothing
+  to go to, so its Task waits. Every rule of the chain holds: a limit, a refused login, a worker error, a policy
+  refusal and an approved write do what they do for a Task that names none, and a review still never runs on its
+  author's vendor. Creating the Task refuses a model that is not served; one served no more later is passed over
+  (`taskRoleChain`, `resolveRoleStart`). A Dispatch on another entry records the model the Task names and why it could
+  not be used, in the provider's words (`dispatches.left_model`, `left_reason`, `left_model.go`), and the Task panel
+  shows both with the model it runs on. A Task that names only its runtime stays on it (`strictRuntime`).
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
   that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as

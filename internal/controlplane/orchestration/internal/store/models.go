@@ -565,6 +565,8 @@ type Dispatch struct {
 	WorkerLostProcesses sql.NullInt64
 	WorkerLostAlertedAt sql.NullInt64
 	MemoryMaxBytes      sql.NullInt64
+	LeftModel           string
+	LeftReason          string
 }
 
 type DispatchCheckpoint struct {
@@ -759,6 +761,7 @@ type GatewayModelCooling struct {
 	Model      string
 	ObservedAt int64
 	ResetsAt   int64
+	Reason     string
 }
 
 type GatewayModelTarget struct {

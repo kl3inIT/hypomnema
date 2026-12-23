@@ -258,6 +258,19 @@ function PanelBody({
                 {pr && <PullRequestBadge pr={pr} />}
               </div>
 
+              {/* The model the Task names and does not run on, why, and the one it runs on instead (issue #2895). */}
+              {dispatch?.left_model && (
+                <Section title="Moved to another model">
+                  <p className="text-sm leading-relaxed [overflow-wrap:anywhere] text-foreground/88">
+                    Left {dispatch.left_model}
+                    {dispatch.left_reason && `: ${dispatch.left_reason}`}
+                  </p>
+                  <p className="mt-1 text-xs [overflow-wrap:anywhere] text-muted-foreground">
+                    Runs on {dispatch.model}
+                  </p>
+                </Section>
+              )}
+
               {/* Why each model of its chain cannot run now, the one it waits on included (issue #1424), one wrapped line
                   each, so a long model name or time is read whole on a phone. */}
               {chain.length > 0 && (

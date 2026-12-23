@@ -206,7 +206,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task or its login was refused, or no node or account fits; before those, the provider's words for the wait of its own entry, and that a Task naming only its runtime runs on no other (issue #2895); under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -556,6 +556,14 @@ export type Dispatch = {
    * With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
    */
   handoff?: boolean;
+  /**
+   * The model the Task names, when this Dispatch runs on another entry of its chain because that model could not be used (issue #2895); `model` is the one it runs on.
+   */
+  left_model?: string;
+  /**
+   * With `left_model`, why that model could not be used, in the provider's words.
+   */
+  left_reason?: string;
   result?: DispatchResult;
   created_at: string;
   updated_at: string;

@@ -8295,7 +8295,9 @@ components:
             named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
             after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
-            skipped because its vendor refused the Task, or no node or account fits;
+            skipped because its vendor refused the Task or its login was refused, or no node or account fits;
+            before those, the provider's words for the wait of its own entry, and that a Task naming only its
+            runtime runs on no other (issue #2895);
             under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
         continues:
           type: string
@@ -8727,6 +8729,14 @@ components:
             With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It
             ran in the same worktree with a session of its own, and its worker was given the Task again, a note
             and the end of the previous worker's transcript.
+        left_model:
+          type: string
+          description: >-
+            The model the Task names, when this Dispatch runs on another entry of its chain because that model could
+            not be used (issue #2895); `model` is the one it runs on.
+        left_reason:
+          type: string
+          description: With `left_model`, why that model could not be used, in the provider's words.
         result: { $ref: "#/components/schemas/DispatchResult" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

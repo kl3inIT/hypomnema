@@ -269,7 +269,8 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		}
 	}
 	for _, fact := range gatewayCooldowns {
-		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt}
+		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt,
+			words: fact.Reason}
 	}
 	for _, d := range unanswered {
 		p.unanswered[d.Model.String] = d.CreatedAt

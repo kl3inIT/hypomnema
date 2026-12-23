@@ -185,7 +185,8 @@ func TestAnAccountThatCannotServeLeavesTheWait(t *testing.T) {
 		require.NoError(t, w.s.CoolAccount(t.Context(), "codex", id, t0.Add(3*time.Hour), CoolingRateLimit, "used"))
 		w.alive(w.node)
 		assert.Empty(t, w.schedule().Created)
-		assert.Equal(t, gatewayCoolingReason(codexModel, t0.Add(2*time.Hour).UnixMilli()), w.task(task.ID).WaitingReason)
+		assert.Equal(t, gatewayCoolingReason(codexModel, t0.Add(2*time.Hour).UnixMilli())+"\n"+
+			codexModel+": "+pinnedRuntimeWait, w.task(task.ID).WaitingReason)
 	})
 	t.Run("another runtime's account", func(t *testing.T) {
 		t.Parallel()

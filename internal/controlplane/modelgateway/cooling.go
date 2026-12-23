@@ -76,11 +76,11 @@ func (s *Server) coolingResponse(
 			// issue #2749).
 			if c.circuitRetryAfter > 0 {
 				now := s.svc.clock.Now()
-				s.recordModelCooling(ctx, route, record.Model, now.Add(c.circuitRetryAfter), now)
+				s.recordModelCooling(ctx, route, record.Model, circuitOpenReason, now.Add(c.circuitRetryAfter), now)
 			}
 			noteServed(ctx, "")
 			record.Status, record.Outcome = http.StatusServiceUnavailable, OutcomeUpstreamError
-			record.Error = "model circuit breaker open"
+			record.Error = circuitOpenReason
 
 			return circuitOpenResponse(route, record.Model, c.circuitRetryAfter)
 		}
@@ -97,7 +97,7 @@ func (s *Server) coolingResponse(
 
 	now := s.svc.clock.Now()
 	if !c.partial {
-		s.recordModelCooling(ctx, route, record.Model, c.first, now)
+		s.recordModelCooling(ctx, route, record.Model, c.reason, c.first, now)
 	}
 
 	var refusal string
@@ -121,10 +121,13 @@ func (s *Server) coolingResponse(
 	return accountCoolingResponse(ctx, route, c.first, c.code, now)
 }
 
-// recordModelCooling writes when a model is free again on a route, which the scheduler reads to hold back work on it
+// circuitOpenReason is why a model waits while its breaker is open.
+const circuitOpenReason = "model circuit breaker open"
+
+// recordModelCooling writes when a model is free again on a route and why it waits (issue #2895), which the scheduler reads to hold back work on it
 // (orchestration placeTask). Only a request that may use every account speaks for them all: a key limited to some
 // accounts (issue #1277) that finds them all resting says nothing of the others, which still serve.
-func (s *Server) recordModelCooling(ctx context.Context, route, model string, until, now time.Time) {
+func (s *Server) recordModelCooling(ctx context.Context, route, model, reason string, until, now time.Time) {
 	if _, limited := KeyAccounts(ctx); limited {
 		return
 	}
@@ -133,6 +136,7 @@ func (s *Server) recordModelCooling(ctx context.Context, route, model string, un
 	if err := s.svc.write(kept, func(q *store.Queries, _ int64) error {
 		return q.RecordModelCooling(kept, store.RecordModelCoolingParams{
 			Route: route, Model: model, ObservedAt: now.UnixMilli(), ResetsAt: until.UnixMilli(),
+			Reason: clip(reason, maxErrorText),
 		})
 	}); err != nil {
 		s.logger.ErrorContext(ctx, "recording when a gateway model is free", slog.String("model", model),
