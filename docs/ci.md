@@ -139,8 +139,9 @@ author. The fixed words are English, in `internal/controlplane/orchestration/git
 
 While that switch is on, merge requests no worker made are reviewed too: those opened or changed from then on, against
 the repository's base branch, that are no draft and no bot's. Hypomnema asks GitLab every 2 minutes and waits until no
-push came for 10; each merge request gets at most five reviews, a repository five an hour, two run at once. The result is
-the same note and threads and nothing else: no fix, commit status, approval or merge. The reviewer reads with the
+push came for 10; a pass in which GitLab fails starts none. Naming another base branch ends the reviews that wait or run
+for the old one, and those open against the new one are reviewed from their next change. Each merge request gets at most
+five reviews, a repository five an hour, two run at once. The result is the same note and threads and nothing else: no fix, commit status, approval or merge. The reviewer reads with the
 Connection's token, which can also write, and only the read-only mode's list of denied commands and its instructions keep
 it from that ([ADR](decisions/2026-12-24-review-outside-merge-requests-on-gitlab.md)). `hypomnema repos list` and the
 Repositories page say what waits, what became of the last note, and why a listing fails.

@@ -103,13 +103,15 @@ func (c *noteClient) openThreads(ctx context.Context, n ReviewNote) ([]ownThread
 		return threads, nil
 	}
 
-	if err := n.Due(ctx); err != nil {
-		return nil, err
-	}
-
 	// A stopped attempt's: their place and text may be out of date.
-	if err := c.deleteDrafts(ctx, left); err != nil {
-		return nil, err
+	if len(left) > 0 {
+		if err := n.Due(ctx); err != nil {
+			return nil, err
+		}
+
+		if err := c.deleteDrafts(ctx, left); err != nil {
+			return nil, err
+		}
 	}
 
 	made := map[int64]string{} // our drafts, by id, to their marker
@@ -118,6 +120,10 @@ func (c *noteClient) openThreads(ctx context.Context, n ReviewNote) ([]ownThread
 		at, ok := places[f.Marker]
 		if !ok || len(made) == maxNewThreads {
 			continue
+		}
+
+		if err := n.Due(ctx); err != nil {
+			return nil, err
 		}
 
 		id, err := c.makeDraft(ctx, f.Body, at)

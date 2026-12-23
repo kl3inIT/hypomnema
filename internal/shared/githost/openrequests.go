@@ -63,6 +63,9 @@ const (
 	requestsPerPage      = 100
 )
 
+// EnoughDiff is how many bytes of a diff a review is given: RequestDiff asks for no page past it.
+const EnoughDiff = 200 << 10
+
 type gitlabOpenRequest struct {
 	IID            int    `json:"iid"`
 	State          string `json:"state"`
@@ -161,37 +164,54 @@ func ReadOpenRequest(ctx context.Context, client *http.Client, r Request, token 
 	return found.request(), nil
 }
 
-// RequestDiff is the first page of a merge request's diff, up to 100 files, as a unified diff. cut says that there is
-// more: more files, or a file whose diff GitLab left out for its size.
+type gitlabDiffFile struct {
+	Diff      string `json:"diff"`
+	NewPath   string `json:"new_path"`
+	OldPath   string `json:"old_path"`
+	New       bool   `json:"new_file"`
+	Renamed   bool   `json:"renamed_file"`
+	Deleted   bool   `json:"deleted_file"`
+	Collapsed bool   `json:"collapsed"`
+	TooLarge  bool   `json:"too_large"`
+}
+
+// RequestDiff is a merge request's diff as a unified diff, page after page until it is whole or longer than EnoughDiff.
+// cut says that there is more: files not asked for, or a file whose diff GitLab left out for its size.
 func RequestDiff(ctx context.Context, client *http.Client, r Request, token string) (diff string, cut bool, err error) {
-	var files []struct {
-		Diff      string `json:"diff"`
-		NewPath   string `json:"new_path"`
-		OldPath   string `json:"old_path"`
-		New       bool   `json:"new_file"`
-		Renamed   bool   `json:"renamed_file"`
-		Deleted   bool   `json:"deleted_file"`
-		Collapsed bool   `json:"collapsed"`
-		TooLarge  bool   `json:"too_large"`
-	}
-
-	path := "/merge_requests/" + strconv.Itoa(r.Number) + "/diffs?per_page=100&page=1"
-
-	header, err := gitlabGet(ctx, client, r.Repo, path, token, maxDiffPageBytes, &files)
-	if err != nil {
-		return "", false, fmt.Errorf("reading the diff of merge request %d of %s: %w", r.Number, r.Repo.Path, err)
-	}
-
-	cut = nextPage(header, 1, len(files)) != 0
-
 	var b strings.Builder
 
+	for page := 1; page != 0; {
+		var files []gitlabDiffFile
+
+		path := fmt.Sprintf("/merge_requests/%d/diffs?per_page=%d&page=%d", r.Number, requestsPerPage, page)
+
+		header, err := gitlabGet(ctx, client, r.Repo, path, token, maxDiffPageBytes, &files)
+		if err != nil {
+			return "", false, fmt.Errorf("reading the diff of merge request %d of %s: %w", r.Number, r.Repo.Path, err)
+		}
+
+		cut = writeDiff(&b, files) || cut
+
+		next := nextPage(header, page, len(files))
+		// A host that names no later page would never end.
+		if next != 0 && (next <= page || b.Len() >= EnoughDiff) {
+			return b.String(), true, nil
+		}
+
+		page = next
+	}
+
+	return b.String(), cut, nil
+}
+
+// writeDiff writes files as git does, and reports whether GitLab left the diff of one out.
+func writeDiff(b *strings.Builder, files []gitlabDiffFile) (cut bool) {
 	for _, f := range files {
 		from, to := "a/"+f.OldPath, "b/"+f.NewPath
-		fmt.Fprintf(&b, "diff --git %s %s\n", from, to)
+		fmt.Fprintf(b, "diff --git %s %s\n", from, to)
 
 		if f.Renamed {
-			fmt.Fprintf(&b, "rename from %s\nrename to %s\n", f.OldPath, f.NewPath)
+			fmt.Fprintf(b, "rename from %s\nrename to %s\n", f.OldPath, f.NewPath)
 		}
 
 		if f.New {
@@ -204,7 +224,7 @@ func RequestDiff(ctx context.Context, client *http.Client, r Request, token stri
 
 		switch {
 		case f.Diff != "":
-			fmt.Fprintf(&b, "--- %s\n+++ %s\n%s", from, to, f.Diff)
+			fmt.Fprintf(b, "--- %s\n+++ %s\n%s", from, to, f.Diff)
 
 			if !strings.HasSuffix(f.Diff, "\n") {
 				b.WriteString("\n")
@@ -214,11 +234,11 @@ func RequestDiff(ctx context.Context, client *http.Client, r Request, token stri
 
 			b.WriteString("(GitLab left this file's diff out for its size.)\n")
 		default:
-			fmt.Fprintf(&b, "--- %s\n+++ %s\n(no text change)\n", from, to)
+			fmt.Fprintf(b, "--- %s\n+++ %s\n(no text change)\n", from, to)
 		}
 	}
 
-	return b.String(), cut, nil
+	return cut
 }
 
 // nextPage is the page after page: GitLab names it, and a proxy that drops its header leaves a full page to say it.

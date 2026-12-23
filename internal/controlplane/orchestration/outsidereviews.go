@@ -175,7 +175,8 @@ func (s *Service) listOutside(ctx context.Context, host OutsideHost, repo githos
 const outsideNoDate = "GitLab's answer has no usable Date, so what was opened before the switch cannot be told apart"
 
 // followOutsideRepo lists repo's open merge requests and writes what changed, in one transaction and only for the
-// activation repo was read with. It returns those listed.
+// activation repo was read with. It returns those listed, none when a call failed: no review starts on a pass that did
+// not see everything.
 func (s *Service) followOutsideRepo(ctx context.Context, host OutsideHost, repo store.OutsideReviewRepo,
 ) (map[string]githost.OpenRequest, error) {
 	where := githost.Repo{Host: repo.Host, Path: repo.Path}
@@ -217,6 +218,10 @@ func (s *Service) followOutsideRepo(ctx context.Context, host OutsideHost, repo 
 	changes, err := s.outsideChanges(ctx, host, where, listed)
 	if err != nil {
 		failure = errors.Join(failure, err)
+	}
+
+	if failure != nil {
+		listed.requests = nil // what was read of them is in changes
 	}
 
 	if next == repo && changes.none() {
@@ -625,7 +630,7 @@ func (s *Service) cancelOutsideReviews(ctx context.Context, q *store.Queries, no
 }
 
 // syncOutsideReviews begins and ends activations as the repositories' switches are now, in the transaction that changed
-// them: off and on again starts clean.
+// them: off and on again starts clean. Another base branch ends what is left of the reviews for the old one.
 func (s *Service) syncOutsideReviews(ctx context.Context, q *store.Queries, now int64) error {
 	on, err := q.SwitchedOnReviewRepos(ctx)
 	if err != nil {
@@ -649,6 +654,10 @@ func (s *Service) syncOutsideReviews(ctx context.Context, q *store.Queries, now 
 		key := outsideKey(repo.Host, repo.Path)
 		if _, still := wanted[key]; still {
 			delete(wanted, key)
+
+			if err := s.dropOutsideReviewsOffBase(ctx, q, now, repo); err != nil {
+				return err
+			}
 
 			continue
 		}
@@ -676,6 +685,36 @@ func (s *Service) syncOutsideReviews(ctx context.Context, q *store.Queries, now 
 			Host: wanted[key].Host, Path: wanted[key].Path, Now: now,
 		}); err != nil {
 			return fmt.Errorf("starting the reviews of %s: %w", wanted[key], err)
+		}
+	}
+
+	return nil
+}
+
+// dropOutsideReviewsOffBase cancels the running reviews of repo's merge requests into another branch than its base, and
+// leaves those that wait, or whose note does, until their next change.
+func (s *Service) dropOutsideReviewsOffBase(ctx context.Context, q *store.Queries, now int64,
+	repo store.OutsideReviewRepo,
+) error {
+	base, err := outsideBase(ctx, q, githost.Repo{Host: repo.Host, Path: repo.Path})
+	if err != nil {
+		return err
+	}
+
+	rows, err := q.OutsideRequestsOffBase(ctx, store.OutsideRequestsOffBaseParams{
+		Host: repo.Host, Path: repo.Path, Base: base,
+	})
+	if err != nil {
+		return fmt.Errorf("reading the reviews of %s that are not into %s: %w", repo.Path, base, err)
+	}
+
+	for _, pr := range rows {
+		if err := s.cancelOutsideReviews(ctx, q, now, pr); err != nil {
+			return err
+		}
+
+		if err := q.ReleaseOutsideRequest(ctx, pr); err != nil {
+			return fmt.Errorf("ending the review of %s: %w", pr, err)
 		}
 	}
 

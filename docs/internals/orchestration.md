@@ -269,7 +269,10 @@ worker itself.
   branch starts 10 minutes of quiet, then a review; a pass that sees no change writes nothing, so next-try times are in
   memory. Only a read of the merge request alone ends a row, never its absence from a list. The first complete listing
   makes what was opened before the switch, on GitLab's clock, a baseline: only its next change is reviewed.
-  - *Limits*: 5 reviews a merge request, 5 starts an hour a repository, 2 at once.
+    A pass in which a call to GitLab fails keeps what it read but starts nothing on that repository. Another base branch
+    releases the rows into the old one in the settings transaction (`dropOutsideReviewsOffBase`); those into the new one
+    are a baseline.
+  - *Limits*: 5 reviews a merge request, 5 starts an hour a repository, 2 at once; 200 KiB of diff (`EnoughDiff`).
   - *Ownership* (`outsideOwnerOf`): a worker's by its branch or its lookup row, whatever became of the Run; a Task of an
     open Run that pushes to its branch takes it over, which cancels a live review; the author only makes it wait.
   - *The Run* has `created_by` `gitlab`, a name `CreateRun` refuses to anyone else, and is what every reader asks to

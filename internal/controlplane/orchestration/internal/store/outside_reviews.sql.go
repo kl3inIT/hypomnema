@@ -506,6 +506,42 @@ func (q *Queries) OutsideRequestsOfRepo(ctx context.Context, arg OutsideRequests
 	return items, nil
 }
 
+const outsideRequestsOffBase = `-- name: OutsideRequestsOffBase :many
+SELECT pull_request FROM outside_requests
+WHERE host = ?1 AND path = ?2 AND target <> ?3 AND (due_at IS NOT NULL OR task_id IS NOT NULL)
+ORDER BY pull_request
+`
+
+type OutsideRequestsOffBaseParams struct {
+	Host string
+	Path string
+	Base string
+}
+
+// Those that wait for a review or have one, into another branch than the base.
+func (q *Queries) OutsideRequestsOffBase(ctx context.Context, arg OutsideRequestsOffBaseParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, outsideRequestsOffBase, arg.Host, arg.Path, arg.Base)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var pull_request string
+		if err := rows.Scan(&pull_request); err != nil {
+			return nil, err
+		}
+		items = append(items, pull_request)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const outsideReviewRepoActive = `-- name: OutsideReviewRepoActive :one
 SELECT count(*) FROM outside_review_repos WHERE host = ?1 AND path = ?2 AND activated_at = ?3
 `

@@ -34,6 +34,12 @@ SELECT * FROM outside_requests WHERE host = @host AND path = @path AND ended_at 
 -- name: OutsideRequestsOfRepo :many
 SELECT * FROM outside_requests WHERE host = @host AND path = @path AND task_id IS NOT NULL;
 
+-- name: OutsideRequestsOffBase :many
+-- Those that wait for a review or have one, into another branch than the base.
+SELECT pull_request FROM outside_requests
+WHERE host = @host AND path = @path AND target <> @base AND (due_at IS NOT NULL OR task_id IS NOT NULL)
+ORDER BY pull_request;
+
 -- name: OutsideRequestOf :one
 SELECT * FROM outside_requests WHERE pull_request = @pull_request;
 

@@ -158,7 +158,7 @@ func (f *Follower) FollowOutside(ctx context.Context, every time.Duration) {
 func (f *Follower) OutsideHost() orchestration.OutsideHost {
 	return orchestration.OutsideHost{
 		List: func(ctx context.Context, repo githost.Repo, page int) (out githost.RequestPage, err error) {
-			err = f.asConnection(ctx, repo, func(ctx context.Context, client *http.Client, token string) error {
+			err = f.asConnection(ctx, repo, listTimeout, func(ctx context.Context, client *http.Client, token string) error {
 				out, err = githost.ListOpenRequests(ctx, client, repo, page, token)
 
 				return err
@@ -167,7 +167,7 @@ func (f *Follower) OutsideHost() orchestration.OutsideHost {
 			return out, err
 		},
 		Read: func(ctx context.Context, r githost.Request) (out githost.OpenRequest, err error) {
-			err = f.asConnection(ctx, r.Repo, func(ctx context.Context, client *http.Client, token string) error {
+			err = f.asConnection(ctx, r.Repo, listTimeout, func(ctx context.Context, client *http.Client, token string) error {
 				out, err = githost.ReadOpenRequest(ctx, client, r, token)
 
 				return err
@@ -176,7 +176,7 @@ func (f *Follower) OutsideHost() orchestration.OutsideHost {
 			return out, err
 		},
 		Diff: func(ctx context.Context, r githost.Request) (diff string, cut bool, err error) {
-			err = f.asConnection(ctx, r.Repo, func(ctx context.Context, client *http.Client, token string) error {
+			err = f.asConnection(ctx, r.Repo, diffTimeout, func(ctx context.Context, client *http.Client, token string) error {
 				diff, cut, err = githost.RequestDiff(ctx, client, r, token)
 
 				return err
@@ -190,9 +190,12 @@ func (f *Follower) OutsideHost() orchestration.OutsideHost {
 // listTimeout bounds one call for the merge requests no worker made, as a page of 100 is slower than one of them.
 const listTimeout = 30 * time.Second
 
-// asConnection runs one call with the client and token of repo's Connection. Its error never holds the token; githost's
-// say only the host's status, so what they wrap stays readable.
-func (f *Follower) asConnection(ctx context.Context, repo githost.Repo,
+// diffTimeout bounds the reading of a whole diff, a call for each 100 files.
+const diffTimeout = 2 * time.Minute
+
+// asConnection runs call, for at most limit, with the client and token of repo's Connection. Its error never holds the
+// token; githost's say only the host's status, so what they wrap stays readable.
+func (f *Follower) asConnection(ctx context.Context, repo githost.Repo, limit time.Duration,
 	call func(ctx context.Context, client *http.Client, token string) error,
 ) error {
 	client, token, err := f.repoClient(ctx, repo)
@@ -200,7 +203,7 @@ func (f *Follower) asConnection(ctx context.Context, repo githost.Repo,
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
 	return hideToken(call(ctx, client, token), token)
