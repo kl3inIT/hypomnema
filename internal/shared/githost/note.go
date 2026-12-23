@@ -31,9 +31,12 @@ type gitlabNote struct {
 // token's own user wrote and that starts with marker, or makes it. Open Code Review finds its sticky note by a marker
 // and does not post when it cannot list the notes (examples/gitlab_ci/post_review.py:1332-1377, b4f617a60f22);
 // pr-agent also skips the notes of another author (pr_agent/git_providers/gitlab_provider.py:1202-1221,
-// b35091629675). A note that already says body is not edited, so a retry after a lost answer changes nothing. As
-// PostStatus, an error says only the host's status.
-func KeepNote(ctx context.Context, client *http.Client, r Request, marker, body, token string) error {
+// b35091629675). A note that already says body is not edited, so a retry after a lost answer changes nothing.
+// due is asked once everything is read, right before the write, and its error stops it. As PostStatus, an error says
+// only the host's status.
+func KeepNote(ctx context.Context, client *http.Client, r Request, marker, body, token string,
+	due func(context.Context) error,
+) error {
 	if token == "" {
 		return fmt.Errorf("writing a note on %s: there is no token", r.Repo.Host)
 	}
@@ -62,19 +65,27 @@ func KeepNote(ctx context.Context, client *http.Client, r Request, marker, body,
 		return err
 	}
 
+	if own != nil && strings.TrimSpace(own.Body) == strings.TrimSpace(body) {
+		return nil
+	}
+
+	if err := due(ctx); err != nil {
+		return err
+	}
+
 	sent := map[string]string{"body": body}
 
-	switch {
-	case own == nil:
+	if own == nil {
 		if err := noteCall(ctx, client, http.MethodPost, notes, token, sent, nil); err != nil {
 			return fmt.Errorf("writing the note: %w", err)
 		}
-	case strings.TrimSpace(own.Body) == strings.TrimSpace(body):
-	default:
-		edit := notes + "/" + strconv.FormatInt(own.ID, 10)
-		if err := noteCall(ctx, client, http.MethodPut, edit, token, sent, nil); err != nil {
-			return fmt.Errorf("editing the note: %w", err)
-		}
+
+		return nil
+	}
+
+	edit := notes + "/" + strconv.FormatInt(own.ID, 10)
+	if err := noteCall(ctx, client, http.MethodPut, edit, token, sent, nil); err != nil {
+		return fmt.Errorf("editing the note: %w", err)
 	}
 
 	return nil

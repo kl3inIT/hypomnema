@@ -24,6 +24,12 @@ SELECT * FROM gitlab_review_notes
 WHERE done_at IS NULL
 ORDER BY queued_at, pull_request, head_sha;
 
+-- name: GitLabReviewNoteWaits :one
+-- Whether the row as it was read still waits: switching its repository off ends it, and a newer verdict replaces it.
+SELECT count(*) FROM gitlab_review_notes
+WHERE pull_request = @pull_request AND head_sha = @head_sha AND task_id = @task_id AND verdict = @verdict
+  AND queued_at = @queued_at AND done_at IS NULL;
+
 -- name: FinishGitLabReviewNote :exec
 -- Only the row as it was read: a verdict queued meanwhile waits to be posted.
 UPDATE gitlab_review_notes

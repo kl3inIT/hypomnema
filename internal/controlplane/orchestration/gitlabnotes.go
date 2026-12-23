@@ -42,12 +42,17 @@ const (
 	maxGitLabShortBytes   = 300
 )
 
-// ReviewNote is the note to keep on a merge request: Body starts with ReviewSummaryMarker.
+// ReviewNote is the note to keep on a merge request: Body starts with ReviewSummaryMarker. Due is asked right before
+// the note is written, after everything read for it; its error means that nothing may be written.
 type ReviewNote struct {
 	Request githost.Request
 	Head    string
 	Body    string
+	Due     func(context.Context) error
 }
+
+// errNoteEnded says that a note's row ended or was replaced while GitLab was asked.
+var errNoteEnded = errors.New("the queued note no longer waits")
 
 // The note's fixed words, for the team that reads the merge request. No setting says a repository's language, so they
 // are English.
@@ -117,8 +122,43 @@ func gitLabRequest(ctx context.Context, q *store.Queries, pr string) (githost.Re
 	return r, ok && kind == githost.GitLab
 }
 
-// queueGitLabNote queues the note of review task's verdict on head when pr is a merge request of a repository whose
-// switch is on.
+// assignedRequest reports whether review task was given pull request pr. A review's result may name another
+// (reviewReport), which is enough to record a verdict here but not to write under the Connection's account.
+func assignedRequest(ctx context.Context, q *store.Queries, task, pr string) (bool, error) {
+	t, err := q.GetTask(ctx, task)
+	if err != nil {
+		return false, notFound(err, "task", task)
+	}
+
+	return strings.EqualFold(specReviewTarget(t.Spec, registeredKind(ctx, q)), pr), nil
+}
+
+// assignedFindings is l without the findings of reviews that were not given pull request pr.
+func assignedFindings(ctx context.Context, q *store.Queries, l findingLedger, pr string) (findingLedger, error) {
+	given := map[string]bool{}
+	out := findingLedger{at: l.at}
+
+	for _, f := range l.findings {
+		ok, seen := given[f.task]
+		if !seen {
+			var err error
+			if ok, err = assignedRequest(ctx, q, f.task, pr); err != nil {
+				return findingLedger{}, err
+			}
+
+			given[f.task] = ok
+		}
+
+		if ok {
+			out.findings = append(out.findings, f)
+		}
+	}
+
+	return out, nil
+}
+
+// queueGitLabNote queues the note of review task's verdict on head when pr is the merge request the Task was given,
+// of a repository whose switch is on.
 func queueGitLabNote(ctx context.Context, q *store.Queries, now int64, task, pr, head, verdict, result string) error {
 	if !fullSHA.MatchString(head) {
 		return nil
@@ -131,6 +171,10 @@ func queueGitLabNote(ctx context.Context, q *store.Queries, now int64, task, pr,
 
 	on, err := gitLabCommentsEnabled(ctx, q, r.Repo)
 	if err != nil || !on {
+		return err
+	}
+
+	if given, err := assignedRequest(ctx, q, task, pr); err != nil || !given {
 		return err
 	}
 
@@ -302,7 +346,8 @@ func (s *Service) PostGitLabNotes(ctx context.Context, host ReviewStatusHost) er
 	return errors.Join(errs...)
 }
 
-// postGitLabNote writes row's note and says what became of it: "" with an error to try it again.
+// postGitLabNote writes row's note and says what became of it: "" with an error to try it again, and "" alone when the
+// row is no longer this one to end.
 func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host ReviewStatusHost,
 	row store.GitlabReviewNote,
 ) (string, error) {
@@ -339,19 +384,37 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return "", err
 	}
 
+	if ledger, err = assignedFindings(ctx, q, ledger, row.PullRequest); err != nil {
+		return "", err
+	}
+
 	body, err := gitLabNoteBody(row, ledger, s.mask.String)
 	if err != nil {
 		return "", err
 	}
 
-	// Again, as the switch may have been turned off while the merge request was read (issue #2284).
-	if on, err := gitLabCommentsEnabled(ctx, q, r.Repo); err != nil || !on {
-		return endedUnless(err, noteSwitchedOff)
+	due := func(ctx context.Context) error {
+		n, err := q.GitLabReviewNoteWaits(ctx, store.GitLabReviewNoteWaitsParams{
+			PullRequest: row.PullRequest, HeadSha: row.HeadSha, TaskID: row.TaskID, Verdict: row.Verdict,
+			QueuedAt: row.QueuedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("reading whether the review note still waits: %w", err)
+		}
+
+		if n == 0 {
+			return errNoteEnded
+		}
+
+		return nil
 	}
 
-	err = host.Note(ctx, ReviewNote{Request: r, Head: row.HeadSha, Body: body})
+	err = host.Note(ctx, ReviewNote{Request: r, Head: row.HeadSha, Body: body, Due: due})
 
 	switch {
+	case errors.Is(err, errNoteEnded):
+		// What ended or replaced the row has already said what becomes of it.
+		return "", nil
 	case errors.Is(err, ErrCannotFollow):
 		return noteUnfollowed, nil
 	case errors.Is(err, githost.ErrNoteRefused):

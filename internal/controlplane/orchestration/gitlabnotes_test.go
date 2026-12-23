@@ -140,7 +140,7 @@ func (g *noteGitLab) host() ReviewStatusHost {
 			return nil
 		},
 		Note: func(ctx context.Context, n ReviewNote) error {
-			return githost.KeepNote(ctx, client, n.Request, ReviewSummaryMarker, n.Body, noteBearer)
+			return githost.KeepNote(ctx, client, n.Request, ReviewSummaryMarker, n.Body, noteBearer, n.Due)
 		},
 	}
 }

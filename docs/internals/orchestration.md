@@ -236,7 +236,10 @@ worker itself.
 - **A review's note on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
   apart from `review_status`; on GitHub it does nothing. While it is on, each verdict on a full head SHA queues a row
   in `gitlab_review_notes` (`gitlabnotes.go`), so a verdict from before it was on is never posted, and turning it off
-  ends the waiting rows. `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
+  ends the waiting rows. A review's result may name another pull request than its Task was given, and its verdict is
+  recorded there; the note is queued only for the one in the Task's spec, and leaves out the findings of reviews given
+  another (`assignedRequest`). Right before the write, after GitLab's notes are listed, the row must still wait as it
+  was read (`ReviewNote.Due`); only a change made during that one request can come too late. `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
   `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
   `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
   tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the

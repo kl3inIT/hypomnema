@@ -81,6 +81,34 @@ func (q *Queries) FinishGitLabReviewNote(ctx context.Context, arg FinishGitLabRe
 	return err
 }
 
+const gitLabReviewNoteWaits = `-- name: GitLabReviewNoteWaits :one
+SELECT count(*) FROM gitlab_review_notes
+WHERE pull_request = ?1 AND head_sha = ?2 AND task_id = ?3 AND verdict = ?4
+  AND queued_at = ?5 AND done_at IS NULL
+`
+
+type GitLabReviewNoteWaitsParams struct {
+	PullRequest string
+	HeadSha     string
+	TaskID      string
+	Verdict     string
+	QueuedAt    int64
+}
+
+// Whether the row as it was read still waits: switching its repository off ends it, and a newer verdict replaces it.
+func (q *Queries) GitLabReviewNoteWaits(ctx context.Context, arg GitLabReviewNoteWaitsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, gitLabReviewNoteWaits,
+		arg.PullRequest,
+		arg.HeadSha,
+		arg.TaskID,
+		arg.Verdict,
+		arg.QueuedAt,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const latestGitLabReviewNote = `-- name: LatestGitLabReviewNote :one
 SELECT pull_request, head_sha, repo_host, repo, task_id, verdict, reason, unplaced, earlier_unplaced, queued_at, done_at, outcome, error FROM gitlab_review_notes
 WHERE pull_request = ?1

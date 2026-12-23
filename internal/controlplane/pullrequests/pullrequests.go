@@ -264,7 +264,8 @@ func (f *Follower) keepNote(ctx context.Context, n orchestration.ReviewNote) err
 		body = strings.ReplaceAll(body, token, secretmask.Mask)
 	}
 
-	return hideToken(githost.KeepNote(ctx, client, n.Request, orchestration.ReviewSummaryMarker, body, token), token)
+	return hideToken(githost.KeepNote(ctx, client, n.Request, orchestration.ReviewSummaryMarker, body, token, n.Due),
+		token)
 }
 
 // autoMerge turns auto-merge on or off: on GitHub with the App, which alone may (a repository it does not cover gets

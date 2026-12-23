@@ -173,6 +173,7 @@ func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
 	note := orchestration.ReviewNote{
 		Request: githost.Request{Repo: githost.Repo{Host: "gitlab.example", Path: "team/app"}, Number: 7},
 		Body:    orchestration.ReviewSummaryMarker + "\nprints glpat_tok",
+		Due:     func(context.Context) error { return nil },
 	}
 
 	require.NoError(t, host.Note(t.Context(), note))
