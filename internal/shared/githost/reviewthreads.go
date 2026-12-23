@@ -17,8 +17,9 @@ import (
 // They go out as pr-agent's do (pr_agent/git_providers/gitlab_provider.py:2694-2712 and :2831-2857, b35091629675):
 // each is made as a draft note, which only its author sees, and one bulk publish makes them one review with one mail.
 // Unlike pr-agent, a draft that is not ours is never published. GitLab's bulk publish takes every draft of the account
-// before GitLab 19.7 and only those of `ids` since (doc/api/draft_notes.md), so when the account holds another draft
-// ours are published one by one, each with its own mail (Note#skip_notification? is true only in a review).
+// before GitLab 19.7 and only those of `ids` since (doc/api/draft_notes.md), so before it a person's account, in which
+// a draft may be started at any moment, has ours published one by one, each with its own mail
+// (Note#skip_notification? is true only in a review).
 
 // ErrThreadsNotClosed says that the note is written but GitLab refuses to have a thread replied to or resolved.
 var ErrThreadsNotClosed = errors.New("a thread whose finding is closed could not be resolved")
@@ -162,14 +163,14 @@ func (c *noteClient) makeDraft(ctx context.Context, body string, at diffPosition
 	return d.ID, nil
 }
 
-// publish publishes the drafts made, together when the account holds no other. The drafts are listed last before it:
-// one a person starts during the publish itself is safe only where GitLab takes ids.
+// publish publishes the drafts made, together where that cannot take a draft that is not ours.
 func (c *noteClient) publish(ctx context.Context, n ReviewNote, made map[int64]string) error {
 	if len(made) == 0 {
 		return nil
 	}
 
-	if err := n.Due(ctx); err != nil {
+	batch, err := c.takesIDs(ctx)
+	if err != nil {
 		return err
 	}
 
@@ -192,7 +193,11 @@ func (c *noteClient) publish(ctx context.Context, n ReviewNote, made map[int64]s
 		return nil
 	}
 
-	if others == 0 {
+	if batch || (c.bot && others == 0) {
+		if err := n.Due(ctx); err != nil {
+			return err
+		}
+
 		err := c.do(ctx, http.MethodPost, "/draft_notes/bulk_publish", map[string]any{"ids": ids}, nil)
 		if err == nil {
 			return nil
@@ -213,11 +218,9 @@ func (c *noteClient) publish(ctx context.Context, n ReviewNote, made map[int64]s
 		})
 	}
 
-	for i, id := range ids {
-		if i > 0 || others == 0 {
-			if err := n.Due(ctx); err != nil {
-				return err
-			}
+	for _, id := range ids {
+		if err := n.Due(ctx); err != nil {
+			return err
 		}
 
 		err := c.do(ctx, http.MethodPut, "/draft_notes/"+strconv.FormatInt(id, 10)+"/publish", nil, nil)
@@ -227,6 +230,35 @@ func (c *noteClient) publish(ctx context.Context, n ReviewNote, made map[int64]s
 	}
 
 	return nil
+}
+
+// takesIDs reports whether GitLab's bulk publish publishes only the drafts it is given: since 19.7. One that will not
+// say its version counts as older.
+func (c *noteClient) takesIDs(ctx context.Context) (bool, error) {
+	var at struct {
+		Version string `json:"version"`
+	}
+
+	err := noteCall(ctx, c.client, http.MethodGet, c.host+"/version", c.token, nil, &at)
+	if refuses(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("reading GitLab's version: %w", err)
+	}
+
+	var major, minor int
+	if _, err := fmt.Sscanf(at.Version, "%d.%d", &major, &minor); err != nil {
+		return false, nil //nolint:nilerr // an unknown version is an old one
+	}
+
+	if major == 19 && minor == 7 {
+		// 19.7.0-pre is what GitLab.com ran while 19.7 was written, maybe before ids.
+		return !strings.Contains(at.Version, "-pre"), nil
+	}
+
+	return major > 19 || (major == 19 && minor > 7), nil
 }
 
 // closeThreads replies to and resolves the thread of each finding of n.Closed, as githubapp's closeFindings does on
@@ -239,7 +271,7 @@ func (c *noteClient) closeThreads(ctx context.Context, n ReviewNote, threads []o
 
 	for _, t := range threads {
 		i := slices.IndexFunc(n.Closed, func(f ClosedThread) bool { return f.Marker == t.marker })
-		if i < 0 || !c.untouched(t.discussion) {
+		if i < 0 || !c.untouched(t.discussion, n.Closed[i]) {
 			continue
 		}
 
@@ -269,7 +301,7 @@ func (c *noteClient) closeThreads(ctx context.Context, n ReviewNote, threads []o
 }
 
 func (c *noteClient) closeThread(ctx context.Context, n ReviewNote, id string, f ClosedThread) error {
-	now, ok, err := c.stillUntouched(ctx, n, id)
+	now, ok, err := c.stillUntouched(ctx, id, f)
 	if err != nil || !ok {
 		return err
 	}
@@ -277,13 +309,21 @@ func (c *noteClient) closeThread(ctx context.Context, n ReviewNote, id string, f
 	path := "/discussions/" + id
 
 	if !slices.ContainsFunc(now.Notes, func(note gitlabNote) bool { return c.wrote(note, f.ReplyMarker) }) {
+		if err := n.Due(ctx); err != nil {
+			return err
+		}
+
 		if err := c.do(ctx, http.MethodPost, path+"/notes", map[string]string{"body": f.Reply}, nil); err != nil {
 			return fmt.Errorf("replying in a thread: %w", err)
 		}
 
-		if _, ok, err = c.stillUntouched(ctx, n, id); err != nil || !ok {
+		if _, ok, err = c.stillUntouched(ctx, id, f); err != nil || !ok {
 			return err
 		}
+	}
+
+	if err := n.Due(ctx); err != nil {
+		return err
 	}
 
 	if err := c.do(ctx, http.MethodPut, path, map[string]bool{"resolved": true}, nil); err != nil {
@@ -293,12 +333,8 @@ func (c *noteClient) closeThread(ctx context.Context, n ReviewNote, id string, f
 	return nil
 }
 
-// stillUntouched reads a thread again right before a write in it, after everything else the write depends on.
-func (c *noteClient) stillUntouched(ctx context.Context, n ReviewNote, id string) (discussion, bool, error) {
-	if err := n.Due(ctx); err != nil {
-		return discussion{}, false, err
-	}
-
+// stillUntouched reads a thread again before a write in it.
+func (c *noteClient) stillUntouched(ctx context.Context, id string, f ClosedThread) (discussion, bool, error) {
 	var d discussion
 
 	err := c.do(ctx, http.MethodGet, "/discussions/"+id, nil, &d)
@@ -310,15 +346,14 @@ func (c *noteClient) stillUntouched(ctx context.Context, n ReviewNote, id string
 		return discussion{}, false, fmt.Errorf("reading a thread: %w", err)
 	}
 
-	return d, c.untouched(d), nil
+	return d, c.untouched(d, f), nil
 }
 
-// untouched reports whether a thread of ours is open and nobody else wrote in it; GitLab's own system notes are
-// nobody's.
-func (c *noteClient) untouched(d discussion) bool {
-	return len(d.Notes) > 0 && !d.Notes[0].Resolved && !slices.ContainsFunc(d.Notes, func(n gitlabNote) bool {
-		return !n.System && n.Author.ID != c.me
-	})
+// untouched reports whether f's thread is open and holds only our opener and our reply. The account may be a person's,
+// so a note of its own without our marker is that person's; GitLab's own system notes are nobody's.
+func (c *noteClient) untouched(d discussion, f ClosedThread) bool {
+	return len(d.Notes) > 0 && !d.Notes[0].Resolved && c.wrote(d.Notes[0], f.Marker) &&
+		!slices.ContainsFunc(d.Notes[1:], func(n gitlabNote) bool { return !n.System && !c.wrote(n, f.ReplyMarker) })
 }
 
 // ownThreads are the threads of n's findings: those whose first note the token's own user wrote with the marker.

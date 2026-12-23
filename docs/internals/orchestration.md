@@ -239,25 +239,28 @@ worker itself.
   ends the waiting rows. A review's result may name another pull request than its Task was given, and its verdict is
   recorded there; the note is queued only for the one in the Task's spec, and leaves out the findings of reviews given
   another (`assignedRequest`). While the switch is on, such a review closes none of that merge request's findings
-  either (`mayCloseFindings`). Before each write others can see, after GitLab's notes are listed, the merge request is
-  read again: it must still be open at that head, and then the row must still wait as it was read (`ReviewNote.Due`).
-  Only a change made during that write, or during the one read of the drafts or the thread between, can come too late.
+  either (`mayCloseFindings`). Last before each write others can see, after the notes, drafts or thread it depends on
+  are read, the merge request is read again: it must still be open at that head, and then the row must still wait as it
+  was read (`ReviewNote.Due`). Only a change made during that check or the write itself can come too late; so can a
+  person's answer in a thread that is being closed.
   `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
   `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
   `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
   tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the
   `<!-- hypomnema-review -->` marker, which makes a retry after a lost answer safe. Every text a model wrote goes
-  through `noteText` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
+  through `noteText` or `noteLine` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
   The threads (`githost/reviewthreads.go`) keep no state of ours: each pass lists GitLab's threads and drafts and does
   what is missing, first the threads, then the note that links them, then the replies and resolving. A thread is ours
   by the token's own user and the finding's `<!-- hypomnema-finding <id> -->` marker at its start. One a person
   resolved is neither reopened nor opened again; one a person deleted leaves no trace and is opened again by the next
   review. A finding is placed on the diff version of the head it was found at; what has no place, or is refused, stays
-  in the note with its text. New threads are draft notes published in one batch. GitLab before 19.7 publishes every
-  draft of the account in a batch, so when it holds one that is not ours, ours are published one by one; there, a draft
-  a person starts during the batch request itself would go out with it. Drafts of ours that a stop left are deleted by
-  the next pass, also when it finds the merge request moved or closed; when the row ended meanwhile (the switch went
-  off, or a day passed), by the next review.
+  in the note with its text. New threads are draft notes published in one batch where that cannot take a draft that is
+  not ours: GitLab 19.7 and later takes the ids to publish, and before it the account must be a bot's (`bot` of
+  `GET /user`) that holds no other draft. Otherwise they are published one by one, each with its own mail. A thread is
+  closed only while it holds nothing but our opener, our marked reply and system notes: the account may be a person's,
+  who answers with it too. Drafts of ours that a stop left are deleted by the next pass, also when it
+  finds the merge request moved or closed; when the row ended meanwhile (the switch went off, or a day passed), by the
+  next review.
 - **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
   Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
   takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or

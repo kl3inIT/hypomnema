@@ -69,8 +69,11 @@ type gitlabNote struct {
 // noteClient writes on one merge request as the user me, whose token it holds.
 type noteClient struct {
 	client     *http.Client
+	host       string
 	api, token string
 	me         int64
+	// bot says that the account is an access token's or a service account: no person writes drafts in it.
+	bot bool
 }
 
 // KeepReviewNote opens the threads that are missing, writes the note, and closes the threads whose finding is closed,
@@ -83,11 +86,12 @@ func KeepReviewNote(ctx context.Context, client *http.Client, n ReviewNote, toke
 	}
 
 	var me struct {
-		ID int64 `json:"id"`
+		ID  int64 `json:"id"`
+		Bot bool  `json:"bot"`
 	}
 
-	user := (&url.URL{Scheme: "https", Host: n.Request.Repo.Host, Path: "/api/v4/user"}).String()
-	if err := noteCall(ctx, client, http.MethodGet, user, token, nil, &me); err != nil {
+	host := (&url.URL{Scheme: "https", Host: n.Request.Repo.Host, Path: "/api/v4"}).String()
+	if err := noteCall(ctx, client, http.MethodGet, host+"/user", token, nil, &me); err != nil {
 		return fmt.Errorf("reading whose token writes the note: %w", err)
 	}
 
@@ -95,7 +99,7 @@ func KeepReviewNote(ctx context.Context, client *http.Client, n ReviewNote, toke
 		return fmt.Errorf("%s did not say whose token writes the note", n.Request.Repo.Host)
 	}
 
-	c := &noteClient{client: client, token: token, me: me.ID,
+	c := &noteClient{client: client, host: host, token: token, me: me.ID, bot: me.Bot,
 		api: gitlabURL(n.Request.Repo, "/merge_requests/"+strconv.Itoa(n.Request.Number))}
 
 	if n.Ended {

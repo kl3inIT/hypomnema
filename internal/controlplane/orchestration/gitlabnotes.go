@@ -305,7 +305,7 @@ func reviewReason(result string) string {
 			listItem.MatchString(line):
 			return ""
 		default:
-			return cutLine(line, maxFindingBytes)
+			return cutText(line, maxFindingBytes)
 		}
 	}
 
@@ -522,7 +522,7 @@ func gitLabThreadsOf(l findingLedger, mask func(string) string) githost.ReviewNo
 			reply := fmt.Sprintf(noteFixedReply, short(f.closed.Head))
 			if f.closed.State == FindingWithdrawn {
 				reply = fmt.Sprintf(noteWithdrawnReply,
-					noteText(mask, cutLine(f.closed.Reason, maxFindingBytes), maxGitLabShortBytes, ""))
+					noteLine(mask, f.closed.Reason, maxGitLabShortBytes, ""))
 			}
 
 			n.Closed = append(n.Closed, githost.ClosedThread{
@@ -581,7 +581,7 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 				format = noteInResolvedThread
 			}
 
-			text = fmt.Sprintf(format, noteText(mask, cutLine(uncut(f.Body), maxFindingBytes), maxGitLabThreadedBytes, ""),
+			text = fmt.Sprintf(format, noteLine(mask, uncut(f.Body), maxGitLabThreadedBytes, ""),
 				row.PullRequest, t.ID)
 		} else {
 			text = noteText(mask, uncut(f.Body), maxGitLabFindingBytes, "  ")
@@ -602,7 +602,7 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 	b.line(noteResult(row.Verdict, seriousOpen, fresh))
 
 	if row.Reason != "" {
-		b.line("\n" + noteSaid + noteText(mask, row.Reason, maxGitLabShortBytes, ""))
+		b.line("\n" + noteSaid + noteLine(mask, uncut(row.Reason), maxGitLabShortBytes, ""))
 	}
 
 	total := 0
@@ -621,7 +621,7 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 	if len(earlier) > 0 {
 		var items []string
 		for _, text := range earlier {
-			items = append(items, "- "+noteText(mask, cutLine(uncut(text), maxFindingBytes), maxGitLabShortBytes, "  "))
+			items = append(items, "- "+noteLine(mask, uncut(text), maxGitLabShortBytes, "  "))
 		}
 
 		b.section(fmt.Sprintf(noteEarlierTitle, len(items)), items)
@@ -635,10 +635,10 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 		switch f.closed.State {
 		case FindingFixed:
 			fixed = append(fixed, item+" in `"+short(f.closed.Head)+"`: "+
-				noteText(mask, cutLine(uncut(f.Body), maxFindingBytes), maxGitLabShortBytes, "  "))
+				noteLine(mask, uncut(f.Body), maxGitLabShortBytes, "  "))
 		case FindingWithdrawn:
 			withdrawn = append(withdrawn, item+": "+
-				noteText(mask, cutLine(f.closed.Reason, maxFindingBytes), maxGitLabShortBytes, "  "))
+				noteLine(mask, f.closed.Reason, maxGitLabShortBytes, "  "))
 		}
 	}
 

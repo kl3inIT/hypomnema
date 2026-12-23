@@ -84,6 +84,12 @@ func noteText(mask func(string) string, text string, n int, indent string) strin
 	return strings.Join(out, "\n")
 }
 
+// noteLine is noteText on one line. The secrets go before the line is made too, as one may hold a line's end or two
+// spaces.
+func noteLine(mask func(string) string, text string, n int, indent string) string {
+	return noteText(mask, cutLine(mask(text), maxFindingBytes), n, indent)
+}
+
 // safeLine neutralizes a line outside a fence.
 func safeLine(line string) string {
 	var b strings.Builder
