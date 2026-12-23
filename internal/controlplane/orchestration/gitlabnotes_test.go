@@ -44,7 +44,8 @@ type noteGitLab struct {
 	status int
 	// loseAnswer fails the next POST after the note was made.
 	loseAnswer bool
-	onRead     func()
+	// onRead and onList run once, as the merge request is read and as its notes are listed.
+	onRead, onList func()
 }
 
 func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -75,12 +76,12 @@ func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]int{"id": noteAuthor})
 	case r.Method == http.MethodGet && path == mr:
 		g.reads++
-		if g.onRead != nil {
-			g.onRead()
-		}
+		runOnce(&g.onRead)
 
 		return answer(http.StatusOK, map[string]any{"iid": 49, "state": g.state, "sha": g.head, "source_branch": "f"})
 	case r.Method == http.MethodGet && path == mr+"/notes":
+		runOnce(&g.onList)
+
 		page, err := strconv.Atoi(r.URL.Query().Get("page"))
 		require.NoError(g.t, err)
 
@@ -112,6 +113,14 @@ func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 
 	return answer(http.StatusNotFound, map[string]string{"message": "404"})
+}
+
+func runOnce(f *func()) {
+	if run := *f; run != nil {
+		*f = nil
+
+		run()
+	}
 }
 
 func (g *noteGitLab) add(author int, body string) {
@@ -408,6 +417,88 @@ func TestAGitLabNoteThatNoLongerAppliesEndsWithItsReason(t *testing.T) {
 			reads := g.reads
 			require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
 			assert.Equal(t, reads, g.reads, "it is not tried again")
+		})
+	}
+}
+
+// Scenario: a verdict that stops applying while GitLab is asked, before the note is written, is not published: the
+// switch goes off, or off and on again, or a newer verdict on the same head takes its place and is posted next.
+func TestAGitLabVerdictEndedWhileGitLabIsAskedIsNotPublished(t *testing.T) {
+	t.Parallel()
+
+	for _, during := range []struct {
+		name string
+		set  func(g *noteGitLab, f func())
+	}{
+		{"the merge request is read", func(g *noteGitLab, f func()) { g.onRead = f }},
+		{"the notes are listed", func(g *noteGitLab, f func()) { g.onList = f }},
+	} {
+		for _, c := range []struct {
+			name    string
+			outcome string
+			change  func(w *world)
+		}{
+			{"off", noteSwitchedOff, func(w *world) { w.switchNotes(false) }},
+			{"off and on again", noteSwitchedOff, func(w *world) {
+				w.switchNotes(false)
+				w.switchNotes(true)
+			}},
+			{"a newer verdict", "", func(w *world) { w.reviewMR("two", "correct", statusHead, "") }},
+		} {
+			t.Run(c.name+" while "+during.name, func(t *testing.T) {
+				t.Parallel()
+
+				w, g := noteWorld(t, true)
+				w.reviewMR("one", "blocked", statusHead, "No database.")
+				during.set(g, func() { c.change(w) })
+
+				require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
+				assert.Empty(t, g.notes)
+
+				outcome, _ := w.noteOutcome(statusHead)
+				assert.Equal(t, c.outcome, outcome)
+
+				require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
+
+				if c.outcome != "" {
+					assert.Empty(t, g.notes)
+
+					return
+				}
+
+				require.Len(t, g.notes, 1)
+				assert.Contains(t, g.notes[0].Body, noteCorrect)
+			})
+		}
+	}
+}
+
+// Scenario: a review writes only on the merge request its Task was given. One given another, or none it can be held
+// to, posts nothing where its result says, and its findings stay out of that merge request's own note.
+func TestAGitLabReviewWritesOnlyOnTheMergeRequestItWasGiven(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ name, spec string }{
+		{"another", "Review merge request: " + noteRepoURL + "/-/merge_requests/48\nHead: " + statusHead},
+		{"none", "Review the change to the loader."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			w, g := noteWorld(t, true)
+			stray := w.tasks(NewTask{Ref: "stray", Profile: "reviewer", Spec: c.spec})[0]
+			finishReview(w, stray.ID, "Review pull request: "+noteMR+"\nVerdict: incorrect\nHead: "+statusHead+
+				"\n\n## Findings\n\n- P1 `a.go:1` of another change.", nil)
+			require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
+			assert.Zero(t, g.reads)
+			assert.Empty(t, g.notes)
+
+			g.head = statusNewHead
+			w.reviewMR("own", "correct", statusNewHead, "")
+			require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
+			require.Len(t, g.notes, 1)
+			assert.Contains(t, g.notes[0].Body, noteCorrect)
+			assert.NotContains(t, g.notes[0].Body, "of another change")
 		})
 	}
 }
