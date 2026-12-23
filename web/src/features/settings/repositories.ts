@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import type { GitHostKind, NewRepo, Repo } from "@/api/generated/types.gen"
+import type { GitHostKind, NewRepo, OutsideReviews, Repo } from "@/api/generated/types.gen"
 
 // repoSchema is the form that adds a repository and edits one (issue #647): where it is, the name to call it by,
 // the branch work starts from, and how workers clone it. Over SSH it needs the address and the host's key: a host is
@@ -167,4 +167,12 @@ function decode(base64: string): Uint8Array<ArrayBuffer> | undefined {
   } catch {
     return undefined
   }
+}
+
+// outsideReviewLines says in words where the automatic review of a repository's merge requests is; nothing yet.
+export function outsideReviewLines(
+  _state: OutsideReviews,
+  _now = Date.now(),
+): { text: string; failed?: boolean }[] {
+  return []
 }

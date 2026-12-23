@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -205,4 +206,56 @@ func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
 	err := host.Note(t.Context(), note)
 	require.ErrorIs(t, err, githost.ErrNoteRefused)
 	assert.NotContains(t, err.Error(), "glpat_tok")
+}
+
+// Scenario (issue #2930): the merge requests of a repository are listed, read and their diff taken with its Connection's
+// token. What GitLab answers stays readable to who decides how long to wait, and a repository without a Connection is
+// one that cannot be followed.
+func TestOutsideHostReadsWithTheConnectionsToken(t *testing.T) {
+	t.Parallel()
+
+	status := http.StatusOK
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "Bearer glpat_tok", r.Header.Get("Authorization"))
+
+		body := `{"iid":7,"state":"opened"}`
+		if strings.HasSuffix(r.URL.Path, "/merge_requests") || strings.HasSuffix(r.URL.Path, "/diffs") {
+			body = "[" + body + "]"
+		}
+
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)),
+			Header: http.Header{"Retry-After": {"90"}}}, nil
+	})}
+
+	repo := githost.Repo{Host: "gitlab.example", Path: "team/app"}
+	host := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return client, "glpat_tok", nil
+	}, "", nil).OutsideHost()
+
+	page, err := host.List(t.Context(), repo, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Requests, 1)
+
+	one, err := host.Read(t.Context(), githost.Request{Repo: repo, Number: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 7, one.Number)
+
+	diff, _, err := host.Diff(t.Context(), githost.Request{Repo: repo, Number: 7})
+	require.NoError(t, err)
+	assert.NotEmpty(t, diff)
+
+	status = http.StatusTooManyRequests
+	_, err = host.List(t.Context(), repo, 1)
+
+	var refused *githost.AnswerError
+
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, 90*time.Second, refused.Wait)
+
+	none := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return nil, "", orchestration.ErrCannotFollow
+	}, "", nil).OutsideHost()
+	_, err = none.List(t.Context(), repo, 1)
+	require.ErrorIs(t, err, orchestration.ErrCannotFollow)
 }

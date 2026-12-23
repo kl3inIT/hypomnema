@@ -61,6 +61,8 @@ type Repo struct {
 	// GitLabReviewComments reports whether the control plane writes a review's comments on merge requests of this
 	// repository (issue #2930). It has no effect on GitHub.
 	GitLabReviewComments bool
+	// OutsideReviews is where the automatic review of its merge requests is (issue #2930); not filled yet.
+	OutsideReviews *OutsideReviews
 	// Bot is the id of the Bot that owns its work (issue #1334; botrepos.go), empty for none: a Run on it goes to that
 	// Bot's chat. Filled by ListRepos.
 	Bot       string

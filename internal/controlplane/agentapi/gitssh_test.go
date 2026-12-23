@@ -161,3 +161,49 @@ func TestOnlyAWorkerWhoseRepositoryIsClonedOverSSHGetsTheSSHKey(t *testing.T) {
 	status, _ = w.sshKey(onPlatform)
 	assert.Equal(t, http.StatusUnauthorized, status, "the Dispatch is over")
 }
+
+// Scenario (issue #2930, acceptance 4): a read-only review on a repository registered with its SSH address is refused
+// the SSH key, which writes.
+func TestAReadOnlyReviewIsRefusedTheSSHKey(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.withSSHKey()
+
+	ctx := t.Context()
+
+	_, err := w.svc.AddRepo(ctx, "second-bite", "https://github.com/kl3inIT/second-bite", "", "",
+		"ssh://git@github.com/kl3inIT/second-bite.git", hostKey, nil, nil, nil)
+	require.NoError(t, err)
+
+	worker, _ := w.workerOnRepo("box-1", "second-bite")
+	status, _ := w.sshKey(worker)
+	require.Equal(t, http.StatusOK, status, "a worker that pushes gets it")
+
+	_, _, err = w.svc.Profiles().ApplyProfile(ctx, "",
+		"name: reviewer\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-opus-5-5}\n")
+	require.NoError(t, err)
+
+	n, _, err := w.svc.AddNode(ctx, "box-2", 1)
+	require.NoError(t, err)
+	require.NoError(t, w.svc.NodeHello(ctx, n.ID, orchestration.Hello{WorktreeRoot: "/srv/wt",
+		Runtimes: []orchestration.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}}}))
+	require.NoError(t, w.svc.NodeHeartbeat(ctx, n.ID))
+
+	require.NoError(t, w.svc.ObserveGitHubReviewHead(ctx, githost.Request{
+		Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}, Number: 9,
+	}, orchestration.ReviewHead{
+		Branch: "main", SHA: "aa11bb22cc33dd44ee55ff6677889900aabbccdd", Base: "main", Fork: true,
+		Diff: func(context.Context) (string, error) { return "diff --git a/x b/x\n", nil },
+	}))
+
+	sch, err := w.svc.Schedule(ctx)
+	require.NoError(t, err)
+	require.Len(t, sch.Created, 1)
+
+	key, err := w.svc.AddAgentSession(ctx, sch.Created[0], nil)
+	require.NoError(t, err)
+
+	status, _ = w.sshKey(key)
+	assert.Equal(t, http.StatusForbidden, status)
+}

@@ -12289,13 +12289,53 @@ components:
             Whether the control plane writes the result of each review on the merge request, as one note it edits in
             place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on.
             If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no
-            effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
+            effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is
+            on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
+        outside_reviews: { $ref: "#/components/schemas/OutsideReviews" }
         bot:
           type: string
           description: >-
             The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its
             Runs go to the main Bot.
         created_at: { type: string, format: date-time }
+    OutsideReviews:
+      type: object
+      description: >-
+        Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent
+        while gitlab_review_comments is off.
+      required: [initializing, waiting_quiet, waiting_capacity, stopped]
+      properties:
+        initializing:
+          type: boolean
+          description: Nothing starts yet, as the first complete listing of its merge requests has not come.
+        waiting_quiet:
+          type: integer
+          description: How many wait until no new version came for a while.
+        waiting_capacity:
+          type: integer
+          description: How many wait for a free place, or for a worker that may have made them.
+        stopped:
+          type: integer
+          description: How many open ones had their last automatic review.
+        last_note:
+          type: string
+          enum: [waiting, posted, closed, moved, switched_off, unfollowed, refused, expired]
+          description: >-
+            What became of the newest such review's note: waiting to be posted, or posted; else why it was not:
+            closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch
+            was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too
+            long. Absent before the first.
+        last_note_at: { type: string, format: date-time }
+        last_note_error:
+          type: string
+          description: Why the last try to post it failed.
+        error:
+          type: string
+          description: Why its merge requests cannot be listed now; absent when they can.
+        error_at:
+          type: string
+          format: date-time
+          description: Since when.
     PushSubscription:
       type: object
       required: [id, endpoint, label, created_at, updated_at]

@@ -36,6 +36,9 @@ type Case struct {
 	Rules []evalkit.Rule    `json:"rules"`
 	Steps int               `json:"steps,omitempty"`
 
+	// Outside says that it is a GitLab merge request no worker made (issue #2930).
+	Outside bool `json:"outside,omitempty"`
+
 	// Verdict is the verdict the change deserves: correct or incorrect.
 	Verdict string `json:"verdict"`
 	// Repo and BaseSHA, when set, are the real repository and base commit the case is pinned to

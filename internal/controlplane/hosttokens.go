@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
@@ -184,6 +185,11 @@ func (c connections) Credential(ctx context.Context, host, path string) (nodeapi
 	id, pending := c.identities.of(ctx, c.svc, conn, token, opened.VersionID)
 
 	return nodeapi.HostCredential{Token: token, Identity: id, Pending: pending}, true
+}
+
+// maskOffered masks the token of a read-only offer; it does nothing yet.
+func (c connections) maskOffered(*secretmask.Masker) func(context.Context, string, nodeapi.HostCredential) error {
+	return func(context.Context, string, nodeapi.HostCredential) error { return nil }
 }
 
 // readIdentity starts reading the account of a git host Connection's token, beside, unless it is known.

@@ -148,6 +148,8 @@ type HostCredential struct {
 	Token    string
 	Identity githost.Identity
 	Pending  <-chan struct{}
+	// Secret and VersionID are the vault secret the token is, and the version of it.
+	Secret, VersionID string
 }
 
 // identityWait bounds how long an offer is held for its token's account to be read (issue #991); the control plane's
@@ -158,6 +160,11 @@ const identityWait = 15 * time.Second
 func (s *Server) WithHostTokens(token func(ctx context.Context, host, path string) (HostCredential, bool)) *Server {
 	s.hostToken = token
 
+	return s
+}
+
+// WithOfferedTokens sets what is done before a read-only offer that keeps its repository's token is sent; not used yet.
+func (s *Server) WithOfferedTokens(func(ctx context.Context, dispatchID string, cred HostCredential) error) *Server {
 	return s
 }
 

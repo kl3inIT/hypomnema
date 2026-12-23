@@ -131,6 +131,21 @@ func (f *Follower) Follow(ctx context.Context, lookUp, every time.Duration) {
 	}
 }
 
+// OutsideHost reads the merge requests of a GitLab repository; it does nothing yet.
+func (f *Follower) OutsideHost() orchestration.OutsideHost {
+	return orchestration.OutsideHost{
+		List: func(ctx context.Context, repo githost.Repo, page int) (githost.RequestPage, error) {
+			return githost.ListOpenRequests(ctx, nil, repo, page, "")
+		},
+		Read: func(ctx context.Context, r githost.Request) (githost.OpenRequest, error) {
+			return githost.ReadOpenRequest(ctx, nil, r, "")
+		},
+		Diff: func(ctx context.Context, r githost.Request) (string, bool, error) {
+			return githost.RequestDiff(ctx, nil, r, "")
+		},
+	}
+}
+
 // finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).
 func (f *Follower) finishSettledRuns(ctx context.Context) {
 	done, err := f.svc.FinishSettledRuns(ctx, f.ReadPullRequest)

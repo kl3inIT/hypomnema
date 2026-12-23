@@ -1441,6 +1441,61 @@ test("the owner turns review comments on merge requests on", async ({ page }) =>
   expect(calls).toEqual(["PUT /repos/app"])
 })
 
+// Scenario (issue #2930): each GitLab repository whose switch is on says where the automatic review of its merge
+// requests is; a listing or a note that fails is said too, and the page still fits a phone.
+test("a repository says where the automatic review of its merge requests is", async ({ page }) => {
+  const gitlab = (name: string, state: Partial<NonNullable<Repo["outside_reviews"]>>) =>
+    registered(name, "git.company.example", {
+      gitlab_review_comments: true,
+      outside_reviews: {
+        initializing: false,
+        waiting_quiet: 0,
+        waiting_capacity: 0,
+        stopped: 0,
+        ...state,
+      },
+    })
+  await fakeServer(page, {
+    repos: [
+      gitlab("starting", { initializing: true }),
+      gitlab("idle", {}),
+      gitlab("busy", {
+        waiting_quiet: 2,
+        waiting_capacity: 1,
+        stopped: 3,
+        last_note: "posted",
+        last_note_at: now,
+      }),
+      gitlab("failing", {
+        last_note: "refused",
+        last_note_at: now,
+        last_note_error: "git.company.example answered HTTP 403",
+        error: "git.company.example answered HTTP 401",
+        error_at: now,
+      }),
+      registered("off", "git.company.example"),
+    ],
+  })
+  await page.goto("/settings/repositories")
+
+  const row = (name: string) =>
+    page.locator("[data-slot=item]").filter({ hasText: `mobility/${name}` })
+  await expect(row("starting")).toContainText(
+    "Automatic reviews start once the merge requests are listed",
+  )
+  await expect(row("idle")).toContainText("Automatic reviews on")
+  await expect(row("busy")).toContainText("2 wait until no new push comes")
+  await expect(row("busy")).toContainText("Last note was posted")
+  await expect(row("failing")).toContainText("Merge requests cannot be listed")
+  await expect(row("off")).not.toContainText("Automatic reviews")
+
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "repositories-automatic-reviews")
+  await row("off").scrollIntoViewIfNeeded()
+  await shot(page, "repositories-automatic-reviews-failing")
+})
+
 // Scenario (issue #2930): the Add dialog offers review comments once the typed address is a GitLab repository's, off by
 // default, and not for a GitHub one; turned on, it is saved with the new repository.
 test("the owner adds a GitLab repository with review comments on", async ({ page }) => {
