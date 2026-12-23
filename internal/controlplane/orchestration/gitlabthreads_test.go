@@ -72,8 +72,11 @@ type gitLabThreads struct {
 	drafts   []gitLabDraft
 	threads  []gitLabThread
 	nextID   int64
-	// takesIDs is GitLab 19.7 or later.
+	// version is GitLab's own, "" when the token may not read it; takesIDs is whether its bulk publish knows ids.
+	version  string
 	takesIDs bool
+	// bot is an access token's or a service account, not a person's.
+	bot bool
 	// offDiff holds lines GitLab does not find in the diff although the diff shows them.
 	offDiff map[int]bool
 	// writes are the calls that changed something, in order: "draft", "undraft", "bulk", "publish", "reply", "resolve".
@@ -272,6 +275,7 @@ func threadWorld(t *testing.T) (*world, *noteGitLab) {
 	g.versions = []string{statusHead}
 	g.files = []gitLabFile{{OldPath: "internal/load.go", NewPath: "internal/load.go", Diff: loadDiff}}
 	g.fail, g.before = map[string]int{}, map[string]func(){}
+	g.version, g.takesIDs = "19.7.1-ee", true
 
 	return w, g
 }
@@ -433,6 +437,8 @@ func TestAGitLabFindingHasOneThreadThroughItsReviews(t *testing.T) {
 			"**Withdrawn (1)**"},
 		{"fixed after a person wrote", "fixed " + statusNewHead, "", func(g *noteGitLab) { g.say(0, 8, "I disagree") },
 			"**Fixed since (1)**"},
+		{"fixed after the account's own person wrote", "fixed " + statusNewHead, "",
+			func(g *noteGitLab) { g.say(0, noteAuthor, "I disagree") }, "**Fixed since (1)**"},
 		{"fixed after a person resolved", "fixed " + statusNewHead, "", func(g *noteGitLab) { g.resolve(0, true) },
 			"**Fixed since (1)**"},
 	} {
@@ -483,10 +489,13 @@ func TestAPersonWritingInAGitLabThreadWhileItIsClosedIsLeftAlone(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		set    func(g *noteGitLab, f func())
+		author int
 		writes []string
 	}{
-		{"before the reply", func(g *noteGitLab, f func()) { g.before["discussion"] = f }, nil},
-		{"before it is resolved", func(g *noteGitLab, f func()) { g.before["reply"] = f }, []string{"reply"}},
+		{"before the reply", func(g *noteGitLab, f func()) { g.before["discussion"] = f }, 8, nil},
+		{"before it is resolved", func(g *noteGitLab, f func()) { g.before["reply"] = f }, 8, []string{"reply"}},
+		{"with the account, before it is resolved", func(g *noteGitLab, f func()) { g.before["reply"] = f }, noteAuthor,
+			[]string{"reply"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -500,7 +509,7 @@ func TestAPersonWritingInAGitLabThreadWhileItIsClosedIsLeftAlone(t *testing.T) {
 			g.push()
 			w.reviewMR("two", "correct", statusNewHead,
 				"## Earlier findings\n\n- `"+w.findingIDs()[0]+"`: fixed "+statusNewHead)
-			c.set(g, func() { g.say(0, 8, "wait") })
+			c.set(g, func() { g.say(0, c.author, "wait") })
 			require.NoError(t, w.post(g))
 
 			assert.Equal(t, c.writes, g.writes)
@@ -527,7 +536,8 @@ func TestAnOpenGitLabFindingWithoutAThreadGetsOneOnItsOwnVersion(t *testing.T) {
 }
 
 // Scenario: the account is a person's and it holds a draft they are writing: ours are published one by one and theirs
-// stays a draft, also when it appears while ours are made. Without one, all go out in one batch.
+// stays a draft, whenever they start it. One batch is used where it cannot take theirs: GitLab 19.7 takes ids, and
+// nobody writes in a bot's account.
 func TestAPersonsGitLabDraftIsNeverPublished(t *testing.T) {
 	t.Parallel()
 
@@ -537,31 +547,91 @@ func TestAPersonsGitLabDraftIsNeverPublished(t *testing.T) {
 		g.drafts = append(g.drafts, gitLabDraft{ID: 5, Note: theirs, LineCode: new("x")})
 	}
 
+	single, batch := []string{"draft", "draft", "publish", "publish"}, []string{"draft", "draft", "bulk"}
+
 	for _, c := range []struct {
-		name   string
-		set    func(g *noteGitLab)
+		name, version string
+		takesIDs, bot bool
+		// at is the call their draft appears at, "" before all of them, "never" for none.
+		at     string
 		writes []string
 	}{
-		{"there before", write, []string{"draft", "draft", "publish", "publish"}},
-		{"written meanwhile", func(g *noteGitLab) { g.before["draft"] = func() { write(g) } },
-			[]string{"draft", "draft", "publish", "publish"}},
-		{"with ids of GitLab 19.7, as the batch arrives", func(g *noteGitLab) {
-			g.takesIDs = true
-			g.before["bulk"] = func() { write(g) }
-		}, []string{"draft", "draft", "bulk"}},
+		{"old, there before", "18.5.0-ee", false, false, "", single},
+		{"old, while ours are made", "18.5.0-ee", false, false, "draft", single},
+		{"old, as ours are published", "18.5.0-ee", false, false, "publish", single},
+		{"old, as a batch would arrive", "19.6.2", false, false, "bulk", single},
+		{"before the release that takes ids", "19.7.0-pre", false, false, "bulk", single},
+		{"unknown version", "", false, false, "bulk", single},
+		{"old, a bot's account", "18.5.0-ee", false, true, "never", batch},
+		{"old, a bot's account with another draft", "18.5.0-ee", false, true, "", single},
+		{"19.7, there before", "19.7.1-ee", true, false, "", batch},
+		{"19.7, as the batch arrives", "19.7.1-ee", true, false, "bulk", batch},
+		{"20.0, as the batch arrives", "20.0.0-pre", true, false, "bulk", batch},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
 			w, g := threadWorld(t)
-			c.set(g)
+			g.version, g.takesIDs, g.bot = c.version, c.takesIDs, c.bot
+
+			switch c.at {
+			case "never":
+			case "":
+				write(g)
+			default:
+				g.before[c.at] = func() { write(g) }
+			}
+
 			w.reviewMR("one", "incorrect", statusHead, loadFinding+"\n- P0 `internal/load.go:41` loses data.")
 			require.NoError(t, w.post(g))
 
 			assert.Equal(t, c.writes, g.writes)
 			assert.Len(t, g.threads, 2)
-			require.Len(t, g.drafts, 1)
-			assert.Equal(t, theirs, g.drafts[0].Note)
+
+			for _, d := range g.drafts {
+				assert.Equal(t, theirs, d.Note)
+			}
+		})
+	}
+}
+
+// Scenario: someone pushes during the last read before a write that can be seen: it is not written.
+func TestAPushDuringTheLastReadStopsAGitLabWrite(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name, version string
+		// after is the write whose next read of the name at sees the push.
+		after, at string
+		writes    []string
+	}{
+		{"listing the drafts before a batch", "19.7.1-ee", "draft", "drafts", []string{"draft", "undraft"}},
+		{"listing the drafts before each", "18.5.0-ee", "draft", "drafts", []string{"draft", "undraft"}},
+		{"reading the thread before the reply", "19.7.1-ee", "bulk", "discussion", []string{"draft", "bulk"}},
+		{"reading the thread before resolving", "19.7.1-ee", "reply", "discussion", []string{"draft", "bulk", "reply"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			w, g := threadWorld(t)
+			w.reviewMR("one", "incorrect", statusHead, loadFinding)
+			require.NoError(t, w.post(g))
+			require.Len(t, g.threads, 1)
+
+			g.push()
+			g.version, g.takesIDs, g.writes = c.version, c.version == "19.7.1-ee", nil
+			w.reviewMR("two", "incorrect", statusNewHead, "## Earlier findings\n\n- `"+w.findingIDs()[0]+
+				"`: fixed "+statusNewHead+"\n\n## Findings\n\n- P1 `internal/load.go:41` new.")
+
+			g.before[c.after] = func() { g.before[c.at] = func() { g.head = threadBase } }
+			require.NoError(t, w.post(g))
+
+			assert.Equal(t, c.writes, g.writes)
+			assert.Empty(t, g.drafts)
+			assert.False(t, g.threads[0].Notes[0].Resolved)
+
+			outcome, _ := w.noteOutcome(statusNewHead)
+			assert.Equal(t, noteMoved, outcome)
 		})
 	}
 }
@@ -590,6 +660,7 @@ func TestAGitLabReviewStoppedAfterAnyStepEndsRight(t *testing.T) {
 
 			switch step {
 			case "publish":
+				g.version, g.takesIDs = "18.5.0-ee", false
 				g.drafts, drafts = []gitLabDraft{{ID: 5, Note: "a person's"}}, 1
 			case "undraft":
 				// A stopped attempt's draft, which the next one deletes.
@@ -788,6 +859,53 @@ func TestAGitLabThreadsTextIsSafe(t *testing.T) {
 	assert.Contains(t, body, "prints ***, @"+zeroWidthSpace+"all.\n\\/close\n&lt;!-- hypomnema-finding 00000000 -->")
 	assert.Equal(t, 1, strings.Count(body, "<!--"))
 	assert.NotContains(t, g.notes[0].Body, "made-up-secret")
+}
+
+// Scenario: a secret with two spaces, and one of two lines, is read from the vault after the verdicts were kept: it is
+// masked wherever the text is put on one line, in the note and in the replies.
+func TestAGitLabSecretIsMaskedBeforeItsTextIsPutOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	const spaced, lined = "made-up  secret", "made-up\nother"
+
+	w, g := threadWorld(t)
+	mask := secretmask.New()
+	WithSecretMask(mask)(w.s)
+
+	w.reviewMR("one", "incorrect", statusHead, "## Findings\n\n- P1 `internal/load.go:41` prints "+spaced+".\n"+
+		"- P1 `internal/load.go:42` prints "+lined+".\n- P1 `internal/load.go:43` a name.\n- P2 no line, "+spaced+".")
+	g.push()
+
+	ids := w.findingIDs()
+	w.reviewMR("two", "blocked", statusNewHead, "It stopped at "+spaced+".\n\n## Earlier findings\n\n- `"+ids[0]+
+		"`: open\n- `"+ids[1]+"`: fixed "+statusNewHead+"\n- `"+ids[2]+"`: withdrawn: it is "+spaced+".")
+	mask.Add(spaced)
+	mask.Add(lined)
+
+	// The closed findings' threads are there already.
+	for _, id := range ids[1:] {
+		g.open(gitLabDraft{Note: FindingMarker(id) + "\nx"})
+	}
+
+	require.NoError(t, w.post(g))
+	require.Len(t, g.threads, 3)
+
+	texts := []string{g.notes[0].Body}
+	for _, thread := range g.threads {
+		for _, n := range thread.Notes {
+			texts = append(texts, n.Body)
+		}
+	}
+
+	for _, text := range texts {
+		assert.NotContains(t, strings.Join(strings.Fields(text), " "), "made-up")
+	}
+
+	assert.Contains(t, texts[0], "The review said: It stopped at ***.")
+	assert.Contains(t, texts[0], "prints ***. ([thread](")
+	assert.Contains(t, texts[0], "it is ***.")
+	assert.Contains(t, texts[0], "P2 no line, ***.")
+	assert.Contains(t, strings.Join(texts[1:], "\n"), "Withdrawn: it is ***.")
 }
 
 // Scenario: another account's thread with our marker is not ours: the finding gets its own, and theirs is left alone.

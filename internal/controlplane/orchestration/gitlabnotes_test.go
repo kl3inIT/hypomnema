@@ -84,7 +84,13 @@ func (g *noteGitLab) RoundTrip(r *http.Request) (*http.Response, error) {
 
 	switch {
 	case r.Method == http.MethodGet && path == "/api/v4/user":
-		return answer(http.StatusOK, map[string]int{"id": noteAuthor})
+		return answer(http.StatusOK, map[string]any{"id": noteAuthor, "bot": g.bot})
+	case r.Method == http.MethodGet && path == "/api/v4/version":
+		if g.version == "" {
+			return answer(http.StatusForbidden, map[string]string{"message": "no"})
+		}
+
+		return answer(http.StatusOK, map[string]string{"version": g.version})
 	case r.Method == http.MethodGet && path == mr:
 		g.reads++
 		runOnce(&g.onRead)
