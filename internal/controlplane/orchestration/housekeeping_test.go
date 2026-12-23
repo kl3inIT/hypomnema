@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -428,6 +429,26 @@ func TestCleanedDispatchesAreNotReadAgain(t *testing.T) {
 	assert.Zero(t, w.count("SELECT sum(ncell) FROM dbstat WHERE name = 'dispatches_items_kept'"), "the index is empty")
 }
 
+// lockedLog is a log the loop writes while the test reads it.
+type lockedLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.text.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.text.String()
+}
+
 // The first pass comes a minute after the start and the next ones ten minutes after the end of the one before; a pass
 // that failed is logged and tried again at the next one.
 func TestTheHousekeepingLoop(t *testing.T) {
@@ -441,7 +462,7 @@ func TestTheHousekeepingLoop(t *testing.T) {
 			BEGIN SELECT RAISE(ABORT, 'made to fail'); END`)
 		w.s.random = func() float64 { return 0 }
 
-		var logged strings.Builder
+		var logged lockedLog
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
