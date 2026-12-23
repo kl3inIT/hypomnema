@@ -143,6 +143,20 @@ test("the owner makes, reorders and deletes a combo", async ({ page }, info) => 
     "PUT /gateway/models/deepseek-v4.1-flash opencode-free/deepseek-v4.1-flash-free,opencode-go/deepseek-v4.1-flash",
   ])
 
+  // Its name is taken now, so another "New combo" of it is refused rather than replacing it.
+  await page.getByRole("button", { name: "New combo" }).click()
+  await page.getByLabel("Name").fill("deepseek-v4.1-flash")
+  await page.getByRole("button", { name: "Add target" }).click()
+  await page.getByRole("option").filter({ hasText: "opencode-go/muse-ember-1.1" }).click()
+  await press("Make combo")
+  await expect(
+    page.getByText("A combo named deepseek-v4.1-flash exists. Edit it instead."),
+  ).toBeVisible()
+  expect(sent).toHaveLength(1)
+  await shot(page, "combos-duplicate")
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("heading", { name: "New combo" })).toHaveCount(0)
+
   await page.getByRole("button", { name: "Edit muse-ember-1.1" }).click()
   await expect(page.getByRole("dialog").getByTestId("stale-target")).toHaveCount(1)
   await shot(page, "combos-edit-stale")

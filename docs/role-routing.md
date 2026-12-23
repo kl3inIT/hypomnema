@@ -4,7 +4,8 @@ The [default mapping](../internal/controlplane/orchestration/profilestore/role_r
 entries for a worker role and Task kind. `hypomnema roles routing` prints the effective YAML. The owner can
 replace it with `hypomnema roles routing-apply <file>`: every entry is validated against the provider's model
 catalog before the whole mapping is stored. The built-in mapping can refer to models that a server has not yet
-discovered; an unavailable model is reported on the Task, not silently substituted.
+discovered; an unavailable model is reported on the Task, not silently substituted. In the web client, "Edit routing"
+on a role-routed agent's page edits the same YAML, checked the same way.
 
 The shipped mapping is the owner's own routing (issue #2440), so a new deployment starts from it. Tests pin
 their scenarios to `profilestore/testdata/role_routing.yaml` in `TestMain` instead of the shipped file.

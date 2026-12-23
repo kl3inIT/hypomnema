@@ -6,6 +6,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { cn } from "@/lib/utils"
 
 import { effortLabel, runtimeName } from "./profiles-state"
+import { RoleRoutingEditor } from "./role-routing-editor"
 import {
   chainGroupLabel,
   entryEffort,
@@ -189,7 +190,7 @@ function DetailEntryRow({ entry, index }: { entry: RoleRoutingEntry; index: numb
   )
 }
 
-// RoleRoutingDetail shows a role's full broad/narrow/quick chains on the agent detail page, read-only.
+// RoleRoutingDetail shows a role's full broad/narrow/quick chains on the agent detail page, with the way to edit them.
 export function RoleRoutingDetail({
   chains,
   isPending,
@@ -243,9 +244,11 @@ export function RoleRoutingDetail({
           ))}
         </div>
       )}
+      <div>
+        <RoleRoutingEditor />
+      </div>
       <FieldDescription>
-        Read-only here. Change the chain with{" "}
-        <code className="font-mono">hypomnema roles routing-apply</code>.
+        The same document as <code className="font-mono">hypomnema roles routing-apply</code> takes.
       </FieldDescription>
     </Field>
   )

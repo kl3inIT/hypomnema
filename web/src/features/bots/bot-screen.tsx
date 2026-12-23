@@ -18,6 +18,7 @@ import { ModelField } from "@/features/agents/profile-editor"
 import { FallbackModels } from "@/features/agents/fallback-models"
 import { everyCall } from "@/lib/query-keys"
 import { errorText } from "@/lib/server-error"
+import { PickerModelsWait } from "@/features/agents/picker-models-wait"
 import { usePickerModels } from "@/features/agents/use-profiles"
 import { LarkIcon } from "@/components/icons/brand-icons"
 import { appNameOf, channelsOf, channelState } from "@/features/settings/channels-state"
@@ -101,7 +102,11 @@ export function BotScreen({ id }: { id: string }) {
               </header>
 
               <Rename key={b.name} bot={b} />
-              <BotForm start={draftOf(b)} models={models.data ?? []} stored={b} />
+              {models.data ? (
+                <BotForm start={draftOf(b)} models={models.data} stored={b} />
+              ) : (
+                <PickerModelsWait error={models.error} retry={models.retry} />
+              )}
               <Memory bot={b} />
               <BotAccess bot={b} />
               <BotRepos bot={b} />
@@ -508,11 +513,15 @@ export function NewBotScreen() {
               A Bot to chat with. It starts with an empty memory.
             </p>
           </header>
-          <BotForm
-            start={emptyDraft}
-            models={models.data ?? []}
-            onSaved={(bot) => void navigate({ to: "/bots/$id", params: { id: bot.id } })}
-          />
+          {models.data ? (
+            <BotForm
+              start={emptyDraft}
+              models={models.data}
+              onSaved={(bot) => void navigate({ to: "/bots/$id", params: { id: bot.id } })}
+            />
+          ) : (
+            <PickerModelsWait error={models.error} retry={models.retry} />
+          )}
         </div>
       </div>
     </main>

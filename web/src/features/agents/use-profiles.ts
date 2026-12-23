@@ -70,14 +70,23 @@ export function useModels() {
 }
 
 // usePickerModels are the models a model picker offers: the providers' models and the gateway's combos under each
-// provider of kind model_gateway (issue #2868).
+// provider of kind model_gateway (issue #2868). data waits for all three reads, so a combo is never taken for a model
+// no provider offers (issue #2874); error is set when one of them failed and left no data.
 export function usePickerModels() {
   const models = useModels()
   const gateway = useGatewayModels()
   const providers = useProviders()
+  const reads = [models, gateway, providers]
 
   return {
-    data: models.data && withCombos(models.data, gateway.data ?? [], providers.data ?? []),
+    data:
+      models.data && gateway.data && providers.data
+        ? withCombos(models.data, gateway.data, providers.data)
+        : undefined,
+    error: reads.find((read) => read.data === undefined && read.error)?.error,
+    retry: () => {
+      for (const read of reads) if (read.data === undefined) void read.refetch()
+    },
   }
 }
 

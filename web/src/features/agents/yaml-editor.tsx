@@ -21,11 +21,12 @@ function configureYaml() {
     hover: true,
     validate: true,
     format: { enable: true },
-    schemas: [{ uri: schemaUri, fileMatch: ["*.yaml"], schema }],
+    // The profile editor's document only: the role routing's is another shape.
+    schemas: [{ uri: schemaUri, fileMatch: ["profile-yaml.yaml"], schema }],
   })
 }
 
-// YamlEditor edits a profile's YAML in Monaco, with completion, hover and errors against the profile's schema.
+// YamlEditor edits YAML in Monaco; a profile's has completion, hover and errors against the profile's schema.
 // It is Omnara's (Apache License 2.0, https://github.com/omnara-ai/omnara; frontend/apps/web/src/components/
 // agents/AgentConfigYamlEditor.tsx): one model per editor, the theme following the page, suggestions offered on a
 // new line. Changed: the schema is written here, where Omnara generates it from its server's types; the server's

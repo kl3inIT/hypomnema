@@ -83,7 +83,7 @@ export function CombosScreen() {
       <ErrorAlert error={models.error ?? providers.error} />
       {models.isPending ? (
         <ListSkeleton rows={3} />
-      ) : rows.length === 0 ? (
+      ) : !models.data ? null : rows.length === 0 ? (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -137,6 +137,7 @@ export function CombosScreen() {
         open={open}
         onOpenChange={setOpen}
         editing={editing}
+        taken={new Set(rows.map((row) => row.model.name))}
         groups={groups}
         catalog={catalog}
       />

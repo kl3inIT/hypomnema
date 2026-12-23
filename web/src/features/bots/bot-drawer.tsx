@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { PickerModelsWait } from "@/features/agents/picker-models-wait"
 import { usePickerModels } from "@/features/agents/use-profiles"
 import { BotRoutines } from "@/features/routines/bot-routines"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -150,27 +151,35 @@ function BotDrawerBody({
             <div className="px-4 py-4">
               <TabsContent value="overview">
                 <div className="flex flex-col gap-4">
-                  <BotForm
-                    key={`${b.id}:overview:${b.updated_at}`}
-                    start={draftOf(b)}
-                    models={models.data ?? []}
-                    stored={b}
-                    sections="overview"
-                    idPrefix="bot-drawer"
-                  />
+                  {models.data ? (
+                    <BotForm
+                      key={`${b.id}:overview:${b.updated_at}`}
+                      start={draftOf(b)}
+                      models={models.data}
+                      stored={b}
+                      sections="overview"
+                      idPrefix="bot-drawer"
+                    />
+                  ) : (
+                    <PickerModelsWait error={models.error} retry={models.retry} />
+                  )}
                 </div>
               </TabsContent>
 
               <TabsContent value="access">
                 <div className="flex flex-col gap-5">
-                  <BotForm
-                    key={`${b.id}:capabilities:${b.updated_at}`}
-                    start={draftOf(b)}
-                    models={models.data ?? []}
-                    stored={b}
-                    sections="capabilities"
-                    idPrefix="bot-drawer"
-                  />
+                  {models.data ? (
+                    <BotForm
+                      key={`${b.id}:capabilities:${b.updated_at}`}
+                      start={draftOf(b)}
+                      models={models.data}
+                      stored={b}
+                      sections="capabilities"
+                      idPrefix="bot-drawer"
+                    />
+                  ) : (
+                    <PickerModelsWait error={models.error} retry={models.retry} />
+                  )}
                   <BotAccess bot={b} />
                 </div>
               </TabsContent>
