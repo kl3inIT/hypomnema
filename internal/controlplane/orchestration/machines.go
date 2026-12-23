@@ -416,7 +416,7 @@ func (s *Service) ListMachinesOfProvider(ctx context.Context, providerID string)
 }
 
 func (s *Service) nodesOf(ctx context.Context, rows []store.Node) ([]Node, error) {
-	p, err := loadPlacement(ctx, s.read(), s.clock.Now().UnixMilli())
+	p, err := loadParts(ctx, s.read(), s.clock.Now().UnixMilli(), (*placement).loadNodes)
 	if err != nil {
 		return nil, err
 	}

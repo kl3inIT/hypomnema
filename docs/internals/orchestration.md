@@ -13,6 +13,11 @@ worker itself.
 - **Look before taking the writer.** A pass that usually finds nothing to write (`Reap`, `Schedule`, the sweep that
   finishes settled Runs) looks on the read pool first and judges again inside its transaction. A long read inside a
   write transaction makes the pins and limit readings, which wait one second for the writer, fail (issue #2892).
+- **A reader of the placement loads only the parts it uses** (issue #2921). `loadPlacement` reads every fact, for
+  `Schedule` and `CreateDispatch`, in their one write transaction, so that a Dispatch is placed on one view.
+  `ListAccounts`, which the gateway asks on every pick, `ListNodes`, profile availability and a refused login name
+  their parts to `loadParts`. A part not named reads as empty, not as an error: a reader that starts to use another
+  part names it, and `placement_parts_test.go` pins the statements of each.
 - **Facade over domain stores.** A domain whose writes do not span other tables lives in its own `*store` package under
   `internal/controlplane/orchestration/` (`alertingstore`, `channelstore`, `githubstore`, `inboxstore`, `meetingstore`,
   `memorystore`, `profilestore`, `routinestore`, `userstore`) and is reached through accessors on
@@ -131,7 +136,7 @@ worker itself.
   its Dispatch key, a worker reads only its own Task's Dispatches. `handoff.go` is on `prompt-eval-check`'s surface,
   and the worker eval's hand-off cases build their spec with `HandoffSpec`.
 - **A login the vendor refused rests its account until the owner signs in again** (issue #2724). The vault's
-  login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes `loadPlacement` treat the account as
+  login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes placement treat the account as
   cooling with code `auth` and `checkAccount` refuse it; a new sign-in writes a new secret version and clears the mark.
   When every worker account is marked, profile availability and the waiting Task report `login_required` (with no
   cooling-until time). An agy offer whose account gives no token
