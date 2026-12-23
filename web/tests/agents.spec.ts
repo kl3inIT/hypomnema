@@ -796,6 +796,56 @@ test("an agent is not edited while the gateway's catalog cannot be read", async 
   await expect(page.getByRole("button", { name: "Save revision" })).toBeVisible()
 })
 
+// Scenario (issue #2874): the owner puts a combo into a role's chain. The page's "Edit routing" opens the
+// one YAML document of every role's chains, which the profile's schema does not mark, and saving stores it.
+test("a role's chain is edited as YAML from the agent's page", async ({ page }, info) => {
+  await page.setViewportSize(
+    info.project.name === "phone" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+  )
+  await fakeServer(page, [
+    profile("architect", {
+      description: "Proposes one architecture without changing files.",
+      runtime: "",
+      model: undefined,
+      provider: undefined,
+      available: undefined,
+    }),
+  ])
+  let source = `architect:
+  quick:
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
+`
+  const put: string[] = []
+  await page.route("**/api/v1/role-routing", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { source } })
+    source = (route.request().postDataJSON() as { source: string }).source
+    put.push(source)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto("/settings/agents/architect")
+
+  await page.getByRole("button", { name: "Edit routing" }).click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet.locator(".view-lines")).toContainText("architect:")
+  await sheet.locator(".view-lines").click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.insertText(
+    "    - {runtime: omp, provider: model-gateway, model: team-fast}\n",
+  )
+  await expect(sheet.locator(".squiggly-error, .squiggly-warning")).toHaveCount(0)
+  // Escape closes the editor's suggestions, not the sheet.
+  await expect(sheet.locator(".suggest-widget.visible")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(sheet.locator(".suggest-widget.visible")).toHaveCount(0)
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await shot(page, "agent-routing-edit")
+
+  await sheet.getByRole("button", { name: "Save routing" }).click()
+  await expect(page.getByRole("heading", { name: "Role routing", exact: true })).toHaveCount(0)
+  expect(put).toHaveLength(1)
+  expect(put[0]).toContain("model: team-fast")
+})
+
 // Scenario: the owner makes a new agent on Codex.
 test("a new agent is made from the builder", async ({ page }) => {
   const applied = await fakeServer(page)
