@@ -15,10 +15,10 @@ import (
 )
 
 // A review's result on a GitLab merge request (issue #2930): one plain note, edited in place, and a thread at the line
-// of each open P0 or P1 finding (githost.KeepReviewNote), behind its repository's own switch, as CodeRabbit keeps commit_status apart from its review. It does not hang on the review status, which is
-// off on GitLab (issue #2265), so it has a queue of its own: a verdict recorded while the switch is on queues a row,
-// and each pass of the follower tries it until it is written, no longer applies, is refused, or
-// gitLabNoteWindow has passed. GitHub's comments (reviewcomments.go) do not use any of this.
+// of each open P0 or P1 finding (githost.KeepReviewNote), behind its repository's own switch, as CodeRabbit keeps
+// commit_status apart from its review. It does not hang on the review status, which is off on GitLab (issue #2265), so
+// it has a queue of its own: a verdict recorded while the switch is on queues a row, and each pass of the follower
+// tries it until it is written, no longer applies, is refused, or gitLabNoteWindow has passed. GitHub's comments (reviewcomments.go) do not use any of this.
 
 // gitLabNoteWindow is how long a queued note is tried, as a review status is.
 const gitLabNoteWindow = reviewStatusWindow
@@ -34,8 +34,8 @@ const (
 	noteExpired     = "expired"
 )
 
-// The most bytes of a note, of one open finding in it, of one that has a thread, and of any other text. A finding that no longer fits is
-// counted, never dropped quietly.
+// The most bytes of a note, of one open finding in it, of one that has a thread, and of any other text. A
+// finding that no longer fits is counted, never dropped quietly.
 const (
 	maxGitLabNoteBytes     = 30000
 	maxGitLabFindingBytes  = 1500

@@ -255,8 +255,9 @@ worker itself.
   review. A finding is placed on the diff version of the head it was found at; what has no place, or is refused, stays
   in the note with its text. New threads are draft notes published in one batch. GitLab before 19.7 publishes every
   draft of the account in a batch, so when it holds one that is not ours, ours are published one by one; there, a draft
-  a person starts during the batch request itself would go out with it. Our own drafts are deleted when the note ends,
-  except when the switch went off after a stop: then the next review deletes them.
+  a person starts during the batch request itself would go out with it. Drafts of ours that a stop left are deleted by
+  the next pass, also when it finds the merge request moved or closed; when the row ended meanwhile (the switch went
+  off, or a day passed), by the next review.
 - **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
   Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
   takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
