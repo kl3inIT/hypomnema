@@ -121,6 +121,21 @@ const (
 	// settled (OpenClaw's pruneAfter of 30 days, applied to items; the Task,
 	// its result and its evidence stay).
 	ItemRetention = 30 * 24 * time.Hour
+	// HousekeepFirst and HousekeepEvery pace the retention clean-up, off the scheduler's wakes (issue #2921): a minute
+	// after the start (9router-go usage_retention_loop.go), then ten minutes after the end of a pass (Coder
+	// dbpurge.go).
+	HousekeepFirst = time.Minute
+	HousekeepEvery = 10 * time.Minute
+	// HousekeepItems, HousekeepDispatches and HousekeepReceipts bound what one transaction of the clean-up removes or
+	// marks, so that it holds the writer briefly (Hermes's 200 rows, maintenance.py; Gitea's 100 tasks, cleanup.go;
+	// Coder's 1,000, dbpurge.go).
+	HousekeepItems      = 200
+	HousekeepDispatches = 100
+	HousekeepReceipts   = 1000
+	// HousekeepPauseMin and HousekeepPauseMax bound the random pause between two batches, which leaves the writer to
+	// others (River river_shared_maintenance.go).
+	HousekeepPauseMin = 50 * time.Millisecond
+	HousekeepPauseMax = time.Second
 	// ReminderFirst and ReminderEvery: an open question to the owner is
 	// escalated after ReminderFirst, then every ReminderEvery (inferred; no
 	// reference reminds). A Gate never expires (Orca, Omnara).

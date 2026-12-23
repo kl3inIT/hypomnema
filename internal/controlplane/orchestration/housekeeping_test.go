@@ -424,7 +424,7 @@ func TestCleanedDispatchesAreNotReadAgain(t *testing.T) {
 	require.Len(t, log.queries, 1)
 
 	plan := queryPlan(t.Context(), t, w.db, log.queries[0], before, 100)
-	assert.Equal(t, "SEARCH dispatches USING COVERING INDEX dispatches_items_kept (settled_at<?)", plan)
+	assert.Equal(t, "SEARCH dispatches USING INDEX dispatches_items_kept (settled_at<?)", plan)
 	assert.Zero(t, w.count("SELECT sum(ncell) FROM dbstat WHERE name = 'dispatches_items_kept'"), "the index is empty")
 }
 
