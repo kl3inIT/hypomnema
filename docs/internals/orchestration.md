@@ -261,6 +261,24 @@ worker itself.
   who answers with it too. Drafts of ours that a stop left are deleted by the next pass, also when it
   finds the merge request moved or closed; when the row ended meanwhile (the switch went off, or a day passed), by the
   next review.
+- **The automatic review of a GitLab merge request no worker made** (`outsidereviews.go`, `outsidereview.go`, issue
+  #2930, [ADR](../decisions/2026-12-24-review-outside-merge-requests-on-gitlab.md)). The same switch, on a ticker of its
+  own (`pullrequests.FollowOutside`, every 2 minutes). `outside_review_repos` has a row per time the switch is on, made
+  and deleted in the switch's transaction (`syncOutsideReviews`); a pass applies what it read only to the row that
+  started it. `outside_requests` holds each merge request as last seen. A new head, leaving draft or entering the base
+  branch starts 10 minutes of quiet, then a review; a pass that sees no change writes nothing, so next-try times are in
+  memory. Only a read of the merge request alone ends a row, never its absence from a list. The first complete listing
+  makes what was opened before the switch, on GitLab's clock, a baseline: only its next change is reviewed.
+  - *Limits*: 5 reviews a merge request, 5 starts an hour a repository, 2 at once.
+  - *Ownership* (`outsideOwnerOf`): a worker's by its branch or its lookup row, whatever became of the Run; a Task of an
+    open Run that pushes to its branch takes it over, which cancels a live review; the author only makes it wait.
+  - *The Run* has `created_by` `gitlab`, a name `CreateRun` refuses to anyone else, and is what every reader asks to
+    leave these reviews out. `ListReviewVerdicts` does not give their verdicts: fix rounds, statuses, auto-merge, stalls,
+    the Inbox and a worker's own review of the same head never see one. Only the findings ledger reads them
+    (`ListAllReviewVerdicts`). A new reader of verdicts uses the first, unless it writes nothing but the note.
+  - *The result* goes to the merge request and head its row assigned (`recordOutsideReview`), whatever its text names;
+    one no row waits for stays on the Run. `ask` is refused. A gate at `finish` and a policy or login refusal fail the
+    Task, so that it does not hold one of the two places.
 - **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
   Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
   takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
