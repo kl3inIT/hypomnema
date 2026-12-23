@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/cgi" //nolint:gosec // the fake host runs git-http-backend; Httpoxy ended with Go 1.6.3
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// shortTempDir leaves the test's name out of the path: git on Windows dies of a $GIT_DIR over 220 characters, whatever
+// core.longpaths says, and a mirror's clone folder takes 81 of them.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+
+	dir, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed git's limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	dir, err = filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+
+	return dir
+}
 
 // Scenario (issue #2930): a worker's Task cloned a repository over SSH on this node. A read-only review, which is
 // refused the SSH key, then fetches the same mirror over HTTPS, with a token (a GitLab merge request's automatic review)
@@ -28,7 +44,7 @@ func TestAReadOnlyReviewFetchesAnSSHMirrorOverHTTPS(t *testing.T) {
 		t.Run("token "+token, func(t *testing.T) {
 			t.Parallel()
 
-			dir := realTempDir(t)
+			dir := shortTempDir(t)
 			origin(t, filepath.Join(dir, "origin"))
 			upstream := filepath.ToSlash(filepath.Join(dir, "origin", "kl3inIT", "second-bite"))
 
