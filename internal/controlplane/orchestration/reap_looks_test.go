@@ -67,12 +67,15 @@ func (w *world) observed() (*Service, *statementLog) {
 	log.reset()
 
 	n := 0
-
-	return New(db, w.clock, func(prefix string) string {
+	s := New(db, w.clock, func(prefix string) string {
 		n++
 
 		return fmt.Sprintf("%s_observed_%04d", prefix, n)
-	}), log
+	})
+	// As in newTestService: the pauses of Housekeep must not be random.
+	s.random = w.s.random
+
+	return s, log
 }
 
 func (w *world) exec(query string, args ...any) sql.Result {
