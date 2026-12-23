@@ -172,10 +172,10 @@ func TestARefusedLoginLeavesTheTaskWhatItLeft(t *testing.T) {
 	}
 }
 
-// statementLog keeps the names of the store's queries a pool ran, in order. A test reads it between calls only.
-type statementLog struct{ names []string }
+// queryNames keeps the names of the store's queries a pool ran, in order. A test reads it between calls only.
+type queryNames struct{ names []string }
 
-func (l *statementLog) add(query string) {
+func (l *queryNames) add(query string) {
 	if rest, ok := strings.CutPrefix(query, "-- name: "); ok {
 		name, _, _ := strings.Cut(rest, " ")
 		l.names = append(l.names, name)
@@ -183,23 +183,23 @@ func (l *statementLog) add(query string) {
 }
 
 // take is what ran since the last take.
-func (l *statementLog) take() []string {
+func (l *queryNames) take() []string {
 	names := l.names
 	l.names = nil
 
 	return names
 }
 
-// observed gives the world a service whose writer and read pool each log their statements, over the same database.
-func (w *world) observed() (writer, reader *statementLog) {
+// observedPools gives the world a service whose writer and read pool each log their statements, over the same database.
+func (w *world) observedPools() (writer, reader *queryNames) {
 	w.t.Helper()
 
 	var path string
 	require.NoError(w.t, w.db.QueryRowContext(w.t.Context(),
 		"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path))
 
-	open := func() (*sql.DB, *statementLog) {
-		log := &statementLog{}
+	open := func() (*sql.DB, *queryNames) {
+		log := &queryNames{}
 		db, err := sqlitetest.OpenObserved(w.t.Context(), sqlite.Config{Path: path}, log.add)
 		require.NoError(w.t, err)
 		w.t.Cleanup(func() { _ = db.Close() })
@@ -222,7 +222,7 @@ func TestReadersOutsideAPassReadOnlyWhatTheyUse(t *testing.T) {
 
 	ctx := t.Context()
 	w, _ := newAgyWorld(t, 1)
-	_, reader := w.observed()
+	_, reader := w.observedPools()
 
 	nodes := []string{"ListNodes", "CountActiveDispatchesPerNode"}
 
@@ -264,7 +264,7 @@ func TestAPassReadsEveryFactInItsWriteTransaction(t *testing.T) {
 	w, _ := newAgyWorld(t, 1)
 	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", t0.Add(time.Hour))
 	tasks := w.tasks(specs(2)...)
-	writer, reader := w.observed()
+	writer, reader := w.observedPools()
 
 	require.Len(t, w.schedule().Created, 2)
 	names := writer.take()

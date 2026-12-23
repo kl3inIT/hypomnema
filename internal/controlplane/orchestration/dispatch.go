@@ -1638,8 +1638,8 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 // outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown or
 // no-progress zombie Dispatches are settled as lost, and stalled or overlong
 // Dispatches and unavailable nodes are escalated. It also drops ended
-// cooldowns and old receipts. One transaction, skipped when ReadDB shows no
-// work due.
+// cooldowns. One transaction, skipped when ReadDB shows no work due. What is
+// only kept for a time is Housekeep's.
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{
 		Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Lost: []string{},
@@ -1655,7 +1655,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return out, nil
 	}
 
-	err = s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1686,7 +1686,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			}
 		}
 
-		return s.reapHousekeeping(ctx, tx, q, now)
+		return reapCooldowns(ctx, q, now)
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
@@ -1702,33 +1702,27 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		EXISTS (SELECT 1 FROM dispatches WHERE status = 'queued' AND created_at <= ?1)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status IN ('starting', 'running', 'stopping') AND lease_expires_at <= ?2)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= ?3)
-		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?9)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?6)
 		OR EXISTS (SELECT 1 FROM dispatches
-			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?10)
+			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?7)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
-			AND progress_at = started_at AND started_at <= ?11)
+			AND progress_at = started_at AND started_at <= ?8)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL AND progress_at <= ?4)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND overrun_at IS NULL AND started_at + waited_ms + ?5 <= coalesce(waiting_since, ?2))
 		OR EXISTS (SELECT 1 FROM questions WHERE status = 'open' AND addressed_to = 'owner' AND remind_at <= ?2)
 		OR EXISTS (SELECT 1 FROM questions q WHERE q.status = 'open' AND q.addressed_to = 'coordinator'
-			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
+			AND q.created_at <= ?9 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
 		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
-			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?9)
 		OR EXISTS (SELECT 1 FROM questions q JOIN runs r ON r.id = q.run_id
-			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?13 AND r.status = 'open'
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?10 AND r.status = 'open'
 			AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id))
 		OR EXISTS (SELECT 1 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
 			WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open')
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
-		OR EXISTS (SELECT 1 FROM account_group_cooldowns WHERE until <= ?2)
-		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
-		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
-		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
-		OR EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
-			SELECT 1 FROM vault_mask_read_contexts r
-			WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= ?8)))`
+		OR EXISTS (SELECT 1 FROM account_group_cooldowns WHERE until <= ?2)`
 
 	var work bool
 	err := s.readDB.QueryRowContext(ctx, query,
@@ -1737,9 +1731,6 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-StopTimeout.Milliseconds(),
 		now-StallAfter.Milliseconds(),
 		MaxDuration.Milliseconds(),
-		now-ReceiptRetention.Milliseconds(),
-		ReceiptKeep,
-		now-ItemRetention.Milliseconds(),
 		now-UnknownTimeout.Milliseconds(),
 		now-ZombieNoProgressAfter.Milliseconds(),
 		now-WorkerErrorFirstProgress.Milliseconds(),
@@ -1949,29 +1940,12 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 	return nil
 }
 
-func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
+func reapCooldowns(ctx context.Context, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
 	}
 	if _, err := q.DeleteExpiredGroupCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended group cooldowns: %w", err)
-	}
-
-	if _, err := q.DeleteReceiptsBefore(ctx, now-ReceiptRetention.Milliseconds()); err != nil {
-		return fmt.Errorf("dropping old receipts: %w", err)
-	}
-
-	if _, err := q.TrimReceipts(ctx, ReceiptKeep); err != nil {
-		return fmt.Errorf("trimming receipts: %w", err)
-	}
-
-	settledBefore := now - ItemRetention.Milliseconds()
-	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: settledBefore, Valid: true}); err != nil {
-		return fmt.Errorf("dropping old transcript items: %w", err)
-	}
-
-	if s.destroyUnusedMaskVersions != nil {
-		return s.destroyUnusedMaskVersions(ctx, tx, settledBefore)
 	}
 
 	return nil

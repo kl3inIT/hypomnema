@@ -491,8 +491,20 @@ func TestPendingReadsReturnWhatTheRowsSay(t *testing.T) {
 
 			assert.Equal(t, exp.succeeded, ids)
 
-			deleted, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: readsCutoff, Valid: true})
+			old, err := q.ListDispatchesWithOldItems(ctx,
+				store.ListDispatchesWithOldItemsParams{SettledBefore: readsCutoff, Lim: -1})
 			require.NoError(t, err)
+
+			var deleted int64
+
+			for _, id := range old {
+				n, err := q.DeleteOldDispatchItems(ctx,
+					store.DeleteOldDispatchItemsParams{DispatchID: id, SettledBefore: readsCutoff, Lim: -1})
+				require.NoError(t, err)
+
+				deleted += n
+			}
+
 			assert.Equal(t, int64(exp.itemsOld), deleted)
 
 			var left int
@@ -530,34 +542,11 @@ func pendingReadPlans(ctx context.Context, t *testing.T, db *sql.DB) map[string]
 	_, err = q.SucceededTasksOfOpenRuns(ctx)
 	plan("succeeded", err)
 
-	// The plan of the delete, without deleting.
-	tx, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err)
-
-	defer func() { _ = tx.Rollback() }()
-
-	_, err = store.New(&execRecorder{tx: tx, recorder: recorder}).DeleteDispatchItemsSettledBefore(ctx,
-		sql.NullInt64{Int64: readsCutoff, Valid: true})
-	require.NoError(t, err)
-	require.NoError(t, tx.Rollback())
-
-	plans["clean-up"] = queryPlan(ctx, t, db, recorder.query, recorder.args...)
+	_, err = q.ListDispatchesWithOldItems(ctx,
+		store.ListDispatchesWithOldItemsParams{SettledBefore: readsCutoff, Lim: HousekeepDispatches})
+	plan("clean-up", err)
 
 	return plans
-}
-
-// execRecorder runs statements in a transaction and keeps the last one in a queryRecorder.
-type execRecorder struct {
-	store.DBTX
-
-	tx       *sql.Tx
-	recorder *queryRecorder
-}
-
-func (r *execRecorder) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	r.recorder.query, r.recorder.args = query, args
-
-	return r.tx.ExecContext(ctx, query, args...)
 }
 
 // Scenario: issue #1619. Each read finds its rows by an index that holds only them, with and without the statistics
@@ -634,7 +623,7 @@ func TestPendingReadsUseTheirIndexes(t *testing.T) {
 			assert.Contains(t, plans["succeeded"], "SEARCH t USING INDEX tasks_run_status (run_id=? AND status=?)",
 				plans["succeeded"])
 
-			assert.Contains(t, plans["clean-up"], "SEARCH d USING COVERING INDEX dispatches_settled (settled_at<?)",
+			assert.Contains(t, plans["clean-up"], "SEARCH dispatches USING INDEX dispatches_items_kept (settled_at<?)",
 				plans["clean-up"])
 			assert.NotContains(t, lines("clean-up"), "SCAN d", plans["clean-up"])
 

@@ -567,6 +567,7 @@ type Dispatch struct {
 	MemoryMaxBytes      sql.NullInt64
 	LeftModel           string
 	LeftReason          string
+	ItemsDroppedAt      sql.NullInt64
 }
 
 type DispatchCheckpoint struct {

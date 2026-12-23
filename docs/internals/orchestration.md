@@ -18,6 +18,15 @@ worker itself.
   `ListAccounts`, which the gateway asks on every pick, `ListNodes`, profile availability and a refused login name
   their parts to `loadParts`. A part not named reads as empty, not as an error: a reader that starts to use another
   part names it, and `placement_parts_test.go` pins the statements of each.
+- **The retention clean-up is not the reaper's (`Service.HousekeepLoop`, issue #2921).** `Reap` runs on every wake, so it
+  looks only for what is urgent, ended cooldowns included: its delete is what makes ending a rest by hand answer
+  `ErrCooldownChanged`. Old and surplus receipts, the transcript items of Dispatches settled 30 days ago and unused mask
+  versions go in a loop of their own, a minute after the start and ten minutes after each pass, in short transactions
+  with a random pause between two (`limits.go`, `Housekeep*`). Between passes the receipts may exceed `ReceiptKeep`.
+- **`dispatches.items_dropped_at` marks a cleaned Dispatch.** The clean-up sets it in the transaction that finds no item
+  left, and reads only the Dispatches without it (partial index `dispatches_items_kept`), so a pass does not grow with
+  the history. The trigger `dispatch_items_undo_dropped` clears it for any item written later. A migration that rebuilds
+  `dispatches` or `dispatch_items` makes the index and the trigger again.
 - **Facade over domain stores.** A domain whose writes do not span other tables lives in its own `*store` package under
   `internal/controlplane/orchestration/` (`alertingstore`, `channelstore`, `githubstore`, `inboxstore`, `meetingstore`,
   `memorystore`, `profilestore`, `routinestore`, `userstore`) and is reached through accessors on
@@ -66,7 +75,7 @@ worker itself.
   `(dispatch_id, epoch, state)` so a stale node or reconnected old lease cannot overwrite newer state.
 - **Transcript exception.** Transcript items are accepted from the Dispatch's node at any epoch and in any state because
   trailing journal lines arrive after settlement. Items are keyed by journal line number and mutate no orchestration
-  state; duplicate line numbers are ignored.
+  state; duplicate line numbers are ignored. One that comes after the clean-up is kept until the next pass.
 - **Leases and reaping.** Claiming a Dispatch takes a lease renewed by heartbeats. A reaper expires stale leases and
   transitions lost Dispatches to unknown states rather than assuming exit.
 - **Idempotency receipts.** Mutations from clients, channels, or nodes carry a request key stored with a payload hash.

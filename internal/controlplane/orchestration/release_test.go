@@ -52,7 +52,7 @@ func (w *world) lease(d Dispatch) time.Time {
 func (w *world) trimReceipts() {
 	w.t.Helper()
 
-	_, err := store.New(w.db).TrimReceipts(w.t.Context(), 0)
+	_, err := w.s.trimReceipts(w.t.Context(), 0)
 	require.NoError(w.t, err)
 }
 
@@ -453,7 +453,8 @@ func TestARepeatedReattachAfterAnotherLostLeaseRestoresTheDispatch(t *testing.T)
 			require.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
 
 			if !tc.receipt {
-				_, err := store.New(w.db).DeleteReceiptsBefore(t.Context(), w.clock.now.UnixMilli()+1)
+				_, err := store.New(w.db).DeleteReceiptsBefore(t.Context(),
+					store.DeleteReceiptsBeforeParams{CreatedBefore: w.clock.now.UnixMilli() + 1, Lim: -1})
 				require.NoError(t, err)
 			}
 
