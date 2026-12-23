@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Pencil } from "lucide-react"
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useRef, useState } from "react"
 
 import "@/api/client"
 import {
@@ -34,49 +34,59 @@ export function RoleRoutingEditor() {
   const [open, setOpen] = useState(false)
   // draft is null until the document is edited.
   const [draft, setDraft] = useState<string | null>(null)
+  // typed is draft as the answer to a save finds it: what was typed after the send is not saved.
+  const typed = useRef<string | null>(null)
   const [asking, setAsking] = useState(false)
   const queryClient = useQueryClient()
   const stored = useQuery({
     ...getRoleRoutingOptions(),
     enabled: open,
-    // Read once each time the sheet opens, never again under an edit.
-    gcTime: 0,
+    // Not read again under an edit; opening the sheet drops this read for a new one.
     staleTime: Infinity,
   })
   const save = useMutation({
     mutationFn: async (source: string) => {
       await putRoleRouting({ body: { source } })
     },
-    onSuccess: async () => {
-      close()
+    onSuccess: async (_, sent) => {
+      if (typed.current === sent) close()
+      else queryClient.setQueryData(getRoleRoutingQueryKey(), { source: sent })
       said("Saved role routing")
-      await Promise.all(
-        [getRoleRoutingQueryKey(), getRoleRoutingChainsQueryKey()].map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey }),
-        ),
-      )
+      await queryClient.invalidateQueries({ queryKey: getRoleRoutingChainsQueryKey() })
     },
   })
   const source = stored.data?.source
   const dirty = draft !== null && draft !== source
   const guard = useUnsavedGuard(dirty)
 
+  function edit(next: string | null) {
+    typed.current = next
+    setDraft(next)
+  }
+
+  function show() {
+    // A save replaces the whole document: an earlier read would undo a change made since.
+    queryClient.removeQueries({ queryKey: getRoleRoutingQueryKey() })
+    setOpen(true)
+  }
+
   function close() {
     setOpen(false)
-    setDraft(null)
+    edit(null)
     save.reset()
   }
 
   return (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button type="button" variant="outline" size="sm" onClick={show}>
         <Pencil data-icon="inline-start" />
         Edit routing
       </Button>
       <Sheet
         open={open}
         onOpenChange={(next) => {
-          if (next) return
+          // Closing forgets the save under way, and a second one could then run beside it.
+          if (next || save.isPending) return
           if (dirty) setAsking(true)
           else close()
         }}
@@ -100,8 +110,9 @@ export function RoleRoutingEditor() {
                   label="Role routing (YAML)"
                   value={draft ?? source}
                   onChange={(next) => {
-                    save.reset()
-                    setDraft(next)
+                    // reset drops the pending state too.
+                    if (!save.isPending) save.reset()
+                    edit(next)
                   }}
                 />
               </Suspense>
@@ -112,6 +123,7 @@ export function RoleRoutingEditor() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={save.isPending}
                 onClick={() => (dirty ? setAsking(true) : close())}
               >
                 Cancel

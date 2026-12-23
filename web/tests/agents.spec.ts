@@ -816,10 +816,13 @@ test("a role's chain is edited as YAML from the agent's page", async ({ page }, 
     - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
 `
   const put: string[] = []
-  await page.route("**/api/v1/role-routing", (route) => {
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route("**/api/v1/role-routing", async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: { source } })
     source = (route.request().postDataJSON() as { source: string }).source
     put.push(source)
+    await held
     return route.fulfill({ status: 204 })
   })
   await page.goto("/settings/agents/architect")
@@ -840,10 +843,30 @@ test("a role's chain is edited as YAML from the agent's page", async ({ page }, 
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
   await shot(page, "agent-routing-edit")
 
-  await sheet.getByRole("button", { name: "Save routing" }).click()
-  await expect(page.getByRole("heading", { name: "Role routing", exact: true })).toHaveCount(0)
+  // Typed while the save is under way: no second save and no close until it answers, and then what was typed since
+  // is still there, unsaved.
+  const save = sheet.getByRole("button", { name: /Save routing/ })
+  await save.click()
+  await sheet.locator(".view-lines").click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.insertText("# then free")
+  await expect(sheet.locator(".view-lines")).toContainText("then free")
+  await page.keyboard.press("Escape")
+  await expect(save).toBeDisabled()
+  await expect(sheet.getByRole("button", { name: "Cancel" })).toBeDisabled()
+  await shot(page, "agent-routing-saving")
   expect(put).toHaveLength(1)
   expect(put[0]).toContain("model: team-fast")
+
+  answer()
+  await expect(save).toBeEnabled()
+  await expect(sheet.locator(".view-lines")).toContainText("then free")
+  await shot(page, "agent-routing-unsaved")
+
+  await save.click()
+  await expect(page.getByRole("heading", { name: "Role routing", exact: true })).toHaveCount(0)
+  expect(put).toHaveLength(2)
+  expect(put[1]).toContain("# then free")
 })
 
 // Scenario: the owner makes a new agent on Codex.
