@@ -1441,6 +1441,40 @@ test("the owner turns review comments on merge requests on", async ({ page }) =>
   expect(calls).toEqual(["PUT /repos/app"])
 })
 
+// Scenario (issue #2930): the Add dialog offers review comments once the typed address is a GitLab repository's, off by
+// default, and not for a GitHub one; turned on, it is saved with the new repository.
+test("the owner adds a GitLab repository with review comments on", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/settings/repositories")
+  await page.getByRole("button", { name: "Add repository" }).click()
+
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", { name: "Review comments on merge requests" })
+  const status = dialog.getByRole("group", { name: "Review commit status" })
+  await dialog.getByLabel("Repository").fill("https://github.com/team/app")
+  await status.scrollIntoViewIfNeeded()
+  await expect(toggle).toHaveCount(0)
+  await shot(page, "repositories-add-review-comments-github")
+
+  await dialog.getByLabel("Repository").fill("https://git.company.example/team/app.git")
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-add-review-comments-off")
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await shot(page, "repositories-add-review-comments-on")
+  await dialog.getByRole("button", { name: "Add", exact: true }).click()
+
+  await expect(page.locator("[data-slot=item]")).toContainText("Review comments on")
+  expect(calls).toEqual(["PUT /repos/app"])
+})
+
 // Scenario (issue #2510): the owner turns on, for a GitHub repository, auto-merge of pull requests no worker made once
 // their latest push is reviewed correct. It is off by default; the Edit dialog shows it beside the review commit status,
 // and once saved the row says it is on.
