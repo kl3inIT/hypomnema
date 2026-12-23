@@ -218,7 +218,7 @@ func TestRetiredVaultVersionsMaskUntilTheLastChatIsGone(t *testing.T) {
 			for i, chat := range chats {
 				_, err := a.svc.DeleteChat(ctx, chat.ID)
 				require.NoError(t, err)
-				_, err = a.svc.Reap(ctx)
+				err = a.svc.Housekeep(ctx)
 				require.NoError(t, err)
 				if i == 0 {
 					assertMask("***")
@@ -302,7 +302,7 @@ func TestRetiredVaultVersionsMaskUntilTheLastRoutineRunIsGone(t *testing.T) {
 
 			_, err = a.svc.Routines().DeleteRoutine(ctx, routine.ID)
 			require.NoError(t, err)
-			_, err = a.svc.Reap(ctx)
+			err = a.svc.Housekeep(ctx)
 			require.NoError(t, err)
 
 			assertMask(old)

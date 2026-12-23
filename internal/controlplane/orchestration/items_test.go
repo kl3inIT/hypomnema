@@ -146,14 +146,14 @@ func TestATranscriptOutlivesTheWorkerAndIsDroppedLater(t *testing.T) {
 	require.NoError(t, err)
 
 	w.advance(ItemRetention - time.Second)
-	w.reap()
+	w.housekeep()
 
 	page, err := w.s.ListItems(ctx, d.ID, 0, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1)
 
 	w.advance(2 * time.Second)
-	w.reap()
+	w.housekeep()
 
 	page, err = w.s.ListItems(ctx, d.ID, 0, 0, 0)
 	require.NoError(t, err)
