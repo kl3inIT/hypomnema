@@ -340,14 +340,33 @@ SELECT * FROM receipts WHERE caller = @caller AND request_id = @request_id;
 INSERT INTO receipts (caller, request_id, method, payload_hash, response, created_at)
 VALUES (@caller, @request_id, @method, @payload_hash, @response, @now);
 
--- name: DeleteReceiptsBefore :execrows
-DELETE FROM receipts WHERE created_at < @created_before;
+-- name: HasReceiptsBefore :one
+SELECT CAST(EXISTS (SELECT 1 FROM receipts WHERE created_at < @created_before) AS INTEGER) AS found;
 
--- name: TrimReceipts :execrows
+-- name: DeleteReceiptsBefore :execrows
+DELETE FROM receipts WHERE rowid IN (
+    SELECT rowid FROM receipts r WHERE r.created_at < @created_before ORDER BY r.created_at, rowid LIMIT @lim);
+
+-- name: NewestReceiptToTrim :one
 -- An ask's receipt is kept until the retention drops it: it links a question asked again after a reattach to the one
 -- kept (issue #1553).
+SELECT caller, request_id, created_at FROM receipts WHERE method <> 'ask'
+ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET @keep;
+
+-- name: TrimReceipts :execrows
+-- The receipts up to the one NewestReceiptToTrim read, itself included. They stay the ones to drop whatever was written
+-- since: a new receipt only adds to those newer than them.
 DELETE FROM receipts WHERE rowid IN (
-    SELECT rowid FROM receipts WHERE method <> 'ask' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET @keep);
+    SELECT rowid FROM receipts r
+    WHERE r.method <> 'ask' AND r.created_at <= @created_at AND (r.created_at < @created_at OR rowid <= (
+        SELECT rowid FROM receipts n WHERE n.caller = @caller AND n.request_id = @request_id))
+    ORDER BY r.created_at, rowid LIMIT @lim);
+
+-- name: HasUnusedMaskVersions :one
+SELECT CAST(EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
+    SELECT 1 FROM vault_mask_read_contexts r
+    WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= CAST(@settled_before AS INTEGER))
+)) AS INTEGER) AS found;
 
 -- name: RecordEffect :execrows
 -- An intent is inserted; a done either completes the intent with the same seq or is inserted on its own.
