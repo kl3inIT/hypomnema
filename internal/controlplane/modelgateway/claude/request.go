@@ -130,13 +130,30 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 		body["tools"] = tools
 	}
 
-	if choice := convertToolChoice(in.ToolChoice, in.ParallelToolCalls, len(names) > 0); choice != nil {
+	_, hasTools := body["tools"]
+	if choice := convertToolChoice(in.ToolChoice, in.ParallelToolCalls, hasTools); choice != nil {
 		body["tool_choice"] = choice
 	}
 
-	applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
-	applyBlockBinding(body, opt.Model, in.Thinking.BlockBinding)
+	downgradeForcedChoice(body, opt.Model)
+	// A choice still forced is one the model takes, but not beside thinking.
+	forced := forcesTool(body)
+
+	if !forced {
+		applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
+		applyBlockBinding(body, opt.Model, in.Thinking.BlockBinding)
+
+		// Another vendor's Messages API is sent no beta header, without which the field is refused.
+		if !opt.Plain {
+			defaultBlockBinding(body, opt.Model)
+		}
+	}
+
 	applyResponseFormat(body, opt.Model, in.ResponseFormat, in.OutputConfig)
+
+	if forced {
+		dropEffort(body)
+	}
 
 	if supportsSampling(opt.Model) {
 		if in.Temperature != nil {
@@ -246,9 +263,10 @@ func SupportsJSONSchema(model string) bool {
 	switch model {
 	case "claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-5-5",
 		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6",
-		"claude-sonnet-5", "claude-sonnet-5-5",
+		"claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6",
 		"claude-opus-4-5", "claude-opus-4-5-20251101", "claude-opus-4-6", "claude-opus-4-6-20260205",
 		"claude-opus-4-7", "claude-opus-4-7-20260416", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
+		"claude-opus-5-6",
 		"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2":
 		return true
 	default:

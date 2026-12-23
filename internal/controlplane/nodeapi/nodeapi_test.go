@@ -312,12 +312,15 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 		return []string{"web_fetch", "tools of " + dispatchID}
 	})
 
+	p.api.WithListedTools(func(context.Context, string, string) *int { return new(7) })
+
 	conn := p.connect()
 	task := p.task()
 
 	var offer nodeproto.Offer
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, task.ID, offer.TaskID)
+	assert.Nil(t, offer.ListedTools, "only an omp worker's prompt reads it")
 	assert.Equal(t, []string{"web_fetch", "tools of " + offer.DispatchID}, offer.Tools)
 	assert.Equal(t, offer.AgentKey, <-keyed, "the tools are read with the key the offer carries")
 

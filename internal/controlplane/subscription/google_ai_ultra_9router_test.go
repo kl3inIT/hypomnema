@@ -145,7 +145,9 @@ func TestGoogleAIUltra9RouterReconsentSetsLoginHintOnMissingRefreshOrScope(t *te
 					resp["refresh_token"] = "rt-ok"
 					resp["scope"] = "openid email profile " + subscription.GoogleAIUltraQuotaScope
 				}
-				_ = json.NewEncoder(w).Encode(resp)
+				if err := json.NewEncoder(w).Encode(resp); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer google.Close()
 
@@ -235,13 +237,15 @@ func TestGoogleAIUltra9RouterSignInVerificationRefresh(t *testing.T) {
 			"exp":   time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC).Unix(),
 			"nonce": nonce,
 		})
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "exchange-access",
 			"refresh_token": "exchange-refresh",
 			"id_token":      idToken,
 			"scope":         "openid email profile " + subscription.GoogleAIUltraQuotaScope,
 			"expires_in":    3600,
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer google.Close()
 

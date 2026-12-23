@@ -1330,7 +1330,10 @@ func TestClassifyError(t *testing.T) {
 // same worker (9router-go TestStreamPromptDrainsQueuedNotifications).
 func TestStreamPromptDrainsQueuedNotifications(t *testing.T) {
 	c := newPipeClient(t, func(id json.RawMessage, prompt string) string {
-		b, _ := json.Marshal(prompt)
+		b, err := json.Marshal(prompt)
+		if err != nil {
+			t.Error(err)
+		}
 
 		var sb strings.Builder
 

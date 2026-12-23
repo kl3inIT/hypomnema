@@ -189,6 +189,39 @@ func applyBlockBinding(body item, model string, binding json.RawMessage) {
 	body["thinking"] = thinking
 }
 
+// defaultBlockBinding asks Opus 5.6 and Sonnet 5.6 to drop the thinking blocks bound to a prefix that has changed,
+// where the API's own default is a 400 (issue #2890; Anthropic, preserved thinking, prefix checks). pi asks the same
+// for every request to them (pi-ai 1.11.0 anthropic-messages.js:1108-1115). A caller's own value stays; so does
+// thinking that is not adaptive, which takes no block_binding. BuildWire adds the beta from the body.
+func defaultBlockBinding(body item, model string) {
+	if !isClaude56Model(model) {
+		return
+	}
+
+	thinking, ok := body["thinking"].(item)
+	if !ok {
+		if body["thinking"] != nil {
+			return
+		}
+
+		thinking = item{"type": "adaptive"}
+	}
+
+	if stringAt(thinking, "type") != "adaptive" || !unset(thinking["block_binding"]) {
+		return
+	}
+
+	thinking["block_binding"] = item{"prefix_mismatch_behavior": "drop_block"}
+	body["thinking"] = thinking
+}
+
+// unset reports whether a field is missing or null.
+func unset(v any) bool {
+	raw, isRaw := v.(json.RawMessage)
+
+	return v == nil || isRaw && (len(raw) == 0 || string(raw) == "null")
+}
+
 // countDropped counts the thinking_dropped entries of an answer's input_transformations.
 func countDropped(transformations json.RawMessage) int64 {
 	var list []struct {

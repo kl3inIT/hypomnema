@@ -81,9 +81,11 @@ func TestAForkReviewRefreshesReadOnlyGHTokenNeverLogged(t *testing.T) {
 			}
 
 			n := calls.Add(1)
-			_ = json.NewEncoder(w).Encode(agenttool.GitHubToken{
+			if err := json.NewEncoder(w).Encode(agenttool.GitHubToken{
 				Token: fmt.Sprintf("%s%d", secretPrefix, n), ExpiresAt: time.Now().Add(time.Hour),
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		}))
 		t.Cleanup(server.Close)
 

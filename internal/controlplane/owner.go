@@ -342,13 +342,11 @@ func resources(r orchestration.Resources) string {
 func (o *owner) nodeTokens(ctx context.Context, args []string) error {
 	switch {
 	case len(args) == 3 && args[0] == "add":
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 3
 		n, err := o.node(ctx, args[1])
 		if err != nil {
 			return err
 		}
 
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 3
 		t, secret, err := o.svc.AddNodeToken(ctx, n.ID, args[2])
 		if err != nil {
 			return err
@@ -359,7 +357,6 @@ func (o *owner) nodeTokens(ctx context.Context, args []string) error {
 
 		return nil
 	case len(args) == 2 && args[0] == "list":
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 2
 		n, err := o.node(ctx, args[1])
 		if err != nil {
 			return err
@@ -385,7 +382,6 @@ func (o *owner) nodeTokens(ctx context.Context, args []string) error {
 
 		return nil
 	case len(args) == 2 && args[0] == "revoke":
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 2
 		id := args[1]
 		if err := o.svc.RevokeNodeToken(ctx, id); err != nil {
 			return err

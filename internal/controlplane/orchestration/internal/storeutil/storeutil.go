@@ -14,6 +14,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // Write runs fn in one transaction and calls signal after a commit that
@@ -37,21 +38,21 @@ func WriteTx(
 	ctx context.Context, db *sql.DB, clock platform.Clock, signal func(),
 	fn func(tx *sql.Tx, q *store.Queries, now int64) error,
 ) error {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	before, err := totalChanges(ctx, tx)
+	before, err := totalChanges(ctx, tx.Tx)
 	if err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 
-	if err := fn(tx, store.New(tx), clock.Now().UnixMilli()); err != nil {
+	if err := fn(tx.Tx, store.New(tx.Tx), clock.Now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 
-	after, err := totalChanges(ctx, tx)
+	after, err := totalChanges(ctx, tx.Tx)
 	if err != nil {
 		return errors.Join(err, tx.Rollback())
 	}

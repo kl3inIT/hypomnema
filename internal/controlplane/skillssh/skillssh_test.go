@@ -39,7 +39,9 @@ func directory(t *testing.T, answers map[string][]hit, audits string) (*Client, 
 				return
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]any{"skills": answers[q]})
+			if err := json.NewEncoder(w).Encode(map[string]any{"skills": answers[q]}); err != nil {
+				t.Error(err)
+			}
 		case "/tele/audit":
 			assert.Equal(t, "o/r", r.URL.Query().Get("source"))
 			_, _ = w.Write([]byte(audits))

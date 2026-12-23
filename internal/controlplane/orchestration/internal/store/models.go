@@ -1396,6 +1396,11 @@ type RestartBoot struct {
 	At int64
 }
 
+type ReviewBodySnapshot struct {
+	TaskID     string
+	BodySha256 sql.NullString
+}
+
 type ReviewFinding struct {
 	PullRequest string
 	ID          string
@@ -1417,6 +1422,7 @@ type ReviewHead struct {
 	PullRequest string
 	Head        string
 	ObservedAt  int64
+	BodySha256  sql.NullString
 }
 
 type ReviewRound struct {

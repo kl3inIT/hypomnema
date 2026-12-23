@@ -151,6 +151,10 @@ func (c *observeConn) ExecContext(ctx context.Context, query string, args []driv
 		return nil, driver.ErrSkip
 	}
 
+	if c.onQuery != nil {
+		c.onQuery(query)
+	}
+
 	return ec.ExecContext(ctx, query, args)
 }
 
@@ -198,6 +202,10 @@ func (s *observeStmt) Query(args []driver.Value) (driver.Rows, error) {
 }
 
 func (s *observeStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	if s.onQuery != nil {
+		s.onQuery(s.query)
+	}
+
 	if ec, ok := s.inner.(driver.StmtExecContext); ok {
 		return ec.ExecContext(ctx, args)
 	}

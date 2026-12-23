@@ -53,20 +53,28 @@ type coordinatorSyncHandler interface {
 	Report(ctx context.Context, rep selfupdate.CoordinatorSyncReport)
 }
 
+// writeControl logs a failed write: the status is already sent, so the caller cannot be told.
+func writeControl(ctx context.Context, w http.ResponseWriter, v any, logger *slog.Logger) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		logger.ErrorContext(ctx, "writing a control answer failed", slog.String("event", "controlplane.control.failed"),
+			slog.String("error", err.Error()))
+	}
+}
+
 // serveControl handles requests on the open control socket until ctx ends.
 func serveControl(ctx context.Context, ln net.Listener, working func() []string, calls, renders func() int,
 	begin func(mark func() error) error, coordSync coordinatorSyncHandler, logger *slog.Logger,
 ) {
 	dir := filepath.Dir(ln.Addr().String())
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+selfupdate.PathTurns, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET "+selfupdate.PathTurns, func(w http.ResponseWriter, r *http.Request) {
 		chats := working()
 		if chats == nil {
 			chats = []string{}
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(selfupdate.Turns{Chats: chats, ToolCalls: calls(), Renders: renders()})
+		writeControl(r.Context(), w, selfupdate.Turns{Chats: chats, ToolCalls: calls(), Renders: renders()}, logger)
 	})
 
 	// The update names itself here, under the lock of pi's starts (coordinator BeginUpdate): no pi starts after.
@@ -104,7 +112,7 @@ func serveControl(ctx context.Context, ln net.Listener, working func() []string,
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(target)
+			writeControl(r.Context(), w, target, logger)
 		})
 
 		mux.HandleFunc("POST "+selfupdate.PathCoordinatorSync, func(w http.ResponseWriter, r *http.Request) {

@@ -314,3 +314,123 @@ func TestADatedSnapshotDoesNotTakeAnotherSnapshotsThinking(t *testing.T) {
 	assert.Equal(t, map[string]any{"type": "thinking", "thinking": "new", "signature": "newer-sig"}, blocks[0])
 	assert.Equal(t, "text", blocks[1]["type"])
 }
+
+const bindingBeta = "thinking-binding-controls-2026-08-01"
+
+// Scenario: a Bot on Opus 5.6 or Sonnet 5.6 changes its history. Those models refuse a changed prefix with a 400, so
+// the chat route asks Claude to drop the thinking blocks it can no longer check, whatever reasoning pi asked for. A
+// caller's own block_binding wins, and other models are sent what they were before (issue #2890).
+func TestAChatOn56DropsThinkingBoundToAnotherPrefix(t *testing.T) {
+	t.Parallel()
+
+	drop := map[string]any{"prefix_mismatch_behavior": "drop_block"}
+
+	for _, tc := range []struct {
+		name, model, fields string
+		want                any
+	}{
+		{"opus, no reasoning asked", "claude-opus-5-6", ``, drop},
+		{"sonnet, no reasoning asked", "claude-sonnet-5-6", ``, drop},
+		{"opus, reasoning asked", "claude-opus-5-6", `,"reasoning_effort":"high"`, drop},
+		{"sonnet, reasoning asked", "claude-sonnet-5-6", `,"reasoning_effort":"high"`, drop},
+		{"a null binding is none", "claude-opus-5-6", `,"thinking":{"block_binding":null}`, drop},
+		{"opus, the caller's own", "claude-opus-5-6",
+			`,"thinking":{"block_binding":{"prefix_mismatch_behavior":"error"}}`,
+			map[string]any{"prefix_mismatch_behavior": "error"}},
+		{"sonnet, the caller's own", "claude-sonnet-5-6",
+			`,"thinking":{"block_binding":{"prefix_mismatch_behavior":"error"}}`,
+			map[string]any{"prefix_mismatch_behavior": "error"}},
+		{"opus 5.5 is left as it was", "claude-opus-5-5", `,"reasoning_effort":"high"`, nil},
+		{"sonnet 5.5 is left as it was", "claude-sonnet-5-5", `,"reasoning_effort":"high"`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			built, err := claude.BuildRequest(
+				[]byte(`{"model":"m","messages":[{"role":"user","content":"go"}]`+tc.fields+`}`),
+				claude.Options{Model: tc.model, Token: "tok"})
+			require.NoError(t, err)
+
+			thinking, _ := decode(t, built)["thinking"].(map[string]any)
+			assert.Equal(t, tc.want, thinking["block_binding"])
+
+			if tc.want != nil {
+				assert.Equal(t, "adaptive", thinking["type"])
+				assert.Contains(t, built.Wire.Headers["Anthropic-Beta"], bindingBeta)
+			}
+		})
+	}
+}
+
+// Scenario: another Messages API (OpenCode Go) serves the model. The gateway sends it no beta header, without which
+// block_binding is refused, so it adds none (issue #2890).
+func TestAPlainRequestGetsNoBlockBinding(t *testing.T) {
+	t.Parallel()
+
+	built, err := claude.BuildRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"go"}]}`),
+		claude.Options{Model: "claude-opus-5-6", Plain: true})
+	require.NoError(t, err)
+	assert.NotContains(t, string(built.Body), "block_binding")
+}
+
+// Scenario: pi speaks Messages to the gateway for a Bot without fallbacks. On 5.6 its body gets the same default as
+// the chat route's; a caller's own value, a thinking mode that refuses block_binding, another model, a count of
+// tokens and Claude Code's own body are passed as they came (issue #2890).
+func TestAMessagesRequestOn56DropsThinkingBoundToAnotherPrefix(t *testing.T) {
+	t.Parallel()
+
+	const dropped = `{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`
+
+	bot := claude.PassOptions{Token: "tok", Disguise: true}
+
+	for _, tc := range []struct {
+		name, model, thinking string
+		opt                   claude.PassOptions
+		want                  string
+	}{
+		{"opus, no thinking field", "claude-opus-5-6", ``, bot, dropped},
+		{"sonnet, no thinking field", "claude-sonnet-5-6", ``, bot, dropped},
+		{"opus, adaptive", "claude-opus-5-6", `{"type":"adaptive","display":"summarized"}`, bot,
+			`{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`},
+		{"sonnet, a null binding is none", "claude-sonnet-5-6", `{"type":"adaptive","block_binding":null}`, bot, dropped},
+		{"opus, the caller's own", "claude-opus-5-6",
+			`{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"error"}}`, bot,
+			`{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"error"}}`},
+		{"sonnet, the caller's own", "claude-sonnet-5-6",
+			`{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"error"}}`, bot,
+			`{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"error"}}`},
+		{"disabled becomes adaptive, and so takes the binding", "claude-opus-5-6", `{"type":"disabled"}`, bot,
+			`{"type":"adaptive","display":"omitted","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`},
+		{"a budget", "claude-opus-5-6", `{"type":"enabled","budget_tokens":2048}`, bot,
+			`{"type":"enabled","budget_tokens":2048}`},
+		{"opus 5.5", "claude-opus-5-5", `{"type":"adaptive"}`, bot, `{"type":"adaptive"}`},
+		{"a count of tokens", "claude-opus-5-6", `{"type":"adaptive"}`,
+			claude.PassOptions{Token: "tok", CountTokens: true}, `{"type":"adaptive"}`},
+		{"Claude Code", "claude-opus-5-6", `{"type":"adaptive"}`, claude.PassOptions{Token: "tok"}, `{"type":"adaptive"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			raw := `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"go"}]`
+			if tc.thinking != "" {
+				raw += `,"thinking":` + tc.thinking
+			}
+
+			opt := tc.opt
+			opt.Model = tc.model
+
+			passed, err := claude.PassThrough([]byte(raw+`}`), opt)
+			require.NoError(t, err)
+
+			var body struct {
+				Thinking json.RawMessage `json:"thinking"`
+			}
+			require.NoError(t, json.Unmarshal(passed.Body, &body))
+			require.JSONEq(t, tc.want, string(body.Thinking))
+
+			if tc.want == dropped {
+				assert.Contains(t, passed.Wire.Headers["Anthropic-Beta"], bindingBeta)
+			}
+		})
+	}
+}

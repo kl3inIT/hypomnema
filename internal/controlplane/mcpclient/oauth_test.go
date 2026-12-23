@@ -551,10 +551,12 @@ func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
 				})
 				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              "https://other.example/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 
 				return metaURL
@@ -571,10 +573,12 @@ func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              "https://other.example/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 
 				return metaURL
@@ -591,10 +595,12 @@ func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL,
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 
 				return metaURL
@@ -611,9 +617,11 @@ func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
 				})
 				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 
 				return metaURL
@@ -630,10 +638,12 @@ func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
 				})
 				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{"http://auth.example"},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 
 				return metaURL
@@ -699,10 +709,12 @@ func TestDiscoverRefusesNonHTTPSResourceMetadata(t *testing.T) {
 	mux.HandleFunc("GET /.well-known/", func(w http.ResponseWriter, _ *http.Request) {
 		wellKnownFetched.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"resource":              srv.URL + "/mcp",
 			"authorization_servers": []string{as.URL},
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
@@ -736,10 +748,12 @@ func TestDiscoverAcceptsResourceWithTrailingSlashDifference(t *testing.T) {
 	})
 	mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"resource":              srv.URL + "/mcp/",
 			"authorization_servers": []string{as.URL},
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
@@ -786,10 +800,12 @@ func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantFound: true,
@@ -810,10 +826,12 @@ func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantFound: true,
@@ -827,10 +845,12 @@ func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantFound: true,
@@ -854,10 +874,12 @@ func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantErr: "the server does not ask for a sign-in: it answered 200 to a request without one",
@@ -964,10 +986,12 @@ func TestDiscoverBoundsWholeDiscoveryRequests(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantReqs:     5,
@@ -995,10 +1019,12 @@ func TestDiscoverBoundsWholeDiscoveryRequests(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantReqs:     6,
@@ -1022,10 +1048,12 @@ func TestDiscoverBoundsWholeDiscoveryRequests(t *testing.T) {
 				})
 				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					if err := json.NewEncoder(w).Encode(map[string]any{
 						"resource":              baseURL + "/mcp",
 						"authorization_servers": []string{asURL},
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				})
 			},
 			wantReqs:     5,

@@ -96,7 +96,11 @@ func convertToolChoice(raw json.RawMessage, parallel *bool, hasTools bool) any {
 			c = item{"type": "auto"}
 		}
 
-		c["disable_parallel_tool_use"] = true
+		// A choice of none has no parallel calls to bar, and takes no such field.
+		if c["type"] != "none" {
+			c["disable_parallel_tool_use"] = true
+		}
+
 		choice = c
 	}
 

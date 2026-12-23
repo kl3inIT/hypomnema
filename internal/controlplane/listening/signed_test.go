@@ -392,11 +392,12 @@ func (x *xFake) handler() http.Handler {
 				}})
 			}
 
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"search_by_raw_query": map[string]any{
+			found := map[string]any{
 				"search_timeline": map[string]any{"timeline": map[string]any{"instructions": []any{
 					map[string]any{"entries": entries},
 				}}},
-			}}})
+			}
+			assert.NoError(x.t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"search_by_raw_query": found}}))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

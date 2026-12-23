@@ -3,6 +3,7 @@
 package agentclitest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -72,7 +73,7 @@ var build = sync.OnceValues(func() ([]byte, error) {
 
 	out := filepath.Join(dir, "fakecli.exe")
 	//nolint:gosec // the test's own fake
-	cmd := exec.Command("go", "build", "-o", out, ".")
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", out, ".")
 	cmd.Dir = filepath.Join(filepath.Dir(self), "fakecli")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 

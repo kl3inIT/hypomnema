@@ -56,6 +56,53 @@ func (s *Server) WorkerTools(ctx context.Context, dispatchID, key string) []stri
 	return s.standingTools(ctx, a)
 }
 
+// WorkerListedTools is how many tools a Dispatch's tools server is listed by
+// the control plane, on both its lists (PathTools, PathDeviceTools), which an
+// omp worker's prompt is written from (issue #2886); nil when it cannot be
+// read. Unlike WorkerTools it counts every tool listed, not those with a line
+// in the "Tools" block.
+func (s *Server) WorkerListedTools(ctx context.Context, dispatchID, key string) *int {
+	session, err := s.store.AgentSessionOf(ctx, key)
+	if err != nil {
+		s.logger.WarnContext(ctx, "the agent session of a dispatch could not be read",
+			slog.String("event", "agentapi.session_unknown"), slog.String("dispatch_id", dispatchID),
+			slog.String("error", err.Error()))
+
+		return nil
+	}
+
+	a := sessionAgent(session)
+
+	listed, err := s.narrowed(ctx, a, s.toolList(ctx, a, false))
+	if err != nil {
+		s.logger.WarnContext(ctx, "an agent's tool switches could not be read",
+			slog.String("event", "agentapi.switches_unknown"), slog.String("agent", a.name),
+			slog.String("error", err.Error()))
+
+		return nil
+	}
+
+	count := len(listed)
+
+	if s.device != nil {
+		switches, err := s.switchesOf(ctx, a)
+		if err != nil {
+			return nil
+		}
+
+		// As the phone's route lists them (deviceTools): none when it cannot list them.
+		if tools, err := s.device.Tools(ctx); err == nil && switches.AllowsAnyOf("phone") {
+			for _, t := range tools {
+				if switches.Allows(t.Name) {
+					count++
+				}
+			}
+		}
+	}
+
+	return &count
+}
+
 // BotTools are the names of the tools a Bot's pi gets in any chat, after the
 // Bot's switches: those of the Connections on its list, as pi lists them
 // whoever's turn it is (agent.offered).

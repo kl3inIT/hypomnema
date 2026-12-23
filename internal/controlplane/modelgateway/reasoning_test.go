@@ -114,3 +114,40 @@ func TestEveryAnthropicBetaLineIsForwarded(t *testing.T) {
 	assert.Contains(t, headers.Get("Anthropic-Beta"), "skills-2025-10-02")
 	assert.Contains(t, headers.Get("Anthropic-Beta"), "files-api-2025-04-14")
 }
+
+// Scenario: a Bot runs on Opus 5.6 or Sonnet 5.6 over either route pi speaks to the gateway. Claude is asked to drop
+// thinking bound to another prefix, with the beta that allows it, and the request is priced (issue #2890).
+func TestABotOnClaude56DropsStaleThinkingAndIsPriced(t *testing.T) {
+	t.Parallel()
+
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		for path, ask := range map[string]string{
+			"/v1/chat/completions": askClaude + `}`,
+			"/v1/messages":         `{"model":"sol","max_tokens":64,"messages":[{"role":"user","content":"hi"}],"stream":true}`,
+		} {
+			t.Run(model+path, func(t *testing.T) {
+				t.Parallel()
+
+				backend, got := claudeBackend(t, stream(claudeDropped...))
+				g := newClaudeGateway(t, backend, &accounts{})
+				_, err := g.svc.ApplyModel(t.Context(),
+					"name: sol\ntargets:\n  - {provider: claude-subscription, model: "+model+"}\n")
+				require.NoError(t, err)
+
+				status, _, body := g.send(t, path, ask, "Authorization", "Bearer "+g.key)
+				require.Equal(t, http.StatusOK, status, body)
+
+				headers, sent := got.last(t)
+				assert.Contains(t, headers.Get("Anthropic-Beta"), "thinking-binding-controls-2026-08-01")
+
+				var request struct {
+					Thinking json.RawMessage `json:"thinking"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(sent), &request))
+				assert.JSONEq(t, `{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`,
+					string(request.Thinking))
+				assert.Equal(t, model, g.lastUsage(t).PricedModel)
+			})
+		}
+	}
+}

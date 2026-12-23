@@ -717,13 +717,15 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 		reply := map[string]any{"kind": "t1", "data": map[string]any{
 			"author": "chi", "body": "Mình cũng bị, tổng đài hẹn 7 ngày mới hoàn tiền", "score": 40, "replies": "",
 		}}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 			{"kind": "t1", "data": map[string]any{
 				"author": "binh", "body": "Gọi tổng đài mãi không ai nghe", "score": 12,
 				"replies": map[string]any{"data": map[string]any{"children": []any{reply}}},
 			}},
 			{"kind": "t1", "data": map[string]any{"author": "[deleted]", "body": "[deleted]", "score": 99}},
-		}})
+		}}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]

@@ -126,6 +126,19 @@ func (sh *Shell) Read(p string) (string, bool) {
 	return text, ok
 }
 
+// WorktreeFile is the file p names to a tool that reads only inside the worktree, such as publish_pr_body: a relative
+// path is the worktree's, whatever directory the shell is in, and one outside it is not read.
+func (sh *Shell) WorktreeFile(p string) (string, bool) {
+	p = sh.toolPath(p)
+	if !strings.HasPrefix(p, sh.Dir+"/") {
+		return "", false
+	}
+
+	text, ok := sh.fs[p]
+
+	return text, ok
+}
+
 // Fields splits a command into words, quotes taken off.
 func Fields(s string) []string { return fields(s) }
 

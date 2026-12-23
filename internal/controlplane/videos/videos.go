@@ -35,6 +35,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // The states of a revision (issue #818, row 1).
@@ -1014,12 +1015,12 @@ func (s *Service) progressOf(id string, rev int) *Progress {
 
 // write runs fn in one transaction.
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	if err := fn(store.New(tx), s.cfg.Clock.Now().UnixMilli()); err != nil {
+	if err := fn(store.New(tx.Tx), s.cfg.Clock.Now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 

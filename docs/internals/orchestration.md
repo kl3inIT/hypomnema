@@ -97,8 +97,10 @@ worker itself.
   where the combo is a model of the gateway's table (`gateway_models`), read there with no `models:` line under the
   gateway's provider (`CheckModelTx`, `profilestore/combo.go`). Its vendor (`EntryVendorTx`, which every vendor check
   of the scheduler uses) and its effort (`EntryEffortTx`) are its first target's, where every request starts. A combo
-  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry. An
-  alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
+  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry,
+  when the routing is applied and when the combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records
+  its entry's vendor in `role_chain`, so a refusal stays that vendor's after the combo is edited (`dispatchVendor`).
+  An alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
   (`gateway_model_cooling`, a rate-limited Task's `not_before`, an exhausted entry) ends early when an account of any
@@ -206,6 +208,12 @@ worker itself.
   When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
   that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
   `ready_to_merge` wake waits until that queued status finishes (issue #2837).
+- **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
+  Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
+  takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
+  makes the fix round: an edit made after the reviewer read would then pass for the body it judged. Unknown means a fix
+  round without a push is reviewed again. `fixRoundBodyChanged` compares it with the newer of the last
+  `publish_pr_body` record and the body the host holds.
 - **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
   is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
   turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the

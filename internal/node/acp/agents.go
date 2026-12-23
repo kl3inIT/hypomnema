@@ -93,9 +93,10 @@ func Runtimes() []string { return []string{"omp", "opencode", "agy"} }
 // presenting an MCP server of more than 12 tools (mcp.namespaceThreshold) as one
 // eval namespace and an mcp-<server> command, not as tools of the schema (omp
 // src/mcp/settings.ts:93-103, src/mcp/namespaces.ts namespacedMCPToolNames; owner,
-// 2026-11-21, issue #1015), so the tools server's tools, finish and ask among them,
-// are reached as `await hypomnema.<tool>(...)` in eval, which the omp worker's
-// prompt names (issue #2875). omp's own web_search
+// 2026-11-21, issue #1015), so a larger tools server's tools are reached as
+// `await hypomnema.<tool>(...)` in eval, and a smaller one's as bash commands; the
+// omp worker's prompt names the one that exists for finish and ask (issues #2875,
+// #2886). omp's own web_search
 // and generate_image are off (web_search.enabled, generate_image.enabled,
 // omp src/tools/settings.ts), so that the worker has one search and one image
 // tool, the tools server's (issues #354, #492): a CLI's own tool is off when

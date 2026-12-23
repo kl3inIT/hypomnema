@@ -373,14 +373,17 @@ WHERE t.run_id = @run_id AND e.kind = 'git_push' AND e.phase = 'done' AND e.payl
 ORDER BY branch, sha;
 
 -- name: RecordPublishedPRBody :exec
+-- Only the body published last is not recorded again: A, B, A are three changes.
 INSERT INTO dispatch_effects (dispatch_id, seq, kind, ref, phase, payload, created_at, updated_at)
 SELECT @dispatch_id, (SELECT coalesce(max(seq), 0) + 1 FROM dispatch_effects WHERE dispatch_id = @dispatch_id),
        'pr_body_update', @pull_request, 'done', @payload, @now, @now
-WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects WHERE dispatch_id = @dispatch_id
-                  AND kind = 'pr_body_update' AND ref = @pull_request AND phase = 'done' AND payload = @payload);
+WHERE NOT EXISTS (SELECT 1 FROM dispatch_effects e WHERE e.dispatch_id = @dispatch_id
+                  AND e.kind = 'pr_body_update' AND e.ref = @pull_request AND e.phase = 'done' AND e.payload = @payload
+                  AND e.seq = (SELECT max(l.seq) FROM dispatch_effects l WHERE l.dispatch_id = @dispatch_id
+                               AND l.kind = 'pr_body_update' AND l.ref = @pull_request));
 
 -- name: LatestPublishedPRBodyOfTask :one
-SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload
+SELECT e.ref AS pull_request, CAST(e.payload AS TEXT) AS payload, e.updated_at AS recorded_at
 FROM dispatches d
 JOIN dispatch_effects e ON e.dispatch_id = d.id
 WHERE d.task_id = @task_id AND e.kind = 'pr_body_update' AND e.phase = 'done' AND e.payload IS NOT NULL
