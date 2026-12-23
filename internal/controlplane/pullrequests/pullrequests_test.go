@@ -140,3 +140,47 @@ func TestReviewStatusHostUsesReviewContextOnGitLab(t *testing.T) {
 		`"target_url":"https://hyp.example/team?task=tsk_9"}`
 	assert.JSONEq(t, wantJSON, gotBody)
 }
+
+// Scenario (issue #2930): a review's note goes to the merge request with the repository's Connection token, which
+// neither the note nor an error shows.
+func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
+	t.Parallel()
+
+	var posted string
+
+	status := http.StatusCreated
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			assert.Equal(t, "Bearer glpat_tok", r.Header.Get("Authorization"))
+
+			answer, code := "[]", http.StatusOK
+
+			switch {
+			case r.URL.Path == "/api/v4/user":
+				answer = `{"id":7}`
+			case r.Method == http.MethodPost:
+				body, _ := io.ReadAll(r.Body)
+				posted, answer, code = string(body), `{"message":"glpat_tok"}`, status
+			}
+
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(answer)),
+				Header: http.Header{}}, nil
+		}),
+	}
+	host := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return client, "glpat_tok", nil
+	}, "", nil).ReviewStatusHost()
+	note := orchestration.ReviewNote{
+		Request: githost.Request{Repo: githost.Repo{Host: "gitlab.example", Path: "team/app"}, Number: 7},
+		Body:    orchestration.ReviewSummaryMarker + "\nprints glpat_tok",
+	}
+
+	require.NoError(t, host.Note(t.Context(), note))
+	assert.Contains(t, posted, "prints ***")
+	assert.NotContains(t, posted, "glpat_tok")
+
+	status = http.StatusForbidden
+	err := host.Note(t.Context(), note)
+	require.ErrorIs(t, err, githost.ErrNoteRefused)
+	assert.NotContains(t, err.Error(), "glpat_tok")
+}

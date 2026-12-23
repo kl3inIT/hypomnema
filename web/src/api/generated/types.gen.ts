@@ -3986,6 +3986,10 @@ export type Repo = {
    */
   merge_outside_on_correct: boolean;
   /**
+   * Whether the control plane writes the result of each review on the merge request, as one note it edits in place (issue #2930), whether or not review_status is on. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
+   */
+  gitlab_review_comments: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -4067,6 +4071,10 @@ export type NewRepo = {
    * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
    */
   merge_outside_on_correct?: boolean;
+  /**
+   * Whether the control plane writes the result of each review on the merge request (issue #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+   */
+  gitlab_review_comments?: boolean;
 };
 
 export type NodeList = {

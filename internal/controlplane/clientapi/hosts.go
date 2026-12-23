@@ -33,7 +33,7 @@ func toRepo(r orchestration.Repo) openapi.Repo {
 	return openapi.Repo{
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: ptr(r.Base), Connection: ptr(r.Connection),
 		SshUrl: ptr(r.SSHURL), SshHostKey: ptr(r.SSHHostKey), ReviewStatus: r.ReviewStatus,
-		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect, Bot: ptr(r.Bot),
+		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect, GitlabReviewComments: r.GitLabReviewComments, Bot: ptr(r.Bot),
 		CreatedAt: r.CreatedAt,
 	}
 }
@@ -162,7 +162,8 @@ func (s *Server) ListRepos(ctx context.Context, _ openapi.ListReposRequestObject
 func (s *Server) PutRepo(ctx context.Context, req openapi.PutRepoRequestObject,
 ) (openapi.PutRepoResponseObject, error) {
 	r, err := s.svc.AddRepo(ctx, req.Name, req.Body.Repo, val(req.Body.Base), val(req.Body.Connection),
-		val(req.Body.SshUrl), val(req.Body.SshHostKey), req.Body.ReviewStatus, req.Body.MergeOutsideOnCorrect)
+		val(req.Body.SshUrl), val(req.Body.SshHostKey), req.Body.ReviewStatus, req.Body.MergeOutsideOnCorrect,
+		req.Body.GitlabReviewComments)
 	if err != nil {
 		return nil, err
 	}

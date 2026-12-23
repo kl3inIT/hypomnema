@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
@@ -21,6 +22,9 @@ const FollowEvery = time.Minute
 // RequestTimeout bounds one read or status post of a pull request, as identityTimeout bounds a read of a token's
 // account.
 const RequestTimeout = 10 * time.Second
+
+// noteTimeout bounds the keeping of a merge request's note: whose token it is, the pages of its notes and the write.
+const noteTimeout = 3 * RequestTimeout
 
 // App is the optional GitHub App used for repositories it covers (githubapp.App).
 type App interface {
@@ -117,6 +121,11 @@ func (f *Follower) Follow(ctx context.Context, lookUp, every time.Duration) {
 			f.logger.WarnContext(ctx, "posting the review statuses of pull requests",
 				slog.String("event", "controlplane.review_statuses_failed"), slog.String("error", err.Error()))
 		}
+
+		if err := f.svc.PostGitLabNotes(ctx, statuses); err != nil && ctx.Err() == nil {
+			f.logger.WarnContext(ctx, "writing the review notes of merge requests",
+				slog.String("event", "controlplane.review_notes_failed"), slog.String("error", err.Error()))
+		}
 	}
 }
 
@@ -198,6 +207,7 @@ func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
 	return orchestration.ReviewStatusHost{
 		Review:    review,
 		AutoMerge: f.autoMerge,
+		Note:      f.keepNote,
 		Find:      f.ReadPullRequest,
 		Read: func(ctx context.Context, kind githost.Kind, r githost.Request) (githost.RequestState, error) {
 			client, token, err := f.repoClient(ctx, r.Repo)
@@ -237,6 +247,24 @@ func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
 			}, token), token)
 		},
 	}
+}
+
+// keepNote keeps a review's note on its merge request.
+func (f *Follower) keepNote(ctx context.Context, n orchestration.ReviewNote) error {
+	client, token, err := f.repoClient(ctx, n.Request.Repo)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
+
+	body := n.Body
+	if token != "" {
+		body = strings.ReplaceAll(body, token, secretmask.Mask)
+	}
+
+	return hideToken(githost.KeepNote(ctx, client, n.Request, orchestration.ReviewSummaryMarker, body, token), token)
 }
 
 // autoMerge turns auto-merge on or off: on GitHub with the App, which alone may (a repository it does not cover gets

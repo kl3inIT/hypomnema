@@ -483,6 +483,9 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
 		return false, err
 	}
+	if err := queueGitLabNote(ctx, q, now, taskID, pr, head, verdict, result); err != nil {
+		return false, err
+	}
 	queued, err := queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
 	if err != nil {
 		return false, err

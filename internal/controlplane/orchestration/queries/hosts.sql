@@ -19,15 +19,18 @@ SELECT count(*) FROM repos WHERE host = @host;
 
 -- name: UpsertRepo :exec
 INSERT INTO repos (
-    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct,
+    gitlab_review_comments, created_at
 )
 VALUES (
-    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct, @now
+    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct,
+    @gitlab_review_comments, @now
 )
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
     ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
-    merge_outside_on_correct = excluded.merge_outside_on_correct;
+    merge_outside_on_correct = excluded.merge_outside_on_correct,
+    gitlab_review_comments = excluded.gitlab_review_comments;
 
 -- name: GetRepo :one
 SELECT * FROM repos WHERE name = @name;
@@ -200,6 +203,12 @@ WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY review_status ASC, n
 -- reviewed correct (issue #2510). As ReviewStatusOfRepo, any name of the repository with it off turns it off.
 SELECT merge_outside_on_correct FROM repos
 WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY merge_outside_on_correct ASC, name ASC LIMIT 1;
+
+-- name: GitLabReviewCommentsOfRepo :one
+-- Whether the control plane writes a review's comments on merge requests of this GitLab repository (issue #2930). As
+-- ReviewStatusOfRepo, any name of the repository with it off turns it off.
+SELECT gitlab_review_comments FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY gitlab_review_comments ASC, name ASC LIMIT 1;
 
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an

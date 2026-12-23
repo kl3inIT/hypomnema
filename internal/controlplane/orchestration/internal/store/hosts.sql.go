@@ -218,7 +218,7 @@ func (q *Queries) GetIntegrationClient(ctx context.Context, integration string) 
 }
 
 const getRepo = `-- name: GetRepo :one
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos WHERE name = ?1
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, gitlab_review_comments FROM repos WHERE name = ?1
 `
 
 func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
@@ -235,8 +235,28 @@ func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
 		&i.SshHostKey,
 		&i.ReviewStatus,
 		&i.MergeOutsideOnCorrect,
+		&i.GitlabReviewComments,
 	)
 	return i, err
+}
+
+const gitLabReviewCommentsOfRepo = `-- name: GitLabReviewCommentsOfRepo :one
+SELECT gitlab_review_comments FROM repos
+WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY gitlab_review_comments ASC, name ASC LIMIT 1
+`
+
+type GitLabReviewCommentsOfRepoParams struct {
+	Host string
+	Path string
+}
+
+// Whether the control plane writes a review's comments on merge requests of this GitLab repository (issue #2930). As
+// ReviewStatusOfRepo, any name of the repository with it off turns it off.
+func (q *Queries) GitLabReviewCommentsOfRepo(ctx context.Context, arg GitLabReviewCommentsOfRepoParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, gitLabReviewCommentsOfRepo, arg.Host, arg.Path)
+	var gitlab_review_comments int64
+	err := row.Scan(&gitlab_review_comments)
+	return gitlab_review_comments, err
 }
 
 const insertAgentSession = `-- name: InsertAgentSession :exec
@@ -551,7 +571,7 @@ func (q *Queries) ListIntegrationClientsBySecret(ctx context.Context, secret str
 }
 
 const listRepos = `-- name: ListRepos :many
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos ORDER BY name
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, gitlab_review_comments FROM repos ORDER BY name
 `
 
 func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
@@ -574,6 +594,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 			&i.SshHostKey,
 			&i.ReviewStatus,
 			&i.MergeOutsideOnCorrect,
+			&i.GitlabReviewComments,
 		); err != nil {
 			return nil, err
 		}
@@ -1212,15 +1233,18 @@ func (q *Queries) UpsertIntegrationClient(ctx context.Context, arg UpsertIntegra
 
 const upsertRepo = `-- name: UpsertRepo :exec
 INSERT INTO repos (
-    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct,
+    gitlab_review_comments, created_at
 )
 VALUES (
-    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+    ?10, ?11
 )
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
     ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
-    merge_outside_on_correct = excluded.merge_outside_on_correct
+    merge_outside_on_correct = excluded.merge_outside_on_correct,
+    gitlab_review_comments = excluded.gitlab_review_comments
 `
 
 type UpsertRepoParams struct {
@@ -1233,6 +1257,7 @@ type UpsertRepoParams struct {
 	SshHostKey            sql.NullString
 	ReviewStatus          int64
 	MergeOutsideOnCorrect int64
+	GitlabReviewComments  int64
 	Now                   int64
 }
 
@@ -1247,6 +1272,7 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.SshHostKey,
 		arg.ReviewStatus,
 		arg.MergeOutsideOnCorrect,
+		arg.GitlabReviewComments,
 		arg.Now,
 	)
 	return err

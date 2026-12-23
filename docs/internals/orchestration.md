@@ -233,6 +233,15 @@ worker itself.
   When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
   that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
   `ready_to_merge` wake waits until that queued status finishes (issue #2837).
+- **A review's note on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
+  apart from `review_status`; on GitHub it does nothing. While it is on, each verdict on a full head SHA queues a row
+  in `gitlab_review_notes` (`gitlabnotes.go`), so a verdict from before it was on is never posted, and turning it off
+  ends the waiting rows. `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
+  `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
+  `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
+  tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the
+  `<!-- hypomnema-review -->` marker, which makes a retry after a lost answer safe. Every text a model wrote goes
+  through `noteText` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
 - **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
   Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
   takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
