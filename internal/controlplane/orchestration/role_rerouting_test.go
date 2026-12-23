@@ -284,7 +284,7 @@ func TestAReviewAModelAnsweredKeepsItsModelUntilItsLimitIsUsedUp(t *testing.T) {
 }
 
 // Scenario: the rules that hold across a change of routing. A review never goes to its author's vendor, even when the
-// new chain puts it first; a review pinned to a model stays on it; one ended by a safety refusal (#1413) stays
+// new chain puts it first; a review that names its model goes on down the new chain (issue #2895); one ended by a safety refusal (#1413) stays
 // blocked.
 func TestARerouteKeepsTheAuthorsVendorPinsAndRefusals(t *testing.T) {
 	t.Parallel()
@@ -327,12 +327,14 @@ func TestARerouteKeepsTheAuthorsVendorPinsAndRefusals(t *testing.T) {
 		require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
 
 		w.routeReviews(hy4Entry, codexEntry, claudeEntry, deepseekEntry)
-		for range 3 {
-			w.advance(10 * time.Minute)
-			w.alive(w.node)
-			assert.Empty(t, w.schedule().Created)
-		}
-		assert.Equal(t, 1, w.dispatchCount(review.ID))
+		w.advance(10 * time.Minute)
+		w.alive(w.node)
+		created = w.schedule().Created
+		require.Len(t, created, 1)
+		d := w.dispatchOf(created[0])
+		assert.Equal(t, review.ID, d.TaskID)
+		assert.Equal(t, hy4Model, d.Model)
+		assert.Equal(t, deepseekModel, d.LeftModel)
 	})
 	t.Run("a safety refusal", func(t *testing.T) {
 		t.Parallel()

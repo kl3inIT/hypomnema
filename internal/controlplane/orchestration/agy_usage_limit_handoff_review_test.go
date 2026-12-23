@@ -23,7 +23,7 @@ func usageLimited(t *testing.T, w *world, dispatchID string) {
 
 // Issue #2859: a Task that names its runtime and model, or whose chain has no entry after its own, still hands off to
 // another account of the same entry when its account rests on usage_limit; it never waits for the reset with a free
-// account at hand, and never goes to another model.
+// account at hand. With no other account, one that names its model goes down its chain (issue #2895).
 func TestUsageLimitHandsOffForPinnedAndLastEntryTasks(t *testing.T) {
 	t.Parallel()
 
@@ -69,18 +69,23 @@ func TestUsageLimitHandsOffForPinnedAndLastEntryTasks(t *testing.T) {
 		run(t, w, accounts, NewTask{Ref: "fix", Kind: "narrow", Spec: "work"})
 	})
 
-	t.Run("pinned, no other account: shows usage_limit", func(t *testing.T) {
+	t.Run("pinned, no other account: goes down its chain", func(t *testing.T) {
 		t.Parallel()
 
 		w, accounts, _ := newAgyOpusWorld(t, 1)
-		task := w.tasks(NewTask{Ref: "fix", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "work"})[0]
+		w.tasks(NewTask{Ref: "fix", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "work"})
 		first := w.schedule().Created
 		require.Len(t, first, 1)
 		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(first[0]).ConversationID).AccountRef)
 
 		usageLimited(t, w, first[0])
-		require.Empty(t, w.schedule().Created)
-		assert.Equal(t, ReasonUsageLimit, strings.SplitN(w.task(task.ID).WaitingReason, "\n", 2)[0])
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		d := w.dispatchOf(next[0])
+		assert.NotEqual(t, "gemini-4-neon-high", d.Model)
+		assert.True(t, d.Handoff)
+		assert.Equal(t, "ag/gemini-4-neon-high", d.LeftModel, "the owner reads which model it left (issue #2895)")
+		assert.NotEmpty(t, d.LeftReason)
 	})
 }
 

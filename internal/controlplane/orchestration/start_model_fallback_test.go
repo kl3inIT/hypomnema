@@ -221,7 +221,7 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 		// Another Gemini Task waits because the gemini quota group is cooling on account 0 for 30s.
 		gemNext := w.schedule()
 		assert.Empty(t, gemNext.Created, "gemini task must wait while gemini group cools")
-		assert.Equal(t, ReasonAccountsCooling+"\ngemini-4-neon-high: "+summary+"\ngemini-4-neon-high: "+pinnedWait,
+		assert.Equal(t, ReasonAccountsCooling+"\ngemini-4-neon-high: "+summary,
 			w.task(gemTask.ID).WaitingReason)
 
 		// A 3P (Claude Opus) Task on agy runs immediately on account 0 because only gemini cooled.

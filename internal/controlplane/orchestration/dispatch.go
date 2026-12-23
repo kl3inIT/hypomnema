@@ -135,6 +135,10 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		}
 		chainEntry = sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
 	}
+	leftModel, leftReason, err := p.leftModel(ctx, q, task, last, r)
+	if err != nil {
+		return err
+	}
 	if err := q.InsertDispatch(ctx, store.InsertDispatchParams{
 		ID: id, TaskID: task.ID, ConversationID: conv, NodeID: node, Recovery: boolInt(recovery),
 		GateQuestionID: nullString(gate), FollowUpID: nullString(followUp),
@@ -143,6 +147,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		FallbackUntil: sql.NullInt64{Int64: r.fallbackUntil, Valid: r.fallbackFor != ""},
 		Handoff:       boolInt(r.handoff), CpuMillis: req.cpuMillis, MemoryBytes: req.memoryBytes, Now: now,
 		MemoryMaxBytes: nullPositive(p.memoryMax(node, r.learnedMax)), RoleChain: chainSource, ChainEntry: chainEntry,
+		LeftModel: leftModel, LeftReason: leftReason,
 	}); err != nil {
 		return fmt.Errorf("inserting dispatch: %w", err)
 	}
@@ -167,6 +172,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		created["chain_handoff"] = map[string]any{
 			"from": r.handoffFrom, "to": entryName(r.chain[r.chainIndex]), "reason": r.handoffReason,
 		}
+	}
+	if leftModel != "" {
+		created["left_model"], created["left_reason"] = leftModel, leftReason
 	}
 	if err := emit(ctx, q, now, event{
 		kind: EventDispatchCreated, run: task.RunID, task: task.ID, dispatch: id, node: node,

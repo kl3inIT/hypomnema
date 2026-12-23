@@ -142,7 +142,7 @@ func (p *placement) asksAlone(r resolved) bool {
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
 	avoided map[string]avoid, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
-	if task.Runtime.Valid || task.Model.Valid || len(current.routing) < 2 {
+	if strictRuntime(task) || len(current.routing) < 2 {
 		return nil, current, reason, nil
 	}
 	conv, open, err := openConversation(ctx, q, task.ID)
@@ -348,7 +348,7 @@ func (p *placement) unplacedLine(name string, r resolved, wait string) string {
 // authorVendorSkips are the entries of a review's role chain the reviewer rule left out, the author's vendor's, as
 // chosenRoleChain leaves them out, and the role's whole chain, by which the lines are put in the chain's order.
 func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) ([]string, []string, error) {
-	if task.Profile != "reviewer" || task.AuthorVendor == "" || task.Model.Valid {
+	if task.Profile != "reviewer" || task.AuthorVendor == "" {
 		return nil, nil, nil
 	}
 	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
@@ -363,7 +363,7 @@ func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) (
 	for _, entry := range chain {
 		names = append(names, entryName(entry))
 		if vendors[entry] == task.AuthorVendor &&
-			(!task.Runtime.Valid || entry.Runtime == task.Runtime.String) {
+			(!strictRuntime(task) || entry.Runtime == task.Runtime.String) {
 			lines = append(lines, entryName(entry)+": skipped, the same vendor as the author ("+task.AuthorVendor+")")
 		}
 	}

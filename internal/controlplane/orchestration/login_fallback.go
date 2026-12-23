@@ -114,7 +114,7 @@ func leftAfterLogin(ctx context.Context, q *store.Queries, now int64, d store.Di
 		}
 	}
 
-	if d.RoleChain == "" || task.Runtime.Valid || task.Model.Valid {
+	if d.RoleChain == "" || strictRuntime(task) {
 		return false, nil
 	}
 

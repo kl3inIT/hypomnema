@@ -31,26 +31,18 @@ func unusableWorld(t *testing.T) *world {
 	return w
 }
 
-func routeOf(model string) string {
-	switch {
-	case strings.HasPrefix(model, "codex-"):
-		return "/v1/responses"
-	case strings.HasPrefix(model, "claude-"):
-		return "/v1/messages"
-	default:
-		return "/v1/chat/completions"
-	}
-}
-
-// restModel writes the gateway's wait of a model with the provider's words, as recordModelCooling does.
+// restModel writes the gateway's wait of a model with the provider's words, as recordModelCooling does, on every route,
+// as the runtime that runs the model decides which one a Task asks.
 func (w *world) restModel(model, words string, until time.Time) {
 	w.t.Helper()
-	_, err := w.db.ExecContext(w.t.Context(), `INSERT INTO gateway_model_cooling
-		(route, model, observed_at, resets_at, reason) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (route, model) DO UPDATE SET observed_at = excluded.observed_at, resets_at = excluded.resets_at,
-		reason = excluded.reason`,
-		routeOf(model), model, w.clock.Now().UnixMilli(), until.UnixMilli(), words)
-	require.NoError(w.t, err)
+	for _, route := range []string{"/v1/responses", "/v1/messages", "/v1/chat/completions"} {
+		_, err := w.db.ExecContext(w.t.Context(), `INSERT INTO gateway_model_cooling
+			(route, model, observed_at, resets_at, reason) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (route, model) DO UPDATE SET observed_at = excluded.observed_at, resets_at = excluded.resets_at,
+			reason = excluded.reason`,
+			route, model, w.clock.Now().UnixMilli(), until.UnixMilli(), words)
+		require.NoError(w.t, err)
+	}
 }
 
 // next is the one Dispatch the next pass makes.
@@ -393,7 +385,8 @@ func TestAFreshPinnedTaskStartsOnItsChain(t *testing.T) {
 		}},
 		"offered no more": {words: "glm-5.3-flash", before: func(t *testing.T, w *world) {
 			t.Helper()
-			_, err := w.db.ExecContext(t.Context(), "DELETE FROM models WHERE provider = 'opencode-go' AND name = 'glm-5.3-flash'")
+			_, err := w.db.ExecContext(t.Context(),
+				"DELETE FROM models WHERE provider = 'opencode-go' AND name = 'glm-5.3-flash'")
 			require.NoError(t, err)
 		}},
 	} {

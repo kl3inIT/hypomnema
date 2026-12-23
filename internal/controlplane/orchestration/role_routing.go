@@ -53,23 +53,17 @@ func roleRouted(version store.ProfileVersion, task store.Task) bool {
 	return version.Runtime == profilestore.RoleRuntime || task.AuthorVendor != ""
 }
 
+// strictRuntime says whether a Task runs on the runtime it names and nothing else. One that names a model does not: the
+// model is the first entry of its chain, which it goes down like any other (issue #2895; owner, 2026-12-23), as
+// OpenClaw's Cron payload.model is tried before the configured fallbacks (docs/concepts/model-failover.md:92).
+func strictRuntime(task store.Task) bool { return task.Runtime.Valid && !task.Model.Valid }
+
+// chosenRoleChain is a role's chain for the Task: without its author's vendor, on the runtime it names, and after the
+// model it names. It fails when that model is not served; the Task goes on without it by taskRoleChain.
 func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
-	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
-	if err != nil {
-		return nil, err
-	}
-	vendors, err := entryVendors(ctx, q, chain)
-	if err != nil {
-		return nil, err
-	}
-	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
-		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
-			vendors[entry] == task.AuthorVendor ||
-			task.Runtime.Valid && entry.Runtime != task.Runtime.String ||
-			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
-	})
-	if !task.Model.Valid {
-		return chain, nil
+	chain, err := roleChainWithoutPin(ctx, q, task)
+	if err != nil || !task.Model.Valid {
+		return chain, err
 	}
 	provider, model, err := profilestore.ModelRef(task.Model.String)
 	if err != nil {
@@ -85,7 +79,54 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	if err != nil {
 		return nil, err
 	}
-	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
+	return pinFirst(profilestore.RoleEntry{Runtime: runtime, Provider: provider, Model: model}, chain), nil
+}
+
+// taskRoleChain is chosenRoleChain for a Task that exists: when the model it names is served no more, the rest of the
+// chain.
+func taskRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
+	chain, err := chosenRoleChain(ctx, q, task)
+	if !task.Model.Valid || !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrNotFound) {
+		return chain, err
+	}
+	rest, restErr := roleChainWithoutPin(ctx, q, task)
+	if restErr != nil {
+		return nil, restErr
+	}
+	rest = slices.DeleteFunc(rest, func(e profilestore.RoleEntry) bool { return namesEntry(task, e) })
+	if len(rest) == 0 {
+		return nil, err
+	}
+	return rest, nil
+}
+
+// pinFirst is the chain with the model a Task names first, and once.
+func pinFirst(pin profilestore.RoleEntry, chain []profilestore.RoleEntry) []profilestore.RoleEntry {
+	rest := slices.DeleteFunc(slices.Clone(chain), func(e profilestore.RoleEntry) bool { return e == pin })
+	return append([]profilestore.RoleEntry{pin}, rest...)
+}
+
+// namesEntry reports whether an entry runs the model the Task names.
+func namesEntry(task store.Task, e profilestore.RoleEntry) bool {
+	provider, model, err := profilestore.ModelRef(task.Model.String)
+	return task.Model.Valid && err == nil && e.Provider == provider && e.Model == model
+}
+
+func roleChainWithoutPin(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
+	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
+	if err != nil {
+		return nil, err
+	}
+	vendors, err := entryVendors(ctx, q, chain)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
+		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
+			vendors[entry] == task.AuthorVendor ||
+			strictRuntime(task) && entry.Runtime != task.Runtime.String ||
+			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
+	}), nil
 }
 
 // readOnlyRuntime says whether a runtime's node can enforce the untrusted-PR deny list and keep edit tools off, as a
@@ -247,8 +288,19 @@ func resolveFirstRoleEntry(ctx context.Context, q *store.Queries, version store.
 	return resolved{}, firstErr
 }
 
+// resolveRoleStart resolves where a Task starts its role's chain: the first entry, or, for a Task that names its model,
+// the first one served, as its model may be offered no more since it was made (issue #2895).
+func resolveRoleStart(ctx context.Context, q *store.Queries, version store.ProfileVersion, task store.Task,
+	chain []profilestore.RoleEntry,
+) (resolved, error) {
+	if task.Model.Valid {
+		return resolveFirstRoleEntry(ctx, q, version, task, chain, 0)
+	}
+	return resolveRoleEntry(ctx, q, version, task, chain, 0)
+}
+
 // currentChain is the chain a Task that ran down one takes now (issue #1446): its role's routing as it is now, without
-// its author's vendor and within what the owner pinned (chosenRoleChain), or its profile's current fallbacks. version
+// its author's vendor and after the model the Task names (taskRoleChain), or its profile's current fallbacks. version
 // is the profile version its last Dispatch ran; the one returned is what the chain's entries run with: that version
 // for a role, whose routing is apart from its versions, and the profile's current one for a profile's chain, which
 // is part of the version. 9router reads the combo for each request (src/sse/handlers/chat.js:110, 5ae63d2); OpenClaw
@@ -256,7 +308,7 @@ func resolveFirstRoleEntry(ctx context.Context, q *store.Queries, version store.
 func currentChain(ctx context.Context, q *store.Queries, task store.Task, version store.ProfileVersion,
 ) ([]profilestore.RoleEntry, store.ProfileVersion, error) {
 	if roleRouted(version, task) {
-		chain, err := chosenRoleChain(ctx, q, task)
+		chain, err := taskRoleChain(ctx, q, task)
 		return chain, version, err
 	}
 	v, err := q.CurrentProfileVersion(ctx, task.Profile)
@@ -383,9 +435,9 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	default:
 		if roleRouted(version, task) {
 			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
-			if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
+			if errors.Is(err, profilestore.ErrRoleEntry) {
 				at = -1
-				r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+				r, err = resolveRoleStart(ctx, q, currentVersion, task, current)
 			}
 		} else {
 			if at > 0 {

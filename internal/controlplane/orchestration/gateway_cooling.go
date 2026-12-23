@@ -140,23 +140,17 @@ func gatewayCoolingReason(model string, until int64) string {
 	return fmt.Sprintf("no account free for %s until %s", model, millis(until).Format(time.RFC3339))
 }
 
-// Why a Task that names its model or runtime waits for it rather than going down a chain (issue #2895).
-const (
-	pinnedWait        = "the Task names this model, so no other runs it"
-	pinnedRuntimeWait = "the Task names this runtime, so no other runs it"
-)
+// pinnedRuntimeWait is why a Task that names only its runtime waits for it (issue #2895).
+const pinnedRuntimeWait = "the Task names this runtime, so no other runs it"
 
 // waitCause is the lines that say why a Task waits for a model: the words the wait was found with, on one line, and
-// that the Task may run on nothing else.
+// that a Task which names only its runtime runs on nothing else.
 func waitCause(task store.Task, name, words string) []string {
 	var lines []string
 	if words = OffReason(words); words != "" {
 		lines = append(lines, name+": "+words)
 	}
-	switch {
-	case task.Model.Valid:
-		lines = append(lines, name+": "+pinnedWait)
-	case task.Runtime.Valid:
+	if strictRuntime(task) {
 		lines = append(lines, name+": "+pinnedRuntimeWait)
 	}
 	return lines
@@ -170,7 +164,7 @@ func (p *placement) causeOfWait(task store.Task, r resolved) []string {
 			words = wait.words
 		}
 	} else if task.Runtime.Valid || task.Model.Valid {
-		// Its only accounts are its entry's: the words the first resting one was refused with.
+		// The words the first resting account of the entry it names was refused with.
 		for _, a := range p.accounts {
 			if !workerAccount(r.runtime, a) {
 				continue

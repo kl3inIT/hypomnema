@@ -137,7 +137,7 @@ func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch)
 	if err != nil {
 		return false, notFound(err, "task", d.TaskID)
 	}
-	if task.Runtime.Valid || task.Model.Valid || task.Attempts >= MaxTaskAttempts {
+	if strictRuntime(task) || task.Attempts >= MaxTaskAttempts {
 		return false, nil
 	}
 
@@ -167,12 +167,12 @@ func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch)
 }
 
 // resolveRefusalFallback resolves the next entry in current after at whose vendor is identified and has not refused
-// this Task (issue #1917). It returns ok=false when the Task is pinned, has approved external writes, or has no
+// this Task (issue #1917). It returns ok=false when the Task names only its runtime, has approved external writes, or has no
 // remaining unrefused different-vendor entry.
 func resolveRefusalFallback(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch,
 	stored, current []profilestore.RoleEntry, version store.ProfileVersion, at int, open bool,
 ) (resolved, bool, error) {
-	if task.Runtime.Valid || task.Model.Valid {
+	if strictRuntime(task) {
 		return resolved{}, false, nil
 	}
 
