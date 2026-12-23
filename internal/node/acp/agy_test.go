@@ -126,6 +126,44 @@ func (g *agyRig) said() string {
 	return string(raw)
 }
 
+// waitSaid waits until the fake agy has logged line.
+func (g *agyRig) waitSaid(line string) {
+	g.t.Helper()
+
+	require.Eventually(g.t, func() bool {
+		raw, err := os.ReadFile(g.log)
+
+		return err == nil && strings.Contains(string(raw), line)
+	}, 30*time.Second, 10*time.Millisecond, "the fake agy did not log %q", line)
+}
+
+// outliveStartupDeadline runs a worker whose turn the fake holds at gate, moves the runtime's clock far past the
+// startup deadline once it logs held, and releases the turn only after the worker has survived several polls.
+func (g *agyRig) outliveStartupDeadline(gate, held string) *reporter {
+	g.t.Helper()
+
+	clock := &stepClock{now: g.now}
+	g.rt.Now = clock.Now
+
+	r := newReporter()
+	require.NoError(g.t, g.sup.Start(g.t.Context(), g.rt, g.dispatch(""), r))
+	g.waitSaid(held)
+	clock.Add(time.Hour)
+
+	assert.Never(g.t, func() bool {
+		select {
+		case <-r.done:
+			return true
+		default:
+			return false
+		}
+	}, time.Second, 10*time.Millisecond, "the turn must outlive the startup deadline")
+	require.NoError(g.t, os.WriteFile(gate, nil, 0o600))
+	r.wait(g.t)
+
+	return r
+}
+
 // Issue #1996: the usage in agy's session/prompt result is the worker's Finished usage.
 func TestAnAgyWorkerReportsTheTurnsTokens(t *testing.T) {
 	t.Parallel()
@@ -429,28 +467,40 @@ func TestAnAgyWorkerTimesOutAStalledHandshake(t *testing.T) {
 		mode     string
 		session  string
 		wantStep string
+		// stalled is what the fake logs once it holds that step's request.
+		stalled string
 	}{
-		"initialize":        {mode: "stall-init", wantStep: "initialize"},
-		"session/new":       {mode: "stall-session", wantStep: "session/new"},
-		"session/load":      {mode: "stall-session", session: "s-7", wantStep: "session/load"},
-		"session/set_model": {mode: "stall-model", wantStep: "session/set_model"},
+		"initialize":  {mode: "stall-init", wantStep: "initialize", stalled: "initialize"},
+		"session/new": {mode: "stall-session", wantStep: "session/new", stalled: "session/new "},
+		"session/load": {
+			mode: "stall-session", session: "s-7", wantStep: "session/load", stalled: "session/load s-7",
+		},
+		"session/set_model": {mode: "stall-model", wantStep: "session/set_model", stalled: "set_model "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			pidFile := filepath.Join(t.TempDir(), "agy.pid")
 			g := newAgyRig(t, c.mode, "FAKE_AGY_PID="+pidFile)
-			g.rt.startupDeadline = 800 * time.Millisecond
+			clock := &stepClock{now: g.now}
+			g.rt.Now = clock.Now
 
 			r := newReporter()
 			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(c.session), r))
 
-			select {
-			case <-r.done:
-			case <-time.After(5 * time.Second):
-				g.sup.Release("dsp_1")
-				t.Fatalf("stalled agy handshake (%s) did not time out", c.wantStep)
-			}
+			g.waitSaid(c.stalled)
+
+			// Repeatedly, since the first step's deadline is set by the first Poll, which may not have run yet.
+			require.Eventually(t, func() bool {
+				clock.Add(agyStartupDeadline)
+
+				select {
+				case <-r.done:
+					return true
+				default:
+					return false
+				}
+			}, 10*time.Second, 10*time.Millisecond, "stalled agy handshake (%s) did not time out", c.wantStep)
 
 			assert.Empty(t, r.started, "a worker stalled in startup never starts")
 			require.Len(t, r.finished, 1)
@@ -472,10 +522,10 @@ func TestAnAgyWorkerTimesOutAStalledHandshake(t *testing.T) {
 	t.Run("prompt outlives startup deadline", func(t *testing.T) {
 		t.Parallel()
 
-		g := newAgyRig(t, "worker", "FAKE_AGY_PROMPT_DELAY=1s")
-		g.rt.startupDeadline = 600 * time.Millisecond
+		gate := filepath.Join(t.TempDir(), "gate")
+		g := newAgyRig(t, "worker", "FAKE_AGY_GATE="+gate)
 
-		r := g.run(g.dispatch(""))
+		r := g.outliveStartupDeadline(gate, "prompt s-1 ")
 
 		assert.Equal(t, []string{"shim s-1"}, r.started)
 		require.Len(t, r.finished, 1)
@@ -1893,10 +1943,10 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 func TestAnAgyBackgroundCommandOutlivesStartupDeadline(t *testing.T) {
 	t.Parallel()
 
-	g := newAgyRig(t, "worker-background-command", "FAKE_AGY_PROMPT_DELAY=700ms")
-	g.rt.startupDeadline = 300 * time.Millisecond
+	gate := filepath.Join(t.TempDir(), "gate")
+	g := newAgyRig(t, "worker-background-command", "FAKE_AGY_GATE="+gate)
 
-	r := g.run(g.dispatch(""))
+	r := g.outliveStartupDeadline(gate, "background-started s-1")
 
 	assert.Equal(t, []string{"shim s-1"}, r.started)
 	require.Len(t, r.finished, 1)
@@ -1946,13 +1996,15 @@ func TestAnAgyWorkerReceivesMCPToolResultImage(t *testing.T) {
 			mu.Unlock()
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"content": []map[string]any{
 					{"type": "text", "text": "captured screen"},
 					{"type": "image", "data": wantB64, "mimeType": "image/png"},
 				},
 				"isError": false,
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

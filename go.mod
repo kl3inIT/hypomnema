@@ -8,16 +8,16 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/andybalholm/brotli v1.3.0
-	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
-	github.com/aws/aws-sdk-go-v2/service/costexplorer v1.77.0
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.354.0
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/aws-sdk-go-v2 v1.51.1
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
+	github.com/aws/aws-sdk-go-v2/service/costexplorer v1.78.2
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.356.1
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
+	github.com/aws/smithy-go v1.31.2
 	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/coder/safedial v0.2.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/getkin/kin-openapi v0.154.0
@@ -27,9 +27,9 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gotd/contrib v0.26.0
 	github.com/gotd/log v0.1.0
-	github.com/gotd/td v0.179.0
+	github.com/gotd/td v0.180.0
 	github.com/itlightning/dateparse v0.2.1
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.14.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261201105409-723d70e80d81
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
@@ -39,13 +39,13 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.18
-	github.com/vektah/gqlparser/v2 v2.5.64
+	github.com/vektah/gqlparser/v2 v2.5.67
 	github.com/xuri/excelize/v2 v2.11.1
-	github.com/yuin/goldmark v1.8.7
+	github.com/yuin/goldmark v1.8.8
 	go.mau.fi/libsignal v0.2.3
 	go.mau.fi/whatsmeow v0.0.0-20261113220833-ecc39170bc14
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
@@ -66,11 +66,11 @@ require (
 	github.com/abema/go-mp4 v1.7.4 // indirect
 	github.com/andybalholm/cascadia v1.3.4 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.19 // indirect
 	github.com/beeper/argo-go v1.1.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect

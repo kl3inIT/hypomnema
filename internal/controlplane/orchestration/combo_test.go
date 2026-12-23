@@ -193,3 +193,74 @@ func TestACooledComboWakesWhenATargetsRuntimeFreesAnAccount(t *testing.T) {
 	assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
 	assert.Equal(t, dsCombo, w.dispatchOf(created[0]).Model)
 }
+
+// Scenario (#2872): a combo a reviewer's chain names is edited. The edit is held to what the routing was checked for
+// when it was applied: the combo's targets stay of one vendor, and the chain of two. A combo no reviewer's chain names
+// may fall across vendors.
+func TestAComboAReviewersChainNamesStaysOfOneVendor(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	service, _ := w.comboGateway(refusedFree, goAnswers)
+	target := func(model string) modelgateway.Target {
+		return modelgateway.Target{Provider: "opencode-go", UpstreamModel: model}
+	}
+	deepseek, glm := target("deepseek-v4.1-flash"), target("glm-5.3-flash")
+
+	_, err := service.SetTargets(ctx, dsCombo, []modelgateway.Target{deepseek, glm})
+	require.NoError(t, err, "no reviewer's chain names it yet")
+	_, err = service.SetTargets(ctx, dsCombo, []modelgateway.Target{deepseek})
+	require.NoError(t, err)
+
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, comboRouting(t, "reviewer", "narrow",
+		entry("omp", "model-gateway", dsCombo), entry("omp", "opencode-go", "glm-5.3-flash"))))
+
+	_, err = service.SetTargets(ctx, dsCombo, []modelgateway.Target{deepseek, glm})
+	require.ErrorIs(t, err, modelgateway.ErrInvalid)
+	require.ErrorContains(t, err, "deepseek, zai")
+	require.ErrorContains(t, err, "reviewer/narrow")
+
+	_, err = service.ApplyModel(ctx, "name: "+dsCombo+"\ntargets:\n"+
+		"  - {provider: opencode-go, model: deepseek-v4.1-flash}\n  - {provider: opencode-go, model: glm-5.3-flash}\n")
+	require.ErrorIs(t, err, modelgateway.ErrInvalid, "gateway models apply is held to it too")
+
+	_, err = service.SetTargets(ctx, dsCombo, []modelgateway.Target{glm})
+	require.ErrorIs(t, err, modelgateway.ErrInvalid, "the chain would be of one vendor")
+
+	m, err := service.GetModel(ctx, dsCombo)
+	require.NoError(t, err)
+	assert.Equal(t, []modelgateway.Target{deepseek}, m.Targets, "a refused edit changes nothing")
+
+	_, err = service.SetTargets(ctx, dsCombo, []modelgateway.Target{
+		{Provider: "opencode-free", UpstreamModel: "deepseek-v4.1-flash-free"}, deepseek})
+	require.NoError(t, err, "one vendor through two providers")
+	_, err = service.SetTargets(ctx, mixedCombo, []modelgateway.Target{glm, deepseek})
+	require.NoError(t, err, "a combo no reviewer's chain names")
+}
+
+// Scenario (#2872): DeepSeek refuses a Task's request on a combo for its policy, and the owner then points the combo
+// at GLM. The Task's refusal stays DeepSeek's: it goes on to GLM, and not to the chain's other DeepSeek entry.
+func TestARefusalStaysItsVendorsWhenTheComboIsEdited(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	service, _ := w.comboGateway(refusedFree, goAnswers)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, comboRouting(t, "implementer", "narrow",
+		entry("omp", "model-gateway", dsCombo), entry("omp", "opencode-go", "glm-5.3-flash"),
+		entry("omp", "opencode-go", "deepseek-v4.1-flash"))))
+
+	w.tasks(NewTask{Ref: "refused", Kind: "narrow", Spec: "work"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.Equal(t, dsCombo, w.dispatchOf(created[0]).Model)
+	require.NoError(t, w.finish(w.begin(created[0]),
+		Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+
+	_, err := service.SetTargets(ctx, dsCombo,
+		[]modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "glm-5.3-flash"}})
+	require.NoError(t, err)
+
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, "opencode-go/glm-5.3-flash", w.dispatchOf(created[0]).Model)
+}

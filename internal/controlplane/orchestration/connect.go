@@ -349,6 +349,8 @@ type Offer struct {
 	// tools the worker gets, from which its node writes the "Tools" block
 	// (issue #723).
 	Tools []string `json:"tools,omitempty"`
+	// ListedTools is set by the node API as the offer is sent (nodeproto.Offer.ListedTools).
+	ListedTools *int `json:"listed_tools,omitempty"`
 	// QuestionParts is set by the node API as the offer is sent: this control
 	// plane keeps a question's several decisions (issue #1219).
 	QuestionParts bool `json:"question_parts,omitempty"`

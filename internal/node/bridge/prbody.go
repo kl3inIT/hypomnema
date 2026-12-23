@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // PRBodyRequest is a worker's request to update its pull request's body through the node (issue #2833).
@@ -25,14 +28,28 @@ func PublishPRBodyEnabled(dir string) bool {
 	return err == nil && info.IsDir()
 }
 
-// RequestPublishPRBody writes a publish_pr_body request atomically and returns its request id.
+// lastPRBody is the time in the newest request id this process gave.
+var lastPRBody atomic.Int64
+
+// nextPRBodyTime is the time now in nanoseconds, or just after the last one given when the clock has not moved past it.
+func nextPRBodyTime() int64 {
+	for {
+		last := lastPRBody.Load()
+		if next := max(time.Now().UnixNano(), last+1); lastPRBody.CompareAndSwap(last, next) {
+			return next
+		}
+	}
+}
+
+// RequestPublishPRBody writes a publish_pr_body request atomically and returns its request id, which sorts
+// by when it was asked.
 func RequestPublishPRBody(dir string, req PRBodyRequest) (string, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
 
-	id := "request-" + hex.EncodeToString(raw[:])
+	id := fmt.Sprintf("request-%020d-%s", nextPRBodyTime(), hex.EncodeToString(raw[:]))
 	if err := writeFile(filepath.Join(dir, "prbody"), id, req); err != nil {
 		return "", err
 	}
@@ -40,7 +57,7 @@ func RequestPublishPRBody(dir string, req PRBodyRequest) (string, error) {
 	return id, nil
 }
 
-// PRBodyRequests lists pending publish_pr_body request ids.
+// PRBodyRequests lists pending publish_pr_body request ids, oldest first (os.ReadDir sorts by name).
 func PRBodyRequests(dir string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(dir, "prbody"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -63,7 +80,7 @@ func PRBodyRequests(dir string) ([]string, error) {
 
 // ReadPRBodyRequest reads a pending publish_pr_body request.
 func ReadPRBodyRequest(dir, id string) (PRBodyRequest, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "prbody", id)) //nolint:gosec // id is a bridge request filename
+	data, err := readFile(filepath.Join(dir, "prbody", id))
 	if err != nil {
 		return PRBodyRequest{}, err
 	}
@@ -87,7 +104,7 @@ func CompletePublishPRBody(dir, id string, result PublishResult) error {
 
 // PublishedPRBody reads the node's reply to a publish_pr_body request, if available.
 func PublishedPRBody(dir, id string) (PublishResult, bool, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "prbodied", id)) //nolint:gosec // id is a bridge request filename
+	data, err := readFile(filepath.Join(dir, "prbodied", id))
 	if errors.Is(err, os.ErrNotExist) {
 		return PublishResult{}, false, nil
 	}

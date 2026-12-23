@@ -225,9 +225,11 @@ func TestTheWorkersCommitsNameTheTokensAccount(t *testing.T) {
 						return
 					}
 
-					_ = json.NewEncoder(w).Encode(agenttool.GitHubToken{
+					if err := json.NewEncoder(w).Encode(agenttool.GitHubToken{
 						Token: "ghs_fixture", ExpiresAt: time.Now().Add(time.Hour),
-					})
+					}); err != nil {
+						t.Error(err)
+					}
 				}))
 				t.Cleanup(server.Close)
 				g.sup.URL, d.Offer.AgentKey = server.URL, "the-dispatch-key"

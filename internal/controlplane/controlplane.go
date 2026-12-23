@@ -370,6 +370,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer pool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
 
 	db, readDB := pool.WriteDB(), pool.ReadDB()
+	sqlite.ReportSlowWrites(db, logger, sqlite.SlowWrite)
 
 	if err := orchestration.CheckSchema(ctx, db); err != nil {
 		return err
@@ -489,7 +490,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		}, err
 	}, logger).WithSecrets(vaultReader, mask)
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
-	nodes.WithToolNames(agents.WorkerTools)
+	nodes.WithToolNames(agents.WorkerTools).WithListedTools(agents.WorkerListedTools)
 
 	media, closeMedia, err := initMedia(ctx, cfg, pool, svc, secrets, gw.gateway, nodes, machineMgr, agents, logger)
 	if err != nil {

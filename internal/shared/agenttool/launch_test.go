@@ -115,14 +115,19 @@ func newControlPlane(t *testing.T, accounts ...Connection) *controlPlane {
 
 		if r.Header.Get("Authorization") != "Bearer the-agents-key" {
 			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"message": "the agent's credential no longer works"})
+			refusal := map[string]string{"message": "the agent's credential no longer works"}
+			if err := json.NewEncoder(w).Encode(refusal); err != nil {
+				t.Error(err)
+			}
 
 			return
 		}
 
 		list := ConnectionList{Data: c.accounts}
 
-		_ = json.NewEncoder(w).Encode(list)
+		if err := json.NewEncoder(w).Encode(list); err != nil {
+			t.Error(err)
+		}
 	})
 	mux.HandleFunc("POST "+PathToken, func(w http.ResponseWriter, r *http.Request) {
 		var asked TokenRequest
@@ -140,14 +145,19 @@ func newControlPlane(t *testing.T, accounts ...Connection) *controlPlane {
 				}
 
 				//nolint:gosec // A made-up token, which is what this stand-in answers with.
-				_ = json.NewEncoder(w).Encode(answer)
+				if err := json.NewEncoder(w).Encode(answer); err != nil {
+					t.Error(err)
+				}
 
 				return
 			}
 		}
 
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": "this agent was not given google:" + asked.Label})
+		refusal := map[string]string{"message": "this agent was not given google:" + asked.Label}
+		if err := json.NewEncoder(w).Encode(refusal); err != nil {
+			t.Error(err)
+		}
 	})
 
 	mux.HandleFunc("GET "+PathCA, func(w http.ResponseWriter, _ *http.Request) {
@@ -166,7 +176,9 @@ func newControlPlane(t *testing.T, accounts ...Connection) *controlPlane {
 		}
 
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+		if err := json.NewEncoder(w).Encode(map[string]string{"message": message}); err != nil {
+			t.Error(err)
+		}
 	})
 
 	c.srv = httptest.NewServer(mux)

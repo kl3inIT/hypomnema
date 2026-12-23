@@ -282,3 +282,33 @@ func TestAFreeNameSaysTheModelIsFree(t *testing.T) {
 		assert.Equal(t, free, prices.IsFree(model), model)
 	}
 }
+
+// Opus 5.6 and Sonnet 5.6 have Anthropic's list prices (issue #2890), an hour's cache write at twice the input.
+func TestClaude56HasAnthropicsPrices(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		model                                            string
+		input, write, hourWrite, read, output, webSearch int64
+	}{
+		{"claude-opus-5-6", 4_000_000, 5_000_000, 8_000_000, 200_000, 20_000_000, 10_000_000},
+		{"claude-sonnet-5-6", 2_000_000, 2_500_000, 4_000_000, 100_000, 10_000_000, 10_000_000},
+	} {
+		p, ok := prices.Lookup("claude_subscription", tt.model)
+		require.True(t, ok, tt.model)
+		assert.Equal(t, tt.model, p.Model)
+
+		const mtok = 1_000_000
+
+		assert.Equal(t, tt.input, prices.Cost(p, prices.Tokens{Input: mtok}), tt.model)
+		assert.Equal(t, tt.write, prices.Cost(p, prices.Tokens{Input: mtok, CacheWrite: mtok}), tt.model)
+		assert.Equal(t, tt.hourWrite,
+			prices.Cost(p, prices.Tokens{Input: mtok, CacheWrite: mtok, CacheWrite1h: mtok}), tt.model)
+		assert.Equal(t, tt.read, prices.Cost(p, prices.Tokens{Input: mtok, CacheRead: mtok}), tt.model)
+		assert.Equal(t, tt.output, prices.Cost(p, prices.Tokens{Output: mtok}), tt.model)
+
+		search, ok := prices.LookupWebSearch("claude_subscription", tt.model)
+		require.True(t, ok, tt.model)
+		assert.Equal(t, tt.webSearch, search.Nanos, tt.model)
+	}
+}

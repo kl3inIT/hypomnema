@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -470,8 +471,12 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 	if head == "" || (verdict != "correct" && verdict != "incorrect" && verdict != "blocked") {
 		return false, nil
 	}
+	body, err := q.TakeReviewBodySnapshot(ctx, taskID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("reading the body review task %s started from: %w", taskID, err)
+	}
 	if err := q.RecordReviewVerdict(ctx, store.RecordReviewVerdictParams{
-		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now,
+		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now, BodySha256: body,
 	}); err != nil {
 		return false, fmt.Errorf("recording the review verdict: %w", err)
 	}
@@ -483,6 +488,34 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 		return false, err
 	}
 	return queued && verdict == "correct", nil
+}
+
+// snapshotReviewBody keeps, as a reviewer Task's Dispatch starts, the body its pull request had at the newest read of
+// the host: what its verdict is compared with (fixRoundBodyChanged). That read came before the reviewer's own, so a body
+// edited in between counts as changed and is at worst reviewed once more; one edited after the reviewer read it is
+// never taken for the body it judged (issue #2848).
+func snapshotReviewBody(ctx context.Context, q *store.Queries, taskID string) error {
+	task, err := q.GetTask(ctx, taskID)
+	if err != nil {
+		return notFound(err, "task", taskID)
+	}
+	if !reviewerProfile(task.Profile) {
+		return nil
+	}
+	pr := specReviewTarget(task.Spec, registeredKind(ctx, q))
+	if pr == "" {
+		return nil
+	}
+	seen, err := q.ObservedHeadOfRequest(ctx, pr)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading the last body observed of %s: %w", pr, err)
+	}
+	if err := q.SnapshotReviewBody(ctx, store.SnapshotReviewBodyParams{
+		TaskID: taskID, BodySha256: seen.BodySha256,
+	}); err != nil {
+		return fmt.Errorf("keeping the body review task %s starts from: %w", taskID, err)
+	}
+	return nil
 }
 
 // reviewedHead checks a new review Task against the verdicts its pull request already has, in any Run. A head gets

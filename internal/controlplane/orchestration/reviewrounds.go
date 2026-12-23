@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
@@ -187,8 +189,8 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 				return plan, err
 			}
 
-			bodySHA, bodyUpdatedAt, calledTool, changed, err := fixRoundBodyChanged(
-				ctx, q, fixTask, f.URL, last.BodySha256.String, st,
+			bodySHA, bodyUpdatedAt, published, changed, err := fixRoundBodyChanged(
+				ctx, q, fixTask, last.BodySha256.String, f, st,
 			)
 			if err != nil {
 				return plan, err
@@ -202,7 +204,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 
 				// Only send back for unchanged body when a body update was expected or claimed; a fix round disputing
 				// a finding still gets a same-head re-review (#2804, #2833).
-				if !fixRoundExpectedBodyUpdate(calledTool, author.Result.String, reviewTask.Result.String) {
+				if !fixRoundExpectedBodyUpdate(published, author.Result.String, reviewTask.Result.String) {
 					changed = true
 				}
 			}
@@ -376,16 +378,6 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 			PullRequest: f.URL, Head: head, Action: plan.action, TaskID: plan.author.ID, At: now,
 		}); err != nil {
 			return fmt.Errorf("recording the %s of %s at %s: %w", plan.action, f.URL, short(head), err)
-		}
-	}
-
-	if plan.action == reviewRoundFix && plan.verdict != nil && !plan.verdict.BodySha256.Valid && st.BodySHA256 != "" {
-		if err := q.SetReviewVerdictBody(ctx, store.SetReviewVerdictBodyParams{
-			BodySha256: nullString(st.BodySHA256),
-			TaskID:     plan.verdict.TaskID,
-			HeadSha:    plan.verdict.HeadSha,
-		}); err != nil {
-			return fmt.Errorf("recording the body hash of verdict %s: %w", plan.verdict.TaskID, err)
 		}
 	}
 
@@ -684,19 +676,88 @@ func bodyUnchangedStallReport(f FollowedRequest, head, fixTaskID, sha, updatedAt
 	return b.String()
 }
 
-var bodyUpdateClaimRE = regexp.MustCompile(
-	`(?i)\b(?:publish_pr_body|` +
-		`(?:updated|edited|wrote|added|recorded|patched|put|refreshed)\b[^.\n]{0,80}` +
-		`\b(?:pr\s+body|pull\s+request(?:'s)?\s+body|body|description|verification)\b|` +
-		`(?:pr\s+body|pull\s+request(?:'s)?\s+body|verification\s+section)\b[^.\n]{0,40}` +
-		`\b(?:updated|edited|patched|refreshed)\b)`,
+// A fix round's report claims a body update in words like "updated the Verification section" or by naming the tool.
+var (
+	bodyUpdateClaimRE = regexp.MustCompile(
+		`(?i)\b(?:(publish_pr_body)|` +
+			`(?:updated|edited|wrote|added|recorded|patched|put|refreshed)\b[^.\n]{0,80}?` +
+			`\b(?:pr\s+body|pull\s+request(?:'s)?\s+body|body|description|verification)\b|` +
+			`((?:pr\s+body|pull\s+request(?:'s)?\s+body|verification\s+section)\b[^.\n]{0,40}?` +
+			`\b(?:updated|edited|patched|refreshed)\b))`,
+	)
+	clauseEndRE = regexp.MustCompile(`(?i)[\n,;:—–]|\s-\s|[.!?](?:\s|$)|\b(?:and|but|then|so|however)\b`)
+	negationRE  = regexp.MustCompile(`(?i)\b(?:not|never|cannot|without|nor|instead\s+of|rather\s+than)\b|n['’]t\b`)
+	// noRE denies the words after it up to noScopeEndRE: "nothing was added", but "no code changed after I updated".
+	noRE         = regexp.MustCompile(`(?i)\b(?:no|nothing|none|neither)\s`)
+	noScopeEndRE = regexp.MustCompile(`(?i)\)|\b(?:i|we|only|except|besides|other\s+than|after|before|since|because|` +
+		`as|when|while|once)\b`)
+	// affirmingNotRE is a "not" that denies nothing done: "not only updated", "did not fail".
+	affirmingNotRE = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever)\s+(?:only|just|fail(?:ed)?)\b`)
+	// negatedToolRE follows the tool's name: "publish_pr_body was not called", but "publish_pr_body, not gh pr edit".
+	negatedToolRE = regexp.MustCompile("(?i)^[`\"'*]*\\s*(?:(?:call|tool|update)\\s+)?(?:" +
+		`(?:is|was|has|had|did|does|do|could|can|would|will|should)(?:\s+(?:not|never)|n['’]t)|cannot|can['’]t|won['’]t|never|` +
+		`[^\w.\n]*not\s+(?:called|run|used|needed|required|necessary|made|invoked))\b`)
+	// negatedVerbRE starts a claim that adds nothing: "added nothing to the PR body".
+	negatedVerbRE = regexp.MustCompile(`(?i)^(?:\w+\s+nothing|` +
+		`(?:updated|edited|wrote|added|patched|put|refreshed)\s+no)\s`)
+	negatedNeedRE = regexp.MustCompile(`(?i)\bno\s+(?:need|longer)\b`)
+	// negatedNounRE ends a claim's words at a noun it leaves out: "updated the test, not the description".
+	negatedNounRE = regexp.MustCompile(`(?i)\bnot\s+(?:(?:in|on|to)\s+)?(?:(?:the|its)\s+)?` +
+		`(?:(?:pr|pull\s+request(?:'s)?)\s+)?[\w']+$`)
 )
 
+// claimsBodyUpdate reports whether text says the pull request's body was updated, leaving out what it says was not
+// done (issue #2848).
+func claimsBodyUpdate(text string) bool {
+	for from := 0; from < len(text); {
+		m := bodyUpdateClaimRE.FindStringSubmatchIndex(text[from:])
+		if m == nil {
+			return false
+		}
+
+		start, end := from+m[0], from+m[1]
+		claim, before := text[start:end], text[:start]
+
+		if ends := clauseEndRE.FindAllStringIndex(before, -1); len(ends) > 0 {
+			before = before[ends[len(ends)-1][1]:]
+		}
+
+		negated := negationRE.MatchString(affirmingNotRE.ReplaceAllString(before, "")) || deniedByNo(before)
+
+		switch {
+		case m[2] >= 0:
+			negated = negated || negatedToolRE.MatchString(affirmingNotRE.ReplaceAllString(text[end:], ""))
+		case m[4] >= 0:
+			negated = negated || negationRE.MatchString(claim) || negatedNeedRE.MatchString(claim)
+		default:
+			negated = negated || negatedNounRE.MatchString(claim) || negatedVerbRE.MatchString(claim)
+		}
+
+		if !negated {
+			return true
+		}
+
+		// Past the claim's first word only: a claim that holds follows a negated one within its reach.
+		from = start + max(1, strings.IndexFunc(claim+" ", unicode.IsSpace))
+	}
+
+	return false
+}
+
+// deniedByNo reports whether a "no" or "nothing" in the words before a claim reaches it.
+func deniedByNo(before string) bool {
+	if ends := noScopeEndRE.FindAllStringIndex(before, -1); len(ends) > 0 {
+		before = before[ends[len(ends)-1][1]:]
+	}
+
+	return noRE.MatchString(before)
+}
+
 // fixRoundExpectedBodyUpdate reports whether a no-commit fix round was expected or claimed to update the PR body
-// (issue #2833): it called publish_pr_body, the review's findings include "evidence missing", or its finish summary
-// claims it updated the PR body or Verification section.
-func fixRoundExpectedBodyUpdate(calledTool bool, finishText, reviewResult string) bool {
-	if calledTool {
+// (issue #2833): it published one with publish_pr_body, the review's findings include "evidence missing", or its
+// finish summary claims it updated the PR body or Verification section.
+func fixRoundExpectedBodyUpdate(published bool, finishText, reviewResult string) bool {
+	if published {
 		return true
 	}
 
@@ -704,44 +765,54 @@ func fixRoundExpectedBodyUpdate(calledTool bool, finishText, reviewResult string
 		return true
 	}
 
-	return bodyUpdateClaimRE.MatchString(finishText)
+	return claimsBodyUpdate(finishText)
 }
 
-// fixRoundBodyChanged compares the newest body sha256 recorded by publish_pr_body on fixTask's Dispatches (or, when
-// none was recorded, the PR body sha256 read from the host in st) against reviewBodySHA (issue #2833). An empty
-// hash on either side is treated as unknown and allowed to re-review.
-func fixRoundBodyChanged(ctx context.Context, q *store.Queries, fixTask, prURL, reviewBodySHA string,
+// fixRoundBodyChanged compares the pull request's body now, the newer of the one fixTask published last with
+// publish_pr_body and the one f's read of the host saw, against the reviewer's, reviewBodySHA (issues #2833, #2848).
+// An empty hash on either side is unknown and allowed to re-review. published says whether the node verified an update
+// of fixTask's; a call that failed is not one.
+func fixRoundBodyChanged(ctx context.Context, q *store.Queries, fixTask, reviewBodySHA string, f FollowedRequest,
 	st githost.RequestState,
-) (sha, updatedAt string, calledTool, changed bool, err error) {
+) (sha, updatedAt string, published, changed bool, err error) {
+	sha, updatedAt = st.BodySHA256, st.UpdatedAt
+
 	row, err := q.LatestPublishedPRBodyOfTask(ctx, store.LatestPublishedPRBodyOfTaskParams{
 		TaskID:      fixTask,
-		PullRequest: prURL,
+		PullRequest: f.URL,
 	})
 	switch {
 	case err == nil:
-		calledTool = true
+		published = true
 
 		var p publishedPRBodyPayload
 		if uerr := json.Unmarshal([]byte(row.Payload), &p); uerr != nil {
 			return "", "", true, false, fmt.Errorf("decoding published PR body of task %s: %w", fixTask, uerr)
 		}
 
-		sha, updatedAt = p.SHA256, p.UpdatedAt
-	case errors.Is(err, sql.ErrNoRows):
-		sha, updatedAt = st.BodySHA256, st.UpdatedAt
-	default:
+		if st.BodySHA256 == "" || publishedAfterRead(p.UpdatedAt, row.RecordedAt, st.UpdatedAt, f.readAt) {
+			sha, updatedAt = p.SHA256, p.UpdatedAt
+		}
+	case !errors.Is(err, sql.ErrNoRows):
 		return "", "", false, false, fmt.Errorf("reading published PR body of task %s: %w", fixTask, err)
 	}
 
-	if sha == "" || reviewBodySHA == "" {
-		return sha, updatedAt, calledTool, true, nil
+	changed = sha == "" || reviewBodySHA == "" || sha != reviewBodySHA
+
+	return sha, updatedAt, published, changed, nil
+}
+
+// publishedAfterRead says whether a published body is newer than a read of the host: by the host's own times of the
+// request's last update when they differ, else by when the control plane recorded the one and began the other.
+func publishedAfterRead(publishedUpdate string, recordedAt int64, readUpdate string, readAt int64) bool {
+	p, perr := time.Parse(time.RFC3339, publishedUpdate)
+	r, rerr := time.Parse(time.RFC3339, readUpdate)
+
+	if perr == nil && rerr == nil && !p.Equal(r) {
+		return p.After(r)
 	}
 
-	if sha == reviewBodySHA {
-		return sha, updatedAt, calledTool, false, nil
-	}
-
-	return sha, updatedAt, calledTool, true, nil
+	return recordedAt > readAt
 }
 
 // rereviewNote is the follow-up that has the review Task review the same head again, as the review reference's step 6

@@ -28,6 +28,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // Errors callers match with errors.Is.
@@ -211,12 +212,12 @@ func (s *Service) read() *store.Queries { return store.New(s.readDB) }
 // write runs fn in one transaction, as orchestration does: the connection
 // opens every transaction with BEGIN IMMEDIATE (internal/shared/sqlite).
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	if err := fn(store.New(tx), s.clock.Now().UnixMilli()); err != nil {
+	if err := fn(store.New(tx.Tx), s.clock.Now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 

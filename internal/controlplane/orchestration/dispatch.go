@@ -130,11 +130,10 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 	chainSource := ""
 	var chainEntry sql.NullInt64
 	if len(r.chain) > 0 {
-		raw, err := json.Marshal(r.chain)
-		if err != nil {
+		if chainSource, err = recordedChain(ctx, q, r.chain, r.chainIndex); err != nil {
 			return err
 		}
-		chainSource, chainEntry = string(raw), sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
+		chainEntry = sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
 	}
 	if err := q.InsertDispatch(ctx, store.InsertDispatchParams{
 		ID: id, TaskID: task.ID, ConversationID: conv, NodeID: node, Recovery: boolInt(recovery),
@@ -544,6 +543,10 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 		}
 
 		if marks, err = startProves(ctx, q, now, d); err != nil {
+			return err
+		}
+
+		if err := snapshotReviewBody(ctx, q, d.TaskID); err != nil {
 			return err
 		}
 
@@ -2109,7 +2112,8 @@ func nodeCallReplay[T any](ctx context.Context, s *Service, call NodeCall, metho
 
 // receiptMatches says whether a stored receipt answers this call. For an ask (issue #1553, Q3) the Dispatch must
 // still be the node's and live, and a question asked again at a later epoch, as the node moves a queued or unanswered
-// one on after a reattach and keeps its report id, gets the question kept at an earlier one. The receipt's payload is
+// one on after a reattach and keeps its report id, gets the question kept at an earlier one. A published pull request
+// body the node moves on the same way is answered as kept too (issue #2848). The receipt's payload is
 // hashed at each earlier epoch to find it: Temporal answers a repeat by the request id kept with the entity
 // (recordactivitytaskstarted/api.go:152-172), and Kafka's producer keeps an attempt's identity across retries
 // (RecordAccumulator.java:1036-1048).
@@ -2123,11 +2127,13 @@ func receiptMatches(ctx context.Context, q *store.Queries, call NodeCall, method
 	}
 
 	if method != "ask" {
-		if r.PayloadHash != hash {
-			return conflict
+		if r.PayloadHash == hash {
+			return nil
 		}
 
-		return nil
+		if method != methodPublishedPRBody {
+			return conflict
+		}
 	}
 
 	d, err := q.GetDispatch(ctx, call.DispatchID)
@@ -2147,7 +2153,7 @@ func receiptMatches(ctx context.Context, q *store.Queries, call NodeCall, method
 		return nil
 	}
 
-	// Only a call at the Dispatch's own epoch finds a question kept at an earlier one.
+	// Only a call at the Dispatch's own epoch finds what was kept at an earlier one.
 	if int64(call.Epoch) != d.Epoch {
 		return conflict
 	}

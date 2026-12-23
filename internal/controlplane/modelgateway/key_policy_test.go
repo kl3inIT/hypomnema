@@ -202,7 +202,7 @@ func TestKeyRateLimitsAndWatermarkQuotaReset(t *testing.T) {
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"id":      "chatcmpl_1",
 			"object":  "chat.completion",
 			"created": 1700000000,
@@ -213,7 +213,9 @@ func TestKeyRateLimitsAndWatermarkQuotaReset(t *testing.T) {
 				"finish_reason": "stop",
 			}},
 			"usage": map[string]any{"prompt_tokens": 60, "completion_tokens": 40, "total_tokens": 100},
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(upstream.Close)
 

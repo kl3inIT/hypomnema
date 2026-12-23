@@ -693,14 +693,10 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 		end(id, "end_turn")
 	case "worker":
-		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
-			select {
-			case <-cancelled:
-				end(id, "cancelled")
+		if !hold(cancelled) {
+			end(id, "cancelled")
 
-				return
-			case <-time.After(delay):
-			}
+			return
 		}
 
 		chunk(sid, "agent_message_chunk", "Done.")
@@ -848,28 +844,10 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 		chunk(sid, "agent_message_chunk", "Checking the build in the background...")
 		logLine("background-started " + sid)
 
-		if gate := os.Getenv("FAKE_AGY_GATE"); gate != "" {
-			for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
-				if _, err := os.Stat(gate); err == nil {
-					break
-				}
+		if !hold(cancelled) {
+			end(id, "cancelled")
 
-				select {
-				case <-cancelled:
-					end(id, "cancelled")
-
-					return
-				case <-time.After(10 * time.Millisecond):
-				}
-			}
-		} else if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
-			select {
-			case <-cancelled:
-				end(id, "cancelled")
-
-				return
-			case <-time.After(delay):
-			}
+			return
 		}
 
 		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
@@ -1318,6 +1296,28 @@ func promptWorkerAsk(id, sid, text string, n int, toolsDir string, srv mcpServer
 		closeMCP()
 		end(id, "cancelled")
 	}
+}
+
+// hold keeps a turn open until the file FAKE_AGY_GATE names exists; false says the turn was canceled.
+func hold(cancelled <-chan struct{}) bool {
+	gate := os.Getenv("FAKE_AGY_GATE")
+	if gate == "" {
+		return true
+	}
+
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+		if _, err := os.Stat(gate); err == nil {
+			return true
+		}
+
+		select {
+		case <-cancelled:
+			return false
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	return true
 }
 
 // stall blocks until the process is killed. A sleep, not an empty select: with every goroutine blocked on channels

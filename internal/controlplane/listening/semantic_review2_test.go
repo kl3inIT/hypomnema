@@ -155,12 +155,16 @@ func TestAThreadReadLateIsCheckedAgainstItsOwnTitle(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/api/posts/ids":
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
+			if err := json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
 				"id": "abc123", "title": "VETC hoàn tiền", "selftext": "Đã được hoàn sau 7 ngày.",
 				"author": "an", "subreddit": "VietNam", "created_utc": day(3).Unix(),
-			}}})
+			}}}); err != nil {
+				t.Error(err)
+			}
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+			if err := json.NewEncoder(w).Encode(map[string]any{"data": []any{}}); err != nil {
+				t.Error(err)
+			}
 		}
 	})
 

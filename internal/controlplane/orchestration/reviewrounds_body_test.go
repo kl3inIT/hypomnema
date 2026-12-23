@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +10,18 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
+
+// readBeforeReview is a follower's pass over author's pull request while its CI runs: it sees the body sha256 the
+// reviewer started next then reads (issue #2848).
+func (w *reviewWorld) readBeforeReview(author Task, body string) {
+	w.t.Helper()
+
+	w.pr = green(firstHead, "")
+	w.pr.Pending = []string{"Required"}
+	w.pr.Branch = TaskPushBranch(author.ID, "")
+	w.pr.BodySHA256 = body
+	w.follow()
+}
 
 // Scenario (issue #2833): a fix round ends with no new commit and the pull request body on GitHub is unchanged
 // (no publish_pr_body record and no body hash change, or matching hash). The control plane must NOT re-review
@@ -27,6 +40,7 @@ func TestFixRoundWithoutPushUnchangedBodySendsWorkerBack(t *testing.T) {
 		w := newReviewWorld(t)
 		w.branchHello(w.node.ID, true)
 		author := w.author("narrow", "Add the push retry guard.")
+		w.readBeforeReview(author, oldHash)
 		firstReview := w.verdict(firstHead, evidenceMissingFinding)
 
 		w.pr = green(firstHead, "")
@@ -62,6 +76,7 @@ func TestFixRoundWithoutPushUnchangedBodySendsWorkerBack(t *testing.T) {
 		w := newReviewWorld(t)
 		w.branchHello(w.node.ID, true)
 		author := w.author("narrow", "Add the push retry guard.")
+		w.readBeforeReview(author, oldHash)
 		firstReview := w.verdict(firstHead, evidenceMissingFinding)
 
 		w.pr = green(firstHead, "")
@@ -125,6 +140,7 @@ func TestFixRoundWithoutPushUnchangedBodySendsWorkerBack(t *testing.T) {
 		w := newReviewWorld(t)
 		w.branchHello(w.node.ID, true)
 		author := w.author("narrow", "Add the push retry guard.")
+		w.readBeforeReview(author, oldHash)
 		firstReview := w.verdict(firstHead, evidenceMissingFinding)
 
 		w.pr = green(firstHead, "")
@@ -154,16 +170,30 @@ func TestFixRoundWithoutPushUnchangedBodySendsWorkerBack(t *testing.T) {
 func TestFixRoundWithoutPushDisputingFindingStillRereviews(t *testing.T) {
 	t.Parallel()
 
+	for name, ending := range map[string]string{
+		"no word of the body":        "no code change needed.",
+		"says no body was published": "no publish_pr_body call was made.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			disputeStillRereviews(t,
+				"Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; "+ending)
+		})
+	}
+}
+
+func disputeStillRereviews(t *testing.T, dispute string) {
+	t.Helper()
+
 	const codeFinding = "Verdict: incorrect\nHead: " + firstHead +
 		"\n[P1] internal/push/retry.go:42: retry guard allows zero backoff."
-	const dispute = "Disputed P1: zero backoff is rejected at retry.go:19 before this branch is reached; " +
-		"no code change needed."
 
 	bodyHash := githost.BodySHA256("## Verification\nAll tests pass at head")
 
 	w := newReviewWorld(t)
 	w.branchHello(w.node.ID, true)
 	author := w.author("narrow", "Add the push retry guard.")
+	w.readBeforeReview(author, bodyHash)
 	firstReview := w.verdict(firstHead, codeFinding)
 
 	w.pr = green(firstHead, "")
@@ -201,6 +231,7 @@ func TestFixRoundWithoutPushSecondUnchangedBodyHoldsForOwner(t *testing.T) {
 	w := newReviewWorld(t)
 	w.branchHello(w.node.ID, true)
 	author := w.author("narrow", "Add the push retry guard.")
+	w.readBeforeReview(author, oldHash)
 	firstReview := w.verdict(firstHead, evidenceMissingFinding)
 
 	w.pr = green(firstHead, "")
@@ -248,4 +279,156 @@ func TestFixRoundWithoutPushSecondUnchangedBodyHoldsForOwner(t *testing.T) {
 	w.follow()
 	assert.Len(t, w.followUps(fix.ID), 1)
 	assert.Empty(t, undeliveredWakes(t, w.world, w.chat))
+}
+
+// Scenario (issue #2848): the author edits the pull request's body after the reviewer read it. The baseline is the body
+// the reviewer saw, not the one read when its status was delivered or its fix round created, so the fix round that
+// leaves the edited body as it stands is reviewed again, not sent back as unchanged.
+func TestABodyEditedAfterTheReviewerReadItIsAChange(t *testing.T) {
+	t.Parallel()
+
+	const answer = "The Verification section was updated before this round; no push needed."
+
+	for _, delivered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("status delivered first %t", delivered), func(t *testing.T) {
+			t.Parallel()
+
+			seen := githost.BodySHA256("## Verification\nOld evidence")
+			edited := githost.BodySHA256("## Verification\nEvidence the author added")
+
+			w := newReviewWorld(t)
+			w.branchHello(w.node.ID, true)
+			author := w.author("narrow", "Add the push retry guard.")
+			w.readBeforeReview(author, seen)
+			review := w.verdict(firstHead, evidenceMissingFinding)
+
+			w.pr = green(firstHead, "")
+			w.pr.Branch = TaskPushBranch(author.ID, "")
+			w.pr.BodySHA256 = edited
+
+			if delivered {
+				h := &statusHost{state: w.pr}
+				require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
+				require.Len(t, h.posted, 1)
+			}
+
+			w.follow()
+			fixes := w.continuations(author.ID)
+			require.Len(t, fixes, 1)
+
+			w.advance(time.Minute)
+			_, c := w.start(fixes[0].ID)
+			require.NoError(t, w.finish(c, withPR(success(answer), startedPR)))
+			w.follow()
+
+			assert.Len(t, w.followUps(review.ID), 1, "the reviewer has not read this body: it reviews again")
+			assert.Empty(t, w.followUps(fixes[0].ID))
+		})
+	}
+}
+
+// Scenario (issue #2848): a fix round published a body, and the host is read after it or before it. The newer of the
+// two says what the body is now: an edit that put the reviewed body back is no change, and a stale read of the host
+// does not hide what was published.
+func TestTheNewestOfThePublishedAndTheReadBodyCounts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, readUpdatedAt string
+		rereview            bool
+	}{
+		{"the reviewed body put back after it", "2026-12-18T09:00:00Z", false},
+		{"a read older than it", "2026-12-18T07:00:00Z", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			reviewed := githost.BodySHA256("## Verification\nOld evidence")
+
+			w := newReviewWorld(t)
+			w.branchHello(w.node.ID, true)
+			author := w.author("narrow", "Add the push retry guard.")
+			w.readBeforeReview(author, reviewed)
+			review := w.verdict(firstHead, evidenceMissingFinding)
+
+			w.pr = green(firstHead, "")
+			w.pr.Branch = TaskPushBranch(author.ID, "")
+			w.pr.BodySHA256 = reviewed
+			w.follow()
+			fixes := w.continuations(author.ID)
+			require.Len(t, fixes, 1)
+
+			w.advance(time.Minute)
+			_, c := w.start(fixes[0].ID)
+			require.NoError(t, w.s.RecordPublishedPRBody(t.Context(), w.again(c), PublishedPRBody{
+				PullRequest: startedPR, SHA256: githost.BodySHA256("new"), UpdatedAt: "2026-12-18T08:00:00Z",
+			}))
+			require.NoError(t, w.finish(c, withPR(success("Updated the body."), startedPR)))
+
+			w.pr.UpdatedAt = tc.readUpdatedAt
+			w.follow()
+
+			if tc.rereview {
+				assert.Len(t, w.followUps(review.ID), 1)
+				assert.Empty(t, w.followUps(fixes[0].ID))
+			} else {
+				assert.Empty(t, w.followUps(review.ID))
+				assert.Len(t, w.followUps(fixes[0].ID), 1, "sent back: the body is the reviewed one")
+			}
+		})
+	}
+}
+
+// Scenario (issue #2848): what a fix round says it did not do is no claim that it updated the body.
+func TestBodyUpdateClaimsIgnoreNegations(t *testing.T) {
+	t.Parallel()
+
+	for text, claims := range map[string]bool{
+		"Updated the Verification section; no push needed.":              true,
+		"Updated Verification via publish_pr_body.":                      true,
+		"The PR body was updated.":                                       true,
+		"I did not push, and updated the PR body.":                       true,
+		"Did not change the code. Called publish_pr_body.":               true,
+		"I have not updated the title, updated the description instead.": true,
+		"Not only updated the PR body but reran the tests.":              true,
+		"I recorded that two tests do not pass in the PR body.":          true,
+		"No code change was needed - updated the PR body.":               true,
+		"No code changed after I updated the PR body.":                   true,
+		"P1 is wrong (no push) updated the PR body.":                     true,
+		"Nothing except the PR body was updated.":                        true,
+		"Recorded no regressions in the PR body.":                        true,
+		"Called publish_pr_body, not `gh pr edit`.":                      true,
+		"Called publish_pr_body (not `gh pr edit`).":                     true,
+		"Ran publish_pr_body. Not tested on Windows.":                    true,
+		"publish_pr_body did not fail.":                                  true,
+
+		"I have not updated the PR body.":                      false,
+		"I did not call publish_pr_body.":                      false,
+		"I didn't call publish_pr_body: the finding is wrong.": false,
+		"I didn’t call publish_pr_body.":                       false,
+		"The PR body was not updated.":                         false,
+		"The pull request body has never been edited.":         false,
+		"publish_pr_body was not called.":                      false,
+		"Disputed the finding without calling publish_pr_body": false,
+		"Updated the retry test, not the description.":         false,
+		"No publish_pr_body call was made; it is disputed.":    false,
+		"No `publish_pr_body` was needed.":                     false,
+		"There was no need to call publish_pr_body.":           false,
+		"Made no call to publish_pr_body.":                     false,
+		"Nothing was added to the PR body.":                    false,
+		"Added nothing to the PR body.":                        false,
+		"No PR body was updated.":                              false,
+		"Nothing in the PR body was updated.":                  false,
+		"None of the Verification section was edited.":         false,
+		"The PR body no longer needs to be updated.":           false,
+		"publish_pr_body did not run.":                         false,
+		"`publish_pr_body` didn't run.":                        false,
+		"publish_pr_body does not apply here.":                 false,
+		"The publish_pr_body call was not made.":               false,
+		"publish_pr_body: not called.":                         false,
+		"publish_pr_body (not needed).":                        false,
+		"Zero backoff is rejected at retry.go:19.":             false,
+	} {
+		assert.Equal(t, claims, fixRoundExpectedBodyUpdate(false, text, ""), text)
+	}
 }

@@ -24,6 +24,9 @@ type PublishedPRBody struct {
 	UpdatedAt   string
 }
 
+// methodPublishedPRBody names the call in its receipt, which answers it at a later epoch too (receiptMatches).
+const methodPublishedPRBody = "published_pr_body"
+
 type publishedPRBodyPayload struct {
 	SHA256    string `json:"sha256"`
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -45,9 +48,13 @@ func (s *Service) RecordPublishedPRBody(ctx context.Context, call NodeCall, body
 		return err
 	}
 
-	return nodeVoid(ctx, s, call, "published_pr_body", body, func(q *store.Queries, now int64, d store.Dispatch) error {
+	return nodeVoid(ctx, s, call, methodPublishedPRBody, body, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
+		}
+
+		if DispatchStatus(d.Status).settled() {
+			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
 		}
 
 		task, err := q.GetTask(ctx, d.TaskID)

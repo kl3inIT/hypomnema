@@ -26,7 +26,9 @@ func TestANodeSaysItKeepsTheAgentCLIs(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&hello))
-			_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+			if err := json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"}); err != nil {
+				t.Error(err)
+			}
 		}))
 		defer srv.Close()
 
@@ -53,7 +55,9 @@ func TestAConnectingNodeSaysItsBootID(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&raw))
-			_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+			if err := json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"}); err != nil {
+				t.Error(err)
+			}
 		}))
 		defer srv.Close()
 
@@ -110,7 +114,9 @@ func TestANodeSaysItConfirmsItsExits(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&raw))
-		_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+		if err := json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer srv.Close()
 

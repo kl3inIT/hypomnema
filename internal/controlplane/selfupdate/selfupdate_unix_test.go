@@ -419,7 +419,9 @@ func serveTurns(t *testing.T, home string, log *events, busy func(n int) selfupd
 			log.add(fmt.Sprintf("turns: %v", running.Chats))
 		}
 
-		_ = json.NewEncoder(w).Encode(running)
+		if err := json.NewEncoder(w).Encode(running); err != nil {
+			t.Error(err)
+		}
 	})
 	// The control plane marks the update itself, as the real one does under its coordinator's lock.
 	mux.HandleFunc("POST "+selfupdate.PathUpdate, func(w http.ResponseWriter, r *http.Request) {

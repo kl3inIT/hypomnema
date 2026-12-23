@@ -20,6 +20,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/deploy/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // lookup finds a CLI's latest stable release.
@@ -167,13 +168,13 @@ func (s *Service) save(ctx context.Context, name string, release Release, now in
 		return err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // After a commit there is nothing to roll back.
 
-	q := store.New(tx)
+	q := store.New(tx.Tx)
 
 	if err := q.SaveAgentCLIRelease(ctx, store.SaveAgentCLIReleaseParams{
 		Cli: name, Version: release.Version, Files: string(raw), Now: now,

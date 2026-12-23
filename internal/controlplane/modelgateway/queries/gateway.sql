@@ -738,14 +738,25 @@ INSERT INTO antigravity_prompt_rewrites (position, find, replacement, updated_at
 VALUES (@position, @find, @replacement, @now);
 
 -- name: DeleteGatewayUsageBefore :execrows
-DELETE FROM gateway_usage WHERE created_at < @before;
+DELETE FROM gateway_usage WHERE rowid IN (
+  SELECT u.rowid FROM gateway_usage u WHERE u.created_at < @before ORDER BY u.created_at LIMIT @batch);
 
--- name: DeleteUnusedRevokedGatewayKeys :execrows
+-- name: ListUnusedRevokedGatewayKeys :many
 -- A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
 -- coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
--- once the token is revoked (issue #996).
-DELETE FROM gateway_keys
+-- once the token is revoked (issue #996). Oldest first, so deleting them a batch at a time never makes an older
+-- one the newest of its chat before it is deleted.
+SELECT id FROM gateway_keys
 WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
+ORDER BY created_at, rowid;
+
+-- name: DeleteUnusedRevokedGatewayKeys :execrows
+-- ListUnusedRevokedGatewayKeys's rule again, for what changed since it was read.
+DELETE FROM gateway_keys
+WHERE gateway_keys.id IN (sqlc.slice('ids')) AND revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
   AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
       SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
       ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1));

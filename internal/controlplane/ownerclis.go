@@ -32,7 +32,7 @@ func (o *owner) clis(ctx context.Context, args []string) error {
 			return err
 		}
 	case len(args) == 3 && args[0] == "fix":
-		version := args[2] //nolint:gosec // G602: the case checks len(args) == 3.
+		version := args[2]
 		if version == "automatic" {
 			version = ""
 		}

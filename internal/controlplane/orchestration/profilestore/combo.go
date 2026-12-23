@@ -114,6 +114,60 @@ func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) er
 	return nil
 }
 
+// CheckReviewerComboTx refuses a model of the gateway's table, as tx has it, that breaks a reviewer's chain naming it
+// as a combo: its targets are of one vendor, and the chain's entries of two (validateRouting, issue #2872). The gateway
+// calls it in the transaction that writes the model.
+func CheckReviewerComboTx(ctx context.Context, tx *sql.Tx, model string) error {
+	q := store.New(tx)
+	routing, err := decodeRouting(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, kind := range TaskKinds {
+		chain := routing[reviewerRole][kind]
+		named := false
+		for _, entry := range chain {
+			if entry.Model != model {
+				continue
+			}
+			targets, err := comboTargetsTx(ctx, q, entry.Provider, entry.Model)
+			if err != nil {
+				return err
+			}
+			if len(targets) == 0 {
+				continue
+			}
+			named = true
+			if err := checkComboVendor(ctx, q, entry.RoleEntry); err != nil {
+				return fmt.Errorf("%s/%s names it: %w", reviewerRole, kind, err)
+			}
+		}
+		if !named {
+			continue
+		}
+		if err := checkReviewerVendors(ctx, q, kind, chain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkReviewerVendors refuses a reviewer's chain whose entries are of fewer than two vendors, or of one not known.
+func checkReviewerVendors(ctx context.Context, q *store.Queries, kind string, chain []ChainEntry) error {
+	vendors := map[string]bool{}
+	for _, entry := range chain {
+		vendor, err := EntryVendorTx(ctx, q, entry.RoleEntry)
+		if err != nil {
+			return err
+		}
+		vendors[vendor] = true
+	}
+	if vendors[""] || len(vendors) < 2 {
+		return fmt.Errorf("%w: %s/%s needs at least two identified vendors", storeerr.ErrInvalid, reviewerRole, kind)
+	}
+	return nil
+}
+
 // entryTargetTx is the provider kind and model an entry's effort is read from: its first target's for a combo, else
 // its own provider's kind and its model. ok is false when its provider is not known.
 func entryTargetTx(ctx context.Context, q *store.Queries, entry RoleEntry) (kind, model string, ok bool, err error) {

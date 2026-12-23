@@ -99,6 +99,20 @@ func cloakTools(body item, names Names) {
 
 	body["tools"] = out
 	renameToolUses(body, names)
+	renameToolChoice(body, names)
+}
+
+// renameToolChoice follows the rename into a choice that names a tool.
+func renameToolChoice(body item, names Names) {
+	choice := objectAt(body, "tool_choice")
+
+	for sent, original := range names {
+		if choice != nil && choice["name"] == original {
+			choice["name"] = sent
+
+			return
+		}
+	}
 }
 
 // renameToolUses follows the rename into the history, so a tool_use the client

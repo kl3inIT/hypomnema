@@ -48,7 +48,6 @@ func (o *owner) accounts(ctx context.Context, args []string) error {
 
 	switch {
 	case len(args) == 3 && args[0] == "add":
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 3
 		a, err := o.svc.AddAccount(ctx, args[1], args[2])
 		if err != nil {
 			return err
@@ -58,7 +57,6 @@ func (o *owner) accounts(ctx context.Context, args []string) error {
 
 		return nil
 	case len(args) == 5 && args[0] == "add" && args[3] == "--token":
-		//nolint:gosec // G602 false positive: this case holds only when len(args) == 5
 		return o.accountsAddToken(ctx, args[1], args[2], args[4])
 	case len(args) == 2 && (args[0] == "disable" || args[0] == "enable"):
 		// Placement passes a disabled account over; its token and its record stay.

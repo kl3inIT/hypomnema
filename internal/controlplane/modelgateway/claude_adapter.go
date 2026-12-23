@@ -74,6 +74,25 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 				return nil, err
 			}
 
+			if raw, refused := withoutRefusedStrictTools(resp, call.req.raw); refused {
+				drain(resp)
+
+				call.req.raw = raw
+
+				built, err = claude.BuildRequest(raw, claude.Options{
+					Model: call.upstream.Model, Token: token.AccessToken, AccountID: token.AccountID, Session: session,
+					Betas: call.req.betas,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("building the request without strict tools: %w", err)
+				}
+
+				resp, stood, err = s.claudeCall(ctx, call.upstream.Provider, &token, built)
+				if err != nil {
+					return nil, err
+				}
+			}
+
 			if resp.StatusCode != http.StatusOK {
 				return s.claudeRefused(ctx, token, resp, stood), nil
 			}
@@ -85,6 +104,24 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 	}
 
 	return resp, nil
+}
+
+// withoutRefusedStrictTools is the request to ask once more when Claude refused its strict tools: the same one with
+// none strict (issue #2903, pi anthropic-messages.ts:825-840). The answer stays readable either way.
+func withoutRefusedStrictTools(resp *http.Response, raw []byte) ([]byte, bool) {
+	if resp.StatusCode != http.StatusBadRequest {
+		return nil, false
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+
+	if !claude.RefusesStrictTools(resp.StatusCode, body) {
+		return nil, false
+	}
+
+	return claude.WithoutStrictTools(raw)
 }
 
 // claudeSession is the session a request without one is sent under, so one

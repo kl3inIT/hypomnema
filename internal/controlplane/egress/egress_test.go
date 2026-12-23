@@ -381,7 +381,9 @@ func TestEgressTestReadsTheAddressThroughTheNode(t *testing.T) {
 	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Header.Get("X-Node"))
 
-		_ = json.NewEncoder(w).Encode(map[string]string{"ip": "203.0.113.7"})
+		if err := json.NewEncoder(w).Encode(map[string]string{"ip": "203.0.113.7"}); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(echo.Close)
 
