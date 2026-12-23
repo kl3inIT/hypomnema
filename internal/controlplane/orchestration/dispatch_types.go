@@ -144,6 +144,10 @@ type Dispatch struct {
 	// when its account met a limit (issue #187). It runs in that worker's
 	// worktree with a session of its own, and its worker is told so.
 	Handoff bool
+	// LeftModel is the model the Task names when the Dispatch runs on another of its chain, and LeftReason why that
+	// model could not be used, in the provider's words (issue #2895).
+	LeftModel  string
+	LeftReason string
 	// Activity is one line about the newest thing the worker said or did.
 	Activity string
 	// WorkerLost says the node reported that the worker's shim is gone while live processes of its verified scope

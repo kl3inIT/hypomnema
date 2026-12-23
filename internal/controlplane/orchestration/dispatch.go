@@ -2258,6 +2258,7 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		FollowUpID: d.FollowUpID.String,
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
+		LeftModel: d.LeftModel, LeftReason: d.LeftReason,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
 		WorkerLost:          d.WorkerLostAt.Valid,
 		WorkerLostProcesses: int(d.WorkerLostProcesses.Int64),

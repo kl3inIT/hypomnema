@@ -59,14 +59,21 @@ func TestAProfilesTaskRunsItsFallbackModelWhileItsOwnCools(t *testing.T) {
 
 	w.tasks(
 		NewTask{Ref: "b", Profile: "writer", Spec: "b"},
-		NewTask{Ref: "strict", Profile: "writer", Spec: "strict", Model: "claude-subscription/claude-opus-5-5"},
+		NewTask{Ref: "pinned", Profile: "writer", Spec: "pinned", Model: "claude-subscription/claude-opus-5-5"},
 	)
 
 	out := w.schedule()
-	require.Len(t, out.Created, 1, "the Task that names its own model waits")
+	require.Len(t, out.Created, 2)
 
-	fallback := w.dispatchOf(out.Created[0])
+	fallback, pinned := w.dispatchOf(out.Created[0]), w.dispatchOf(out.Created[1])
+	if w.task(fallback.TaskID).Spec != "b" {
+		fallback, pinned = pinned, fallback
+	}
 	assert.Equal(t, "b", w.task(fallback.TaskID).Spec)
+	assert.Empty(t, fallback.LeftModel, "it named none")
+	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", pinned.Model,
+		"a Task that names its model goes down the profile's fallbacks too (issue #2895)")
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", pinned.LeftModel)
 	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", fallback.Model)
 	assert.Equal(t, "high", fallback.Effort, "the profile's effort, not a role's")
 	assert.Equal(t, own.ProfileVersionID, fallback.ProfileVersionID, "the same profile version")

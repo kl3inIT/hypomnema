@@ -319,52 +319,177 @@ func TestALimitOnTheLastEntryWaitsForTheFirstEntryFree(t *testing.T) {
 	assert.Equal(t, unusableFirst, w.next().Model)
 }
 
-// Scenario (issue #2895): a Task names its model, so it has no chain. While the model rests the Task says until when,
-// in the provider's own words why, and that only this model may run it.
-func TestAPinnedTaskSaysWhyItWaits(t *testing.T) {
+// unusablePin is a model a Task names that its chain does not have.
+const unusablePin = "opencode-go/glm-5.3-flash"
+
+// Scenario (issue #2895; owner, 2026-12-23): a Task names its model, and the model cannot be used. It goes on down its
+// role's chain, and each Dispatch off the model says which one the Task left and why, in the provider's words.
+func TestAPinnedTaskMovesDownItsRolesChain(t *testing.T) {
 	t.Parallel()
 
-	for _, words := range []string{
-		"This Google account doesn't have an eligible Google AI Ultra plan (https://ai.dev/ultra).",
-		"This OpenCode Go model is hosted outside Europe and the United States.",
+	const region = "This OpenCode Go model is hosted outside Europe and the United States."
+	limited := func(w *world, c NodeCall) {
+		w.restModel(unusablePin, region, w.clock.Now().Add(time.Hour))
+		require.NoError(w.t, w.finish(c, Outcome{Class: FailureRateLimited, Result: Result{Summary: "API Error: 429"}}))
+	}
+	failed := func(w *world, c NodeCall) {
+		require.NoError(w.t, w.finish(c, Outcome{Class: FailureWorkerError, Result: Result{Summary: "404 no such model"}}))
+	}
+
+	for name, tc := range map[string]struct {
+		runtime string
+		end     func(*world, NodeCall)
+		words   string
+	}{
+		"limited":                    {end: limited, words: region},
+		"limited, runtime named too": {runtime: "omp", end: limited, words: region},
+		"login refused":              {end: (*world).endsNeedsAuth, words: loginWords},
+		"worker error":               {end: failed, words: "404 no such model"},
 	} {
-		w := unusableWorld(t)
-		task := w.tasks(NewTask{Ref: "a", Kind: "broad", Model: unusableLast, Spec: "work"})[0]
-		d := w.next()
-		c := w.begin(d.ID)
-		w.restModel(unusableLast, words, t0.Add(time.Hour))
-		require.NoError(t, w.finish(c, Outcome{Class: FailureRateLimited}))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-		want := gatewayCoolingReason(unusableLast, t0.Add(time.Hour).UnixMilli()) + "\n" +
-			unusableLast + ": " + words + "\n" + unusableLast + ": " + pinnedWait
-		assert.Equal(t, want, w.task(task.ID).WaitingReason, "said as soon as its Dispatch ends")
+			w := unusableWorld(t)
+			task := w.tasks(NewTask{Ref: "a", Kind: "broad", Runtime: tc.runtime, Model: unusablePin, Spec: "work"})[0]
+			first := w.next()
+			require.Equal(t, unusablePin, first.Model)
+			assert.Empty(t, first.LeftModel)
 
-		w.alive(w.node)
-		require.Empty(t, w.schedule().Created)
-		assert.Equal(t, want, w.task(task.ID).WaitingReason)
+			tc.end(w, w.begin(first.ID))
+			require.Equal(t, "ready:", w.statuses()["work"])
+			second := w.next()
+			assert.Equal(t, unusableFirst, second.Model)
+			assert.True(t, second.Handoff, "it goes on in the worktree")
+			assert.Equal(t, unusablePin, second.LeftModel)
+			assert.Equal(t, tc.words, second.LeftReason)
+			assert.Zero(t, w.task(task.ID).FailureCount)
 
-		w.advance(time.Hour + time.Second)
-		assert.Equal(t, unusableLast, w.next().Model)
+			c := w.begin(second.ID)
+			w.restModel(unusableFirst, "used up", w.clock.Now().Add(time.Hour))
+			require.NoError(t, w.finish(c, Outcome{Class: FailureRateLimited}))
+			third := w.next()
+			assert.Equal(t, unusableSecond, third.Model)
+			assert.Equal(t, unusablePin, third.LeftModel, "still the model the Task names")
+			assert.Equal(t, tc.words, third.LeftReason, "and why it left that one")
+		})
 	}
 }
 
-// Scenario (issue #2895): a Task that names its model has nothing else to run on when its login is refused through the
-// gateway, which already tried every account: it blocks, and the event says the model, the account and the words.
-func TestAPinnedTaskBlocksOnALoginWithTheCause(t *testing.T) {
+// Scenario (issue #2895): the model a Task names cannot be used before the Task starts: it rests, its provider has no
+// active account, or its provider offers it no more. The Task starts on its chain and says so.
+func TestAFreshPinnedTaskStartsOnItsChain(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *world)
+		words  string
+	}{
+		"it rests": {words: "Insufficient balance.", before: func(_ *testing.T, w *world) {
+			w.restModel(unusablePin, "Insufficient balance.", t0.Add(time.Hour))
+		}},
+		"no active account": {words: "no active account", before: func(t *testing.T, w *world) {
+			t.Helper()
+			require.NoError(t, w.s.DisableAccount(t.Context(), "acc_gateway_"+OpenCodeGoRuntime))
+		}},
+		"offered no more": {words: "glm-5.3-flash", before: func(t *testing.T, w *world) {
+			t.Helper()
+			_, err := w.db.ExecContext(t.Context(), "DELETE FROM models WHERE provider = 'opencode-go' AND name = 'glm-5.3-flash'")
+			require.NoError(t, err)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := unusableWorld(t)
+			w.tasks(NewTask{Ref: "a", Kind: "broad", Model: unusablePin, Spec: "work"})
+			tc.before(t, w)
+
+			d := w.next()
+			assert.Equal(t, unusableFirst, d.Model)
+			assert.Equal(t, unusablePin, d.LeftModel)
+			assert.Contains(t, d.LeftReason, tc.words)
+		})
+	}
+}
+
+// Scenario (issue #2895): a Task names DeepSeek, its chain's last entry. The model comes first and once in its chain;
+// while every entry rests the Task waits, saying why for each, and runs on the first one free.
+func TestAPinnedTaskWaitsOnlyWhileItsWholeChainRests(t *testing.T) {
 	t.Parallel()
 
 	w := unusableWorld(t)
+	w.restModel(unusableLast, "Insufficient balance.", t0.Add(3*time.Hour))
+	w.restModel(unusableFirst, "used up", t0.Add(2*time.Hour))
+	w.restModel(unusableSecond, "used up", t0.Add(time.Hour))
 	task := w.tasks(NewTask{Ref: "a", Kind: "broad", Model: unusableLast, Spec: "work"})[0]
+
+	require.Empty(t, w.schedule().Created)
+	lines := strings.Split(w.task(task.ID).WaitingReason, "\n")
+	assert.Equal(t, []string{
+		gatewayCoolingReason(unusableLast, t0.Add(3*time.Hour).UnixMilli()),
+		unusableLast + ": Insufficient balance.",
+		restingLine(unusableFirst, t0.Add(2*time.Hour).UnixMilli()),
+		restingLine(unusableSecond, t0.Add(time.Hour).UnixMilli()),
+	}, lines)
+
+	w.advance(time.Hour + time.Second)
 	d := w.next()
-	w.endsNeedsAuth(w.begin(d.ID))
+	assert.Equal(t, unusableSecond, d.Model)
+	assert.Equal(t, unusableLast, d.LeftModel)
+}
+
+// Scenario (issue #2895): every entry of a pinned Task's chain needs a login. Only then does it block, with the cause.
+func TestAPinnedTaskBlocksOnALoginOnlyWhenNoEntryIsLeft(t *testing.T) {
+	t.Parallel()
+
+	w := unusableWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Kind: "broad", Model: unusablePin, Spec: "work"})[0]
+	for _, model := range []string{unusablePin, unusableFirst, unusableSecond, unusableLast} {
+		require.Equal(t, "ready:", w.statuses()["work"])
+		d := w.next()
+		require.Equal(t, model, d.Model)
+		w.endsNeedsAuth(w.begin(d.ID))
+	}
 
 	assert.Equal(t, "blocked:needs_auth", w.statuses()["work"])
 	events := w.taskEvents(task.ID)
 	last := events[len(events)-1]
-	assert.Contains(t, last.Payload, loginWords)
 	assert.Contains(t, last.Payload, unusableLast)
 	assert.Contains(t, wakeText(store.Event{Kind: last.Kind, RunID: last.RunID, TaskID: last.TaskID,
 		Payload: last.Payload}), loginWords)
+}
+
+// Scenario (issue #2895): the owner approved a request to a service for a pinned Task. A hand-off could do twice what
+// its worker did outside the worktree, so it does not move, as no Task does.
+func TestAPinnedTaskWithAnApprovedWriteDoesNotMove(t *testing.T) {
+	t.Parallel()
+
+	w := unusableWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Kind: "broad", Model: unusablePin, Spec: "work"})[0]
+	d := w.next()
+	c := w.begin(d.ID)
+	w.approveRequestOf(task.ID, d.ID, w.run.ID)
+	w.restModel(unusablePin, "used up", t0.Add(time.Hour))
+	require.NoError(t, w.finish(c, Outcome{Class: FailureRateLimited}))
+
+	w.alive(w.node)
+	assert.Empty(t, w.schedule().Created)
+	assert.Contains(t, w.task(task.ID).WaitingReason, unusablePin+": used up")
+}
+
+// Scenario (issue #2895): a review names its model. The chain it may go down still leaves out its author's vendor.
+func TestAPinnedReviewNeverMovesToItsAuthorsVendor(t *testing.T) {
+	t.Parallel()
+
+	w := unusableWorld(t)
+	chain, err := chosenRoleChain(t.Context(), w.s.read(), store.Task{Profile: "reviewer", Kind: "broad",
+		AuthorVendor: "anthropic", Model: nullString(unusableLast)})
+	require.NoError(t, err)
+	names := make([]string, 0, len(chain))
+	for _, e := range chain {
+		names = append(names, entryName(e))
+	}
+	assert.Equal(t, []string{unusableLast, unusableFirst}, names)
 }
 
 // Scenario (issue #2895): the node was silent, so its Dispatch is unknown, when its worker ends on a refused login. The
