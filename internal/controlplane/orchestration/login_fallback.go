@@ -28,6 +28,8 @@ const loginSkipped = ": skipped, its login was refused"
 func loginRefused(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, conv store.Conversation,
 	result *Result,
 ) error {
+	// d was read before it settled, and the walk of the Task's attempts counts it by its status (refusedLogins).
+	d.Status = string(DispatchFailed)
 	d.FailureClass, d.SettledAt = nullString(string(FailureNeedsAuth)), sql.NullInt64{Int64: now, Valid: true}
 	left, err := leftAfterLogin(ctx, q, now, d, conv)
 	if err != nil {
@@ -189,8 +191,8 @@ func refusedLogins(ctx context.Context, q *store.Queries, task store.Task, last 
 	}
 
 	for cur, left := last, task.Attempts; left > 0; {
-		status := DispatchStatus(cur.Status)
-		if cur.ID == last.ID || status == DispatchFailed || status == DispatchAbandoned {
+		// The Dispatches Task.Attempts counts (attemptsUsed): one that expired in the queue is none.
+		if status := DispatchStatus(cur.Status); status == DispatchFailed || status == DispatchAbandoned {
 			left--
 		}
 		if FailureClass(cur.FailureClass.String) == FailureNeedsAuth {
