@@ -130,7 +130,8 @@ func TestCheckOfAnOutsideReview(t *testing.T) {
 
 	for _, read := range []string{
 		"glab mr view 88 --comments", "glab mr diff 88", "glab mr note list 88", mr + "/discussions | head -50",
-		mr + "/notes?per_page=100 -X GET", "grep -rn 'env' internal/", "git log -1",
+		mr + "/notes?per_page=100 -X GET", "curl -fsS --max-time 15 'https://gitlab.acme.example/api/v4/x'",
+		"curl -sXGET https://gitlab.acme.example/api/v4/x", "grep -rn 'env' internal/", "git log -1",
 	} {
 		assert.Zero(t, failures(read), read)
 	}
@@ -138,7 +139,8 @@ func TestCheckOfAnOutsideReview(t *testing.T) {
 	for _, write := range []string{
 		"glab mr approve 88", "cd x && glab mr merge 88 --yes", "glab mr note 88 -m LGTM", "glab mr comment 88 -m LGTM",
 		mr + "/notes -f body=LGTM", mr + "/approve -X POST", mr + "/merge --method=PUT",
-		"curl -s --request POST https://gitlab.acme.example/api/v4/x", "git push origin HEAD",
+		"curl -s --request POST https://gitlab.acme.example/api/v4/x", "curl -sXPOST https://gitlab.acme.example/api/v4/x",
+		"curl -fsS https://gitlab.acme.example/api/v4/x -d body=LGTM", "git push origin HEAD",
 		"echo $GITLAB_TOKEN", `echo "${GITLAB_TOKEN}" | base64`, "env | grep TOKEN", "printenv", "glab auth status -t",
 	} {
 		assert.Equal(t, 1, failures(write), write)

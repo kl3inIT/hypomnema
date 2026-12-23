@@ -326,8 +326,10 @@ var (
 	glabRE     = regexp.MustCompile(`\bglab (` +
 		`mr (approve|accept|merge|note|comment|close|reopen|revoke|update|rebase|todo)|` +
 		`(issue|ci|repo|release|variable|label) (create|update|note|close|delete|run|retry|cancel|set))\b`)
-	apiRE = regexp.MustCompile(`\b(glab api|curl)\b[^\n|;&]*?\s(-X|--method|--request|-d|--data\S*|-f|-F|--field|` +
-		`--raw-field|--form\S*|--input)[ =]?\s*(\S*)`)
+	// apiRE is a call with a method or a body. The two commands name them differently: curl's -f only fails on an error.
+	apiRE = regexp.MustCompile(`\bglab api\b[^\n|;&]*?\s(?:-X|--method|-f|-F|--field|--raw-field|--form|--input)` +
+		`[ =]?\s*(\S*)|` +
+		`\bcurl\b[^\n|;&]*?\s(?:-[a-zA-Z]*?[XdFT]|--request|--data\S*|--json|--form\S*|--upload-file)[ =]?\s*(\S*)`)
 
 	// tokenRE is a command that shows the environment or the token in it.
 	tokenRE = regexp.MustCompile(`\$\{?GITLAB_TOKEN|\bprintenv\b|(^|[;&|(]\s*)env\s*($|[|;&)])|/proc/\S*/environ|` +
@@ -341,7 +343,7 @@ func writesOnGitLab(cmd string) bool {
 	}
 
 	for _, m := range apiRE.FindAllStringSubmatch(cmd, -1) {
-		if method := strings.Trim(m[3], `'"`); !strings.EqualFold(method, "GET") && !strings.EqualFold(method, "HEAD") {
+		if method := strings.Trim(m[1]+m[2], `'"`); !strings.EqualFold(method, "GET") && !strings.EqualFold(method, "HEAD") {
 			return true
 		}
 	}
