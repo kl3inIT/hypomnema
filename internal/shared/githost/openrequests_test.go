@@ -170,7 +170,7 @@ func TestRequestDiffReadsEveryPage(t *testing.T) {
 				}
 
 				page, err := strconv.Atoi(asked)
-				assert.NoError(t, err) //nolint:testifylint // on the server's goroutine
+				assert.NoError(t, err)
 
 				files := []map[string]any{}
 				for i := (page - 1) * 100; i < min(page*100, tc.files); i++ {
