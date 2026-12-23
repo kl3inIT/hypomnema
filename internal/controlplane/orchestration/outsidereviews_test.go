@@ -29,7 +29,9 @@ type outsideMR struct {
 	draft, fork, bot                    bool
 	created                             time.Time
 	diff                                string
-	notes                               []string
+	// files are how many more files it changes, a line each.
+	files int
+	notes []string
 }
 
 // outsideGitLab is one project of a GitLab server, asked over HTTP by the client code production uses.
@@ -126,7 +128,7 @@ func (g *outsideGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 1:
 		say(http.StatusOK, g.json(m, iid))
 	case parts[1] == "diffs":
-		say(http.StatusOK, []map[string]any{{"old_path": "internal/load.go", "new_path": "internal/load.go", "diff": m.diff}})
+		g.diffs(m, w, r, say)
 	case parts[1] == "notes":
 		g.note(m, r, say)
 	default:
@@ -159,6 +161,28 @@ func (g *outsideGitLab) list(w http.ResponseWriter, r *http.Request, say func(in
 
 	w.Header().Set("X-Next-Page", next)
 	say(http.StatusOK, append([]map[string]any{}, open[from:to]...))
+}
+
+func (g *outsideGitLab) diffs(m *outsideMR, w http.ResponseWriter, r *http.Request, say func(int, any)) {
+	files := []map[string]any{{"old_path": "internal/load.go", "new_path": "internal/load.go", "diff": m.diff}}
+
+	for i := range m.files {
+		path := fmt.Sprintf("internal/more%d.go", i+1)
+		files = append(files, map[string]any{"old_path": path, "new_path": path, "diff": "@@ -1 +1 @@\n-a\n+b\n"})
+	}
+
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	assert.NoError(g.t, err) //nolint:testifylint // as in list
+
+	from, to := min((page-1)*100, len(files)), min(page*100, len(files))
+	next := ""
+
+	if to < len(files) {
+		next = strconv.Itoa(page + 1)
+	}
+
+	w.Header().Set("X-Next-Page", next)
+	say(http.StatusOK, files[from:to])
 }
 
 func (g *outsideGitLab) note(m *outsideMR, r *http.Request, say func(int, any)) {
@@ -437,6 +461,117 @@ func TestOnlyItsOwnReadEndsAMergeRequest(t *testing.T) {
 		outsideURL(4)))
 	assert.Equal(t, 1, w.count(`SELECT count(*) FROM outside_requests WHERE pull_request = ? AND head = ?`,
 		outsideURL(101), shaOf(9000)))
+}
+
+// Failures: a pass in which GitLab fails starts no review, not even of what it did list; the next one does.
+func TestAPassThatFailsStartsNoReview(t *testing.T) {
+	t.Parallel()
+
+	for name, failing := range map[string]func(*http.Request) bool{
+		"a page of the listing":     func(r *http.Request) bool { return r.URL.Query().Get("page") == "2" },
+		"the read of a missing one": func(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/merge_requests/150") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w, g := watchedWorld(t)
+			for iid := 1; iid <= 150; iid++ {
+				g.add(iid)
+			}
+
+			w.pass(g)
+			w.advance(outsideQuiet)
+
+			g.mrs[150].state = "closed"
+			g.answer = func(rw http.ResponseWriter, r *http.Request) bool {
+				if failing(r) {
+					rw.WriteHeader(http.StatusInternalServerError)
+				}
+
+				return failing(r)
+			}
+			require.Error(t, w.s.ReviewOutsideRequests(t.Context(), g.outside()))
+			assert.Empty(t, w.outsideTasks(0))
+
+			g.answer = nil
+			w.pass(g)
+			assert.Len(t, w.outsideTasks(0), maxOutsideLive)
+		})
+	}
+}
+
+// Row 3: only the base branch's are reviewed, also once the owner names another: what waits, runs or is to be posted
+// for the old one ends with the setting. Those already open against the new one are reviewed from their next change.
+func TestAnotherBaseBranchEndsTheReviewsOfTheOldOne(t *testing.T) {
+	t.Parallel()
+
+	watched := func(t *testing.T) (*world, *outsideGitLab, *outsideMR) {
+		t.Helper()
+
+		w, g := watchedWorld(t)
+
+		return w, g, g.add(5)
+	}
+	base := func(w *world, branch string) {
+		_, err := w.s.AddRepo(w.t.Context(), "platform", noteRepoURL, branch, "", "", "", nil, nil, nil)
+		require.NoError(w.t, err)
+	}
+
+	t.Run("waiting", func(t *testing.T) {
+		t.Parallel()
+
+		w, g, m := watched(t)
+		onRelease := g.add(6)
+		onRelease.target = "release"
+		w.pass(g)
+		base(w, "release")
+
+		state := w.outsideState()
+		assert.Zero(t, state.WaitingQuiet+state.WaitingCapacity, "nothing is said to wait")
+		w.quiet(g)
+		assert.Empty(t, w.outsideTasks(0))
+
+		m.target, onRelease.head = "release", shaOf(60)
+		w.quiet(g)
+		w.lastReview(5, 1)
+		w.lastReview(6, 1)
+	})
+
+	t.Run("running", func(t *testing.T) {
+		t.Parallel()
+
+		w, g, m := watched(t)
+		w.quiet(g)
+		_, call := w.start(w.lastReview(5, 1).ID)
+		base(w, "release")
+		assert.Equal(t, DispatchStopping, w.dispatchOf(call.DispatchID).Status)
+		require.NoError(t, w.finish(call, success(verdictAt("incorrect", m.head, outsideFinding))))
+		assert.Zero(t, w.count(`SELECT count(*) FROM review_verdicts`))
+		assert.Zero(t, w.count(`SELECT count(*) FROM gitlab_review_notes`))
+	})
+
+	t.Run("to be posted", func(t *testing.T) {
+		t.Parallel()
+
+		w, g, m := watched(t)
+		w.quiet(g)
+		finishReview(w, w.lastReview(5, 1).ID, verdictAt("correct", m.head, ""), nil)
+		base(w, "release")
+		require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.statusHost()))
+		assert.Empty(t, g.writes)
+		assert.Equal(t, noteMoved, w.outsideState().LastNote)
+	})
+
+	t.Run("saved unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		w, g, _ := watched(t)
+		w.pass(g)
+		base(w, DefaultBase)
+		w.advance(outsideQuiet)
+		w.pass(g)
+		w.lastReview(5, 1)
+	})
 }
 
 // Row 2: what was opened before the switch waits for its next change, whatever GitLab's clock says.
@@ -719,6 +854,69 @@ func TestAnOutsideVerdictOnlyComments(t *testing.T) {
 	assert.Empty(t, rounds)
 	assert.Zero(t, w.count(`SELECT count(*) FROM todos`))
 	assert.Equal(t, []string{"POST /api/v4/projects/data/platform/merge_requests/5/notes"}, g.writes)
+}
+
+// Row 6: a correct outside verdict asks no worker for auto-merge, and gives a worker's Task that ended no CI fix,
+// conflict fix or word that the merge request is ready, also at the very commit it judged.
+func TestACorrectOutsideVerdictMovesNoWorkersTask(t *testing.T) {
+	t.Parallel()
+
+	green := func(*githost.RequestState) {}
+
+	for name, tc := range map[string]struct {
+		canceled bool
+		state    func(*githost.RequestState)
+	}{
+		"succeeded, green":        {false, green},
+		"canceled, green":         {true, green},
+		"canceled, conflict":      {true, func(st *githost.RequestState) { st.Conflict = true }},
+		"canceled, failed checks": {true, func(st *githost.RequestState) { st.Failed = []string{"pipeline"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w, g := watchedWorld(t)
+			m := g.add(5)
+			w.quiet(g)
+			finishReview(w, w.lastReview(5, 1).ID, verdictAt("correct", m.head, ""), nil)
+			require.Equal(t, 1, w.count(`SELECT count(*) FROM review_verdicts WHERE verdict = 'correct'`))
+
+			run, task, call := w.outsideWorker(NewTask{})
+			w.exec(`UPDATE tasks SET push_branch = ? WHERE run_id = ?`, m.source, run.ID)
+
+			if tc.canceled {
+				w.exec(`INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (?, ?, 1)`, call.DispatchID,
+					outsideURL(5))
+				require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
+				require.NoError(t, w.s.ReportStopped(t.Context(), w.again(call)))
+				require.Equal(t, TaskCanceled, w.task(task.ID).Status)
+			} else {
+				require.NoError(t, w.finish(call, success("Nothing to push: "+outsideURL(5))))
+			}
+
+			reads := 0
+			read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+				reads++
+
+				r, st, err := m.followed(ctx, f)
+				tc.state(&st)
+
+				return r, st, err
+			}
+
+			for range 2 {
+				w.advance(time.Minute)
+				require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+			}
+
+			assert.Positive(t, reads, "the merge request was read for the worker's Task")
+			assert.Zero(t, w.count(`SELECT count(*) FROM review_rounds`))
+			assert.Zero(t, w.count(`SELECT count(*) FROM task_follow_ups WHERE task_id = ?`, task.ID))
+			assert.Zero(t, w.count(`SELECT count(*) FROM tasks WHERE continues = ?`, task.ID))
+			assert.Zero(t, w.count(`SELECT count(*) FROM review_statuses`))
+			assert.Empty(t, g.writes)
+		})
+	}
 }
 
 // Row 10: a worker takes a merge request over and pushes while its automatic review runs: the worker's own review starts
@@ -1090,6 +1288,24 @@ func TestTheOutsideSpecKeepsWhatOthersWroteApart(t *testing.T) {
 	finishReview(w, review.ID, verdictAt("correct", m.head, ""), nil)
 	require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.statusHost()))
 	assert.Contains(t, m.notes[0], noteDiffCut)
+}
+
+// Row 3: only its size cuts the diff, not the number of files.
+func TestADiffOfManySmallFilesIsGivenWhole(t *testing.T) {
+	t.Parallel()
+
+	w, g := watchedWorld(t)
+	m := g.add(5)
+	m.files = 100
+	w.quiet(g)
+
+	review := w.lastReview(5, 1)
+	assert.Contains(t, review.Spec, "+++ b/internal/more100.go\n")
+	assert.NotContains(t, review.Spec, outsideDiffCut)
+
+	finishReview(w, review.ID, verdictAt("correct", m.head, ""), nil)
+	require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.statusHost()))
+	assert.NotContains(t, m.notes[0], noteDiffCut)
 }
 
 // A client's token of that name could make Runs whose verdicts nothing reads.

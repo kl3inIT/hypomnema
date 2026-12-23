@@ -1,10 +1,14 @@
 package githost
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +134,81 @@ rename to moved.go
 	require.NoError(t, err)
 	assert.True(t, cut, "a file GitLab left out is said")
 	assert.Contains(t, diff, "left this file's diff out")
+}
+
+// Scenario (issue #2930): every page of the diff is read until there is more than a review is given, whether GitLab names
+// the next page or a proxy dropped that; a page that fails fails the whole diff.
+func TestRequestDiffReadsEveryPage(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		files, size int
+		noHeader    bool
+		failing     string
+		pages       int
+		cut         bool
+	}{
+		{name: "many small files", files: 201, size: 10, pages: 3},
+		{name: "no page header", files: 201, size: 10, noHeader: true, pages: 3},
+		{name: "enough on the first page", files: 201, size: 3 << 10, pages: 1, cut: true},
+		{name: "enough on the second page", files: 201, size: 3 << 9, pages: 2, cut: true},
+		{name: "a failed page", files: 201, size: 10, failing: "2", pages: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pages := 0
+			client, repo := gitLabAnswering(t, func(w http.ResponseWriter, r *http.Request) {
+				pages++
+
+				asked := r.URL.Query().Get("page")
+				if asked == tc.failing {
+					w.WriteHeader(http.StatusBadGateway)
+
+					return
+				}
+
+				page, err := strconv.Atoi(asked)
+				assert.NoError(t, err) //nolint:testifylint // on the server's goroutine
+
+				files := []map[string]any{}
+				for i := (page - 1) * 100; i < min(page*100, tc.files); i++ {
+					path := fmt.Sprintf("f%d.go", i+1)
+					files = append(files, map[string]any{"old_path": path, "new_path": path,
+						"diff": "@@ -0,0 +1 @@\n+" + strings.Repeat("x", tc.size) + "\n"})
+				}
+
+				if !tc.noHeader {
+					next := ""
+					if page*100 < tc.files {
+						next = strconv.Itoa(page + 1)
+					}
+
+					w.Header().Set("X-Next-Page", next)
+				}
+
+				assert.NoError(t, json.NewEncoder(w).Encode(files))
+			})
+
+			diff, cut, err := RequestDiff(t.Context(), client, Request{Repo: repo, Number: 7}, "the-token")
+			assert.Equal(t, tc.pages, pages)
+
+			if tc.failing != "" {
+				require.Error(t, err)
+				assert.Empty(t, diff)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.cut, cut)
+
+			if !tc.cut {
+				assert.Equal(t, tc.files, strings.Count(diff, "diff --git "))
+			}
+		})
+	}
 }
 
 // Scenario (issue #2930): only a merge request GitLab has no more is gone; a refused read is not.
