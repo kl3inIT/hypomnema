@@ -102,7 +102,7 @@ func leftAfterLogin(ctx context.Context, q *store.Queries, now int64, d store.Di
 	if err != nil || !may {
 		return false, err
 	}
-	p, err := loadPlacement(ctx, q, now)
+	p, err := loadParts(ctx, q, now, (*placement).loadAccounts, (*placement).loadLogins)
 	if err != nil {
 		return false, err
 	}

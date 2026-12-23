@@ -98,7 +98,8 @@ type profilePlacement struct{ s *Service }
 func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profilestore.Profile) error {
 	q := p.s.read()
 
-	pl, err := loadPlacement(ctx, q, p.s.clock.Now().UnixMilli())
+	pl, err := loadParts(ctx, q, p.s.clock.Now().UnixMilli(), (*placement).loadNodes, (*placement).loadAccounts,
+		(*placement).loadLogins, (*placement).loadHeld)
 	if err != nil {
 		return err
 	}

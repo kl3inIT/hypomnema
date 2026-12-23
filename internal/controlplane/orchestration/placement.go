@@ -188,123 +188,67 @@ func (p *placement) memoryMax(nodeID string, learned int64) int64 {
 	return min(learned, slice)
 }
 
+// placementPart reads one part of a placement.
+type placementPart func(p *placement, ctx context.Context, q *store.Queries) error
+
+// loadPlacement reads every part, for a pass or a CreateDispatch, which decide in the transaction of q: all of it is
+// read there, so that a Dispatch is placed on one view.
 func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement, error) {
-	nodes, err := q.ListNodes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing nodes: %w", err)
-	}
+	return loadParts(ctx, q, now, (*placement).loadNodes, (*placement).loadAccounts, (*placement).loadLogins,
+		(*placement).loadHeld, (*placement).loadGroups, (*placement).loadGatewayWaits, (*placement).loadFailed,
+		(*placement).loadPending, (*placement).loadVPA)
+}
 
-	loads, err := q.CountActiveDispatchesPerNode(ctx, activeDispatchStatuses())
-	if err != nil {
-		return nil, fmt.Errorf("counting active dispatches: %w", err)
-	}
-
-	accounts, err := q.ListAccounts(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing accounts: %w", err)
-	}
-
-	groups, err := q.CountActiveDispatchesPerBot(ctx, activeDispatchStatuses())
-	if err != nil {
-		return nil, fmt.Errorf("counting active dispatches per bot: %w", err)
-	}
-
-	loginRequired, err := q.ListLoginRequiredAccounts(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing the accounts that need a login: %w", err)
-	}
-
-	cooldowns, err := q.ListActiveCooldowns(ctx, now)
-	if err != nil {
-		return nil, fmt.Errorf("listing cooldowns: %w", err)
-	}
-	groupCooldowns, err := q.ListActiveGroupCooldowns(ctx, now)
-	if err != nil {
-		return nil, fmt.Errorf("listing group cooldowns: %w", err)
-	}
-	gatewayCooldowns, err := q.ListGatewayModelCooling(ctx, now)
-	if err != nil {
-		return nil, fmt.Errorf("listing gateway model cooldowns: %w", err)
-	}
-	unanswered, err := q.ListUnansweredGatewayDispatches(ctx, activeDispatchStatuses())
-	if err != nil {
-		return nil, fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
-	}
-
-	failed, err := loadFailedEntries(ctx, q, now)
-	if err != nil {
-		return nil, err
-	}
-
-	// A worker made before this is either measured by now or on a node whose stats are stale.
-	recent, err := q.ListRecentActiveDispatches(ctx, store.ListRecentActiveDispatchesParams{
-		Statuses: activeDispatchStatuses(), Since: now - (NodeStatsExpire + StatsWindow).Milliseconds(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("listing recent active dispatches: %w", err)
-	}
-
-	vpaRows, err := q.ListRecentDispatchResourceSamples(ctx, now-VPAHistoryWindow.Milliseconds())
-	if err != nil {
-		return nil, fmt.Errorf("listing recent dispatch resource samples: %w", err)
-	}
-
-	p := &placement{failed: failed, vpa: newVPARecommender(now, vpaRows),
-		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
+// loadParts reads only the parts its caller uses (issue #2921), as 9router-go reads its connections once a request and
+// nothing else (internal/db/request_connections.go:15-22). A part left out reads as empty, not as an error.
+// loadLogins comes after loadAccounts, and loadPending after loadNodes.
+func loadParts(ctx context.Context, q *store.Queries, now int64, parts ...placementPart) (*placement, error) {
+	p := &placement{
+		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{},
 		cooling: map[[2]string]int64{}, groupCooling: map[[3]string]int64{},
 		reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		groupReasons: map[[3]string]string{}, groupCodes: map[[3]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
 		answered: map[string]int64{}, held: map[string]int{}, loginRequired: map[string]bool{},
 	}
-	for _, runtime := range profilestore.SigningIn() {
-		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
-			Runtime: runtime, Statuses: activeDispatchStatuses(),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("listing the accounts %s workers run under: %w", runtime, err)
-		}
-		for _, id := range held {
-			p.held[id]++
+
+	for _, load := range parts {
+		if err := load(p, ctx, q); err != nil {
+			return nil, err
 		}
 	}
-	for _, fact := range gatewayCooldowns {
-		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt,
-			words: fact.Reason}
+
+	return p, nil
+}
+
+// loadNodes reads the nodes, with what the unsettled Dispatches of each ask for.
+func (p *placement) loadNodes(ctx context.Context, q *store.Queries) error {
+	nodes, err := q.ListNodes(ctx)
+	if err != nil {
+		return fmt.Errorf("listing nodes: %w", err)
 	}
-	for _, d := range unanswered {
-		p.unanswered[d.Model.String] = d.CreatedAt
-	}
-	if len(gatewayCooldowns) > 0 {
-		since := gatewayCooldowns[0].ObservedAt
-		for _, fact := range gatewayCooldowns {
-			since = min(since, fact.ObservedAt)
-		}
-		answered, err := q.ListAnsweredGatewayModels(ctx, since)
-		if err != nil {
-			return nil, fmt.Errorf("listing the gateway's answered models: %w", err)
-		}
-		for _, a := range answered {
-			p.answered[a.Model.String] = a.AnsweredAt
-		}
+
+	loads, err := q.CountActiveDispatchesPerNode(ctx, activeDispatchStatuses())
+	if err != nil {
+		return fmt.Errorf("counting active dispatches: %w", err)
 	}
 
 	for _, row := range nodes {
 		n := &nodeLoad{row: row, recent: recentOf(row)}
 		if err := json.Unmarshal([]byte(row.Runtimes), &n.runtimes); err != nil {
-			return nil, fmt.Errorf("decoding the runtimes of node %s: %w", row.ID, err)
+			return fmt.Errorf("decoding the runtimes of node %s: %w", row.ID, err)
 		}
 
 		if row.GitHosts.Valid {
 			n.said = true
 			if err := json.Unmarshal([]byte(row.GitHosts.String), &n.hosts); err != nil {
-				return nil, fmt.Errorf("decoding the git hosts of node %s: %w", row.ID, err)
+				return fmt.Errorf("decoding the git hosts of node %s: %w", row.ID, err)
 			}
 		}
 
 		if row.Tools.Valid {
 			if err := json.Unmarshal([]byte(row.Tools.String), &n.tools); err != nil {
-				return nil, fmt.Errorf("decoding the tools of node %s: %w", row.ID, err)
+				return fmt.Errorf("decoding the tools of node %s: %w", row.ID, err)
 			}
 
 			n.tools = nonNil(n.tools)
@@ -314,15 +258,161 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		p.order = append(p.order, n)
 	}
 
-	for _, g := range groups {
-		p.groups[g.Bot] = int(g.N)
-	}
-
 	for _, l := range loads {
 		if n, ok := p.nodes[l.NodeID]; ok {
 			n.active = int(l.N)
 			n.requested = request{cpuMillis: l.CpuMillis, memoryBytes: l.MemoryBytes}
 		}
+	}
+
+	return nil
+}
+
+// loadAccounts reads the accounts and their rests, account-wide and by quota group.
+func (p *placement) loadAccounts(ctx context.Context, q *store.Queries) error {
+	accounts, err := q.ListAccounts(ctx)
+	if err != nil {
+		return fmt.Errorf("listing accounts: %w", err)
+	}
+
+	cooldowns, err := q.ListActiveCooldowns(ctx, p.now)
+	if err != nil {
+		return fmt.Errorf("listing cooldowns: %w", err)
+	}
+
+	groupCooldowns, err := q.ListActiveGroupCooldowns(ctx, p.now)
+	if err != nil {
+		return fmt.Errorf("listing group cooldowns: %w", err)
+	}
+
+	p.accounts = accounts
+
+	for _, c := range cooldowns {
+		key := [2]string{c.Runtime, c.AccountRef}
+		p.cooling[key], p.reasons[key], p.codes[key] = c.Until, c.Reason, c.Code
+	}
+
+	for _, c := range groupCooldowns {
+		key := [3]string{c.Runtime, c.AccountRef, c.QuotaGroup}
+		p.groupCooling[key], p.groupReasons[key], p.groupCodes[key] = c.Until, c.Reason, c.Code
+	}
+
+	return nil
+}
+
+// loadLogins reads the accounts whose login was refused for good. Such an account rests as one the vendor refused
+// (CoolingAuth) until the owner signs in again, which clears the vault's mark: every rule for a cooling account holds
+// for it, with no cooldown row to reset (issue #2724). Its end is not known, so each pass puts it a day on.
+func (p *placement) loadLogins(ctx context.Context, q *store.Queries) error {
+	loginRequired, err := q.ListLoginRequiredAccounts(ctx)
+	if err != nil {
+		return fmt.Errorf("listing the accounts that need a login: %w", err)
+	}
+
+	for _, id := range loginRequired {
+		i := slices.IndexFunc(p.accounts, func(a store.Account) bool { return a.ID == id })
+		if i < 0 {
+			continue
+		}
+
+		key := [2]string{p.accounts[i].Runtime, id}
+		p.loginRequired[id] = true
+
+		if _, ok := p.cooling[key]; !ok {
+			p.cooling[key] = p.now + SuspendedCooldown.Milliseconds()
+			p.reasons[key] = loginRequiredReason
+			p.codes[key] = CoolingAuth
+		}
+	}
+
+	return nil
+}
+
+// loadHeld counts the workers that sign in themselves under each account.
+func (p *placement) loadHeld(ctx context.Context, q *store.Queries) error {
+	for _, runtime := range profilestore.SigningIn() {
+		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
+			Runtime: runtime, Statuses: activeDispatchStatuses(),
+		})
+		if err != nil {
+			return fmt.Errorf("listing the accounts %s workers run under: %w", runtime, err)
+		}
+
+		for _, id := range held {
+			p.held[id]++
+		}
+	}
+
+	return nil
+}
+
+func (p *placement) loadGroups(ctx context.Context, q *store.Queries) error {
+	groups, err := q.CountActiveDispatchesPerBot(ctx, activeDispatchStatuses())
+	if err != nil {
+		return fmt.Errorf("counting active dispatches per bot: %w", err)
+	}
+
+	for _, g := range groups {
+		p.groups[g.Bot] = int(g.N)
+	}
+
+	return nil
+}
+
+// loadGatewayWaits reads the gateway's stored waits, and which models have answered or been asked since.
+func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) error {
+	cooldowns, err := q.ListGatewayModelCooling(ctx, p.now)
+	if err != nil {
+		return fmt.Errorf("listing gateway model cooldowns: %w", err)
+	}
+
+	unanswered, err := q.ListUnansweredGatewayDispatches(ctx, activeDispatchStatuses())
+	if err != nil {
+		return fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
+	}
+
+	for _, d := range unanswered {
+		p.unanswered[d.Model.String] = d.CreatedAt
+	}
+
+	if len(cooldowns) == 0 {
+		return nil
+	}
+
+	since := cooldowns[0].ObservedAt
+	for _, fact := range cooldowns {
+		since = min(since, fact.ObservedAt)
+		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt,
+			words: fact.Reason}
+	}
+
+	answered, err := q.ListAnsweredGatewayModels(ctx, since)
+	if err != nil {
+		return fmt.Errorf("listing the gateway's answered models: %w", err)
+	}
+
+	for _, a := range answered {
+		p.answered[a.Model.String] = a.AnsweredAt
+	}
+
+	return nil
+}
+
+func (p *placement) loadFailed(ctx context.Context, q *store.Queries) error {
+	failed, err := loadFailedEntries(ctx, q, p.now)
+	p.failed = failed
+
+	return err
+}
+
+// loadPending adds to the nodes the workers their stats may not show yet: one made before this is either measured by
+// now or on a node whose stats are stale.
+func (p *placement) loadPending(ctx context.Context, q *store.Queries) error {
+	recent, err := q.ListRecentActiveDispatches(ctx, store.ListRecentActiveDispatchesParams{
+		Statuses: activeDispatchStatuses(), Since: p.now - (NodeStatsExpire + StatsWindow).Milliseconds(),
+	})
+	if err != nil {
+		return fmt.Errorf("listing recent active dispatches: %w", err)
 	}
 
 	for _, d := range recent {
@@ -331,36 +421,18 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		}
 	}
 
-	for _, c := range cooldowns {
-		p.cooling[[2]string{c.Runtime, c.AccountRef}] = c.Until
-		p.reasons[[2]string{c.Runtime, c.AccountRef}] = c.Reason
-		p.codes[[2]string{c.Runtime, c.AccountRef}] = c.Code
-	}
-	for _, c := range groupCooldowns {
-		key := [3]string{c.Runtime, c.AccountRef, c.QuotaGroup}
-		p.groupCooling[key] = c.Until
-		p.groupReasons[key] = c.Reason
-		p.groupCodes[key] = c.Code
+	return nil
+}
+
+func (p *placement) loadVPA(ctx context.Context, q *store.Queries) error {
+	rows, err := q.ListRecentDispatchResourceSamples(ctx, p.now-VPAHistoryWindow.Milliseconds())
+	if err != nil {
+		return fmt.Errorf("listing recent dispatch resource samples: %w", err)
 	}
 
-	// An account whose login was refused for good rests as one the vendor refused (CoolingAuth) until the owner signs
-	// in again, which clears the vault's mark: every rule for a cooling account holds for it, with no cooldown row to
-	// reset (issue #2724). Its end is not known, so each pass puts it a day on.
-	for _, id := range loginRequired {
-		i := slices.IndexFunc(accounts, func(a store.Account) bool { return a.ID == id })
-		if i < 0 {
-			continue
-		}
-		key := [2]string{accounts[i].Runtime, id}
-		p.loginRequired[id] = true
-		if _, ok := p.cooling[key]; !ok {
-			p.cooling[key] = now + SuspendedCooldown.Milliseconds()
-			p.reasons[key] = loginRequiredReason
-			p.codes[key] = CoolingAuth
-		}
-	}
+	p.vpa = newVPARecommender(p.now, rows)
 
-	return p, nil
+	return nil
 }
 
 func (p *placement) connected(n *nodeLoad) bool {

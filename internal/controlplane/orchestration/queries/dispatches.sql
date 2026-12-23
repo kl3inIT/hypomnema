@@ -492,10 +492,11 @@ WHERE de.kind = 'git_push' AND de.phase = 'done' AND de.ref = CAST(@branch AS TE
 
 -- name: ListRecentWorkerErrorEntries :many
 -- The chain entries of role-routed Dispatches that ended worker_error since a moment, with the role and kind of their
--- Task: the entries the other Tasks skip for a while (issue #1997).
+-- Task: the entries the other Tasks skip for a while (issue #1997). The + keeps SQLite off dispatches_status, which
+-- reads every Dispatch that ever failed, and on dispatches_settled, which reads the last minute's (issue #2921).
 SELECT t.profile, t.kind, d.role_chain, d.chain_entry, CAST(max(d.settled_at) AS INTEGER) AS settled_at
 FROM dispatches d JOIN tasks t ON t.id = d.task_id
-WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
+WHERE +d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
   AND d.settled_at >= @since
 GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry;
 
