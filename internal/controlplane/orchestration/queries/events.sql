@@ -196,6 +196,17 @@ SELECT CAST(coalesce((
       AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
     ORDER BY seq DESC LIMIT 1), '') AS TEXT) AS state;
 
+-- name: PullRequestLatestStatesOfRun :many
+-- PullRequestLatestState of every pull request of the Run at once, its url in lower case: judging a Run asks for each
+-- (issue #2892). state is of the row with max(seq), as in ListUnsettledPullRequestLookups.
+SELECT CAST(lower(json_extract(payload, '$.pull_request')) AS TEXT) AS url,
+       CAST(json_extract(payload, '$.state') AS TEXT) AS state, CAST(max(seq) AS INTEGER) AS seq
+FROM events
+WHERE run_id = @run_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+  AND json_extract(payload, '$.pull_request') IS NOT NULL
+  AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
+GROUP BY 1;
+
 -- name: PullRequestEndsOfRun :one
 -- How many pull_request escalations of the Run said a pull request merged, closed or reopened (issue #2685): a read
 -- of the host taken before one more was written is stale.
@@ -253,17 +264,23 @@ ORDER BY l.dispatch_id;
 -- The pull requests found for the Dispatches of open Runs whose Run's last word about them is not merged or closed
 -- and that are due to be read (issue #2101), whichever Task found them and however it ended: the stalest first, as
 -- Coder's gitsync acquires its stale rows (coderd/x/gitsync/worker.go:188). One marked unreadable is left out.
+-- The last words are read once for all: a subquery for each lookup read a Run's 20,000 events 773 times, 5 seconds
+-- of a GitHub delivery's 8 (issue #2892). With max(e.seq), SQLite takes state from the row that has the maximum
+-- (https://www.sqlite.org/lang_select.html#bareagg).
 SELECT l.dispatch_id, l.url, d.task_id, d.created_at AS dispatch_created_at, t.run_id, r.repo_host, r.repo
 FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+LEFT JOIN (
+    SELECT e.run_id, lower(json_extract(e.payload, '$.pull_request')) AS url,
+           json_extract(e.payload, '$.state') AS state, max(e.seq) AS seq
+    FROM runs o CROSS JOIN events e ON e.run_id = o.id
+    WHERE o.status = 'open' AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+      AND json_extract(e.payload, '$.state') IN ('merged', 'closed', 'reopened')
+    GROUP BY 1, 2
+) said ON said.run_id = t.run_id AND said.url = lower(l.url)
 WHERE r.status = 'open' AND l.url <> '' AND l.unreadable_at IS NULL AND coalesce(l.next_read_at, 0) <= CAST(@now AS INTEGER)
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
-  AND coalesce((
-    SELECT json_extract(e.payload, '$.state') FROM events e
-    WHERE e.run_id = t.run_id AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
-      AND lower(json_extract(e.payload, '$.pull_request')) = lower(l.url)
-      AND json_extract(e.payload, '$.state') IN ('merged', 'closed', 'reopened')
-    ORDER BY e.seq DESC LIMIT 1), '') NOT IN ('merged', 'closed')
+  AND coalesce(said.state, '') NOT IN ('merged', 'closed')
 ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id;
 
 -- name: NotePullRequestRead :exec
