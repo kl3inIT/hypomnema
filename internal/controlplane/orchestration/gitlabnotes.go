@@ -547,7 +547,7 @@ func endedUnless(err error, outcome string) (string, error) {
 // ledger as the verdict left it. mask hides secrets again, as one may have been read after the result was kept masked
 // (Service.maskResult). A finding with a thread, by its marker in threads, is one short line that links it: its text is
 // in the thread. One whose thread a person resolved stays listed as open and is not opened again, as pr-agent posts no
-// finding again whose marker is in any thread, resolved ones too (pr_agent/git_providers/gitlab_provider.py:2534-2555,
+// finding again whose marker is in any thread, resolved ones too (pr_agent/git_providers/gitlab_provider.py:2532-2556,
 // b35091629675).
 func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[string]githost.ThreadNote,
 	mask func(string) string,

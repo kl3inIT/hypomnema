@@ -14,7 +14,7 @@ import (
 
 // The threads of a review's serious findings on a GitLab merge request (issue #2930, rows 4, 5 and 8).
 //
-// They go out as pr-agent's do (pr_agent/git_providers/gitlab_provider.py:2697-2712 and :2827-2853, b35091629675):
+// They go out as pr-agent's do (pr_agent/git_providers/gitlab_provider.py:2694-2712 and :2831-2857, b35091629675):
 // each is made as a draft note, which only its author sees, and one bulk publish makes them one review with one mail.
 // Unlike pr-agent, a draft that is not ours is never published. GitLab's bulk publish takes every draft of the account
 // before GitLab 19.7 and only those of `ids` since (doc/api/draft_notes.md), so when the account holds another draft
@@ -144,7 +144,7 @@ func (c *noteClient) openThreads(ctx context.Context, n ReviewNote) ([]ownThread
 
 // makeDraft makes a draft at a place and returns its id, 0 when GitLab refuses the place. GitLab takes a draft whose
 // line it does not find, with a null line_code, and fails later on publishing it, so such a draft is deleted
-// (pr-agent gitlab_provider.py:2703-2709 and :2805-2822, b35091629675).
+// (pr-agent gitlab_provider.py:2703-2709 and :2810-2828, b35091629675).
 func (c *noteClient) makeDraft(ctx context.Context, body string, at diffPosition) (int64, error) {
 	var d draftNote
 
