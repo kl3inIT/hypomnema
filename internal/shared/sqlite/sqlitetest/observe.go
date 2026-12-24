@@ -18,7 +18,9 @@ import (
 
 // OpenObserved opens a test database like Open does and invokes onQuery before every SQL query executes.
 // It is intended for tests that assert a query is skipped on a hot path.
-func OpenObserved(ctx context.Context, cfg sqlite.Config, onQuery func(query string), opts ...ObserveOption) (*sql.DB, error) {
+func OpenObserved(
+	ctx context.Context, cfg sqlite.Config, onQuery func(query string), opts ...ObserveOption,
+) (*sql.DB, error) {
 	if !filepath.IsAbs(cfg.Path) {
 		return nil, fmt.Errorf("database path %q must be absolute", cfg.Path)
 	}
