@@ -63,9 +63,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`; not `.` or `..`, `isModelName`), since a slash
   reads as `<provider>/<model>` to a worker's wire (`profilestore.ModelAPITx`); a name the table already holds with
   one stays. A key takes every name a model may have (`isModelName`). The owner makes one with
-  `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
-  model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
-  table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise
+  `gateway models apply`, `POST /gateway/models` (`CreateTargets`: a new name only, 409 for one the table holds,
+  checked by the write itself, issue #2923) or `PUT /gateway/models/{model}` (`SetTargets`: makes it, or gives it the
+  targets in order and keeps the rest of its YAML) and removes it with `DELETE /gateway/models/{model}`;
+  `GatewayModel.in_table` says a model is a table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise
   (`editModel`), and a write that breaks a reviewer's chain naming the combo is refused (`CheckReviewerComboTx`). On
   the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes, reorders and deletes
   them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other models but not it is

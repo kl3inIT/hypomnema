@@ -80,7 +80,13 @@ const catalog = [
   model("opencode-go/deepseek-v4.1-flash", false, [["opencode-go", "deepseek-v4.1-flash"]]),
 ]
 
-function renderScreen(table: GatewayModel[], refuse?: string, unread = false) {
+// unlisted are the combos another client made after the screen read its list: the server holds them.
+function renderScreen(
+  table: GatewayModel[],
+  refuse?: string,
+  unread = false,
+  unlisted: string[] = [],
+) {
   let current = [...catalog, ...table]
   const sent: { method: string; path: string; body?: unknown }[] = []
 
@@ -94,6 +100,24 @@ function renderScreen(table: GatewayModel[], refuse?: string, unread = false) {
         : json({ data: current })
     }
     if (request.method === "GET" && path === "/providers") return json({ data: providers })
+    if (request.method === "POST" && path === "/gateway/models") {
+      const body = (await request.clone().json()) as {
+        name: string
+        targets: GatewayModel["targets"]
+      }
+      sent.push({ method: "POST", path, body })
+      if (refuse) return json({ code: "invalid", message: refuse }, 400)
+      if (unlisted.includes(body.name) || current.some((m) => m.name === body.name)) {
+        return json({ code: "conflict", message: `a model named ${body.name} exists` }, 409)
+      }
+      const made = model(
+        body.name,
+        true,
+        body.targets.map((t) => [t.provider, t.upstream_model]),
+      )
+      current = [...current, made]
+      return json(made, 201)
+    }
     if (path.startsWith("/gateway/models/")) {
       const name = decodeURIComponent(path.slice("/gateway/models/".length))
       if (request.method === "PUT") {
@@ -188,9 +212,10 @@ test("makes a combo with its targets reordered, then deletes it", async () => {
 
   await waitFor(() =>
     expect(sent).toContainEqual({
-      method: "PUT",
-      path: "/gateway/models/deepseek-v4.1-flash",
+      method: "POST",
+      path: "/gateway/models",
       body: {
+        name: "deepseek-v4.1-flash",
         targets: [
           { provider: "opencode-free", upstream_model: "deepseek-v4.1-flash-free" },
           { provider: "opencode-go", upstream_model: "deepseek-v4.1-flash" },
@@ -251,7 +276,7 @@ test("says the server's refusal of a name, in its words", async () => {
   ).toBeInTheDocument()
 })
 
-// PUT replaces the combo of that name, so a new one must not take it.
+// A name already listed is refused before anything is sent.
 test("refuses a new combo with the name of one that exists, sending nothing", async () => {
   const user = userEvent.setup()
   const { sent } = renderScreen([
@@ -268,6 +293,23 @@ test("refuses a new combo with the name of one that exists, sending nothing", as
     screen.getByRole("alert"),
   )
   expect(sent).toEqual([])
+})
+
+// Scenario (issue #2923): another client made the name after this screen read its list.
+test("says a name taken meanwhile, keeping what was typed", async () => {
+  const user = userEvent.setup()
+  const { sent } = renderScreen([], undefined, false, ["team-fast"])
+
+  await user.click(await screen.findByRole("button", { name: "New combo" }))
+  await user.type(screen.getByLabelText("Name"), "team-fast")
+  await user.click(screen.getByRole("button", { name: "Add target" }))
+  await user.click(await screen.findByText("opencode-go/deepseek-v4.1-flash"))
+  await user.click(screen.getByRole("button", { name: "Make combo" }))
+
+  expect(await screen.findByText(/a model named team-fast exists/)).toBeInTheDocument()
+  expect(screen.getByLabelText("Name")).toHaveValue("team-fast")
+  expect(screen.getAllByTestId("combo-target-row")).toHaveLength(1)
+  expect(sent.map((r) => r.method)).toEqual(["POST"])
 })
 
 test("offers no new combo while the combos cannot be read", async () => {

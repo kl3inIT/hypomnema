@@ -181,3 +181,29 @@ func TestAGoModelRefusedForItsRegionRestsAlone(t *testing.T) {
 	status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, "kimi-k3"))
 	assert.Equal(t, http.StatusOK, status, body)
 }
+
+// Scenario (issue #2924, item 4): the refusal for want of credits carries the account's limit headers, which are noted
+// as any refusal's are; the model still rests for the credits, not until a window's reset.
+func TestACreditsRefusalsHeadersAreNoted(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := claudeBackend(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.42")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, claudeCreditsWords)
+	})
+	acc := &accounts{}
+	g := newClaudeGateway(t, backend, acc)
+
+	status, headers, body := g.call(t, g.key, askClaude+`}`)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"cooling_code":"billing"`)
+	wait, err := strconv.Atoi(headers.Get("Retry-After"))
+	require.NoError(t, err)
+	assert.Greater(t, wait, 3500)
+	assert.Equal(t, "claude 0.42", acc.answerNoted("acc_1"))
+	left, known := acc.quotaNoted("acc_1")
+	require.True(t, known)
+	assert.InDelta(t, 0.58, left, 0.001)
+}

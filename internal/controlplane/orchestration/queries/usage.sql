@@ -87,6 +87,14 @@ WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.refusal = 'policy_refusal
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 1;
 
+-- name: AnsweredTargetsOfDispatch :many
+-- The targets that answered the requests a Dispatch's keys made for one model (issue #2917); none once the rows are
+-- purged.
+SELECT DISTINCT u.provider, u.upstream_model
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.model = @model AND u.outcome = 'ok' AND u.source = 'gateway'
+ORDER BY u.provider, u.upstream_model;
+
 -- name: ListKeysThatUsedAccounts :many
 -- The gateway keys whose requests ran under any of the accounts since a moment, by name (issue #1414): what may stop
 -- working when those accounts are taken out of use.
@@ -96,10 +104,14 @@ WHERE u.created_at >= @since AND u.account_id IN (sqlc.slice('accounts')) AND u.
 ORDER BY k.name;
 
 -- name: LastRefusedAccountOfDispatch :many
--- The account of the newest request of a Dispatch's keys no provider answered (issue #2895); none when the gateway
--- recorded no such request, or none under an account.
+-- The account of the newest request of a Dispatch's keys whose sign-in the provider refused, a 401 or 403 that is not
+-- for its safety policy, or Anthropic's 400 for a disabled organization, read by the words the gateway takes the
+-- account off for (modelgateway claude_refused.go; issues #2895, #2924); none when the gateway recorded no such
+-- request under an account.
 SELECT u.account_id
 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.outcome <> 'ok' AND u.account_id <> ''
+WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.refusal <> 'policy_refusal' AND u.account_id <> ''
+  AND (u.status IN (401, 403)
+       OR u.status = 400 AND u.provider = 'claude-subscription' AND u.error LIKE '%organization has been disabled%')
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 1;

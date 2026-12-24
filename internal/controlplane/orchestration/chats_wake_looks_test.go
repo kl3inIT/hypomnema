@@ -2,7 +2,6 @@ package orchestration
 
 import (
 	"database/sql"
-	"strings"
 	"sync"
 	"testing"
 
@@ -87,18 +86,16 @@ func TestWakeChatsCalledTwiceAtOnceWakesOnce(t *testing.T) {
 
 	looked.Add(2)
 
-	// Each caller's read pool holds what it read until the other has read too, so neither has written by then.
-	reader := func() *sql.DB {
+	// Each caller holds its write transaction until the other has asked for one, so both looked before either wrote.
+	writer := func() *sql.DB {
 		var once sync.Once
 
-		db, err := sqlitetest.OpenObservedRows(t.Context(), sqlite.Config{Path: path}, func(query string) {
-			if strings.Contains(query, "name: ChatRunEvents ") {
-				once.Do(func() {
-					looked.Done()
-					looked.Wait()
-				})
-			}
-		})
+		db, err := sqlitetest.OpenObserved(t.Context(), sqlite.Config{Path: path}, nil, sqlitetest.OnBegin(func() {
+			once.Do(func() {
+				looked.Done()
+				looked.Wait()
+			})
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 
@@ -112,7 +109,7 @@ func TestWakeChatsCalledTwiceAtOnceWakesOnce(t *testing.T) {
 	)
 
 	for i := range added {
-		s := New(w.db, w.clock, w.s.newID, WithReadDB(reader()))
+		s := New(writer(), w.clock, w.s.newID, WithReadDB(w.db))
 
 		callers.Go(func() { added[i], errs[i] = s.WakeChats(t.Context()) })
 	}

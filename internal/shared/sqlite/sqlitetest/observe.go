@@ -18,17 +18,9 @@ import (
 
 // OpenObserved opens a test database like Open does and invokes onQuery before every SQL query executes.
 // It is intended for tests that assert a query is skipped on a hot path.
-func OpenObserved(ctx context.Context, cfg sqlite.Config, onQuery func(query string)) (*sql.DB, error) {
-	return openObserved(ctx, cfg, &observeConnector{onQuery: onQuery})
-}
-
-// OpenObservedRows is OpenObserved with the hook after a query instead: onClose runs when the query's rows are closed,
-// so what the caller read is decided. It is intended for tests that hold callers there until all have read.
-func OpenObservedRows(ctx context.Context, cfg sqlite.Config, onClose func(query string)) (*sql.DB, error) {
-	return openObserved(ctx, cfg, &observeConnector{onClose: onClose})
-}
-
-func openObserved(ctx context.Context, cfg sqlite.Config, connector *observeConnector) (*sql.DB, error) {
+func OpenObserved(
+	ctx context.Context, cfg sqlite.Config, onQuery func(query string), opts ...ObserveOption,
+) (*sql.DB, error) {
 	if !filepath.IsAbs(cfg.Path) {
 		return nil, fmt.Errorf("database path %q must be absolute", cfg.Path)
 	}
@@ -54,7 +46,11 @@ func openObserved(ctx context.Context, cfg sqlite.Config, connector *observeConn
 
 	dsn := (&url.URL{Scheme: "file", Path: slashPath, RawQuery: q.Encode()}).String()
 
-	connector.inner, connector.dsn = &moderncsqlite.Driver{}, dsn
+	connector := &observeConnector{inner: &moderncsqlite.Driver{}, dsn: dsn, onQuery: onQuery}
+	for _, o := range opts {
+		o(connector)
+	}
+
 	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
@@ -66,11 +62,20 @@ func openObserved(ctx context.Context, cfg sqlite.Config, connector *observeConn
 	return db, nil
 }
 
+// ObserveOption changes what OpenObserved observes.
+type ObserveOption func(*observeConnector)
+
+// OnBegin invokes fn before every transaction takes its lock, so that a test can commit through another pool
+// between what was read ahead of a write transaction and the transaction.
+func OnBegin(fn func()) ObserveOption {
+	return func(c *observeConnector) { c.onBegin = fn }
+}
+
 type observeConnector struct {
 	inner   driver.Driver
 	dsn     string
 	onQuery func(string)
-	onClose func(string)
+	onBegin func()
 }
 
 func (c *observeConnector) Connect(context.Context) (driver.Conn, error) {
@@ -79,7 +84,7 @@ func (c *observeConnector) Connect(context.Context) (driver.Conn, error) {
 		return nil, err
 	}
 
-	return &observeConn{inner: conn, onQuery: c.onQuery, onClose: c.onClose}, nil
+	return &observeConn{inner: conn, onQuery: c.onQuery, onBegin: c.onBegin}, nil
 }
 
 func (c *observeConnector) Driver() driver.Driver { return c.inner }
@@ -87,7 +92,7 @@ func (c *observeConnector) Driver() driver.Driver { return c.inner }
 type observeConn struct {
 	inner   driver.Conn
 	onQuery func(string)
-	onClose func(string)
+	onBegin func()
 }
 
 var (
@@ -134,6 +139,10 @@ func (c *observeConn) Close() error { return c.inner.Close() }
 func (c *observeConn) Begin() (driver.Tx, error) { return c.inner.Begin() }
 
 func (c *observeConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if c.onBegin != nil {
+		c.onBegin()
+	}
+
 	if bt, ok := c.inner.(driver.ConnBeginTx); ok {
 		return bt.BeginTx(ctx, opts)
 	}
@@ -151,25 +160,7 @@ func (c *observeConn) QueryContext(ctx context.Context, query string, args []dri
 		return nil, driver.ErrSkip
 	}
 
-	rows, err := qc.QueryContext(ctx, query, args)
-	if err != nil || c.onClose == nil {
-		return rows, err
-	}
-
-	return &observeRows{Rows: rows, closed: func() { c.onClose(query) }}, nil
-}
-
-type observeRows struct {
-	driver.Rows
-
-	closed func()
-}
-
-func (r *observeRows) Close() error {
-	err := r.Rows.Close()
-	r.closed()
-
-	return err
+	return qc.QueryContext(ctx, query, args)
 }
 
 func (c *observeConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
