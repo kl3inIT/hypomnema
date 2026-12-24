@@ -22,18 +22,15 @@ import { lazy, Suspense, useState } from "react"
 import type { ChatMessage } from "@/api/generated/types.gen"
 import { ArtifactCard } from "@/features/artifacts/artifact-card"
 import { BrowserTabCard } from "@/features/browser/browser-tab-card"
-import { browserOpen } from "@/features/browser/browser-state"
 import { MuseCard } from "@/features/muse/muse-card"
-import { isMuseAsk } from "@/features/muse/muse-state"
 import { SetupChangeCard } from "@/features/bots/setup-change-card"
 import { TakeCard } from "@/features/takes/take-card"
-import { startsATake, takeOfCall } from "@/features/takes/take-state"
 import { RunCard, SetUpCard } from "@/features/routines/chat-cards"
 import { cn } from "@/lib/utils"
 
 import { ApprovalRow } from "./approval-row"
 import { BotAskRow } from "./bot-ask-row"
-import { failed, type ChatItem, type Step } from "./chat-state"
+import { cardOf, failed, type ChatItem, type Step } from "./chat-state"
 import { useGroupChoice } from "./group-choice"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
@@ -107,6 +104,20 @@ export function ChatItemView({
       )
     case "activity":
       return <Activity steps={item.steps} live={item.open && working} />
+    case "quiet":
+      return (
+        <QuietStretch updates={item.updates} items={item.items}>
+          {item.items.map((held) => (
+            <ChatItemView
+              key={held.key}
+              item={held}
+              working={working}
+              botName={botName}
+              readOnly={readOnly}
+            />
+          ))}
+        </QuietStretch>
+      )
     case "routine-setup":
       return <SetUpCard routineId={item.routineId} />
     case "setup-change":
@@ -122,6 +133,57 @@ export function ChatItemView({
         />
       )
   }
+}
+
+// QuietStretch is wake-ups and the turns the Bot stayed quiet on, as one line that opens to their cards and work
+// (issue #2675; Orca's "Nothing to report"). Its choice is kept by what it holds, so it outlives a new update and an
+// older page joining it (issue #2453).
+function QuietStretch({
+  updates,
+  items,
+  children,
+}: {
+  updates: number
+  items: ChatItem[]
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useGroupChoice(items.map((i) => `quiet:${i.key}`))
+  const expanded = open ?? false
+  const icon = <ListChecks className="size-4 stroke-2 text-icon-muted" />
+  const label = (
+    <span className="tabular-nums">
+      {updates === 0
+        ? "Nothing to report"
+        : `${updates} worker ${updates === 1 ? "update" : "updates"}`}
+    </span>
+  )
+
+  if (items.length === 0) {
+    return (
+      <WorkLogBlock>
+        <WorkLogRow icon={icon} label={label} />
+      </WorkLogBlock>
+    )
+  }
+
+  return (
+    <>
+      <WorkLogBlock layout={expanded ? "group-header" : "standalone"}>
+        <WorkLogButton
+          aria-expanded={expanded}
+          onClick={() => setOpen(!expanded)}
+          icon={icon}
+          label={label}
+          trailing={<Chevron open={expanded} />}
+        />
+      </WorkLogBlock>
+      {expanded && (
+        <WorkLogBlock layout="group-content">
+          <div className="ms-3 border-s ps-2">{children}</div>
+        </WorkLogBlock>
+      )}
+    </>
+  )
 }
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })
@@ -324,22 +386,17 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
   const apps = all.flatMap((s) =>
     s.kind === "app" ? [<MCPAppView key={`app-${s.key}`} chat={s.chat} card={s.app} />] : [],
   )
-  // A page the Bot opened shows as a card under its work, seen when the work is folded (issue #703); so does Muse's
-  // answer to a question the Bot asked it (issue #782).
-  // A take the Bot started filming, of the phone or of its tab, shows as a card that follows it to the end (issues
-  // #817, #1189).
   const pages = steps.flatMap((s) => {
-    if (s.kind !== "tool") return []
-    if (s.name === browserOpen && s.result && !s.result.error) {
-      return [<BrowserTabCard key={`page-${s.key}`} args={s.args} />]
+    const card = cardOf(s)
+    if (s.kind !== "tool" || !card) return []
+    if (card.kind === "page") return [<BrowserTabCard key={`page-${s.key}`} args={s.args} />]
+    if (card.kind === "muse") {
+      return [
+        <MuseCard key={`muse-${s.key}`} output={card.result.output} error={card.result.error} />,
+      ]
     }
-    if (isMuseAsk(s.name) && s.result) {
-      return [<MuseCard key={`muse-${s.key}`} output={s.result.output} error={s.result.error} />]
-    }
-    const take =
-      startsATake(s.name) && s.result && !s.result.error && takeOfCall(s.args, s.result.output)
 
-    return take ? [<TakeCard key={`take-${s.key}`} take={take} />] : []
+    return [<TakeCard key={`take-${s.key}`} take={card.take} />]
   })
 
   const shown = apps.length > 0 && <Suspense>{apps}</Suspense>

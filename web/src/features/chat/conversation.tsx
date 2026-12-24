@@ -195,7 +195,10 @@ function VirtualizedMessages({
 
   useLayoutEffect(() => {
     const scrollToKey = (key: string) => {
-      const idx = items.findIndex((item) => item.key === key)
+      const idx = items.findIndex(
+        (item) =>
+          item.key === key || (item.kind === "quiet" && item.items.some((i) => i.key === key)),
+      )
       if (idx < 0) return false
       virtualizer.scrollToIndex(idx, { align: "start" })
 
