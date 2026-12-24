@@ -30,13 +30,18 @@ import (
 func (s *Service) CreateDispatch(ctx context.Context, taskID string, spec DispatchSpec) (Dispatch, error) {
 	id := s.newID("dsp")
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	samples, err := readVPASamples(ctx, s.read(), s.clock.Now().UnixMilli())
+	if err != nil {
+		return Dispatch{}, fmt.Errorf("creating a dispatch: %w", err)
+	}
+
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		task, err := q.GetTask(ctx, taskID)
 		if err != nil {
 			return notFound(err, "task", taskID)
 		}
 
-		p, err := loadPlacement(ctx, q, now)
+		p, err := loadPlacement(ctx, q, now, samples)
 		if err != nil {
 			return err
 		}

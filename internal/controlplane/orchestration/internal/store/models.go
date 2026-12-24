@@ -1436,6 +1436,11 @@ type Repo struct {
 	GitlabReviewComments  int64
 }
 
+type ResourceSampleVersion struct {
+	ID      int64
+	Version int64
+}
+
 type RestartBoot struct {
 	At int64
 }

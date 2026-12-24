@@ -506,11 +506,15 @@ SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec 
     cpu_system_usec = @cpu_system_usec
 WHERE id = @id;
 
+-- name: GetResourceSampleVersion :one
+-- Moves with every change to what ListRecentDispatchResourceSamples reads (issue #2921).
+SELECT version FROM resource_sample_version WHERE id = 1;
+
 -- name: ListRecentDispatchResourceSamples :many
 -- Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
 -- repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed;
 -- with the learned ceiling it ran under and its node's memory and reserve now, for the ceiling an OOM kill hit
--- (issue #2700).
+-- (issue #2700). A column read here needs a trigger that moves resource_sample_version.
 SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
        CAST(COALESCE(r.repo_host, '') AS TEXT) AS repo_host,
        CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,

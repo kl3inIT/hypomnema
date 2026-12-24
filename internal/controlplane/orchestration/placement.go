@@ -192,11 +192,12 @@ func (p *placement) memoryMax(nodeID string, learned int64) int64 {
 type placementPart func(p *placement, ctx context.Context, q *store.Queries) error
 
 // loadPlacement reads every part, for a pass or a CreateDispatch, which decide in the transaction of q: all of it is
-// read there, so that a Dispatch is placed on one view.
-func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement, error) {
+// read there, so that a Dispatch is placed on one view. samples, read ahead of the writer, are part of that view only
+// while loadVPA finds them unchanged.
+func loadPlacement(ctx context.Context, q *store.Queries, now int64, samples vpaSamples) (*placement, error) {
 	return loadParts(ctx, q, now, (*placement).loadNodes, (*placement).loadAccounts, (*placement).loadLogins,
 		(*placement).loadHeld, (*placement).loadGroups, (*placement).loadGatewayWaits, (*placement).loadFailed,
-		(*placement).loadPending, (*placement).loadVPA)
+		(*placement).loadPending, loadVPA(samples))
 }
 
 // loadParts reads only the parts its caller uses (issue #2921), as 9router-go reads its connections once a request and
@@ -424,15 +425,49 @@ func (p *placement) loadPending(ctx context.Context, q *store.Queries) error {
 	return nil
 }
 
-func (p *placement) loadVPA(ctx context.Context, q *store.Queries) error {
-	rows, err := q.ListRecentDispatchResourceSamples(ctx, p.now-VPAHistoryWindow.Milliseconds())
+// vpaSamples is the VPA's history window as read at a resource_sample_version.
+type vpaSamples struct {
+	version, since int64
+	rows           []store.ListRecentDispatchResourceSamplesRow
+}
+
+// readVPASamples reads the version before the rows: a change between the two moves the version past the one kept.
+func readVPASamples(ctx context.Context, q *store.Queries, now int64) (vpaSamples, error) {
+	version, err := q.GetResourceSampleVersion(ctx)
 	if err != nil {
-		return fmt.Errorf("listing recent dispatch resource samples: %w", err)
+		return vpaSamples{}, fmt.Errorf("reading the resource sample version: %w", err)
 	}
 
-	p.vpa = newVPARecommender(p.now, rows)
+	since := now - VPAHistoryWindow.Milliseconds()
 
-	return nil
+	rows, err := q.ListRecentDispatchResourceSamples(ctx, since)
+	if err != nil {
+		return vpaSamples{}, fmt.Errorf("listing recent dispatch resource samples: %w", err)
+	}
+
+	return vpaSamples{version: version, since: since, rows: rows}, nil
+}
+
+// loadVPA sizes from samples read before the writer was taken (issue #2921), and reads them again in the transaction
+// of q when they changed since, or when the clock stepped back and the window now starts before them. Rows that left
+// the window meanwhile are dropped by newVPARecommender.
+func loadVPA(samples vpaSamples) placementPart {
+	return func(p *placement, ctx context.Context, q *store.Queries) error {
+		version, err := q.GetResourceSampleVersion(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the resource sample version: %w", err)
+		}
+
+		if version != samples.version || p.now-VPAHistoryWindow.Milliseconds() < samples.since {
+			if samples, err = readVPASamples(ctx, q, p.now); err != nil {
+				return err
+			}
+		}
+
+		p.vpa = newVPARecommender(p.now, samples.rows)
+
+		return nil
+	}
 }
 
 func (p *placement) connected(n *nodeLoad) bool {
