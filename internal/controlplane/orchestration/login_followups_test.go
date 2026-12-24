@@ -91,3 +91,25 @@ func TestAnAccountSignedInAgainIsNotRestedForAnOldRefusal(t *testing.T) {
 	assert.False(t, cooling)
 	assert.Equal(t, TaskReady, w.task(task.ID).Status, "the account is left to run it")
 }
+
+// Scenario (issue #2924, item 2): Anthropic says an organization is disabled with a 400, which refuses the sign-in as
+// a 403 does. The notice names that account. The row is as the gateway records it.
+func TestTheLoginNoticeNamesTheAccountOfADisabledOrganization(t *testing.T) {
+	t.Parallel()
+	w := unusableWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "work"})[0]
+	d := w.next()
+	call := w.begin(d.ID)
+	w.refused(d.ID, "disabled", "acc_disabled", 400)
+	_, err := w.db.ExecContext(t.Context(), `UPDATE gateway_usage
+		SET provider = 'claude-subscription', error = 'This organization has been disabled.' WHERE id = 'disabled'`)
+	require.NoError(t, err)
+	w.advance(time.Second)
+	// A later request that is only malformed says nothing of a sign-in.
+	w.refused(d.ID, "malformed", "acc_other", 400)
+	w.endsNeedsAuth(call)
+
+	told := w.escalations(task.ID, EscalationNeedsLogin)
+	require.Len(t, told, 1)
+	assert.Equal(t, "acc_disabled", told[0]["account_ref"])
+}
