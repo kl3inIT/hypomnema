@@ -10,7 +10,7 @@ WHERE c.bot_id = @bot
   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
   AND NOT EXISTS (
         SELECT 1 FROM chat_messages m
-        WHERE m.chat_id = c.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+        WHERE m.chat_id = c.id AND m.kind = 'wake' AND typeof(m.event_seq) = 'null' AND m.to_coordinator = 1
           AND m.text LIKE 'Routine %'
     )
   AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND m.read_run = 1)
