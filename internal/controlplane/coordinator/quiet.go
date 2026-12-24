@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // A Bot ends a turn that needs nothing from a person with the marker alone, and the server holds it back from the
@@ -26,8 +27,9 @@ const (
 
 var (
 	markerLine = regexp.MustCompile("^[`*_]*" + QuietMarker + markerTail + "$")
-	// leadingInline is Orca's INLINE_MARKER_START: a reply that opens with the marker and goes on.
-	leadingInline = regexp.MustCompile("^" + QuietMarker + markerTail + "[ \\t]+")
+	// leadingInline is a reply that opens with the marker and goes on: Orca's INLINE_MARKER_START, and the marker in
+	// Markdown that closes around it alone.
+	leadingInline = regexp.MustCompile("^(?:" + QuietMarker + markerTail + "|[`*_]+" + QuietMarker + "[`*_.!]+)[ \\t]+")
 )
 
 func isMarkerLine(line string) bool { return markerLine.MatchString(strings.TrimSpace(line)) }
@@ -92,7 +94,7 @@ func withoutLeadingMarker(text string) string {
 		rest, cut = strings.TrimLeftFunc(after, unicode.IsSpace), true
 	}
 
-	if m := leadingInline.FindString(rest); m != "" {
+	if m := leadingInline.FindString(rest); m != "" && !goesOn(rest[len(m):]) {
 		rest, cut = rest[len(m):], true
 	}
 
@@ -101,6 +103,14 @@ func withoutLeadingMarker(text string) string {
 	}
 
 	return rest
+}
+
+// goesOn says the words after a leading marker continue its sentence ("NO_REPLY tells the Bot…"): the marker is its
+// subject. No reference tells the two apart; a new sentence starts with no lower-case letter.
+func goesOn(rest string) bool {
+	first, _ := utf8.DecodeRuneInString(strings.TrimLeft(rest, dressing))
+
+	return unicode.IsLower(first)
 }
 
 func withoutTrailingMarker(text string) string {
