@@ -75,6 +75,19 @@ func TestAnOOMKillSettledBeforeThePassTakesTheWriterSizesItsRetry(t *testing.T) 
 	assert.Contains(t, writer.take(), "ListRecentDispatchResourceSamples", "the samples changed: read again")
 }
 
+// Scenario: issue #2921. What a pass reads in its transaction when nothing changed is one row by its key.
+func TestTheResourceSampleVersionIsOneRow(t *testing.T) {
+	t.Parallel()
+
+	db := openMigrated(t)
+	recorder := &queryRecorder{DB: db}
+	_, err := store.New(recorder).GetResourceSampleVersion(t.Context())
+	require.NoError(t, err)
+
+	assert.Equal(t, "SEARCH resource_sample_version USING INTEGER PRIMARY KEY (rowid=?)",
+		queryPlan(t.Context(), t, db, recorder.query, recorder.args...))
+}
+
 // Scenario: issue #2921. Every change to what the VPA samples are read from moves their version, whoever writes it,
 // and nothing else that happens all the time does.
 func TestTheResourceSampleVersionMovesWithEveryInput(t *testing.T) {
@@ -118,6 +131,9 @@ func TestTheResourceSampleVersionMovesWithEveryInput(t *testing.T) {
 		WHERE id = (SELECT min(id) FROM profile_versions)`)
 	moves(true, "UPDATE nodes SET memory_bytes = 12 WHERE id = 'nod'")
 	moves(true, "UPDATE nodes SET reserved_memory_bytes = 13 WHERE id = 'nod'")
+
+	moves(true, "INSERT INTO nodes (id, name, status, created_at, updated_at) VALUES ('n2', 'n2', 'active', 1, 1)")
+	moves(true, "DELETE FROM nodes WHERE id = 'n2'")
 
 	// The task of a settled Dispatch, moved to another.
 	spare := a.dispatch("m", 3)

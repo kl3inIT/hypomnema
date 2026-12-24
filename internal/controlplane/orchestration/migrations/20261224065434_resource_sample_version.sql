@@ -89,6 +89,13 @@ END;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
+CREATE TRIGGER resource_sample_node_insert AFTER INSERT ON nodes
+BEGIN
+    UPDATE resource_sample_version SET version = version + 1 WHERE id = 1;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
 CREATE TRIGGER resource_sample_node_delete AFTER DELETE ON nodes
 WHEN 1
 BEGIN
@@ -104,5 +111,6 @@ DROP TRIGGER resource_sample_task_update;
 DROP TRIGGER resource_sample_run_update;
 DROP TRIGGER resource_sample_profile_update;
 DROP TRIGGER resource_sample_node_update;
+DROP TRIGGER resource_sample_node_insert;
 DROP TRIGGER resource_sample_node_delete;
 DROP TABLE resource_sample_version;
