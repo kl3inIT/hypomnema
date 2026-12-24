@@ -44,6 +44,8 @@ export type ChatView = {
   queue: QueuedChatMessage[]
   // earlier says that older history is left on the server, read when the reader scrolls up (issue #502).
   earlier: boolean
+  // floors is the oldest seq of each page of history read, newest first: a quiet fold's key is found by it.
+  floors: number[]
   // loaded says the chat's newest page was read: until then the chat is loading, not empty (issue #1129), as
   // assistant-ui's thread is empty only once it is not loading (thread-runtime-client.ts isEmpty).
   loaded: boolean
@@ -79,6 +81,7 @@ export const emptyChat: ChatView = {
   reconnecting: false,
   queue: [],
   earlier: false,
+  floors: [],
   loaded: false,
   streamed: false,
   checked: 0,
@@ -184,7 +187,13 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
 
       const checked = Math.max(view.checked, ...action.messages.map((m) => m.seq))
 
-      return { ...view, messages, earlier: action.earlier, loaded: true, checked }
+      const floor = Math.min(...action.messages.map((m) => m.seq))
+      const floors =
+        action.messages.length > 0 && floor < (view.floors.at(-1) ?? Infinity)
+          ? [...view.floors, floor]
+          : view.floors
+
+      return { ...view, messages, floors, earlier: action.earlier, loaded: true, checked }
     }
     case "delivered": {
       const at = new Map(action.messages.map((m) => [m.seq, m.delivered_at]))
@@ -363,11 +372,20 @@ function foldOf(item: ChatItem, quiet: boolean): Fold | undefined {
 // foldQuiet folds each stretch of wake-ups and quiet turns into one item, up to its last quiet reply (issue #2675),
 // as Orca's turn fold hides a turn's work and leaves what outlives it in sight (native-chat-turn-fold.ts). A wake-up
 // that stays in sight is drawn after the line of the turns around it, and ends the stretch at the next quiet reply.
-// marks are the places in items where a quiet turn ended.
-function foldQuiet(items: ChatItem[], quiet: Set<ChatItem>, marks: Set<number>): ChatItem[] {
+// marks are the places in items where a quiet turn ended, with the seq of its reply.
+//
+// A line's key must not move as its stretch grows at either end. It is the first quiet reply of the line in the
+// newest page of history that holds any: older pages and later turns only add replies before that page or after it.
+function foldQuiet(
+  items: ChatItem[],
+  quiet: Set<ChatItem>,
+  marks: Map<number, number[]>,
+  { floors, earlier }: ChatView,
+): ChatItem[] {
   const out: ChatItem[] = []
   let run: { item: ChatItem; fold: Fold }[] = []
   let marked = -1
+  let replies: number[] = []
 
   const flush = () => {
     const ended = run.slice(0, Math.max(marked, 0))
@@ -377,13 +395,15 @@ function foldQuiet(items: ChatItem[], quiet: Set<ChatItem>, marks: Set<number>):
       const updates = folded.filter((i) => i.kind === "wake").length
       const line: ChatItem = {
         kind: "quiet",
-        key: `quiet-${folded[0]?.key ?? out.at(-1)?.key ?? "start"}`,
+        key: `quiet-${replies.find((s) => s >= (floors.find((f) => f <= replies.at(-1)!) ?? 0))}`,
         updates,
         items: folded,
       }
       // A turn that left a card says nothing more (Orca bot-quiet-result.ts quietBotSaysNothingToReport).
+      // At the top of what is read, the wake-up of this turn may be on the page before.
       const acted =
         held.length > 0 ||
+        (earlier && out.length === 0) ||
         ["activity", "artifact", "routine-setup", "setup-change"].includes(out.at(-1)?.kind ?? "")
       if (updates > 0) out.push(line, ...held)
       else out.push(...held, ...(folded.length > 0 || !acted ? [line] : []))
@@ -391,10 +411,13 @@ function foldQuiet(items: ChatItem[], quiet: Set<ChatItem>, marks: Set<number>):
     out.push(...run.slice(ended.length).map((e) => e.item))
     run = []
     marked = -1
+    replies = []
   }
 
   for (let i = 0; i <= items.length; i++) {
-    if (marks.has(i)) {
+    const ends = marks.get(i)
+    if (ends) {
+      replies.push(...ends)
       marked = run.length
       if (run.some((e) => e.fold === "sight")) flush()
     }
@@ -431,7 +454,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   const ended = quietRows(view, messages)
   // The wake-up cards and work groups of turns that ended quiet, and where each such turn ended.
   const quiet = new Set<ChatItem>()
-  const marks = new Set<number>()
+  const marks = new Map<number, number[]>()
   let row = 0
 
   const step = (s: Step, key: string) => {
@@ -543,7 +566,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         })
         if (isQuiet(m) && ended.has(m.seq)) {
           close()
-          marks.add(items.length)
+          marks.set(items.length, [...(marks.get(items.length) ?? []), m.seq])
         }
         break
       }
@@ -579,5 +602,5 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   const last = items.at(-1)
   if (view.working && last?.kind === "activity") last.open = true
 
-  return foldQuiet(items, quiet, marks)
+  return foldQuiet(items, quiet, marks, view)
 }
