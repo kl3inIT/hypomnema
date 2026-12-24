@@ -191,7 +191,9 @@ worker itself.
 - **A refused login moves the Task on; it blocks only when nothing is left** (issue #2895, `login_fallback.go`). A
   Dispatch that ends `needs_auth` under an account of its own (`agy`) rests that account for `auth`
   (`NeedsAuthCooldown`, 1h, still in use), and the Task goes to another account of the same entry,
-  else down its chain. Through the gateway, which had already tried every account of the entry, the entry is
+  else down its chain. An account that may serve again from a moment after the Dispatch started (`freed_at`: signed in
+  again) is not rested for that old refusal (issue #2924). Through the gateway the notice names the account of the
+  newest request refused with 401 or 403. Through the gateway, which had already tried every account of the entry, the entry is
   skipped by placement (`refusedLogins`, "skipped, its login was refused") until an account of it is signed in, added
   or turned on (`freedSince`) or the owner reopens the Task, which starts its attempts again. Any other entry counts as
   left, an earlier or a resting one too. The Task blocks with `needs_auth`, its event naming the message, the model and

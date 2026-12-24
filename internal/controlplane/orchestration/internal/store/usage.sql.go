@@ -94,13 +94,14 @@ func (q *Queries) GatewayRefusalOfDispatch(ctx context.Context, dispatchID strin
 const lastRefusedAccountOfDispatch = `-- name: LastRefusedAccountOfDispatch :many
 SELECT u.account_id
 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.outcome <> 'ok' AND u.account_id <> ''
+WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.status IN (401, 403) AND u.refusal <> 'policy_refusal'
+  AND u.account_id <> ''
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 1
 `
 
-// The account of the newest request of a Dispatch's keys no provider answered (issue #2895); none when the gateway
-// recorded no such request, or none under an account.
+// The account of the newest request of a Dispatch's keys whose sign-in the provider refused, a 401 or 403 that is not
+// for its safety policy (issues #2895, #2924); none when the gateway recorded no such request under an account.
 func (q *Queries) LastRefusedAccountOfDispatch(ctx context.Context, dispatchID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, lastRefusedAccountOfDispatch, dispatchID)
 	if err != nil {

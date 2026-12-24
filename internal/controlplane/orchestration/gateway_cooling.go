@@ -157,16 +157,28 @@ func waitCause(task store.Task, name, words string) []string {
 }
 
 // causeOfWait is waitCause for the entry a Task waits on, from what this pass found.
-func (p *placement) causeOfWait(task store.Task, r resolved) []string {
+func (p *placement) causeOfWait(ctx context.Context, q *store.Queries, task store.Task, r resolved,
+) ([]string, error) {
 	var words string
 	if r.gateway {
 		if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > p.now {
 			words = wait.words
 		}
 	} else if task.Runtime.Valid || task.Model.Valid {
-		// The words the first resting account of the entry it names was refused with.
+		// The words the account of its Conversation was refused with, or, bound to none, the first resting account of
+		// the entry it names. A Task that leaves its Conversation, moved to another entry or its account gone for good,
+		// is bound to none.
+		conv, open, err := openConversation(ctx, q, task.ID)
+		if err != nil {
+			return nil, err
+		}
+		bound := ""
+		if open && !r.moved && conv.AccountRef != profilestore.GatewayAccountRef &&
+			!p.accountGoneForGood(conv.Runtime, conv.AccountRef) {
+			bound = conv.AccountRef
+		}
 		for _, a := range p.accounts {
-			if !workerAccount(r.runtime, a) {
+			if !workerAccount(r.runtime, a) || bound != "" && a.ID != bound {
 				continue
 			}
 			if _, _, reason, ok := p.accountCoolingFor(r.runtime, a.ID, r.model); ok {
@@ -175,5 +187,5 @@ func (p *placement) causeOfWait(task store.Task, r resolved) []string {
 			}
 		}
 	}
-	return waitCause(task, or(r.model, r.runtime), words)
+	return waitCause(task, or(r.model, r.runtime), words), nil
 }

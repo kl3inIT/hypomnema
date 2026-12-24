@@ -304,7 +304,11 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			if first == "" || (first == ReasonUsageLimit && !heldUsageLimit) {
 				first = heldReason
 			}
-			lines := append(p.causeOfWait(task, r), p.withOwnLine(task, r, true, first, tried, earlier)...)
+			cause, err := p.causeOfWait(ctx, q, task, r)
+			if err != nil {
+				return err
+			}
+			lines := append(cause, p.withOwnLine(task, r, true, first, tried, earlier)...)
 			shown, err := chainWait(ctx, q, task, first, lines)
 			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
@@ -407,7 +411,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				var cause []string
 				if cooling || shown == ReasonAccountsCooling || shown == ReasonUsageLimit ||
 					shown == ReasonLoginRequired || shown == ReasonNoAccount {
-					cause = p.causeOfWait(task, r)
+					if cause, err = p.causeOfWait(ctx, q, task, r); err != nil {
+						return err
+					}
 				}
 				if triedChain || triedBackup || len(tried) > 0 || len(cause) > 0 {
 					lines := append(cause, p.withOwnLine(task, r, held && !stale, shown, tried, earlier)...)
