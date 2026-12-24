@@ -10,6 +10,28 @@ import (
 	"database/sql"
 )
 
+const botRepliedSince = `-- name: BotRepliedSince :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM chat_messages m CROSS JOIN chats c ON c.id = m.chat_id
+    WHERE c.bot_id = ?1 AND m.role = 'coordinator' AND m.created_at >= ?2 AND m.chat_id <> ?3
+) AS INTEGER) AS replied
+`
+
+type BotRepliedSinceParams struct {
+	Bot    string
+	Since  int64
+	ChatID string
+}
+
+// Whether a Bot answered since a moment, in a chat other than one: that it was used since then. chat_messages_reply
+// serves it (issue #2921); CROSS JOIN keeps the replies the outer loop, else they are read once for each chat.
+func (q *Queries) BotRepliedSince(ctx context.Context, arg BotRepliedSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, botRepliedSince, arg.Bot, arg.Since, arg.ChatID)
+	var replied int64
+	err := row.Scan(&replied)
+	return replied, err
+}
+
 const closeBotPosition = `-- name: CloseBotPosition :exec
 UPDATE bots SET position = position - 1 WHERE position > ?1
 `
@@ -28,25 +50,6 @@ UPDATE departments SET position = position - 1 WHERE position > ?1
 func (q *Queries) CloseDepartmentPosition(ctx context.Context, position int64) error {
 	_, err := q.db.ExecContext(ctx, closeDepartmentPosition, position)
 	return err
-}
-
-const countRepliesOfBotSince = `-- name: CountRepliesOfBotSince :one
-SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id
-WHERE c.bot_id = ?1 AND m.role = 'coordinator' AND m.created_at >= ?2 AND m.chat_id <> ?3
-`
-
-type CountRepliesOfBotSinceParams struct {
-	Bot    string
-	Since  int64
-	ChatID string
-}
-
-// What a Bot answered since a moment, in chats other than one: that it was used since then.
-func (q *Queries) CountRepliesOfBotSince(ctx context.Context, arg CountRepliesOfBotSinceParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countRepliesOfBotSince, arg.Bot, arg.Since, arg.ChatID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
 }
 
 const deleteBot = `-- name: DeleteBot :exec

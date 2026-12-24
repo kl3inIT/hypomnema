@@ -101,10 +101,13 @@ UPDATE departments SET position = @position WHERE id = @id;
 -- name: SetBotMemory :exec
 UPDATE bots SET memory = @memory, memory_dates = @memory_dates, updated_at = @now WHERE id = @id;
 
--- name: CountRepliesOfBotSince :one
--- What a Bot answered since a moment, in chats other than one: that it was used since then.
-SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id
-WHERE c.bot_id = @bot AND m.role = 'coordinator' AND m.created_at >= @since AND m.chat_id <> @chat_id;
+-- name: BotRepliedSince :one
+-- Whether a Bot answered since a moment, in a chat other than one: that it was used since then. chat_messages_reply
+-- serves it (issue #2921); CROSS JOIN keeps the replies the outer loop, else they are read once for each chat.
+SELECT CAST(EXISTS (
+    SELECT 1 FROM chat_messages m CROSS JOIN chats c ON c.id = m.chat_id
+    WHERE c.bot_id = @bot AND m.role = 'coordinator' AND m.created_at >= @since AND m.chat_id <> @chat_id
+) AS INTEGER) AS replied;
 
 -- name: InsertSetupChange :exec
 INSERT INTO setup_changes (id, chat_id, kind, name, action, before, after, created_at)
