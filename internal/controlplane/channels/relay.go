@@ -533,16 +533,15 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 		case m.Role == orchestration.ChatCoordinator && coordinator.QuietReply(m.Text, m.Parts):
 			// The turn ended with nothing to say: nothing is sent, and nothing waits any more. A reply that showed
 			// only what a tool did ends as one with no answer. Text or a status held now is a later turn's, whose
-			// own kept message ends it.
+			// own kept message ends it and takes the marks off.
 			if !r.markSent(ctx, m.Seq) {
 				return false
 			}
 
 			if ended = r.status == "" && strings.TrimSpace(r.text.String()) == ""; ended {
 				r.finish(ctx, "")
+				r.settle(ctx, false)
 			}
-
-			r.settle(ctx, false)
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
 			if !r.markSent(ctx, m.Seq) {

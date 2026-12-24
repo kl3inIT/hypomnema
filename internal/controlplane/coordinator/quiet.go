@@ -192,8 +192,9 @@ func shownSoFar(text string) string {
 
 	out := strings.TrimRightFunc(StripQuiet(text), unicode.IsSpace)
 
-	if at := strings.LastIndexByte(out, '\n'); at >= 0 && isGrowingMarker(out[at+1:]) {
-		out = out[:at]
+	// The last line may be a marker's own, also when it is all that is left after one was stripped.
+	if at := strings.LastIndexByte(out, '\n'); isGrowingMarker(out[at+1:]) {
+		out = out[:max(at, 0)]
 	} else if end, ok := sentenceCut(out, isGrowingMarker); ok {
 		out = out[:end]
 	}
