@@ -1425,11 +1425,25 @@ func (s *Service) WakeChats(ctx context.Context) (int, error) {
 	return added, nil
 }
 
+// wakeChat takes the writer only when the read pool shows an event to write (issue #2921), and decides from what it
+// reads again with the writer: another caller may have added the wake-up meanwhile. An event committed after the first
+// read signals after its commit, so the next pass reads it.
 func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
+	params := store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan}
+
+	seen, err := s.read().ChatRunEvents(ctx, params)
+	if err != nil {
+		return 0, fmt.Errorf("reading the events of chat %s: %w", chatID, err)
+	}
+
+	if !slices.ContainsFunc(seen, func(e store.Event) bool { return wakeText(e) != "" }) {
+		return 0, nil
+	}
+
 	added := 0
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan})
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		rows, err := q.ChatRunEvents(ctx, params)
 		if err != nil {
 			return fmt.Errorf("reading the events of chat %s: %w", chatID, err)
 		}
