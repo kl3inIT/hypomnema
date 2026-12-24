@@ -29,31 +29,54 @@ func comboTargetsTx(ctx context.Context, q *store.Queries, provider, model strin
 	if err != nil || len(targets) == 0 {
 		return nil, err
 	}
-	offers, err := q.ModelsNamed(ctx, model)
-	if err != nil {
-		return nil, fmt.Errorf("reading the providers of model %s: %w", model, err)
-	}
-	if slices.ContainsFunc(offers, func(m store.ModelsNamedRow) bool { return m.Provider == provider }) {
-		return nil, nil
+	declared, err := declaredTx(ctx, q, provider, model)
+	if err != nil || declared {
+		return nil, err
 	}
 	return targets, nil
+}
+
+// declaredTx reports whether the provider declares the model under its models:.
+func declaredTx(ctx context.Context, q *store.Queries, provider, model string) (bool, error) {
+	offers, err := q.ModelsNamed(ctx, model)
+	if err != nil {
+		return false, fmt.Errorf("reading the providers of model %s: %w", model, err)
+	}
+	return slices.ContainsFunc(offers, func(m store.ModelsNamedRow) bool { return m.Provider == provider }), nil
+}
+
+// GatewayRoutedTx reports whether an entry's model is routed by the gateway's table: its provider is of kind
+// model_gateway and does not declare it under its models:. It holds for a combo deleted since, too.
+func GatewayRoutedTx(ctx context.Context, q *store.Queries, entry RoleEntry) (bool, error) {
+	ok, err := gatewayProviderTx(ctx, q, entry.Provider)
+	if err != nil || !ok || entry.Model == "" {
+		return false, err
+	}
+	declared, err := declaredTx(ctx, q, entry.Provider, entry.Model)
+	return !declared, err
+}
+
+// gatewayProviderTx reports whether a provider is of kind model_gateway.
+func gatewayProviderTx(ctx context.Context, q *store.Queries, provider string) (bool, error) {
+	if provider == "" {
+		return false, nil
+	}
+	row, err := q.GetProvider(ctx, provider)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading provider %s: %w", provider, err)
+	}
+	return row.Kind == ProviderModelGateway, nil
 }
 
 // gatewayTargetsTx are the targets of the model of the gateway's table a provider of kind model_gateway serves under
 // the name, declared under its models: or not; nil for a provider of another kind or a name not in the table.
 func gatewayTargetsTx(ctx context.Context, q *store.Queries, provider, model string,
 ) ([]store.ListGatewayModelTargetKindsRow, error) {
-	if provider == "" || model == "" {
-		return nil, nil
-	}
-	row, err := q.GetProvider(ctx, provider)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
-		return nil, fmt.Errorf("reading provider %s: %w", provider, err)
-	case row.Kind != ProviderModelGateway:
-		return nil, nil
+	if ok, err := gatewayProviderTx(ctx, q, provider); err != nil || !ok || model == "" {
+		return nil, err
 	}
 	targets, err := q.ListGatewayModelTargetKinds(ctx, model)
 	if err != nil {

@@ -48,40 +48,55 @@ func taskAuthor(ctx context.Context, q *store.Queries, run store.Run, nt NewTask
 }
 
 // authorVendor is the vendor of what an author's Dispatch wrote. A combo's name says nothing of its models (issue
-// #2917): its vendor is that of the targets that answered the Dispatch, else, with no usage row left, of the targets
-// it has; VendorMixed when they are of several.
+// #2917): its vendor is that of the targets that answered the Dispatch, read even after the combo is deleted, else,
+// with no usage row left, of the targets it has; VendorMixed when they are of several.
 func authorVendor(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
 ) (string, error) {
 	entry, err := dispatchEntry(ctx, q, d, conv)
 	if err != nil {
 		return "", err
 	}
-	vendors, err := profilestore.ComboVendorsTx(ctx, q, entry)
-	if err != nil || len(vendors) == 0 {
+	vendors, err := answeredVendors(ctx, q, d, conv, entry)
+	if err != nil {
+		return "", err
+	}
+	if len(vendors) == 0 {
+		vendors, err = profilestore.ComboVendorsTx(ctx, q, entry)
 		if err != nil {
 			return "", err
 		}
+	}
+	switch len(vendors) {
+	case 0:
 		return dispatchVendor(ctx, q, d)
+	case 1:
+		return vendors[0], nil
+	}
+	return profilestore.VendorMixed, nil
+}
+
+// answeredVendors are the vendors of the targets that answered a Dispatch whose model the gateway's table routes, each
+// once; none for any other model, or once its usage rows are purged.
+func answeredVendors(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+	entry profilestore.RoleEntry,
+) ([]string, error) {
+	routed, err := profilestore.GatewayRoutedTx(ctx, q, entry)
+	if err != nil || !routed {
+		return nil, err
 	}
 	answered, err := q.AnsweredTargetsOfDispatch(ctx, store.AnsweredTargetsOfDispatchParams{
 		DispatchID: d.ID, Model: d.Model.String,
 	})
 	if err != nil {
-		return "", fmt.Errorf("reading what answered %s: %w", d.ID, err)
+		return nil, fmt.Errorf("reading what answered %s: %w", d.ID, err)
 	}
-	if len(answered) > 0 {
-		vendors = nil
-		for _, a := range answered {
-			v := profilestore.ModelVendor(conv.Runtime, a.Provider+"/"+a.UpstreamModel)
-			if !slices.Contains(vendors, v) {
-				vendors = append(vendors, v)
-			}
+	var vendors []string
+	for _, a := range answered {
+		if v := profilestore.ModelVendor(conv.Runtime, a.Provider+"/"+a.UpstreamModel); !slices.Contains(vendors, v) {
+			vendors = append(vendors, v)
 		}
 	}
-	if len(vendors) > 1 {
-		return profilestore.VendorMixed, nil
-	}
-	return vendors[0], nil
+	return vendors, nil
 }
 
 // dispatchEntry is the runtime, provider and model a Dispatch ran: its chain's entry, else the model its Task names,
