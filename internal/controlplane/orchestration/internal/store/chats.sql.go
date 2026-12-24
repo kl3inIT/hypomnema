@@ -458,7 +458,7 @@ SELECT
     CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
         OR EXISTS (
             SELECT 1 FROM chat_messages m
-            WHERE m.chat_id = c.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+            WHERE m.chat_id = c.id AND m.kind = 'wake' AND typeof(m.event_seq) = 'null' AND m.to_coordinator = 1
               AND m.text LIKE 'Routine %'
         ) AS INTEGER) AS routine,
     CAST(c.channel_group <> 0
@@ -1329,7 +1329,7 @@ SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, 
        CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
            OR EXISTS (
                SELECT 1 FROM chat_messages m
-               WHERE m.chat_id = chats.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+               WHERE m.chat_id = chats.id AND m.kind = 'wake' AND typeof(m.event_seq) = 'null' AND m.to_coordinator = 1
                  AND m.text LIKE 'Routine %'
            ) AS INTEGER) AS routine,
        CAST(chats.channel_group <> 0
@@ -1370,7 +1370,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR chats.bot_id = CAST(?1 AS TEXT))
                   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM chat_messages m
-                      WHERE m.chat_id = l.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+                      WHERE m.chat_id = l.id AND m.kind = 'wake' AND typeof(m.event_seq) = 'null' AND m.to_coordinator = 1
                         AND m.text LIKE 'Routine %'
                   )
                 ORDER BY l.updated_at DESC, l.id LIMIT 1

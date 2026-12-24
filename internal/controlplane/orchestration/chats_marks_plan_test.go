@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -16,28 +17,38 @@ import (
 func TestChatMarksReadTheirIndexes(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
-	db := openMigrated(t)
-	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, created_at, updated_at) VALUES ('cht_x', 'c', 1, 1)`)
-	require.NoError(t, err)
+	for _, analyze := range []bool{false, true} {
+		t.Run(fmt.Sprintf("analyzed=%t", analyze), func(t *testing.T) {
+			t.Parallel()
 
-	recorder := &queryRecorder{DB: db}
-	q := store.New(recorder)
+			ctx := t.Context()
+			db := openMigrated(t)
+			seedLargeChatHistory(t, db, "cht_x", 500)
 
-	_, err = q.GetChatMarks(ctx, "cht_x")
-	require.NoError(t, err)
+			if analyze {
+				_, err := db.ExecContext(ctx, `ANALYZE`)
+				require.NoError(t, err)
+			}
 
-	plan := queryPlan(ctx, t, db, recorder.query, recorder.args...)
-	assert.Contains(t, plan, "SEARCH m USING INDEX chat_messages_routine_wake (chat_id=?)", plan)
-	assert.Contains(t, plan, "chat_messages_sender (chat_id=?)", plan)
+			recorder := &queryRecorder{DB: db}
+			q := store.New(recorder)
 
-	_, err = q.ListChats(ctx, store.ListChatsParams{Lim: 50})
-	require.NoError(t, err)
+			_, err := q.GetChatMarks(ctx, "cht_x")
+			require.NoError(t, err)
 
-	plan = queryPlan(ctx, t, db, recorder.query, recorder.args...)
-	// The routine look is made twice: for a row's mark, and for the chat a Bot with no main chat opens.
-	assert.Equal(t, 2, strings.Count(plan, "chat_messages_routine_wake (chat_id=?)"), plan)
-	assert.Contains(t, plan, "chat_messages_sender (chat_id=?)", plan)
+			plan := queryPlan(ctx, t, db, recorder.query, recorder.args...)
+			assert.Contains(t, plan, "chat_messages_routine_wake (chat_id=?)", plan)
+			assert.Contains(t, plan, "chat_messages_sender (chat_id=?)", plan)
+
+			_, err = q.ListChats(ctx, store.ListChatsParams{Lim: 50})
+			require.NoError(t, err)
+
+			plan = queryPlan(ctx, t, db, recorder.query, recorder.args...)
+			// The routine look is made twice: for a row's mark, and for the chat a Bot with no main chat opens.
+			assert.Equal(t, 2, strings.Count(plan, "chat_messages_routine_wake (chat_id=?)"), plan)
+			assert.Contains(t, plan, "chat_messages_sender (chat_id=?)", plan)
+		})
+	}
 }
 
 // Scenario: issue #2921. The indexes change how the marks of a big chat are found, not which they are: with one
