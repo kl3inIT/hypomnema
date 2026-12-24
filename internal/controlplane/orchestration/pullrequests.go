@@ -339,7 +339,8 @@ func (s *Service) PullRequestsToFollow(ctx context.Context, found bool) ([]Follo
 // repository is read with the Task's branch: the branch's own one wins over a report naming another, and the named
 // one is kept when the branch has none, as when the worker pushed a branch it named itself (issue #2278). One in
 // another repository of the Run's host is read by its URL, with that repository's Connection (issue #2278).
-func (s *Service) followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run, task store.Task, now int64,
+func (s *Service) followedRequestsOf(ctx context.Context, q *store.Queries, run store.Run,
+	task store.SucceededTasksOfOpenRunsRow, now int64,
 ) ([]FollowedRequest, error) {
 	if reviewerProfile(task.Profile) || run.Repo.String == "" || run.RepoHost.String == "" {
 		return nil, nil
@@ -362,7 +363,8 @@ func (s *Service) followedRequestsOf(ctx context.Context, q *store.Queries, run 
 	kindOf := registeredKind(ctx, q)
 	repo := githost.Repo{Host: run.RepoHost.String, Path: run.Repo.String}
 	base := FollowedRequest{
-		TaskID: task.ID, RunID: task.RunID, DispatchID: d.ID, Kind: host.Kind, Repo: repo, Branch: pushBranchOf(task),
+		TaskID: task.ID, RunID: task.RunID, DispatchID: d.ID, Kind: host.Kind, Repo: repo,
+		Branch: TaskPushBranch(task.ID, task.PushBranch.String),
 	}
 
 	lookups, err := q.PullRequestLookupsOf(ctx, d.ID)

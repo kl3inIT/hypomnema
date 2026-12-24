@@ -254,11 +254,13 @@ WHERE lower(l.url) = lower(CAST(@url AS TEXT)) AND r.status = 'open';
 -- The pull requests found for the Dispatches of Tasks of open Runs that ended other than succeeded (issue #1802).
 -- The Run still waits for their merge or close, so they are read and settled on the Dispatch that found them, even
 -- though no branch of a followed Task leads to it. A Task still at work or succeeded is left to the followed pass,
--- which reads its last Dispatch.
-SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
-JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+-- which reads its last Dispatch. From the open Runs to their lookups, CROSS JOIN keeping that order, so the Runs that
+-- ended are not read (issue #2921).
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo
+FROM runs r CROSS JOIN tasks t ON t.run_id = r.id CROSS JOIN dispatches d ON d.task_id = t.id
+CROSS JOIN pull_request_lookups l ON l.dispatch_id = d.id
 WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
-ORDER BY l.dispatch_id;
+ORDER BY l.dispatch_id, l.url;
 
 -- name: ListUnsettledPullRequestLookups :many
 -- The pull requests found for the Dispatches of open Runs whose Run's last word about them is not merged or closed
@@ -266,10 +268,11 @@ ORDER BY l.dispatch_id;
 -- Coder's gitsync acquires its stale rows (coderd/x/gitsync/worker.go:188). One marked unreadable is left out.
 -- The last words are read once for all: a subquery for each lookup read a Run's 20,000 events 773 times, 5 seconds
 -- of a GitHub delivery's 8 (issue #2892). With max(e.seq), SQLite takes state from the row that has the maximum
--- (https://www.sqlite.org/lang_select.html#bareagg).
+-- (https://www.sqlite.org/lang_select.html#bareagg). From the open Runs to their lookups, as ListEndedTaskPullRequests
+-- (issue #2921).
 SELECT l.dispatch_id, l.url, d.task_id, d.created_at AS dispatch_created_at, t.run_id, r.repo_host, r.repo
-FROM pull_request_lookups l
-JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+FROM runs r CROSS JOIN tasks t ON t.run_id = r.id CROSS JOIN dispatches d ON d.task_id = t.id
+CROSS JOIN pull_request_lookups l ON l.dispatch_id = d.id
 LEFT JOIN (
     SELECT e.run_id, lower(json_extract(e.payload, '$.pull_request')) AS url,
            json_extract(e.payload, '$.state') AS state, max(e.seq) AS seq
@@ -281,7 +284,7 @@ LEFT JOIN (
 WHERE r.status = 'open' AND l.url <> '' AND l.unreadable_at IS NULL AND coalesce(l.next_read_at, 0) <= CAST(@now AS INTEGER)
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
   AND coalesce(said.state, '') NOT IN ('merged', 'closed')
-ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id;
+ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id, l.url COLLATE NOCASE, l.url;
 
 -- name: NotePullRequestRead :exec
 -- A read of the pull request at url succeeded (issue #2101): its failed tries start over, and it is due again at
@@ -297,8 +300,9 @@ WHERE lower(url) = lower(CAST(@url AS TEXT));
 
 -- name: PullRequestStateChanges :one
 -- How many times the App said the pull request at url merged, closed or reopened (NotePullRequestStateChanged).
+-- Compared without case, as NotePullRequestStateChanged, in the form pull_request_lookups_url serves (issue #2921).
 SELECT CAST(coalesce(max(state_changes), 0) AS INTEGER) AS changes FROM pull_request_lookups
-WHERE lower(url) = lower(CAST(@url AS TEXT));
+WHERE url <> '' AND url = CAST(@url AS TEXT) COLLATE NOCASE;
 
 -- name: ResetPullRequestReadTries :exec
 -- Another part of the pass read the pull request at url (issue #2101): its failed tries start over, and when it is due
