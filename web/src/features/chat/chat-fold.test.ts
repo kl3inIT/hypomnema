@@ -214,16 +214,54 @@ describe("wake-ups and quiet turns", () => {
     expect(drawn(view)).toEqual([{ 1: ["wake"] }])
   })
 
-  test("a stretch cut by the page of history joins once the older page is read", () => {
-    const older = [wake(), tool()]
-    const newer = [quiet(), wake(), quiet()]
-    let view = history(newer, true)
+  const keys = (view: ChatView) =>
+    chatItems(view).flatMap((i) => (i.kind === "quiet" ? [i.key] : []))
 
-    expect(drawn(view)).toEqual([{ 1: ["wake"] }])
+  test("a stretch cut by the page of history joins once the older page is read", () => {
+    const oldest = [wake(), tool()]
+    // The older page ends with the tool call of the newer page's first turn, so the two work groups join too.
+    const older = [quiet(), wake(), tool()]
+    const newer = [tool(), quiet(), wake(), quiet()]
+    let view = history(newer, true)
+    const [key] = keys(view)
+
+    expect(drawn(view)).toEqual([{ 1: ["activity", "wake"] }])
+
+    view = chatReducer(view, { type: "history", messages: older, earlier: true })
+
+    expect(drawn(view)).toEqual([{ 2: ["wake", "activity", "wake"] }])
+    expect(keys(view)).toEqual([key])
+
+    view = chatReducer(view, { type: "history", messages: oldest, earlier: false })
+    view = chatReducer(view, { type: "message", message: wake() })
+    view = chatReducer(view, { type: "message", message: quiet() })
+
+    expect(drawn(view)).toEqual([{ 4: ["wake", "activity", "wake", "activity", "wake", "wake"] }])
+    expect(keys(view)).toEqual([key])
+  })
+
+  test("a stretch keeps its key when a page older than the one that showed it joins", () => {
+    const oldest = [wake(), quiet()]
+    const older = [wake(), quiet(), row({ role: "owner", text: "thanks" })]
+    let view = history([row({ role: "owner", text: "bye" })], true)
+    view = chatReducer(view, { type: "history", messages: older, earlier: true })
+    const [key] = keys(view)
+
+    view = chatReducer(view, { type: "history", messages: oldest, earlier: false })
+
+    expect(drawn(view)).toEqual([{ 2: ["wake", "wake"] }, "owner", "owner"])
+    expect(keys(view)).toEqual([key])
+  })
+
+  test("a quiet reply whose wake-up is on an unread page draws nothing yet", () => {
+    const older = [wake()]
+    let view = history([quiet(), row({ role: "owner", text: "thanks" })], true)
+
+    expect(drawn(view)).toEqual(["owner"])
 
     view = chatReducer(view, { type: "history", messages: older, earlier: false })
 
-    expect(drawn(view)).toEqual([{ 2: ["wake", "activity", "wake"] }])
+    expect(drawn(view)).toEqual([{ 1: ["wake"] }, "owner"])
   })
 
   test("a quiet turn with nothing to count or show is an empty fold", () => {
