@@ -472,6 +472,11 @@ func (s *Supervisor) deliver(ctx context.Context, chatID string) error {
 		}
 	}
 
+	// An owner's steer joins the turn, which then answers a person; a turn continued after a restart may be one too.
+	p.setUnasked(!slices.ContainsFunc(msgs, func(m orchestration.ChatMessage) bool {
+		return m.Role == orchestration.ChatOwner || continued(m)
+	}))
+
 	seqs := make([]int64, 0, len(msgs))
 	for _, m := range msgs {
 		seqs = append(seqs, m.Seq)

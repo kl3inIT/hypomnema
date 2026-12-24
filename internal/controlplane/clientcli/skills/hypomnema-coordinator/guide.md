@@ -63,7 +63,8 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    output.
 3. In a Bot chat: handle each wake-up (Waiting, below) until every Task has ended: succeeded, failed or
    canceled. A blocked Task has not ended.
-4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left. Do not finish the Run
+4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left, when your rules for
+   wake-ups have you speak (a Task that ended well while others run needs no reply). Do not finish the Run
    yourself: the control plane finishes it (issue #1802) once every Task has ended, every pull request found for its
    Tasks is merged or closed, no question to the owner is open, no review stall is active, and the Run has been quiet
    for 5 minutes. A Task whose worker turned auto-merge on
