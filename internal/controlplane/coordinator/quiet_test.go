@@ -15,6 +15,8 @@ func TestStripQuiet(t *testing.T) {
 		{"NO_REPLY", ""},
 		{"  **NO_REPLY**\n", ""},
 		{"NO_REPLYgm\nNO_REPLY", ""},
+		{"NO_REPLY NO_REPLY", ""},
+		{"NO_REPLY NOTHING broke.", "NOTHING broke."},
 		{"NO_REPLY\n\nThe Run ended.", "The Run ended."},
 		{"NO_REPLY The Run ended.", "The Run ended."},
 		{"The Run ended.\n\nNO_REPLY", "The Run ended."},

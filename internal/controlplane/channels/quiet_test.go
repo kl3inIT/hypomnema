@@ -282,3 +282,45 @@ func TestAQuietReplyToAPersonTakesTheMarkOff(t *testing.T) {
 	q.says("om_2", "again [pi:Yes.]", 2)
 	q.cards([]string{"om_1", "om_2"}, "Yes.")
 }
+
+// Scenario (issue #2675): the quiet row of one turn is read while the next turn's reply is being written: the
+// person's message keeps its mark until that reply is there.
+func TestAQuietRowLeavesTheMarkToTheReplyBeingWritten(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.start()
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "status?"))
+	chat := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 1 }, eventual, tick)
+
+	w.pi.works(chat, true)
+	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "Looking"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 }, eventual, tick)
+
+	quiet, err := w.orch.AddChatMessages(t.Context(), chat, orchestration.NewChatMessage{
+		Role: orchestration.ChatCoordinator, Parts: json.RawMessage(`[{"type":"text","text":""}]`),
+	})
+	require.NoError(t, err)
+
+	// The relay handles the frame after the one that records the row as sent is done with it.
+	require.Eventually(t, func() bool {
+		chats := w.larkChats()
+
+		return len(chats) == 1 && chats[0].SentSeq >= quiet[0].Seq
+	}, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	require.Eventually(t, func() bool { return strings.Contains(w.lark.cardAt(0).text, "bash") }, eventual, tick)
+	assert.Len(t, w.lark.marked("om_1"), 1, "the message still waits for the reply being written")
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+
+	_, err = w.orch.AddChatMessage(t.Context(), chat, orchestration.ChatCoordinator, "Looking good.")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 0 }, eventual, tick)
+	last := w.lark.cardAt(0)
+	assert.Equal(t, "Looking good.", last.text)
+	assert.Equal(t, "om_1", last.replyTo)
+	assert.True(t, last.closed)
+}
