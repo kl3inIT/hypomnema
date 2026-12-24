@@ -285,8 +285,46 @@ func reposList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				"GitLab review comments: %s\n", r.Name,
 				githost.Repo{Host: r.Host, Path: r.Path}.String(), val(r.Base), val(r.Connection), val(r.SshUrl),
 				bot, onOff(r.ReviewStatus), onOff(r.MergeOutsideOnCorrect), onOff(r.GitlabReviewComments))
+
+			if r.OutsideReviews != nil {
+				e.printf("\tautomatic reviews: %s\n", outsideReviewsLine(*r.OutsideReviews))
+			}
 		}
 	})
+}
+
+// outsideReviewsLine says where the automatic review of a repository's merge requests is (issue #2930).
+func outsideReviewsLine(o openapi.OutsideReviews) string {
+	said := []string{"on"}
+	if o.Initializing {
+		said[0] = "initializing"
+	}
+
+	for _, n := range []struct {
+		count int
+		what  string
+	}{
+		{o.WaitingQuiet, "waiting for quiet"}, {o.WaitingCapacity, "waiting for capacity"}, {o.Stopped, "stopped"},
+	} {
+		if n.count > 0 {
+			said = append(said, fmt.Sprintf("%d %s", n.count, n.what))
+		}
+	}
+
+	if o.LastNote != nil {
+		last := "last note " + strings.ReplaceAll(string(*o.LastNote), "_", " ")
+		if why := val(o.LastNoteError); why != "" {
+			last += " (" + why + ")"
+		}
+
+		said = append(said, last)
+	}
+
+	if why := val(o.Error); why != "" {
+		said = append(said, "listing failed: "+why)
+	}
+
+	return strings.Join(said, ", ")
 }
 
 func reposAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
@@ -619,7 +657,8 @@ func reposCommands() []command {
 					"checks and it is not a draft; a new push turns it off (default: off)")
 				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
 					"request and open a thread for each P0 or P1 finding; if the project requires all threads to be "+
-					"resolved, an open thread holds the merge; GitLab only, no effect on a GitHub repository "+
+					"resolved, an open thread holds the merge; merge requests no worker made are reviewed too, with "+
+					"the connection's token, which can also write; GitLab only, no effect on a GitHub repository "+
 					"(default: off)")
 				jsonFlag(fs)
 			},
@@ -640,7 +679,8 @@ func reposCommands() []command {
 					"checks and it is not a draft; a new push turns it off")
 				fs.String("gitlab-review-comments", "", "on or off: write each review's result in a note on the merge "+
 					"request and open a thread for each P0 or P1 finding; if the project requires all threads to be "+
-					"resolved, an open thread holds the merge; GitLab only, no effect on a GitHub repository")
+					"resolved, an open thread holds the merge; merge requests no worker made are reviewed too, with "+
+					"the connection's token, which can also write; GitLab only, no effect on a GitHub repository")
 				jsonFlag(fs)
 			},
 			run: reposSet,

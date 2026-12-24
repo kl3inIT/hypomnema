@@ -2277,6 +2277,42 @@ func (e NodeMachineState) Valid() bool {
 	}
 }
 
+// Defines values for OutsideReviewsLastNote.
+const (
+	OutsideReviewsLastNoteClosed      OutsideReviewsLastNote = "closed"
+	OutsideReviewsLastNoteExpired     OutsideReviewsLastNote = "expired"
+	OutsideReviewsLastNoteMoved       OutsideReviewsLastNote = "moved"
+	OutsideReviewsLastNotePosted      OutsideReviewsLastNote = "posted"
+	OutsideReviewsLastNoteRefused     OutsideReviewsLastNote = "refused"
+	OutsideReviewsLastNoteSwitchedOff OutsideReviewsLastNote = "switched_off"
+	OutsideReviewsLastNoteUnfollowed  OutsideReviewsLastNote = "unfollowed"
+	OutsideReviewsLastNoteWaiting     OutsideReviewsLastNote = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the OutsideReviewsLastNote enum.
+func (e OutsideReviewsLastNote) Valid() bool {
+	switch e {
+	case OutsideReviewsLastNoteClosed:
+		return true
+	case OutsideReviewsLastNoteExpired:
+		return true
+	case OutsideReviewsLastNoteMoved:
+		return true
+	case OutsideReviewsLastNotePosted:
+		return true
+	case OutsideReviewsLastNoteRefused:
+		return true
+	case OutsideReviewsLastNoteSwitchedOff:
+		return true
+	case OutsideReviewsLastNoteUnfollowed:
+		return true
+	case OutsideReviewsLastNoteWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnerAccounts.
 const (
 	OwnerAccountsRead OwnerAccounts = "read"
@@ -9500,6 +9536,37 @@ type Option struct {
 	Label       string  `json:"label"`
 }
 
+// OutsideReviews Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+type OutsideReviews struct {
+	// Error Why its merge requests cannot be listed now; absent when they can.
+	Error *string `json:"error,omitempty"`
+
+	// ErrorAt Since when.
+	ErrorAt *time.Time `json:"error_at,omitempty"`
+
+	// Initializing Nothing starts yet, as the first complete listing of its merge requests has not come.
+	Initializing bool `json:"initializing"`
+
+	// LastNote What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+	LastNote   *OutsideReviewsLastNote `json:"last_note,omitempty"`
+	LastNoteAt *time.Time              `json:"last_note_at,omitempty"`
+
+	// LastNoteError Why the last try to post it failed.
+	LastNoteError *string `json:"last_note_error,omitempty"`
+
+	// Stopped How many open ones had their last automatic review.
+	Stopped int `json:"stopped"`
+
+	// WaitingCapacity How many wait for a free place, or for a worker that may have made them.
+	WaitingCapacity int `json:"waiting_capacity"`
+
+	// WaitingQuiet How many wait until no new version came for a while.
+	WaitingQuiet int `json:"waiting_quiet"`
+}
+
+// OutsideReviewsLastNote What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+type OutsideReviewsLastNote string
+
 // OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 type OwnerAccounts string
 
@@ -9812,14 +9879,17 @@ type Repo struct {
 	Connection *string   `json:"connection,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 
-	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
+	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
 	GitlabReviewComments bool   `json:"gitlab_review_comments"`
 	Host                 string `json:"host"`
 
 	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
 	MergeOutsideOnCorrect bool   `json:"merge_outside_on_correct"`
 	Name                  string `json:"name"`
-	Path                  string `json:"path"`
+
+	// OutsideReviews Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+	OutsideReviews *OutsideReviews `json:"outside_reviews,omitempty"`
+	Path           string          `json:"path"`
 
 	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
 	ReviewStatus bool `json:"review_status"`

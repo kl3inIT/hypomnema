@@ -212,9 +212,10 @@ ORDER BY t.run_id, t.position;
 
 -- name: ReviewerTasksOfOpenRuns :many
 -- The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
--- #1801).
+-- #1801). An automatic review of a GitLab merge request no worker made (issue #2930) counts only until it ends.
 SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+  AND (r.created_by <> 'gitlab' OR t.status NOT IN ('succeeded', 'failed', 'canceled'))
 ORDER BY t.created_at, t.id;
 
 -- name: TasksPushingToOfOpenRuns :many

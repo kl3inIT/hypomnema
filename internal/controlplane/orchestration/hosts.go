@@ -61,6 +61,9 @@ type Repo struct {
 	// GitLabReviewComments reports whether the control plane writes a review's comments on merge requests of this
 	// repository (issue #2930). It has no effect on GitHub.
 	GitLabReviewComments bool
+	// OutsideReviews is where the automatic review of its merge requests is while GitLabReviewComments is on (issue
+	// #2930), nil otherwise. Filled by ListRepos.
+	OutsideReviews *OutsideReviews
 	// Bot is the id of the Bot that owns its work (issue #1334; botrepos.go), empty for none: a Run on it goes to that
 	// Bot's chat. Filled by ListRepos.
 	Bot       string
@@ -82,7 +85,11 @@ func (s *Service) AddGitHost(ctx context.Context, host string, kind githost.Kind
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.UpsertGitHost(ctx, store.UpsertGitHostParams{Host: host, Kind: string(kind), Now: now})
+		if err := q.UpsertGitHost(ctx, store.UpsertGitHostParams{Host: host, Kind: string(kind), Now: now}); err != nil {
+			return err
+		}
+
+		return s.syncOutsideReviews(ctx, q, now)
 	})
 	if err != nil {
 		return GitHost{}, fmt.Errorf("declaring host %s: %w", host, err)
@@ -309,6 +316,10 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 			return err
 		}
 
+		if err := s.syncOutsideReviews(ctx, q, now); err != nil {
+			return err
+		}
+
 		return endSwitchedOffReviewNotes(ctx, q, now)
 	})
 	if err != nil {
@@ -336,6 +347,10 @@ func (s *Service) RemoveRepo(ctx context.Context, name string) error {
 			return fmt.Errorf("%w: repository %s is not registered", ErrNotFound, name)
 		}
 
+		if err := s.syncOutsideReviews(ctx, q, now); err != nil {
+			return err
+		}
+
 		return endSwitchedOffReviewNotes(ctx, q, now)
 	})
 }
@@ -360,9 +375,15 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 		ownerOf[githost.Repo{Host: o.Host, Path: strings.ToLower(o.Path)}] = o.BotID
 	}
 
+	outside, err := s.outsideReviewsOf(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]Repo, 0, len(rows))
 	for _, r := range rows {
 		repo := repoFromRow(r)
+		repo.OutsideReviews = outside[outsideKey(r.Host, r.Path)]
 		repo.Bot = ownerOf[githost.Repo{Host: r.Host, Path: strings.ToLower(r.Path)}]
 		out = append(out, repo)
 	}

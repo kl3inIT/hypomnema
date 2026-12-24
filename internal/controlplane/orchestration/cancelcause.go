@@ -14,6 +14,9 @@ const (
 	CancelRunCanceled = "run_canceled"
 	// CancelReviewSuperseded is a review of an older head the control plane canceled for a newer one.
 	CancelReviewSuperseded = "review_superseded"
+	// CancelReviewNotNeeded is an automatic review of a merge request no worker made that no longer applies: the merge
+	// request changed or closed, a worker took it, or its repository's switch went off (issue #2930).
+	CancelReviewNotNeeded = "review_not_needed"
 	// CancelDispatchCanceled is a Task whose Dispatch ended canceled though no cancel of the Task was asked.
 	CancelDispatchCanceled = "dispatch_canceled"
 	// CancelStopEnded is a stop no cancel asked for (the loop guard's) that could not be confirmed and the owner ended.

@@ -3986,14 +3986,54 @@ export type Repo = {
    */
   merge_outside_on_correct: boolean;
   /**
-   * Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false.
+   * Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
    */
   gitlab_review_comments: boolean;
+  outside_reviews?: OutsideReviews;
   /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
   created_at: string;
+};
+
+/**
+ * Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+ */
+export type OutsideReviews = {
+  /**
+   * Nothing starts yet, as the first complete listing of its merge requests has not come.
+   */
+  initializing: boolean;
+  /**
+   * How many wait until no new version came for a while.
+   */
+  waiting_quiet: number;
+  /**
+   * How many wait for a free place, or for a worker that may have made them.
+   */
+  waiting_capacity: number;
+  /**
+   * How many open ones had their last automatic review.
+   */
+  stopped: number;
+  /**
+   * What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+   */
+  last_note?: 'waiting' | 'posted' | 'closed' | 'moved' | 'switched_off' | 'unfollowed' | 'refused' | 'expired';
+  last_note_at?: string;
+  /**
+   * Why the last try to post it failed.
+   */
+  last_note_error?: string;
+  /**
+   * Why its merge requests cannot be listed now; absent when they can.
+   */
+  error?: string;
+  /**
+   * Since when.
+   */
+  error_at?: string;
 };
 
 export type PushSubscription = {

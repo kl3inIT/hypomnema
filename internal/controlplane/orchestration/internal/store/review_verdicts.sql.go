@@ -10,13 +10,53 @@ import (
 	"database/sql"
 )
 
-const listReviewVerdicts = `-- name: ListReviewVerdicts :many
+const listAllReviewVerdicts = `-- name: ListAllReviewVerdicts :many
 SELECT task_id, pull_request, head_sha, verdict, created_at, body_sha256 FROM review_verdicts
 WHERE pull_request = ?1 COLLATE NOCASE
 ORDER BY created_at DESC, task_id DESC
 `
 
-// Every recorded verdict on a pull request, of any Run, newest first.
+// Every recorded verdict on a pull request, for the findings ledger and the next automatic review.
+func (q *Queries) ListAllReviewVerdicts(ctx context.Context, pullRequest string) ([]ReviewVerdict, error) {
+	rows, err := q.db.QueryContext(ctx, listAllReviewVerdicts, pullRequest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewVerdict{}
+	for rows.Next() {
+		var i ReviewVerdict
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.PullRequest,
+			&i.HeadSha,
+			&i.Verdict,
+			&i.CreatedAt,
+			&i.BodySha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewVerdicts = `-- name: ListReviewVerdicts :many
+SELECT v.task_id, v.pull_request, v.head_sha, v.verdict, v.created_at, v.body_sha256 FROM review_verdicts v
+JOIN tasks t ON t.id = v.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE v.pull_request = ?1 COLLATE NOCASE AND r.created_by <> 'gitlab'
+ORDER BY v.created_at DESC, v.task_id DESC
+`
+
+// The recorded verdicts on a pull request, of any Run, newest first, without those of the automatic reviews of GitLab
+// merge requests no worker made (issue #2930): these only comment, so no fix, status, round or admission reads them.
 func (q *Queries) ListReviewVerdicts(ctx context.Context, pullRequest string) ([]ReviewVerdict, error) {
 	rows, err := q.db.QueryContext(ctx, listReviewVerdicts, pullRequest)
 	if err != nil {

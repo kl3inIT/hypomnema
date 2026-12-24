@@ -72,6 +72,13 @@ func refusalBlocks(ctx context.Context, q *store.Queries, now int64, d store.Dis
 		return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
 	}
 
+	// Nobody unblocks an automatic review, and a blocked one would keep its place (issue #2930).
+	if outside, err := isOutsideReview(ctx, q, d.TaskID); err != nil {
+		return err
+	} else if outside {
+		return failTask(ctx, q, now, d.TaskID, "The provider refused the review for its safety policy.")
+	}
+
 	_, e, err := moveTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedPolicyRefusal, "")
 	if err != nil {
 		return err

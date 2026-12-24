@@ -848,6 +848,9 @@ func startBackgroundLoops(
 	bg.Go(ctx, "pull_requests", func(c context.Context) {
 		d.prFollower.Follow(c, orchestration.LookUpEvery, pullrequests.FollowEvery)
 	})
+	bg.Go(ctx, "outside_reviews", func(c context.Context) {
+		d.prFollower.FollowOutside(c, orchestration.OutsideEvery)
+	})
 	bg.Go(ctx, "coordinator", func(c context.Context) { _ = d.sup.Run(c) })
 	// A social listening source not read for a day is tested, every hour (issue #1290).
 	bg.Go(ctx, "listening", func(c context.Context) {

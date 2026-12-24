@@ -68,6 +68,8 @@ const (
 	noteThreadTitle      = "**Automated review** · %s"
 	noteFixedReply       = "Fixed in `%s`."
 	noteWithdrawnReply   = "Withdrawn: %s"
+	noteLastReview       = "This was the last automatic review of this merge request."
+	noteDiffCut          = "The diff is too long to review in full: only its first part was reviewed."
 	noteFooter           = "This note is written automatically and updated after each new review."
 )
 
@@ -388,13 +390,32 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return "", err
 	}
 
+	outside, err := outsideNoteOf(ctx, q, row.TaskID)
+	if err != nil {
+		return "", err
+	}
+
 	note := gitLabThreadsOf(ledger, s.mask.String)
 	note.Request, note.Marker = r, ReviewSummaryMarker
 	note.Text = func(threads map[string]githost.ThreadNote) (string, error) {
-		return gitLabNoteBody(row, ledger, threads, s.mask.String)
+		return gitLabNoteBody(row, ledger, threads, outside, s.mask.String)
 	}
 
-	outcome, err := gitLabNoteState(ctx, host, r, row.HeadSha)
+	state := func(ctx context.Context) (string, error) {
+		outcome, st, err := gitLabNoteState(ctx, host, r, row.HeadSha)
+		if err != nil || outcome != "" {
+			return outcome, err
+		}
+
+		applies, err := outside.applies(ctx, q, s.clock.Now().UnixMilli(), row, st)
+		if err != nil || applies {
+			return "", err
+		}
+
+		return noteMoved, nil
+	}
+
+	outcome, err := state(ctx)
 
 	switch {
 	case errors.Is(err, githost.ErrRequestGone):
@@ -407,7 +428,7 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 
 	ended := ""
 	note.Due = func(ctx context.Context) error {
-		now, err := gitLabNoteState(ctx, host, r, row.HeadSha)
+		now, err := state(ctx)
 		if err != nil {
 			return err
 		}
@@ -453,21 +474,22 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 }
 
 // gitLabNoteState is the outcome that ends a note for head on merge request r as it is now, "" while it applies.
-func gitLabNoteState(ctx context.Context, host ReviewStatusHost, r githost.Request, head string) (string, error) {
+func gitLabNoteState(ctx context.Context, host ReviewStatusHost, r githost.Request, head string,
+) (string, githost.RequestState, error) {
 	st, err := host.Read(ctx, githost.GitLab, r)
 
 	switch {
 	case errors.Is(err, ErrCannotFollow):
-		return noteUnfollowed, nil
+		return noteUnfollowed, st, nil
 	case err != nil:
-		return "", err
+		return "", st, err
 	case st.Status != githost.RequestOpen:
-		return noteClosed, nil
+		return noteClosed, st, nil
 	case !strings.EqualFold(st.Head, head):
-		return noteMoved, nil
+		return noteMoved, st, nil
 	}
 
-	return "", nil
+	return "", st, nil
 }
 
 // endGitLabNote ends a note that no longer applies with outcome, once the drafts a stopped attempt may have left in the
@@ -550,7 +572,7 @@ func endedUnless(err error, outcome string) (string, error) {
 // finding again whose marker is in any thread, resolved ones too (pr_agent/git_providers/gitlab_provider.py:2532-2556,
 // b35091629675).
 func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[string]githost.ThreadNote,
-	mask func(string) string,
+	outside outsideNote, mask func(string) string,
 ) (string, error) {
 	var unplaced, earlier []string
 	if err := json.Unmarshal([]byte(row.Unplaced), &unplaced); err != nil {
@@ -650,7 +672,17 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 		b.section(fmt.Sprintf(noteWithdrawnTitle, len(withdrawn)), withdrawn)
 	}
 
-	b.line("\n---\n\n" + noteFooter)
+	b.line("\n---\n")
+
+	if outside.cut {
+		b.line(noteDiffCut)
+	}
+
+	if outside.last {
+		b.line(noteLastReview)
+	}
+
+	b.line(noteFooter)
 
 	return b.text.String(), nil
 }

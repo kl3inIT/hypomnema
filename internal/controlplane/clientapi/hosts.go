@@ -34,7 +34,19 @@ func toRepo(r orchestration.Repo) openapi.Repo {
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: ptr(r.Base), Connection: ptr(r.Connection),
 		SshUrl: ptr(r.SSHURL), SshHostKey: ptr(r.SSHHostKey), ReviewStatus: r.ReviewStatus,
 		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect, GitlabReviewComments: r.GitLabReviewComments, Bot: ptr(r.Bot),
-		CreatedAt: r.CreatedAt,
+		OutsideReviews: toOutsideReviews(r.OutsideReviews), CreatedAt: r.CreatedAt,
+	}
+}
+
+func toOutsideReviews(o *orchestration.OutsideReviews) *openapi.OutsideReviews {
+	if o == nil {
+		return nil
+	}
+
+	return &openapi.OutsideReviews{
+		Initializing: o.Initializing, WaitingQuiet: o.WaitingQuiet, WaitingCapacity: o.WaitingCapacity, Stopped: o.Stopped,
+		LastNote: ptr(openapi.OutsideReviewsLastNote(o.LastNote)), LastNoteAt: o.LastNoteAt,
+		LastNoteError: ptr(o.LastNoteError), Error: ptr(o.Error), ErrorAt: o.ErrorAt,
 	}
 }
 

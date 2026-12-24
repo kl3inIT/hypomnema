@@ -636,6 +636,23 @@ func TestAPushDuringTheLastReadStopsAGitLabWrite(t *testing.T) {
 	}
 }
 
+// Scenario: someone pushes while the first of two drafts is made: the second is not.
+func TestAPushWhileAGitLabDraftIsMadeStopsTheNext(t *testing.T) {
+	t.Parallel()
+
+	w, g := threadWorld(t)
+	w.reviewMR("one", "incorrect", statusHead, loadFinding+"\n- P0 `internal/load.go:41` loses data.")
+
+	g.before["draft"] = func() { g.head = threadBase }
+	require.NoError(t, w.post(g))
+
+	assert.Equal(t, []string{"draft", "undraft"}, g.writes)
+	assert.Empty(t, g.drafts)
+
+	outcome, _ := w.noteOutcome(statusHead)
+	assert.Equal(t, noteMoved, outcome)
+}
+
 // Scenario: the control plane stops, or an answer is lost, after any write: the next pass ends in the same state, with
 // one thread a finding, one reply and one note, and no draft left.
 func TestAGitLabReviewStoppedAfterAnyStepEndsRight(t *testing.T) {

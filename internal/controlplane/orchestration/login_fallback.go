@@ -53,6 +53,12 @@ func loginRefused(ctx context.Context, q *store.Queries, now int64, d store.Disp
 	}
 
 	if !left {
+		if outside, err := isOutsideReview(ctx, q, d.TaskID); err != nil {
+			return err
+		} else if outside {
+			return failTask(ctx, q, now, d.TaskID, "The provider refused the sign-in of every account left.")
+		}
+
 		_, e, err := moveTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
 		if err != nil {
 			return err

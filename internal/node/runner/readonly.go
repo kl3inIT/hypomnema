@@ -21,6 +21,9 @@ var ReadOnlyDeniedCommands = []string{
 	"bash", "dash", "sh", "zsh",
 	// Git code-running forms and push
 	"git config", "git -c", "git push",
+	// glab's plain writes on a merge request (issue #2930; owner, 2026-12-24). "note" covers `note list` too:
+	// discussions are read with `glab api`. A prefix list is no boundary: another spelling is not denied.
+	"glab mr approve", "glab mr merge", "glab mr accept", "glab mr note", "glab mr comment",
 }
 
 // ClaudeReadOnlyDisallowedTools returns the comma-separated --disallowedTools entries added for a read-only fork

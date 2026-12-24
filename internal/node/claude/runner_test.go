@@ -647,6 +647,7 @@ func TestAReadOnlyReviewHasShellWithDenyList(t *testing.T) {
 		"make", "mvn", "./mvnw", "perl", "php", "rake", "rspec", "ruby", "task",
 		"bash", "dash", "sh", "zsh",
 		"git config", "git -c", "git push",
+		"glab mr approve", "glab mr merge", "glab mr accept", "glab mr note", "glab mr comment",
 	}
 	for _, cmd := range wantCommands {
 		assert.Contains(t, denied, "Bash("+cmd+":*)", "expected Bash(%s:*) in --disallowedTools", cmd)

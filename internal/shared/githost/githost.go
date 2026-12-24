@@ -452,7 +452,7 @@ func (gitlab) Env(host, token string) []string {
 		return nil
 	}
 
-	return append(gitAuth(host, "oauth2", token), "GITLAB_TOKEN="+token, "GITLAB_HOST="+host)
+	return append(gitAuth(host, gitlabUser, token), "GITLAB_TOKEN="+token, "GITLAB_HOST="+host)
 }
 
 var gitlabRequest = regexp.MustCompile(`^(.+)/-/merge_requests/([0-9]+)(/.*)?$`)
@@ -463,14 +463,22 @@ func (gitlab) splitRequest(path string) (string, int, bool) { return split(gitla
 // configuration given in the environment (GIT_CONFIG_COUNT, git 2.31): an
 // http.<url>.extraheader for https://host/ only.
 func gitAuth(host, user, token string) []string {
-	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
-
 	return []string{
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=http.https://" + host + "/.extraheader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basicAuth(user, token),
 	}
 }
+
+func basicAuth(user, token string) string {
+	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+}
+
+// gitlabUser is whom git names beside a GitLab token.
+const gitlabUser = "oauth2"
+
+// GitLabBasicAuth is token as the header git sends to GitLab carries it, for hiding it (gitlab.Env).
+func GitLabBasicAuth(token string) string { return basicAuth(gitlabUser, token) }
 
 func split(re *regexp.Regexp, path string) (string, int, bool) {
 	m := re.FindStringSubmatch(strings.Trim(path, "/"))

@@ -840,6 +840,22 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "GitLab review comments on\n")
 
+	// While it is on, the list says where the automatic review of its merge requests is.
+	out, err = w.cmd(t, "repos", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "GitLab review comments: on\n\tautomatic reviews: initializing\n")
+
+	w.exec(`UPDATE outside_review_repos
+		SET listed_at = 1, error = 'gitlab.company.example answered HTTP 401', error_at = 1`)
+	w.exec(`INSERT INTO outside_requests (pull_request, host, path, head, draft, target, found_at, due_at, reviews)
+		SELECT 'https://x/' || column1, host, path, printf('%040d', 0), 0, 'develop', 1, column2, column3
+		FROM outside_review_repos, (VALUES (1, 1, 0), (2, 9000000000000, 0), (3, NULL, 5))`)
+
+	out, err = w.cmd(t, "repos", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tautomatic reviews: on, 1 waiting for quiet, 1 waiting for capacity, 1 stopped, "+
+		"listing failed: gitlab.company.example answered HTTP 401\n")
+
 	_, err = w.cmd(t, "repos", "set", "platform-api", "--gitlab-review-comments", "off")
 	require.NoError(t, err)
 

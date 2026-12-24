@@ -1262,6 +1262,30 @@ type NodeToken struct {
 	RevokeReason sql.NullString
 }
 
+type OutsideRequest struct {
+	PullRequest string
+	Host        string
+	Path        string
+	Head        string
+	Draft       int64
+	Target      string
+	FoundAt     int64
+	EndedAt     sql.NullInt64
+	DueAt       sql.NullInt64
+	TaskID      sql.NullString
+	Reviews     int64
+}
+
+type OutsideReviewRepo struct {
+	Host        string
+	Path        string
+	ActivatedAt int64
+	Boundary    sql.NullString
+	ListedAt    sql.NullInt64
+	Error       string
+	ErrorAt     sql.NullInt64
+}
+
 type PaidModelProvider struct {
 	Provider string
 }
