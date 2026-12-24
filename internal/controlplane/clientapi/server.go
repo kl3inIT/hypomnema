@@ -233,6 +233,8 @@ type GatewayModels interface {
 	// SetTargets makes a model of the gateway's table, or gives one its targets in a new order (issue #2868), and
 	// DeleteModel stops serving one.
 	SetTargets(ctx context.Context, name string, targets []modelgateway.Target) (modelgateway.Model, error)
+	// CreateTargets makes a combo under a free name; a name the table holds is ErrConflict (issue #2923).
+	CreateTargets(ctx context.Context, name string, targets []modelgateway.Target) (modelgateway.Model, error)
 	DeleteModel(ctx context.Context, name string) error
 	// ServedName is the full name a subscription's vendor gives one of its models (Qoder, issue #1750).
 	ServedName(ctx context.Context, kind, upstream string) (string, bool)

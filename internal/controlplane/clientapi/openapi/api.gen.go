@@ -6810,6 +6810,15 @@ type GatewayModelAttributes struct {
 	Reasoning GatewayModelReasoning `json:"reasoning"`
 }
 
+// GatewayModelCreate defines model for GatewayModelCreate.
+type GatewayModelCreate struct {
+	// Name What a client calls the model.
+	Name string `json:"name"`
+
+	// Targets Where the model is served from, tried in order.
+	Targets []GatewayModelTarget `json:"targets"`
+}
+
 // GatewayModelEffort defines model for GatewayModelEffort.
 type GatewayModelEffort string
 
@@ -14105,6 +14114,9 @@ type SetListeningOrderJSONRequestBody = ListeningOrder
 // CheckListeningSignInJSONRequestBody defines body for CheckListeningSignIn for application/json ContentType.
 type CheckListeningSignInJSONRequestBody = ListeningSignInCheck
 
+// CreateGatewayModelJSONRequestBody defines body for CreateGatewayModel for application/json ContentType.
+type CreateGatewayModelJSONRequestBody = GatewayModelCreate
+
 // PutGatewayModelJSONRequestBody defines body for PutGatewayModel for application/json ContentType.
 type PutGatewayModelJSONRequestBody = GatewayModelPut
 
@@ -16421,6 +16433,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 	ListGatewayModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateGatewayModelWithBody Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModel(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	//
@@ -22996,6 +23026,44 @@ func (c *Client) TestListeningSource(ctx context.Context, source string, reqEdit
 // Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 func (c *Client) ListGatewayModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayModelsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateGatewayModelWithBody Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *Client) CreateGatewayModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateGatewayModelRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *Client) CreateGatewayModel(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateGatewayModelRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -36309,6 +36377,46 @@ func NewListGatewayModelsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCreateGatewayModelRequest calls the generic CreateGatewayModel builder with application/json body
+func NewCreateGatewayModelRequest(server string, body CreateGatewayModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateGatewayModelRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateGatewayModelRequestWithBody constructs an http.Request for the CreateGatewayModel method, with any body, and a specified content type
+func NewCreateGatewayModelRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/gateway/models"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteGatewayModelRequest constructs an http.Request for the DeleteGatewayModel method
 func NewDeleteGatewayModelRequest(server string, model string) (*http.Request, error) {
 	var err error
@@ -49466,6 +49574,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 	ListGatewayModelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayModelsResponse, error)
 
+	// CreateGatewayModelWithBodyWithResponse Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error)
+
+	// CreateGatewayModelWithResponse Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithResponse(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error)
+
 	// DeleteGatewayModelWithResponse Stop serving a model of the gateway's table (issue
 	//
 	// A subscription's own model, which has no row in the table, is 404.
@@ -60022,6 +60148,54 @@ func (r ListGatewayModelsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayModelsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateGatewayModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *GatewayModel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateGatewayModelResponse) GetJSON201() *GatewayModel {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateGatewayModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateGatewayModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateGatewayModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateGatewayModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateGatewayModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -74790,6 +74964,36 @@ func (c *ClientWithResponses) ListGatewayModelsWithResponse(ctx context.Context,
 	return ParseListGatewayModelsResponse(rsp)
 }
 
+// CreateGatewayModelWithBodyWithResponse Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *ClientWithResponses) CreateGatewayModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error) {
+	rsp, err := c.CreateGatewayModelWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateGatewayModelResponse(rsp)
+}
+
+// CreateGatewayModelWithResponse Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *ClientWithResponses) CreateGatewayModelWithResponse(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error) {
+	rsp, err := c.CreateGatewayModel(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateGatewayModelResponse(rsp)
+}
+
 // DeleteGatewayModelWithResponse Stop serving a model of the gateway's table (issue
 //
 // A subscription's own model, which has no row in the table, is 404.
@@ -84961,6 +85165,39 @@ func ParseListGatewayModelsResponse(rsp *http.Response) (*ListGatewayModelsRespo
 	return response, nil
 }
 
+// ParseCreateGatewayModelResponse parses an HTTP response from a CreateGatewayModelWithResponse call
+func ParseCreateGatewayModelResponse(rsp *http.Response) (*CreateGatewayModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateGatewayModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest GatewayModel
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteGatewayModelResponse parses an HTTP response from a DeleteGatewayModelWithResponse call
 func ParseDeleteGatewayModelResponse(rsp *http.Response) (*DeleteGatewayModelResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -93330,6 +93567,9 @@ type ServerInterface interface {
 	// ListGatewayModels The models the gateway serves, each with the targets it is served from, in order
 	// (GET /gateway/models)
 	ListGatewayModels(w http.ResponseWriter, r *http.Request)
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	// (POST /gateway/models)
+	CreateGatewayModel(w http.ResponseWriter, r *http.Request)
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	// (DELETE /gateway/models/{model})
 	DeleteGatewayModel(w http.ResponseWriter, r *http.Request, model string)
@@ -98901,6 +99141,20 @@ func (siw *ServerInterfaceWrapper) ListGatewayModels(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayModels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateGatewayModel operation middleware
+func (siw *ServerInterfaceWrapper) CreateGatewayModel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateGatewayModel(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -106846,6 +107100,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/models", wrapper.CreateGatewayModel)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/models/{model}", wrapper.DeleteGatewayModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}", wrapper.PutGatewayModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
@@ -113597,6 +113852,45 @@ type ListGatewayModelsdefaultJSONResponse struct {
 }
 
 func (response ListGatewayModelsdefaultJSONResponse) VisitListGatewayModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateGatewayModelRequestObject struct {
+	Body *CreateGatewayModelJSONRequestBody
+}
+
+type CreateGatewayModelResponseObject interface {
+	VisitCreateGatewayModelResponse(w http.ResponseWriter) error
+}
+
+type CreateGatewayModel201JSONResponse GatewayModel
+
+func (response CreateGatewayModel201JSONResponse) VisitCreateGatewayModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateGatewayModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateGatewayModeldefaultJSONResponse) VisitCreateGatewayModelResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -123787,6 +124081,9 @@ type StrictServerInterface interface {
 	// ListGatewayModels The models the gateway serves, each with the targets it is served from, in order
 	// (GET /gateway/models)
 	ListGatewayModels(ctx context.Context, request ListGatewayModelsRequestObject) (ListGatewayModelsResponseObject, error)
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	// (POST /gateway/models)
+	CreateGatewayModel(ctx context.Context, request CreateGatewayModelRequestObject) (CreateGatewayModelResponseObject, error)
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	// (DELETE /gateway/models/{model})
 	DeleteGatewayModel(ctx context.Context, request DeleteGatewayModelRequestObject) (DeleteGatewayModelResponseObject, error)
@@ -129301,6 +129598,37 @@ func (sh *strictHandler) ListGatewayModels(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayModelsResponseObject); ok {
 		if err := validResponse.VisitListGatewayModelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateGatewayModel operation middleware
+func (sh *strictHandler) CreateGatewayModel(w http.ResponseWriter, r *http.Request) {
+	var request CreateGatewayModelRequestObject
+
+	var body CreateGatewayModelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateGatewayModel(ctx, request.(CreateGatewayModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateGatewayModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateGatewayModelResponseObject); ok {
+		if err := validResponse.VisitCreateGatewayModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

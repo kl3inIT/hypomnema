@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,4 +266,40 @@ func TestARefusalStaysItsVendorsWhenTheComboIsEdited(t *testing.T) {
 	created = w.schedule().Created
 	require.Len(t, created, 1)
 	assert.Equal(t, "opencode-go/glm-5.3-flash", w.dispatchOf(created[0]).Model)
+}
+
+// Scenario (issue #2923): two clients create a combo of one name at the same time. One makes it; the other is refused,
+// and its targets replace nothing.
+func TestOfTwoCreatesOfOneComboOneIsRefused(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	service, _ := w.comboGateway(refusedFree, goAnswers)
+
+	targets := []modelgateway.Target{
+		{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"},
+		{Provider: "opencode-go", UpstreamModel: "glm-5.3-flash"},
+	}
+	for i := range 10 {
+		name := "raced-" + strconv.Itoa(i)
+		start := make(chan struct{})
+		errs := make([]error, len(targets))
+		made := make([]modelgateway.Model, len(targets))
+		var done sync.WaitGroup
+		for j, target := range targets {
+			done.Go(func() {
+				<-start
+				made[j], errs[j] = service.CreateTargets(ctx, name, []modelgateway.Target{target})
+			})
+		}
+		close(start)
+		done.Wait()
+
+		winner := slices.Index(errs, nil)
+		require.GreaterOrEqual(t, winner, 0, errs)
+		require.ErrorIs(t, errs[1-winner], modelgateway.ErrConflict)
+		kept, err := service.GetModel(ctx, name)
+		require.NoError(t, err)
+		assert.Equal(t, made[winner].Targets, kept.Targets)
+	}
 }

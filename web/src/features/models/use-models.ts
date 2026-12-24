@@ -42,6 +42,7 @@ import {
   discoverProviderModels,
   getAccountLimits,
   hideProviderModel,
+  createGatewayModel,
   putGatewayModel,
   resetGatewayBreakers,
   setGatewayEgressNode,
@@ -215,7 +216,7 @@ export function useDiscoverProviderModels(provider: string) {
   })
 }
 
-// usePutGatewayModel makes a combo of the gateway's table or gives one its targets in a new order (issue #2868), then
+// usePutGatewayModel gives a combo of the gateway's table its targets in a new order (issue #2868), then
 // reads the gateway's models again.
 export function usePutGatewayModel() {
   const refresh = useRefreshGatewayModels()
@@ -223,6 +224,17 @@ export function usePutGatewayModel() {
   return useMutation({
     mutationFn: async ({ model, targets }: { model: string; targets: GatewayModelTarget[] }) =>
       (await putGatewayModel({ path: { model }, body: { targets }, throwOnError: true })).data,
+    onSuccess: refresh,
+  })
+}
+
+// useCreateGatewayModel makes a combo under a free name (issue #2923): the server refuses one the table holds.
+export function useCreateGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async ({ model, targets }: { model: string; targets: GatewayModelTarget[] }) =>
+      (await createGatewayModel({ body: { name: model, targets }, throwOnError: true })).data,
     onSuccess: refresh,
   })
 }
