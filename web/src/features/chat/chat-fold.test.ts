@@ -253,6 +253,46 @@ describe("wake-ups and quiet turns", () => {
     expect(keys(view)).toEqual([key])
   })
 
+  test.each([{ event: "escalation" }, { event: "task.status", status: "failed" }] as const)(
+    "a stretch keeps its key when an older $event card splits off what was before it",
+    (event) => {
+      const older = [wake(event)]
+      let view = history([quiet(), wake(), quiet()], true)
+      const [key] = keys(view)
+
+      view = chatReducer(view, { type: "history", messages: older, earlier: false })
+
+      expect(drawn(view)).toEqual(["wake", { 1: ["wake"] }])
+      expect(keys(view)).toEqual([key])
+    },
+  )
+
+  test("a line a live turn filled keeps its key when an older card splits off what was before it", () => {
+    const older = [wake({ event: "escalation" })]
+    let view = history([quiet()], true)
+    view = chatReducer(view, { type: "message", message: wake() })
+    view = chatReducer(view, { type: "message", message: quiet() })
+    const [key] = keys(view)
+
+    view = chatReducer(view, { type: "history", messages: older, earlier: false })
+
+    expect(drawn(view)).toEqual(["wake", { 1: ["wake"] }])
+    expect(keys(view)).toEqual([key])
+  })
+
+  test("a line first drawn when its wake-up was read keeps its key when a live turn joins it", () => {
+    const older = [wake()]
+    let view = history([quiet()], true)
+    view = chatReducer(view, { type: "history", messages: older, earlier: false })
+    const [key] = keys(view)
+
+    view = chatReducer(view, { type: "message", message: wake() })
+    view = chatReducer(view, { type: "message", message: quiet() })
+
+    expect(drawn(view)).toEqual([{ 2: ["wake", "wake"] }])
+    expect(keys(view)).toEqual([key])
+  })
+
   test("a quiet reply whose wake-up is on an unread page draws nothing yet", () => {
     const older = [wake()]
     let view = history([quiet(), row({ role: "owner", text: "thanks" })], true)

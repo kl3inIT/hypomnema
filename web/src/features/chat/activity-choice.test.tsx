@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeAll, expect, test } from "vitest"
@@ -93,4 +94,51 @@ test("the group the owner closed stays closed when its first tool finishes", asy
     "aria-expanded",
     "false",
   )
+})
+
+// The newest page opens on the quiet reply to a wake-up of the page before it. Reading that page brings an escalation,
+// which is drawn apart from the line (review of #2952).
+test("a quiet line keeps focus when an older card splits off what was before it", () => {
+  const row = (seq: number, wake?: { event: "escalation" | "task.status" }) => ({
+    seq,
+    chat_id: "cht_1",
+    role: wake ? ("system" as const) : ("coordinator" as const),
+    kind: wake ? ("wake" as const) : undefined,
+    wake,
+    text: "",
+    parts: wake ? undefined : [{ type: "text" as const }],
+    created_at: `2026-12-09T09:00:0${seq}Z`,
+    delivered_at: wake ? `2026-12-09T09:00:0${seq}Z` : undefined,
+  })
+  const newest = viewAfter(
+    [
+      {
+        type: "history",
+        messages: [row(2), row(3, { event: "task.status" }), row(4)],
+        earlier: true,
+      },
+    ],
+    emptyChat,
+  )
+  // The escalation's card asks for the names of what it reports.
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  const { rerender } = render(drawn(newest), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  const line = screen.getByRole("button", { name: "1 worker update" })
+  line.focus()
+
+  rerender(
+    drawn(
+      viewAfter(
+        [{ type: "history", messages: [row(1, { event: "escalation" })], earlier: false }],
+        newest,
+      ),
+    ),
+  )
+
+  expect(screen.getByRole("button", { name: "1 worker update" })).toBe(line)
+  expect(line).toHaveFocus()
 })
