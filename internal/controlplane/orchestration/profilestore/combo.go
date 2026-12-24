@@ -93,19 +93,40 @@ func targetVendor(runtime string, t store.ListGatewayModelTargetKindsRow) string
 	return ModelVendor(runtime, t.Provider+"/"+t.UpstreamModel)
 }
 
-// checkComboVendor refuses, in a reviewer's chain, a combo whose targets are of more than one vendor: its first
-// target's stands for the whole entry when a review is kept from its author's vendor, which a later target would
-// break. No reference keeps a fallback list to one vendor; this is the design's limit (owner, 2026-12-19, #2868).
-func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) error {
+// VendorMixed is the vendor of work whose models are of several vendors, which no reviewer's entry stands for.
+const VendorMixed = "mixed"
+
+// ComboVendorsTx are the vendors of the targets of the combo an entry names, each once; nil for an entry that names no
+// combo, whose vendor is its name's (EntryVendor).
+func ComboVendorsTx(ctx context.Context, q *store.Queries, entry RoleEntry) ([]string, error) {
 	targets, err := comboTargetsTx(ctx, q, entry.Provider, entry.Model)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var vendors []string
 	for _, t := range targets {
 		if v := targetVendor(entry.Runtime, t); !slices.Contains(vendors, v) {
 			vendors = append(vendors, v)
 		}
+	}
+	return vendors, nil
+}
+
+// ReviewerEntryVendorTx is EntryVendorTx for an entry a reviewer runs, refusing a combo of several vendors.
+func ReviewerEntryVendorTx(ctx context.Context, q *store.Queries, entry RoleEntry) (string, error) {
+	if err := checkComboVendor(ctx, q, entry); err != nil {
+		return "", err
+	}
+	return EntryVendorTx(ctx, q, entry)
+}
+
+// checkComboVendor refuses, in a reviewer's chain, a combo whose targets are of more than one vendor: its first
+// target's stands for the whole entry when a review is kept from its author's vendor, which a later target would
+// break. No reference keeps a fallback list to one vendor; this is the design's limit (owner, 2026-12-19, #2868).
+func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) error {
+	vendors, err := ComboVendorsTx(ctx, q, entry)
+	if err != nil {
+		return err
 	}
 	if len(vendors) > 1 {
 		return fmt.Errorf("%w: combo %s falls across vendors (%s); a reviewer's entry stands for one vendor",

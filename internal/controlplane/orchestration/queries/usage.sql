@@ -87,6 +87,14 @@ WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.refusal = 'policy_refusal
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 1;
 
+-- name: AnsweredTargetsOfDispatch :many
+-- The targets that answered the requests a Dispatch's keys made for one model (issue #2917); none once the rows are
+-- purged.
+SELECT DISTINCT u.provider, u.upstream_model
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.model = @model AND u.outcome = 'ok' AND u.source = 'gateway'
+ORDER BY u.provider, u.upstream_model;
+
 -- name: ListKeysThatUsedAccounts :many
 -- The gateway keys whose requests ran under any of the accounts since a moment, by name (issue #1414): what may stop
 -- working when those accounts are taken out of use.

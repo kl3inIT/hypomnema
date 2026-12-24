@@ -117,6 +117,10 @@ worker itself.
   whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry,
   when the routing is applied and when the combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records
   its entry's vendor in `role_chain`, so a refusal stays that vendor's after the combo is edited (`dispatchVendor`).
+  Where no chain records it, the vendor of a combo is never read from its name (issue #2917). `review_of` takes the
+  vendors of the targets that answered the author's last Dispatch, else of the combo's targets, and `mixed` for
+  several (`authorVendor`). No chain entry is `mixed`, so such a review may still go to a vendor that wrote part of the
+  work. A reviewer Task that names a combo of several vendors is refused (`ReviewerEntryVendorTx`).
   An alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait

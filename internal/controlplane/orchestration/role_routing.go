@@ -37,11 +37,84 @@ func taskAuthor(ctx context.Context, q *store.Queries, run store.Run, nt NewTask
 	if err != nil {
 		return "", notFound(err, "conversation", last.ConversationID)
 	}
-	vendor := profilestore.ModelVendor(conv.Runtime, last.Model.String)
+	vendor, err := authorVendor(ctx, q, last, conv)
+	if err != nil {
+		return "", err
+	}
 	if vendor == "" {
 		return "", fmt.Errorf("%w: cannot identify the vendor of author Task %s", ErrInvalid, author.ID)
 	}
 	return vendor, nil
+}
+
+// authorVendor is the vendor of what an author's Dispatch wrote. A combo's name says nothing of its models (issue
+// #2917): its vendor is that of the targets that answered the Dispatch, else, with no usage row left, of the targets
+// it has; VendorMixed when they are of several.
+func authorVendor(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+) (string, error) {
+	entry, err := dispatchEntry(ctx, q, d, conv)
+	if err != nil {
+		return "", err
+	}
+	vendors, err := profilestore.ComboVendorsTx(ctx, q, entry)
+	if err != nil || len(vendors) == 0 {
+		if err != nil {
+			return "", err
+		}
+		return dispatchVendor(ctx, q, d)
+	}
+	answered, err := q.AnsweredTargetsOfDispatch(ctx, store.AnsweredTargetsOfDispatchParams{
+		DispatchID: d.ID, Model: d.Model.String,
+	})
+	if err != nil {
+		return "", fmt.Errorf("reading what answered %s: %w", d.ID, err)
+	}
+	if len(answered) > 0 {
+		vendors = nil
+		for _, a := range answered {
+			v := profilestore.ModelVendor(conv.Runtime, a.Provider+"/"+a.UpstreamModel)
+			if !slices.Contains(vendors, v) {
+				vendors = append(vendors, v)
+			}
+		}
+	}
+	if len(vendors) > 1 {
+		return profilestore.VendorMixed, nil
+	}
+	return vendors[0], nil
+}
+
+// dispatchEntry is the runtime, provider and model a Dispatch ran: its chain's entry, else the model its Task names,
+// else its profile's; no provider when none of them says one.
+func dispatchEntry(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+) (profilestore.RoleEntry, error) {
+	if entry, ok := dispatchRoleEntry(d); ok {
+		return entry, nil
+	}
+	entry := profilestore.RoleEntry{Runtime: conv.Runtime, Model: d.Model.String}
+	task, err := q.GetTask(ctx, d.TaskID)
+	if err != nil {
+		return entry, notFound(err, "task", d.TaskID)
+	}
+	if task.Model.Valid {
+		provider, model, err := profilestore.ModelRef(task.Model.String)
+		if err != nil {
+			return entry, err
+		}
+		entry.Provider, entry.Model = provider, model
+		return entry, nil
+	}
+	if !d.ProfileVersionID.Valid {
+		return entry, nil
+	}
+	version, err := q.GetProfileVersion(ctx, d.ProfileVersionID.String)
+	if err != nil {
+		return entry, notFound(err, "profile version", d.ProfileVersionID.String)
+	}
+	if version.Provider.Valid && version.Model.Valid {
+		entry.Provider, entry.Model = version.Provider.String, version.Model.String
+	}
+	return entry, nil
 }
 
 // roleRouted says whether a Task of the profile version runs down its role's chain, the role routing's (issue
@@ -70,7 +143,11 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 		return nil, err
 	}
 	if task.Profile == "reviewer" {
-		vendor := profilestore.ModelVendor(task.Runtime.String, task.Model.String)
+		vendor, err := profilestore.ReviewerEntryVendorTx(ctx, q,
+			profilestore.RoleEntry{Runtime: task.Runtime.String, Provider: provider, Model: model})
+		if err != nil {
+			return nil, err
+		}
 		if vendor == "" || vendor == task.AuthorVendor {
 			return nil, fmt.Errorf("%w: the reviewer needs a model from another vendor", ErrInvalid)
 		}

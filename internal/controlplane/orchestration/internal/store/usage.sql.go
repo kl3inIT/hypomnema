@@ -10,6 +10,48 @@ import (
 	"strings"
 )
 
+const answeredTargetsOfDispatch = `-- name: AnsweredTargetsOfDispatch :many
+SELECT DISTINCT u.provider, u.upstream_model
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.model = ?2 AND u.outcome = 'ok' AND u.source = 'gateway'
+ORDER BY u.provider, u.upstream_model
+`
+
+type AnsweredTargetsOfDispatchParams struct {
+	DispatchID string
+	Model      string
+}
+
+type AnsweredTargetsOfDispatchRow struct {
+	Provider      string
+	UpstreamModel string
+}
+
+// The targets that answered the requests a Dispatch's keys made for one model (issue #2917); none once the rows are
+// purged.
+func (q *Queries) AnsweredTargetsOfDispatch(ctx context.Context, arg AnsweredTargetsOfDispatchParams) ([]AnsweredTargetsOfDispatchRow, error) {
+	rows, err := q.db.QueryContext(ctx, answeredTargetsOfDispatch, arg.DispatchID, arg.Model)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnsweredTargetsOfDispatchRow{}
+	for rows.Next() {
+		var i AnsweredTargetsOfDispatchRow
+		if err := rows.Scan(&i.Provider, &i.UpstreamModel); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gatewayRefusalOfDispatch = `-- name: GatewayRefusalOfDispatch :many
 SELECT u.account_id, u.error
 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id

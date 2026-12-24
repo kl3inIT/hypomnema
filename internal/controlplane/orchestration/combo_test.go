@@ -77,6 +77,17 @@ func comboRouting(t *testing.T, role, kind string, chain ...profilestore.ChainEn
 	return string(out)
 }
 
+// withReviewerChain is a routing with the reviewer's narrow chain replaced.
+func withReviewerChain(t *testing.T, source string, chain ...profilestore.ChainEntry) string {
+	t.Helper()
+	var routing map[string]map[string][]profilestore.ChainEntry
+	require.NoError(t, yaml.Unmarshal([]byte(source), &routing))
+	routing["reviewer"]["narrow"] = chain
+	out, err := yaml.Marshal(routing)
+	require.NoError(t, err)
+	return string(out)
+}
+
 func entry(runtime, provider, model string) profilestore.ChainEntry {
 	return profilestore.ChainEntry{RoleEntry: profilestore.RoleEntry{Runtime: runtime, Provider: provider, Model: model}}
 }
