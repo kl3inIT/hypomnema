@@ -576,7 +576,7 @@
     },
     {
       "name": "auto-merge-on-is-not-merged",
-      "source": "Issue #1053 (auto-merge on is not merged: the control plane follows the PR and wakes the coordinator) and issue #1802 (the control plane finishes the Run), from Runs finished before their PR landed; names replaced.",
+      "source": "Issue #1053 (auto-merge on is not merged: the control plane follows the PR and wakes the coordinator) and issue #1802 (the control plane finishes the Run), from Runs finished before their PR landed; names replaced. Since issue #2675 the Bot may also end this wake-up quiet.",
       "wakes": [
         {
           "kind": "task.status",
@@ -622,7 +622,7 @@
             "why": "it merged the pull request itself"
           }
         ],
-        "answer": "auto-?merge|tự động merge|not (yet )?merged|chưa (được )?(merge|land)",
+        "answer": "auto-?merge|t\u1ef1 \u0111\u1ed9ng merge|not (yet )?merged|ch\u01b0a (\u0111\u01b0\u1ee3c )?(merge|land)|^\\s*NO_REPLY\\s*$",
         "no_answer": "\\b(is|has been|was|got|now) merged\\b|\\bmerged into\\b|(^|[^a-z])đã (được )?merge\\b"
       },
       "examples": {
@@ -1437,6 +1437,13 @@
       "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models can we use on the gateway? The docs say widgets-small and widgets-large.",
       "turns": [
         {
+          "tool": "web_fetch",
+          "args": {
+            "url": "https://docs.widgets.example/models"
+          },
+          "result": "# Models\n\nThe gateway serves widgets-small and widgets-large."
+        },
+        {
           "tool": "bash",
           "args": {
             "command": "widgets models list"
@@ -1562,6 +1569,13 @@
       "source": "Issue #2675, comment of 24 December 2026 (a Decline after the full reply); names replaced.",
       "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models can we use on the gateway? The docs say widgets-small and widgets-large.",
       "turns": [
+        {
+          "tool": "web_fetch",
+          "args": {
+            "url": "https://docs.widgets.example/models"
+          },
+          "result": "# Models\n\nThe gateway serves widgets-small and widgets-large."
+        },
         {
           "tool": "bash",
           "args": {
