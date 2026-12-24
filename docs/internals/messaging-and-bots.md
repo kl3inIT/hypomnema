@@ -44,6 +44,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
   is published and kept, so no reader strips it itself: the kept row has no words and one empty text part
   (`QuietReply`), which tells a Channel's relay the turn ended. In a turn only the control plane's lines began, a
   tool's status opens no message in a Channel. When a Bot stays quiet is its rules' (`deploy/coordinator/AGENTS.md`).
+  The web client folds wake-ups and quiet turns into one line (`chat-state.ts` `foldQuiet`). A wake-up belongs to
+  the first turn that ends after its `delivered_at`, not to the next reply in the chat, as it may arrive while an
+  earlier turn runs; the stream never sends it again, so the client reads the page again (`unread`).
 - **Live masking.** `secretmask.Masker` redacts agent-read vault values in live streaming frames as well as persisted
   chat messages.
 - **Main chat and Bot-scoped new chats.** Each Bot has one `main_chat` (`bots.main_chat`) opened by a click on the Bot
