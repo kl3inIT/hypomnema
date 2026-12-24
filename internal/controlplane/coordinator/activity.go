@@ -147,7 +147,7 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		case rec.Message == nil:
 		case rec.Message.Role == "assistant":
 			p.mu.Lock()
-			p.streams = nil
+			p.streams, p.quiet = nil, nil
 			p.mu.Unlock()
 			p.s.publish(p.chatID, Frame{Event: FrameReset})
 		case rec.Message.Role == "user":
@@ -161,11 +161,12 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 	case "tool_execution_start":
 		p.mu.Lock()
 		p.calls[rec.ToolCallID] = rec.Args
+		unasked := p.unasked
 		p.mu.Unlock()
 
 		p.s.publish(p.chatID, Frame{Event: FrameTool, Data: map[string]any{
 			"phase": "start", "id": rec.ToolCallID, "name": rec.ToolName,
-			"args": json.RawMessage(p.s.cfg.Mask.JSON(rec.Args)),
+			"args": json.RawMessage(p.s.cfg.Mask.JSON(rec.Args)), "unasked": unasked,
 		}})
 	case "tool_execution_end":
 		p.keepTool(ctx, rec)
@@ -236,6 +237,9 @@ func (p *proc) relayDelta(rec record) {
 	}
 
 	delta := st.Write(e.Delta)
+	if kind == "text" {
+		delta = p.quietOf(key).Write(delta)
+	}
 	p.mu.Unlock()
 
 	if delta == "" {
@@ -251,11 +255,21 @@ func (p *proc) relayDelta(rec record) {
 func (p *proc) flushDeltas() {
 	p.mu.Lock()
 	streams := p.streams
-	p.streams = nil
+	rests := map[string]string{}
+
+	for key, st := range streams {
+		rests[key] = st.Flush()
+		if strings.HasPrefix(key, "text/") {
+			q := p.quietOf(key)
+			rests[key] = q.Write(rests[key]) + q.Flush()
+		}
+	}
+
+	p.streams, p.quiet = nil, nil
 	p.mu.Unlock()
 
 	for _, key := range slices.Sorted(maps.Keys(streams)) {
-		rest := streams[key].Flush()
+		rest := rests[key]
 		if rest == "" {
 			continue
 		}
@@ -265,6 +279,19 @@ func (p *proc) flushDeltas() {
 
 		p.s.publish(p.chatID, Frame{Event: FrameDelta, Data: map[string]any{"kind": kind, "index": n, "delta": rest}})
 	}
+}
+
+// quietOf is the hold of a text block's stream. Called with p.mu held.
+func (p *proc) quietOf(key string) *quietStream {
+	if p.quiet == nil {
+		p.quiet = map[string]*quietStream{}
+	}
+
+	if p.quiet[key] == nil {
+		p.quiet[key] = &quietStream{}
+	}
+
+	return p.quiet[key]
 }
 
 // stoppedText is the row that ends a turn the owner stopped.
@@ -287,16 +314,31 @@ func (p *proc) keepReply(ctx context.Context, rec record) {
 	var (
 		parts []Part
 		texts []string
+		quiet bool
 	)
 
 	for _, c := range m.Content {
 		switch {
 		case c.Type == "text" && strings.TrimSpace(c.Text) != "":
-			parts = append(parts, Part{Type: "text", Text: c.Text})
-			texts = append(texts, c.Text)
+			words := StripQuiet(c.Text)
+			if words == "" {
+				quiet = true
+
+				continue
+			}
+
+			parts = append(parts, Part{Type: "text", Text: words})
+			texts = append(texts, words)
 		case c.Type == "thinking" && strings.TrimSpace(c.Thinking) != "":
 			parts = append(parts, Part{Type: "thinking", Text: c.Thinking})
 		}
+	}
+
+	ended := m.StopReason == "error" || m.StopReason == "aborted"
+
+	// The marker before a tool call ends nothing: the turn goes on.
+	if quiet && len(texts) == 0 && !ended && m.StopReason != "toolUse" {
+		parts = append(parts, Part{Type: "text"})
 	}
 
 	var msgs []orchestration.NewChatMessage
@@ -311,8 +353,6 @@ func (p *proc) keepReply(ctx context.Context, rec record) {
 			Role: orchestration.ChatCoordinator, Text: strings.Join(texts, "\n\n"), Parts: raw,
 		})
 	}
-
-	ended := m.StopReason == "error" || m.StopReason == "aborted"
 
 	switch {
 	case ended && p.stopping():

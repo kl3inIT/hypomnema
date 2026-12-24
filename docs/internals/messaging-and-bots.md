@@ -39,6 +39,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **A Bot's GitHub reach.** A Bot's `repos` say which Runs are its own (issue #1334); its scope of a `github.com`
   Connection says which repositories its `gh` reaches (issue #2237, [controlplane](controlplane.md)). Its prompt names
   them, in a chat and in a group.
+- **A turn may end quiet.** A reply that is `NO_REPLY` alone says nothing (issue #2675; Orca
+  `bot-quiet-result.ts`, Hermes `response_filters.py`). `coordinator/quiet.go` holds the marker back where pi's text
+  is published and kept, so no reader strips it itself: the kept row has no words and one empty text part
+  (`QuietReply`), which tells a Channel's relay the turn ended. In a turn only the control plane's lines began, a
+  tool's status opens no message in a Channel. When a Bot stays quiet is its rules' (`deploy/coordinator/AGENTS.md`).
 - **Live masking.** `secretmask.Masker` redacts agent-read vault values in live streaming frames as well as persisted
   chat messages.
 - **Main chat and Bot-scoped new chats.** Each Bot has one `main_chat` (`bots.main_chat`) opened by a click on the Bot
