@@ -65,6 +65,7 @@ func TestAnsweredGatewayModelsDoNotScanTheUsage(t *testing.T) {
 
 	text := strings.Join(plan, "\n")
 	assert.NotContains(t, text, "SCAN u")
-	assert.Contains(t, text, "SEARCH u USING INDEX gateway_usage_key")
+	// Once for each key: a HAVING on the aggregate computed it, and its lookup, a second time (issue #2928).
+	assert.Equal(t, 1, strings.Count(text, "SEARCH u USING INDEX gateway_usage_key"), text)
 	assert.Contains(t, text, "SEARCH k USING INDEX gateway_keys_dispatch")
 }
