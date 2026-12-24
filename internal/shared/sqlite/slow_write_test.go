@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -42,55 +41,90 @@ func holdFor(t *testing.T, db *sql.DB, d time.Duration) {
 	require.NoError(t, tx.Commit())
 }
 
+// holdWriter takes the writer and gives it back slowThreshold after another transaction began to wait for it. It
+// sends the time just before it did.
+func holdWriter(t *testing.T, db *sql.DB) <-chan time.Time {
+	t.Helper()
+
+	holder, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+
+	released := make(chan time.Time, 1)
+	waiting := db.Stats().WaitCount
+
+	go func() {
+		assert.Eventually(t, func() bool { return db.Stats().WaitCount > waiting }, 5*time.Second, time.Millisecond)
+		time.Sleep(slowThreshold)
+
+		at := time.Now()
+
+		assert.NoError(t, holder.Rollback())
+		released <- at
+	}()
+
+	return released
+}
+
+type slowLine struct {
+	Level     string `json:"level"`
+	Event     string `json:"event"`
+	Operation string `json:"operation"`
+	HeldMS    int64  `json:"held_ms"`
+	WaitedMS  int64  `json:"waited_ms"`
+}
+
+func slowLines(t *testing.T, out *bytes.Buffer) []slowLine {
+	t.Helper()
+
+	var lines []slowLine
+
+	for dec := json.NewDecoder(out); dec.More(); {
+		var line slowLine
+		require.NoError(t, dec.Decode(&line))
+		lines = append(lines, line)
+	}
+
+	return lines
+}
+
 func TestASlowWriteGivesOneLineWithItsNameAndDuration(t *testing.T) {
 	t.Parallel()
 
 	db, out := reported(t)
-	holdFor(t, db, 2*slowThreshold)
+	released := holdWriter(t, db)
 
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	asked := time.Now()
+	holdFor(t, db, 2*slowThreshold)
+	whole := time.Since(asked)
+	<-released
+
+	lines := slowLines(t, out)
 	require.Len(t, lines, 1, "the deferred rollback after the commit adds no line")
 
-	var line struct {
-		Level     string `json:"level"`
-		Event     string `json:"event"`
-		Operation string `json:"operation"`
-		HeldMS    int64  `json:"held_ms"`
-		WaitedMS  int64  `json:"waited_ms"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(lines[0]), &line))
+	line := lines[0]
 	assert.Equal(t, "WARN", line.Level)
 	assert.Equal(t, "sqlite.slow_write", line.Event)
 	assert.Equal(t, "shared/sqlite_test.holdFor", line.Operation)
 	assert.GreaterOrEqual(t, line.HeldMS, (2 * slowThreshold).Milliseconds())
-	assert.Less(t, line.WaitedMS, slowThreshold.Milliseconds())
+	assert.GreaterOrEqual(t, line.WaitedMS, slowThreshold.Milliseconds())
+	assert.LessOrEqual(t, line.HeldMS+line.WaitedMS, whole.Milliseconds(), "no time counts as both waited and held")
 }
 
 func TestAnOrdinaryWriteGivesNoLineHoweverLongItWaited(t *testing.T) {
 	t.Parallel()
 
 	db, out := reported(t)
+	released := holdWriter(t, db)
 	holdFor(t, db, 0)
+	// The write got the writer after its release, so it held it no longer than this.
+	atMost := time.Since(<-released)
 
-	holder, err := db.BeginTx(t.Context(), nil)
-	require.NoError(t, err)
+	// A slow machine may make the write itself slow; only then may there be a line, and never one with the wait in it.
+	if atMost <= slowThreshold {
+		assert.Empty(t, out.String())
+	}
 
-	done := make(chan struct{})
-	waiting := db.Stats().WaitCount
-
-	go func() {
-		defer close(done)
-
-		tx, err := sqlite.BeginWrite(t.Context(), db)
-		if assert.NoError(t, err) {
-			assert.NoError(t, tx.Commit())
-		}
-	}()
-
-	require.Eventually(t, func() bool { return db.Stats().WaitCount > waiting }, 5*time.Second, time.Millisecond)
-	time.Sleep(2 * slowThreshold)
-	require.NoError(t, holder.Rollback())
-	<-done
-
-	assert.Empty(t, out.String())
+	for _, line := range slowLines(t, out) {
+		assert.LessOrEqual(t, line.HeldMS, atMost.Milliseconds())
+	}
 }
