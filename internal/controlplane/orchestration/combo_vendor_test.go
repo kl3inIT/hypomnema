@@ -174,3 +174,19 @@ func TestADispatchOfAProfilesComboHasItsTargetsVendor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "anthropic", vendor)
 }
+
+// Scenario (issue #2917): the author's combo is deleted before its review. What answered the Dispatch still says who
+// wrote it, not the vendor its chain recorded for the first target.
+func TestADeletedCombosAuthorVendorIsTheAnsweredTargets(t *testing.T) {
+	t.Parallel()
+	w, service := vendorCombos(t, map[string][]modelgateway.Target{"hybrid": {gptTarget, claudeTarget}})
+	author := w.authorOn("hybrid", claudeTarget)
+	require.NoError(t, service.DeleteModel(t.Context(), "hybrid"))
+
+	review, err := w.reviewOf(author, "")
+	require.NoError(t, err)
+	row, err := w.s.read().GetTask(t.Context(), review.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "anthropic", row.AuthorVendor)
+	assert.Contains(t, w.next().Model, "gpt-6.2-sol")
+}
