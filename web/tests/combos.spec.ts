@@ -177,7 +177,9 @@ test("the owner makes, reorders and deletes a combo", async ({ page }, info) => 
   await page.getByRole("button", { name: "Add target" }).click()
   await page.getByRole("option").filter({ hasText: "opencode-go/muse-ember-1.1" }).click()
   await press("Make combo")
-  await expect(page.getByRole("dialog", { name: "New combo" })).toContainText('a model named "team-fast" exists')
+  await expect(page.getByRole("dialog", { name: "New combo" })).toContainText(
+    'a model named "team-fast" exists',
+  )
   await expect(page.getByLabel("Name")).toHaveValue("team-fast")
   await expect(page.getByTestId("combo-target-row")).toHaveCount(1)
   expect(await fits(page)).toBe(true)
