@@ -34,12 +34,14 @@ type Scheduled struct {
 	Escalations []Escalation
 }
 
-// Schedule makes one pass in one transaction. When ReadDB shows no schedulable
+// Schedule makes one pass in one transaction, with the VPA samples read ahead of it. When ReadDB shows no schedulable
 // tasks, it returns without acquiring a BEGIN IMMEDIATE write transaction.
 func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 	out := Scheduled{Created: []string{}, Escalations: []Escalation{}}
 
-	ready, err := s.read().ListSchedulableTasks(ctx, s.clock.Now().UnixMilli())
+	at := s.clock.Now().UnixMilli()
+
+	ready, err := s.read().ListSchedulableTasks(ctx, at)
 	if err != nil {
 		return Scheduled{}, fmt.Errorf("scheduling: listing ready tasks: %w", err)
 	}
@@ -48,8 +50,13 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 		return out, nil
 	}
 
+	samples, err := readVPASamples(ctx, s.read(), at)
+	if err != nil {
+		return Scheduled{}, fmt.Errorf("scheduling: %w", err)
+	}
+
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		p, err := loadPlacement(ctx, q, now)
+		p, err := loadPlacement(ctx, q, now, samples)
 		if err != nil {
 			return err
 		}

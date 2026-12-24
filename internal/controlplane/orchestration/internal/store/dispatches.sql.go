@@ -602,6 +602,18 @@ func (q *Queries) GetReceipt(ctx context.Context, arg GetReceiptParams) (Receipt
 	return i, err
 }
 
+const getResourceSampleVersion = `-- name: GetResourceSampleVersion :one
+SELECT version FROM resource_sample_version WHERE id = 1
+`
+
+// Moves with every change to what ListRecentDispatchResourceSamples reads (issue #2921).
+func (q *Queries) GetResourceSampleVersion(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getResourceSampleVersion)
+	var version int64
+	err := row.Scan(&version)
+	return version, err
+}
+
 const hasReceiptsBefore = `-- name: HasReceiptsBefore :one
 SELECT CAST(EXISTS (SELECT 1 FROM receipts WHERE created_at < ?1) AS INTEGER) AS found
 `
@@ -1354,7 +1366,7 @@ type ListRecentDispatchResourceSamplesRow struct {
 // Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
 // repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed;
 // with the learned ceiling it ran under and its node's memory and reserve now, for the ceiling an OOM kill hit
-// (issue #2700).
+// (issue #2700). A column read here needs a trigger that moves resource_sample_version.
 func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since int64) ([]ListRecentDispatchResourceSamplesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecentDispatchResourceSamples, since)
 	if err != nil {

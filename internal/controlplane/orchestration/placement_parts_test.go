@@ -191,7 +191,7 @@ func (l *queryNames) take() []string {
 }
 
 // observedPools gives the world a service whose writer and read pool each log their statements, over the same database.
-func (w *world) observedPools() (writer, reader *queryNames) {
+func (w *world) observedPools(opts ...sqlitetest.ObserveOption) (writer, reader *queryNames) {
 	w.t.Helper()
 
 	var path string
@@ -200,7 +200,7 @@ func (w *world) observedPools() (writer, reader *queryNames) {
 
 	open := func() (*sql.DB, *queryNames) {
 		log := &queryNames{}
-		db, err := sqlitetest.OpenObserved(w.t.Context(), sqlite.Config{Path: path}, log.add)
+		db, err := sqlitetest.OpenObserved(w.t.Context(), sqlite.Config{Path: path}, log.add, opts...)
 		require.NoError(w.t, err)
 		w.t.Cleanup(func() { _ = db.Close() })
 
@@ -253,11 +253,15 @@ var placementStatements = []string{
 	"ListNodes", "CountActiveDispatchesPerNode", "ListAccounts", "CountActiveDispatchesPerBot",
 	"ListLoginRequiredAccounts", "ListActiveCooldowns", "ListActiveGroupCooldowns", "ListGatewayModelCooling",
 	"ListUnansweredGatewayDispatches", "ListRecentWorkerErrorEntries", "ListRecentActiveDispatches",
-	"ListRecentDispatchResourceSamples", "ListAccountsInWorkers", "ListAnsweredGatewayModels",
+	"GetResourceSampleVersion", "ListAccountsInWorkers", "ListAnsweredGatewayModels",
 }
 
-// Scenario: a pass and a CreateDispatch decide on one view: every fact, the VPA samples included, is read in their
-// write transaction and none on the read pool.
+// vpaRead is what reads the VPA samples ahead of the writer.
+var vpaRead = []string{"GetResourceSampleVersion", "ListRecentDispatchResourceSamples"}
+
+// Scenario: a pass and a CreateDispatch decide on one view: every fact is read in their write transaction, except the
+// VPA samples (issue #2921): those are read on the read pool before it, and with nothing changed in between the
+// transaction reads only their version.
 func TestAPassReadsEveryFactInItsWriteTransaction(t *testing.T) {
 	t.Parallel()
 
@@ -274,7 +278,7 @@ func TestAPassReadsEveryFactInItsWriteTransaction(t *testing.T) {
 	for _, name := range names[at:] {
 		assert.NotContains(t, placementStatements, name, "read once a pass")
 	}
-	assert.Equal(t, []string{"ListSchedulableTasks"}, reader.take(), "the read pool only says whether a Task is ready")
+	assert.Equal(t, append([]string{"ListSchedulableTasks"}, vpaRead...), reader.take())
 
 	require.NoError(t, w.finish(w.begin(w.dispatchFor(tasks[0].ID)), success("done")))
 	next := w.tasks(NewTask{Ref: "next", Profile: "implementer", Spec: "next"})[0]
@@ -286,14 +290,19 @@ func TestAPassReadsEveryFactInItsWriteTransaction(t *testing.T) {
 	require.NoError(t, err)
 	var read []string
 	for _, name := range writer.take() {
+		assert.NotEqual(t, "ListRecentDispatchResourceSamples", name)
 		if slices.Contains(placementStatements, name) {
 			read = append(read, name)
 		}
 	}
 	assert.ElementsMatch(t, placementStatements, read)
+	var ahead []string
 	for _, name := range reader.take() {
-		assert.NotContains(t, placementStatements, name)
+		if slices.Contains(placementStatements, name) || slices.Contains(vpaRead, name) {
+			ahead = append(ahead, name)
+		}
 	}
+	assert.Equal(t, vpaRead, ahead)
 }
 
 // dispatchFor is the id of the Task's last Dispatch.
