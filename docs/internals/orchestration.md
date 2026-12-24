@@ -15,6 +15,9 @@ worker itself.
   write transaction makes the pins and limit readings, which wait one second for the writer, fail (issue #2892).
 - **A reader of the placement loads only the parts it uses** (issue #2921). `loadPlacement` reads every fact, for
   `Schedule` and `CreateDispatch`, in their one write transaction, so that a Dispatch is placed on one view.
+  The VPA samples alone are read on the read pool before it; the transaction reads `resource_sample_version` and reads
+  them again when it moved. Triggers move it for every column `ListRecentDispatchResourceSamples` reads, so a column
+  added to that query needs one, and a migration that rebuilds one of its tables makes the triggers again.
   `ListAccounts`, which the gateway asks on every pick, `ListNodes`, profile availability and a refused login name
   their parts to `loadParts`. A part not named reads as empty, not as an error: a reader that starts to use another
   part names it, and `placement_parts_test.go` pins the statements of each.
