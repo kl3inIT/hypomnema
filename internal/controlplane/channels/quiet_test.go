@@ -38,7 +38,11 @@ func TestMain(m *testing.M) {
 func playQuietPi() {
 	in := bufio.NewReader(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
-	emit := func(v map[string]any) { _ = out.Encode(v) }
+	emit := func(v map[string]any) {
+		if err := out.Encode(v); err != nil {
+			os.Exit(4)
+		}
+	}
 
 	for {
 		line, err := in.ReadBytes('\n')
@@ -270,4 +274,11 @@ func TestAQuietReplyToAPersonTakesTheMarkOff(t *testing.T) {
 	q := newQuietWorld(t)
 	q.says("om_1", "ok [pi:NO_REPLY]", 1)
 	q.cards([]string{"om_1"})
+
+	// A restart sends nothing again.
+	q.stop()
+	q.start()
+	q.run(main)
+	q.says("om_2", "again [pi:Yes.]", 2)
+	q.cards([]string{"om_1", "om_2"}, "Yes.")
 }

@@ -532,12 +532,13 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 			r.settle(ctx, false)
 		case m.Role == orchestration.ChatCoordinator && coordinator.QuietReply(m.Text, m.Parts):
 			// The turn ended with nothing to say: nothing is sent, and nothing waits any more. A reply that showed
-			// only what a tool did ends as one with no answer; a status set means the reply is a later turn's.
+			// only what a tool did ends as one with no answer. Text or a status held now is a later turn's, whose
+			// own kept message ends it.
 			if !r.markSent(ctx, m.Seq) {
 				return false
 			}
 
-			if r.status == "" && strings.TrimSpace(r.text.String()) == "" {
+			if ended = r.status == "" && strings.TrimSpace(r.text.String()) == ""; ended {
 				r.finish(ctx, "")
 			}
 
