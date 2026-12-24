@@ -304,5 +304,13 @@ func dispatchVendor(ctx context.Context, q *store.Queries, d store.Dispatch) (st
 	if err != nil {
 		return "", notFound(err, "conversation", d.ConversationID)
 	}
-	return profilestore.ModelVendor(conv.Runtime, d.Model.String), nil
+	entry, err := dispatchEntry(ctx, q, d, conv)
+	if err != nil {
+		return "", err
+	}
+	vendors, err := profilestore.ComboVendorsTx(ctx, q, entry)
+	if err != nil || len(vendors) == 0 {
+		return profilestore.ModelVendor(conv.Runtime, d.Model.String), err
+	}
+	return profilestore.EntryVendorTx(ctx, q, entry)
 }

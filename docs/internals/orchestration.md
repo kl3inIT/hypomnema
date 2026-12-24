@@ -121,6 +121,11 @@ worker itself.
   whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry,
   when the routing is applied and when the combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records
   its entry's vendor in `role_chain`, so a refusal stays that vendor's after the combo is edited (`dispatchVendor`).
+  Where no chain records it, the vendor of a combo is never read from its name (issue #2917). `review_of` takes the
+  vendors of the targets that answered the author's last Dispatch (its usage rows, read even after the combo is
+  deleted), else of the combo's targets, and `mixed` for
+  several (`authorVendor`). No chain entry is `mixed`, so such a review may still go to a vendor that wrote part of the
+  work. A reviewer Task that names a combo of several vendors is refused (`ReviewerEntryVendorTx`).
   An alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
@@ -191,7 +196,10 @@ worker itself.
 - **A refused login moves the Task on; it blocks only when nothing is left** (issue #2895, `login_fallback.go`). A
   Dispatch that ends `needs_auth` under an account of its own (`agy`) rests that account for `auth`
   (`NeedsAuthCooldown`, 1h, still in use), and the Task goes to another account of the same entry,
-  else down its chain. Through the gateway, which had already tried every account of the entry, the entry is
+  else down its chain. An account that may serve again from a moment after the Dispatch started (`freed_at`: signed in
+  again) is not rested for that old refusal (issue #2924). Through the gateway the notice names the account of the
+  newest request refused with 401 or 403, or with Anthropic's 400 for a disabled organization. Through the gateway,
+  which had already tried every account of the entry, the entry is
   skipped by placement (`refusedLogins`, "skipped, its login was refused") until an account of it is signed in, added
   or turned on (`freedSince`) or the owner reopens the Task, which starts its attempts again. Any other entry counts as
   left, an earlier or a resting one too. The Task blocks with `needs_auth`, its event naming the message, the model and

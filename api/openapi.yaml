@@ -3100,6 +3100,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModelList" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: CreateGatewayModel
+      summary: Make a gateway combo under a name the table does not hold (issue #2923); only the owner
+      description: >-
+        The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already
+        holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does
+        not offer is 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayModelCreate" }
+      responses:
+        "201":
+          description: The new model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayModel" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models/{model}:
     parameters:
       - name: model
@@ -14233,6 +14252,16 @@ components:
       type: object
       required: [targets]
       properties:
+        targets:
+          type: array
+          minItems: 1
+          description: Where the model is served from, tried in order.
+          items: { $ref: "#/components/schemas/GatewayModelTarget" }
+    GatewayModelCreate:
+      type: object
+      required: [name, targets]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: What a client calls the model. }
         targets:
           type: array
           minItems: 1

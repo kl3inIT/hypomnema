@@ -5765,6 +5765,17 @@ export type GatewayModelPut = {
   targets: Array<GatewayModelTarget>;
 };
 
+export type GatewayModelCreate = {
+  /**
+   * What a client calls the model.
+   */
+  name: string;
+  /**
+   * Where the model is served from, tried in order.
+   */
+  targets: Array<GatewayModelTarget>;
+};
+
 export type GatewayModel = {
   /**
    * What a client calls the model.
@@ -13823,6 +13834,31 @@ export type ListGatewayModelsResponses = {
 };
 
 export type ListGatewayModelsResponse = ListGatewayModelsResponses[keyof ListGatewayModelsResponses];
+
+export type CreateGatewayModelData = {
+  body: GatewayModelCreate;
+  path?: never;
+  query?: never;
+  url: '/gateway/models';
+};
+
+export type CreateGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateGatewayModelError = CreateGatewayModelErrors[keyof CreateGatewayModelErrors];
+
+export type CreateGatewayModelResponses = {
+  /**
+   * The new model.
+   */
+  201: GatewayModel;
+};
+
+export type CreateGatewayModelResponse = CreateGatewayModelResponses[keyof CreateGatewayModelResponses];
 
 export type DeleteGatewayModelData = {
   body?: never;

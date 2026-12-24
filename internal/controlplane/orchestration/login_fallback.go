@@ -31,7 +31,11 @@ func loginRefused(ctx context.Context, q *store.Queries, now int64, d store.Disp
 	// d was read before it settled, and the walk of the Task's attempts counts it by its status (refusedLogins).
 	d.Status = string(DispatchFailed)
 	d.FailureClass, d.SettledAt = nullString(string(FailureNeedsAuth)), sql.NullInt64{Int64: now, Valid: true}
-	left, err := leftAfterLogin(ctx, q, now, d, conv)
+	again, err := signedInSince(ctx, q, d, conv)
+	if err != nil {
+		return err
+	}
+	left, err := leftAfterLogin(ctx, q, now, d, conv, again)
 	if err != nil {
 		return err
 	}
@@ -78,9 +82,11 @@ func loginRefused(ctx context.Context, q *store.Queries, now int64, d store.Disp
 	if words != "" {
 		reason = OffReason(words)
 	}
-	if err := coolAccount(ctx, q, now, d.ID, conv, d.Model.String, now+NeedsAuthCooldown.Milliseconds(),
-		CoolingAuth, reason); err != nil {
-		return err
+	if !again {
+		if err := coolAccount(ctx, q, now, d.ID, conv, d.Model.String, now+NeedsAuthCooldown.Milliseconds(),
+			CoolingAuth, reason); err != nil {
+			return err
+		}
 	}
 
 	if err := emitEscalation(ctx, q, now, Escalation{
@@ -92,10 +98,32 @@ func loginRefused(ctx context.Context, q *store.Queries, now int64, d store.Disp
 	return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
 }
 
+// signedInSince reports whether the worker's own account may serve again from a moment after the Dispatch started
+// (freed_at: signed in again, turned on, or its rest ended early), so that the refusal is of its old login (issue
+// #2924), as TakeAccountOffSince reads it.
+func signedInSince(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation) (bool, error) {
+	if conv.AccountRef == "" || conv.AccountRef == profilestore.GatewayAccountRef {
+		return false, nil
+	}
+	account, err := q.GetAccount(ctx, conv.AccountRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading account %s: %w", conv.AccountRef, err)
+	}
+	started := d.CreatedAt
+	if d.StartedAt.Valid {
+		started = d.StartedAt.Int64
+	}
+	return account.FreedAt.Valid && account.FreedAt.Int64 > started, nil
+}
+
 // leftAfterLogin reports whether a Task whose Dispatch just ended needs_auth has something left to run on: another
 // account of its entry, or another entry of its chain. An account or entry that only waits for a limit is left. None
 // is at MaxTaskAttempts, nor once a request to a service was approved for the Task (mayHandOff).
 func leftAfterLogin(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, conv store.Conversation,
+	signedInAgain bool,
 ) (bool, error) {
 	task, err := q.GetTask(ctx, d.TaskID)
 	if err != nil {
@@ -115,8 +143,10 @@ func leftAfterLogin(ctx context.Context, q *store.Queries, now int64, d store.Di
 
 	if conv.AccountRef != profilestore.GatewayAccountRef {
 		accounts, _ := accountsOf(conv.Runtime)
-		key := [2]string{accounts, conv.AccountRef}
-		p.cooling[key], p.codes[key] = now+NeedsAuthCooldown.Milliseconds(), CoolingAuth
+		if !signedInAgain {
+			key := [2]string{accounts, conv.AccountRef}
+			p.cooling[key], p.codes[key] = now+NeedsAuthCooldown.Milliseconds(), CoolingAuth
+		}
 		if p.workerAccountLeft(conv.Runtime) {
 			return true, nil
 		}

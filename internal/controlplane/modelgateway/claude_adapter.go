@@ -230,16 +230,15 @@ func (s *Server) claudeRefused(
 	switch {
 	case claudeNeedsCredits(failure):
 		failure.ResetsAt = s.restModel(ctx, token, model, failure.Status, false, failure.ResetsAt, code, failure.Message)
+		// After restModel, which the headers leave as it is: they say the account's windows, not the model's credits.
+		s.noteClaudeRefusalHeaders(ctx, token, resp)
 	case !gone || !s.takeAccountOff(ctx, claudeAccountRuntime, token, label, message):
 		s.claudeCool(ctx, token, failure, code, windowReset)
 
 		// Note the answer's headers after claudeCool so a 100% window header's reason and reset stand over
 		// the refusal's text, and a non-usage-limit refusal does not inherit a window's long reset under
 		// its own code (issue #2433).
-		if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
-			s.noteQuota(token, resp.Header, claudeQuotaLeft)
-			s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
-		}
+		s.noteClaudeRefusalHeaders(ctx, token, resp)
 
 		// A used-up window that names no reset is read now, throttled, so the
 		// next request is not spent on an account still out (issue #1826):
@@ -260,6 +259,14 @@ func (s *Server) claudeRefused(
 	}
 
 	return out
+}
+
+// noteClaudeRefusalHeaders notes the limits a refusal's headers name, but not for the gateway's own "no node" answer.
+func (s *Server) noteClaudeRefusalHeaders(ctx context.Context, token AccountToken, resp *http.Response) {
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
+		s.noteQuota(token, resp.Header, claudeQuotaLeft)
+		s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
+	}
 }
 
 // claudeCool rests an account by why Anthropic refused it (issue #1335, row 3): a used-up window (usage_limit) until

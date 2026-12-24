@@ -32,10 +32,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { said } from "@/lib/said"
 
 import { isStale, moveTarget, targetKey, type Catalog, type TargetGroup } from "./combos-state"
-import { usePutGatewayModel } from "./use-models"
+import { useCreateGatewayModel, usePutGatewayModel } from "./use-models"
 
-// The form asks that something is filled in and that a new combo's name is free: PUT replaces the combo of a name, so
-// "New combo" refuses one taken, as OmniRoute's POST /api/combos and 9router-go's guardNameCollision do (issue #2874).
+// The form asks that something is filled in and that a new combo's name is free among those listed (issue #2874); the
+// server refuses one taken since, as OmniRoute's POST /api/combos and 9router-go's guardNameCollision do (issue #2923).
 // The name's rule and the targets' are the server's, said in its words (issue #2868).
 const comboSchema = (taken: ReadonlySet<string>) =>
   z.object({
@@ -101,7 +101,9 @@ function ComboForm({
   catalog?: Catalog
   onSaved: () => void
 }) {
-  const save = usePutGatewayModel()
+  const create = useCreateGatewayModel()
+  const replace = usePutGatewayModel()
+  const save = editing ? replace : create
   const kinds = new Map(groups.map((g) => [g.provider, g.kind] as const))
 
   const form = useForm({
