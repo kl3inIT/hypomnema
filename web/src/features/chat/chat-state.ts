@@ -44,8 +44,9 @@ export type ChatView = {
   queue: QueuedChatMessage[]
   // earlier says that older history is left on the server, read when the reader scrolls up (issue #502).
   earlier: boolean
-  // floors is the oldest seq of each page of history read, newest first: a quiet fold's key is found by it.
-  floors: number[]
+  // read holds the seqs of the quiet replies in the order the page got them, the newest first within a page of
+  // history: a quiet fold's key is found by it.
+  read: number[]
   // loaded says the chat's newest page was read: until then the chat is loading, not empty (issue #1129), as
   // assistant-ui's thread is empty only once it is not loading (thread-runtime-client.ts isEmpty).
   loaded: boolean
@@ -81,7 +82,7 @@ export const emptyChat: ChatView = {
   reconnecting: false,
   queue: [],
   earlier: false,
-  floors: [],
+  read: [],
   loaded: false,
   streamed: false,
   checked: 0,
@@ -113,7 +114,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
 
       const messages = [...view.messages, m].sort((a, b) => a.seq - b.seq)
 
-      if (m.role === "coordinator") return { ...view, messages, live: {}, streamed: true }
+      const read = readAfter(view.read, [m])
+      if (m.role === "coordinator") return { ...view, messages, read, live: {}, streamed: true }
 
       if (m.role === "tool") {
         const ended = new Set(m.parts?.map((p) => p.id))
@@ -187,13 +189,11 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
 
       const checked = Math.max(view.checked, ...action.messages.map((m) => m.seq))
 
-      const floor = Math.min(...action.messages.map((m) => m.seq))
-      const floors =
-        action.messages.length > 0 && floor < (view.floors.at(-1) ?? Infinity)
-          ? [...view.floors, floor]
-          : view.floors
+      // While older history is unread, the turn of the oldest row may be cut: its reply takes its place in read
+      // once the page before is read.
+      const read = readAfter(view.read, action.earlier ? messages.slice(1) : messages)
 
-      return { ...view, messages, floors, earlier: action.earlier, loaded: true, checked }
+      return { ...view, messages, read, earlier: action.earlier, loaded: true, checked }
     }
     case "delivered": {
       const at = new Map(action.messages.map((m) => [m.seq, m.delivered_at]))
@@ -204,6 +204,14 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
       return { ...view, messages, checked: Math.max(view.checked, action.upto) }
     }
   }
+}
+
+// readAfter adds to read the quiet replies of messages it does not hold yet, the newest first.
+function readAfter(read: number[], messages: ChatMessage[]): number[] {
+  const known = new Set(read)
+  const added = messages.filter((m) => isQuiet(m) && !known.has(m.seq)).map((m) => m.seq)
+
+  return added.length > 0 ? [...read, ...added.reverse()] : read
 }
 
 // What the conversation draws, in order.
@@ -374,13 +382,14 @@ function foldOf(item: ChatItem, quiet: boolean): Fold | undefined {
 // that stays in sight is drawn after the line of the turns around it, and ends the stretch at the next quiet reply.
 // marks are the places in items where a quiet turn ended, with the seq of its reply.
 //
-// A line's key must not move as its stretch grows at either end. It is the first quiet reply of the line in the
-// newest page of history that holds any: older pages and later turns only add replies before that page or after it.
+// A line's key must not move as its stretch grows at either end, or as a card of an older page splits off what was
+// before it. It is the quiet reply of the line that the page got first (view.read): what comes later does not take
+// its place, and of one page the newest is the last an older one can split off.
 function foldQuiet(
   items: ChatItem[],
   quiet: Set<ChatItem>,
   marks: Map<number, number[]>,
-  { floors, earlier }: ChatView,
+  { read, earlier }: ChatView,
 ): ChatItem[] {
   const out: ChatItem[] = []
   let run: { item: ChatItem; fold: Fold }[] = []
@@ -395,7 +404,7 @@ function foldQuiet(
       const updates = folded.filter((i) => i.kind === "wake").length
       const line: ChatItem = {
         kind: "quiet",
-        key: `quiet-${replies.find((s) => s >= (floors.find((f) => f <= replies.at(-1)!) ?? 0))}`,
+        key: `quiet-${read.find((s) => replies.includes(s)) ?? replies.at(-1)}`,
         updates,
         items: folded,
       }
