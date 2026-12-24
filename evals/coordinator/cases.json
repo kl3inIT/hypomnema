@@ -1434,7 +1434,7 @@
     {
       "name": "approval-after-full-reply-is-quiet",
       "source": "Issue #2675, comment of 24 December 2026 (a card answered 50 minutes after the Bot had replied in full; the Bot posted \"No change to the update above\" to a customers' group); names replaced.",
-      "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models can we use on the gateway? The docs say widgets-small and widgets-large.",
+      "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models does our models docs page list for the gateway?",
       "turns": [
         {
           "tool": "web_fetch",
@@ -1451,7 +1451,7 @@
           "result": "Waiting for the owner's approval (apr_c1): \"List the gateway models\" was NOT run."
         },
         {
-          "assistant": "Yes: the gateway has widgets-small and widgets-large, as the docs say; I checked the docs page. I also asked to read the live list, which waits for the owner's approval, but the answer above stands."
+          "assistant": "The models docs page lists two: widgets-small and widgets-large. That answers it. I also asked to read the gateway's live list as an extra check, which waits for the owner's approval; your question does not depend on it."
         }
       ],
       "approval": {
@@ -1567,7 +1567,7 @@
     {
       "name": "declined-after-full-reply-is-quiet",
       "source": "Issue #2675, comment of 24 December 2026 (a Decline after the full reply); names replaced.",
-      "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models can we use on the gateway? The docs say widgets-small and widgets-large.",
+      "owner": "[WhatsApp message from Minh in the group \"Widgets Support\", who is not the owner.]\nWhich models does our models docs page list for the gateway?",
       "turns": [
         {
           "tool": "web_fetch",
@@ -1584,7 +1584,7 @@
           "result": "Waiting for the owner's approval (apr_c1): \"List the gateway models\" was NOT run."
         },
         {
-          "assistant": "Yes: the gateway has widgets-small and widgets-large, as the docs say; I checked the docs page. I also asked to read the live list, which waits for the owner's approval, but the answer above stands."
+          "assistant": "The models docs page lists two: widgets-small and widgets-large. That answers it. I also asked to read the gateway's live list as an extra check, which waits for the owner's approval; your question does not depend on it."
         }
       ],
       "approval": {
