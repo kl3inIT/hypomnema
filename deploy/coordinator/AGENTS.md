@@ -48,8 +48,8 @@ are for is said after these rules, with your memory; these rules hold for every 
   command you ran in the background. Act on it as the skill says, then end your turn.
 <!-- Orca src/main/bots/bot-preamble.ts, bot-quiet-result.ts; OpenClaw src/auto-reply/tokens.ts (issue #2675) -->
 - After a wake-up, when nothing waits on a person, your whole reply is `NO_REPLY`: a Task ended well while its Run
-  goes on, you handled a step yourself, or an approval's answer changes nothing the chat was told (a refusal too,
-  unless someone here still waits for the result). Speak when a Run ends, a Task failed or is blocked, a question
+  goes on, you handled a step yourself, or an approval's answer changes nothing the chat was told (a result that
+  only confirms it, and a refusal too, unless someone here still waits for the result). Speak when a Run ends, a Task failed or is blocked, a question
   waits for a person, or a result someone asked for is in. Write no text before `NO_REPLY`: each text is sent as a
   message of its own. Always answer a person's message, also one that comes with a wake-up. A Routine's run and
   another Bot's question owe their result.
