@@ -841,6 +841,8 @@ type world struct {
 	lark     *lark
 	larkMaps *lark
 	pi       *pi
+	// coord, when set, is the coordinator the Channels watch instead of pi.
+	coord    channels.Coordinator
 	hearing  *hearing
 	channels *channels.Channels
 	// running says the Channels of this start are being run, which runAll does until stop ends them: the
@@ -946,7 +948,12 @@ func (w *world) start() {
 	registry, err := channels.NewRegistry(kinds...)
 	require.NoError(w.t, err)
 
-	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
+	coord := w.coord
+	if coord == nil {
+		coord = w.pi
+	}
+
+	w.channels = channels.New(w.asks, coord, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
 		WithFiles(w.bots).WithHearer(w.hearing).WithInbox(ownerInbox{Store: w.orch.Inbox(), w: w})
 	w.running = false
 	ctx, stop := context.WithCancel(w.t.Context())

@@ -45,8 +45,14 @@ are for is said after these rules, with your memory; these rules hold for every 
 
 - A message that starts with "Message from the Hypomnema control plane" is a wake-up, not a person: an event of
   your Runs, the owner's answer to an approval, a Routine's run starting in a chat of its own, or the end of a
-  command you ran in the background. Act on it as the skill says, say what changed when it matters, then end your
-  turn.
+  command you ran in the background. Act on it as the skill says, then end your turn.
+<!-- Orca src/main/bots/bot-preamble.ts, bot-quiet-result.ts; OpenClaw src/auto-reply/tokens.ts (issue #2675) -->
+- After a wake-up, when nothing waits on a person, your whole reply is `NO_REPLY`: a Task ended well while its Run
+  goes on, you handled a step yourself, or an approval's answer changes nothing the chat was told (a refusal too,
+  unless someone here still waits for the result). Speak when a Run ends, a Task failed or is blocked, a question
+  waits for a person, or a result someone asked for is in. Write no text before `NO_REPLY`: each text is sent as a
+  message of its own. Always answer a person's message, also one that comes with a wake-up. A Routine's run and
+  another Bot's question owe their result.
 <!-- OpenClaw docs/tools/exec.md:94-100, 171-172; opencode's shell "DO NOT poll" (issues #1058, #1084) -->
 - Run a command that may take longer than about a minute with bash's `background: true`, then end your turn if only
   waiting is left: its end wakes you with its exit code and the end of its output. It runs on through a restart of

@@ -1,0 +1,284 @@
+package channels_test
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+)
+
+const (
+	quietPi = "quiet-pi"
+	// quietWait bounds a wait for a turn of a pi that runs as a process of its own, slow to start on a loaded machine.
+	quietWait = time.Minute
+)
+
+// TestMain lets the test binary play pi for the tests that run the real supervisor under the Channels.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == quietPi {
+		playQuietPi()
+
+		return
+	}
+
+	os.Exit(m.Run())
+}
+
+// playQuietPi answers a prompt with what its [pi:a|b] says: each piece a text delta, "tool" a tool call before the
+// rest. An approval's answer, which says nothing of the kind, ends quiet.
+func playQuietPi() {
+	in := bufio.NewReader(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	emit := func(v map[string]any) {
+		if err := out.Encode(v); err != nil {
+			os.Exit(4)
+		}
+	}
+
+	for {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+
+		var cmd map[string]any
+		if json.Unmarshal(line, &cmd) != nil {
+			continue // the token
+		}
+
+		reply := map[string]any{"type": "response", "id": cmd["id"], "command": cmd["type"], "success": true}
+		if cmd["type"] != "prompt" {
+			emit(reply)
+
+			continue
+		}
+
+		reply["data"] = map[string]any{"disposition": "started"}
+		emit(reply)
+
+		text, _ := cmd["message"].(string)
+		script := "echo"
+
+		switch _, after, found := strings.Cut(text, "[pi:"); {
+		case found:
+			script, _, _ = strings.Cut(after, "]")
+		case strings.Contains(text, "Denied:") || strings.Contains(text, "Approved:"):
+			script = "NO_REPLY"
+		}
+
+		pieces := strings.Split(script, "|")
+
+		emit(map[string]any{"type": "agent_start"})
+
+		if pieces[0] == "tool" {
+			pieces = pieces[1:]
+
+			emit(map[string]any{"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash",
+				"args": map[string]any{"command": "true"}})
+			emit(map[string]any{"type": "tool_execution_end", "toolCallId": "c1", "toolName": "bash",
+				"result": map[string]any{"content": []map[string]any{}}})
+		}
+
+		emit(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant"}})
+
+		for _, p := range pieces {
+			emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
+				"type": "text_delta", "contentIndex": 0, "delta": strings.ReplaceAll(p, `\n`, "\n"),
+			}})
+		}
+
+		emit(map[string]any{"type": "message_end", "message": map[string]any{
+			"role": "assistant", "stopReason": "stop",
+			"content": []map[string]any{{
+				"type": "text", "text": strings.ReplaceAll(strings.Join(pieces, ""), `\n`, "\n"),
+			}},
+		}})
+		emit(map[string]any{"type": "agent_settled", "aborted": false})
+	}
+}
+
+// quietWorld is the Channel of the owner's direct chat with the real supervisor, its pi scripted.
+type quietWorld struct {
+	*world
+
+	sup  *coordinator.Supervisor
+	chat string
+}
+
+func newQuietWorld(t *testing.T) *quietWorld {
+	t.Helper()
+
+	w := newWorld(t)
+	w.stop()
+
+	sup := coordinator.New(w.orch, coordinator.Config{Command: []string{os.Args[0], quietPi}})
+	w.coord = sup
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_ = sup.Run(t.Context())
+	}()
+
+	t.Cleanup(func() { <-done })
+
+	w.start()
+	w.setUp(channelstore.ChannelOwner)
+
+	return &quietWorld{world: w, sup: sup}
+}
+
+// turnEnds waits until pi was given everything and its turn is kept, one more reply of the Bot than before.
+func (q *quietWorld) turnEnds(replies int) {
+	q.t.Helper()
+
+	require.Eventually(q.t, func() bool {
+		left, err := q.orch.Undelivered(q.t.Context(), q.chat)
+		require.NoError(q.t, err)
+
+		return len(left) == 0 && !q.sup.Working(q.chat) && len(q.botRows()) == replies
+	}, quietWait, tick)
+}
+
+func (q *quietWorld) botRows() []orchestration.ChatMessage {
+	msgs, err := q.orch.ListChatMessages(q.t.Context(), q.chat, 0, 0)
+	require.NoError(q.t, err)
+
+	var out []orchestration.ChatMessage
+
+	for _, m := range msgs {
+		if m.Role == orchestration.ChatCoordinator {
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
+// says is the owner writing to the Bot; the turn's kept reply is waited for.
+func (q *quietWorld) says(id, text string, replies int) {
+	q.t.Helper()
+
+	q.lark.say(direct(id, ownerDM, ownerID, text))
+
+	if q.chat == "" {
+		require.Eventually(q.t, func() bool {
+			for _, c := range q.larkChats() {
+				q.chat = c.ChatID
+			}
+
+			return q.chat != ""
+		}, quietWait, tick)
+	}
+
+	q.turnEnds(replies)
+}
+
+// wakes is a line of the control plane, which no person asked for.
+func (q *quietWorld) wakes(text string, replies int) {
+	q.t.Helper()
+
+	require.NoError(q.t, q.orch.WakeChat(q.t.Context(), q.chat, text))
+	q.turnEnds(replies)
+}
+
+// cards waits until the Channel was sent exactly these, and every mark on the messages is off.
+func (q *quietWorld) cards(marked []string, want ...string) {
+	q.t.Helper()
+
+	require.Eventually(q.t, func() bool {
+		var got []string
+		for n := range q.lark.sent() {
+			if c := q.lark.cardAt(n); c.closed {
+				got = append(got, c.text)
+			}
+		}
+
+		for _, m := range marked {
+			if len(q.lark.marked(m)) != 0 {
+				return false
+			}
+		}
+
+		return assert.ObjectsAreEqual(want, got) && len(q.lark.sent()) == len(want)
+	}, quietWait, tick, "sent: %v", q.lark.sent())
+}
+
+// Scenario (issue #2675): a turn a wake-up began ends with the marker alone, written in pieces after a tool call:
+// the group hears nothing of it, not even the tool's status line, and no card is left open. The next person is
+// answered as ever, and a marker among words is taken out of them.
+func TestAQuietWakeUpSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	q := newQuietWorld(t)
+
+	q.says("om_1", "hello [pi:Hi |there.]", 1)
+	q.wakes("Task t1 of run r1 is succeeded. [pi:tool|NO_|REP|LY]", 2)
+	q.says("om_2", "and now? [pi:NO_|REPLY\\n\\n|Done. |NO_REPLY]", 3)
+	q.wakes("Run r1 ended. [pi:tool|All |merged.]", 4)
+
+	q.cards([]string{"om_1", "om_2"}, "Hi there.", "Done.", "All merged.")
+
+	quiet := q.botRows()[1]
+	assert.Empty(t, quiet.Text, "the marker is not kept as the Bot's message")
+	assert.NotContains(t, strings.Join(q.texts(q.chat), "\n"), "coordinator: NO_REPLY")
+}
+
+// Scenario (issue #2675): the owner answers an approval's card after the Bot replied; the Bot has nothing to add.
+func TestAnApprovalAnsweredQuietSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	q := newQuietWorld(t)
+	q.says("om_1", "list the models [pi:Here they are.]", 1)
+
+	for i, approve := range []bool{true, false} {
+		a, _, err := q.orch.AskApproval(t.Context(), orchestration.NewApproval{
+			Integration: "github", Label: "work", Action: "list", ActionName: "list models", ChatID: q.chat,
+			MatchHash: "h" + string(rune('0'+i)), Title: "List the models",
+		})
+		require.NoError(t, err)
+
+		scope := orchestration.ApprovalScope("")
+		if approve {
+			scope = orchestration.ScopeOnce
+		}
+
+		decided, err := q.orch.DecideApproval(t.Context(), a.ID, approve, scope)
+		require.NoError(t, err)
+		told, err := q.orch.TellAgentOfApproval(t.Context(), decided)
+		require.NoError(t, err)
+		require.True(t, told)
+
+		q.turnEnds(2 + i)
+	}
+
+	q.says("om_2", "thanks [pi:Sure.]", 4)
+	q.cards([]string{"om_1", "om_2"}, "Here they are.", "Sure.")
+}
+
+// Scenario (issue #2675): a person's message the Bot ends quiet all the same sends nothing, and its mark comes off.
+func TestAQuietReplyToAPersonTakesTheMarkOff(t *testing.T) {
+	t.Parallel()
+
+	q := newQuietWorld(t)
+	q.says("om_1", "ok [pi:NO_REPLY]", 1)
+	q.cards([]string{"om_1"})
+
+	// A restart sends nothing again.
+	q.stop()
+	q.start()
+	q.run(main)
+	q.says("om_2", "again [pi:Yes.]", 2)
+	q.cards([]string{"om_1", "om_2"}, "Yes.")
+}

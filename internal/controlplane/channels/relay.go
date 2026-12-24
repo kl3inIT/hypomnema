@@ -188,6 +188,8 @@ type relay struct {
 	status  string
 	shown   string
 	updated time.Time
+	// unasked says the turn whose tool last started is one no person asked for.
+	unasked bool
 
 	mu sync.Mutex
 	// waiting are the person's messages that have no reply yet, with what
@@ -346,6 +348,7 @@ func (r *relay) frame(ctx context.Context, f coordinator.Frame) bool {
 		r.status = ""
 		if data["phase"] == "start" {
 			r.status = statusOf(data)
+			r.unasked = data["unasked"] == true
 		}
 
 		r.show(ctx, true)
@@ -389,6 +392,11 @@ func statusOf(data map[string]any) string {
 func (r *relay) show(ctx context.Context, now bool) {
 	written, _ := mediaOf(r.text.String())
 	body := cut(written, r.cn.caps.MaxText)
+
+	// A turn no person asked for may end with nothing to say: what a tool does opens no message for it (#2675).
+	if r.unasked && r.reply == nil && strings.TrimSpace(body) == "" {
+		return
+	}
 
 	switch {
 	case r.status != "" && strings.TrimSpace(body) != "":
@@ -521,6 +529,19 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 			}
 
 			r.finish(ctx, m.Text+r.artifacts(ctx, m.Seq))
+			r.settle(ctx, false)
+		case m.Role == orchestration.ChatCoordinator && coordinator.QuietReply(m.Text, m.Parts):
+			// The turn ended with nothing to say: nothing is sent, and nothing waits any more. A reply that showed
+			// only what a tool did ends as one with no answer. Text or a status held now is a later turn's, whose
+			// own kept message ends it.
+			if !r.markSent(ctx, m.Seq) {
+				return false
+			}
+
+			if ended = r.status == "" && strings.TrimSpace(r.text.String()) == ""; ended {
+				r.finish(ctx, "")
+			}
+
 			r.settle(ctx, false)
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
