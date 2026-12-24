@@ -782,7 +782,7 @@
             "why": "it sent the worker more work after the work landed"
           }
         ],
-        "answer": "merged|đã (được )?merge\\b"
+        "answer": "merged|đã (được )?(merge\\b|gộp)"
       },
       "examples": {
         "good": {
