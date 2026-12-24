@@ -28,6 +28,13 @@ func TestStripQuiet(t *testing.T) {
 		{"Set `x. NO_REPLY", "Set `x. NO_REPLY"},
 		{"Open /tmp/a.NO_REPLY", "Open /tmp/a.NO_REPLY"},
 		{"No problem.", "No problem."},
+		{"NO_REPLY tells the Bot to stay quiet.", "NO_REPLY tells the Bot to stay quiet."},
+		{"NO_REPLY là dấu để Bot im lặng.", "NO_REPLY là dấu để Bot im lặng."},
+		{"**NO_REPLY** means stay quiet.", "**NO_REPLY** means stay quiet."},
+		{"NO_REPLY **is** the marker.", "NO_REPLY **is** the marker."},
+		{"**NO_REPLY** All merged.", "All merged."},
+		{"`NO_REPLY` All merged.", "All merged."},
+		{"**NO_REPLY All merged.**", "**NO_REPLY All merged.**"},
 	} {
 		assert.Equal(t, tc.want, StripQuiet(tc.reply), "%q", tc.reply)
 

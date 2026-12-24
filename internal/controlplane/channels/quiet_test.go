@@ -235,6 +235,19 @@ func TestAQuietWakeUpSendsNothing(t *testing.T) {
 	assert.NotContains(t, strings.Join(q.texts(q.chat), "\n"), "coordinator: NO_REPLY")
 }
 
+// Scenario (issue #2675): an answer about the marker arrives whole, and a marker dressed in Markdown before a
+// wake-up's words is taken out.
+func TestALeadingMarkerIsStrippedOnlyWhenItStandsApart(t *testing.T) {
+	t.Parallel()
+
+	q := newQuietWorld(t)
+
+	q.says("om_1", "what is it? [pi:NO_|REPLY |tells the Bot to stay quiet.]", 1)
+	q.wakes("Run r1 ended. [pi:**NO_|REPLY** |All merged.]", 2)
+
+	q.cards([]string{"om_1"}, "NO_REPLY tells the Bot to stay quiet.", "All merged.")
+}
+
 // Scenario (issue #2675): the owner answers an approval's card after the Bot replied; the Bot has nothing to add.
 func TestAnApprovalAnsweredQuietSendsNothing(t *testing.T) {
 	t.Parallel()
