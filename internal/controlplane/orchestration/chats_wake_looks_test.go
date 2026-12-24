@@ -87,11 +87,11 @@ func TestWakeChatsCalledTwiceAtOnceWakesOnce(t *testing.T) {
 
 	looked.Add(2)
 
-	// Each caller's read pool holds its look at the events until the other has begun its own.
+	// Each caller's read pool holds what it read until the other has read too, so neither has written by then.
 	reader := func() *sql.DB {
 		var once sync.Once
 
-		db, err := sqlitetest.OpenObserved(t.Context(), sqlite.Config{Path: path}, func(query string) {
+		db, err := sqlitetest.OpenObservedRows(t.Context(), sqlite.Config{Path: path}, func(query string) {
 			if strings.Contains(query, "name: ChatRunEvents ") {
 				once.Do(func() {
 					looked.Done()
