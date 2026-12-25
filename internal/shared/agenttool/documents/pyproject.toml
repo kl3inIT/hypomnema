@@ -12,7 +12,7 @@ dependencies = [
   "openpyxl==3.1.5",
   "python-pptx==1.0.2",
   "reportlab==5.1.0",
-  "pypdf==6.21.4",
+  "pypdf==7.2.0",
   "pdfplumber==0.11.10",
   "pypdfium2==5.14.0",
 ]
