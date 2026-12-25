@@ -140,8 +140,8 @@ func WithRoleChainMax(n int) ServiceOption {
 }
 
 // WithSilentHandover sets the switch silent_handover (issue #2929), from the control plane's
-// HYPOMNEMA_SILENT_HANDOVER. It is off by default, and stays off until a cancel on a silent node and the docs of the
-// hand-over are in (parts 2 and 5 of the issue).
+// HYPOMNEMA_SILENT_HANDOVER. It is off by default; docs/internals/controlplane.md says what must be true before it is
+// turned on.
 func WithSilentHandover(on bool) ServiceOption {
 	return func(s *Service) { s.silent.on = on }
 }

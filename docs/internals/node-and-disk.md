@@ -257,8 +257,16 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **A lost worker is reported, never killed by the daemon.** When a Dispatch's shim is gone while live processes of its
   verified scope remain and its stop is not proven (#1705), the Supervisor says so with the scope's live count
   (`runner.Supervisor.WorkerLost`), the daemon puts it on the lease heartbeat (`nodeproto.DispatchHeartbeat.WorkerLost`),
-  and nothing ends, retries or kills; only a proven stop ends such a worker, by the scope emptying or the owner's
-  `kill-scope` (issue #2576, owner 2026-12-11; see [orchestration](orchestration.md) for the control plane's side).
+  and nothing ends, retries or kills; on the node only a proven stop ends that state, by the scope emptying or the
+  owner's `kill-scope` (issue #2576, owner 2026-12-11). The control plane may end its Dispatch without that proof
+  ([orchestration](orchestration.md)).
+- **A silent control plane releases permitted workers after 15 minutes** (`daemon/silence.go`, issue #2929). Each lease
+  beat's answer says whether the node may release that Dispatch's worker; nothing is permitted while the control plane's
+  switch is off. After 15 min (`SilenceLimit`) without an answer to a heartbeat, counted from when the last answered one
+  was sent, on the monotonic or the wall clock, whichever shows more, and afresh at the daemon's start, the node
+  releases the permitted workers and forgets their Dispatches, then says hello with what it still holds. That is
+  before the control plane's own 17 min, also when the control plane was the one that was away. A release, like the one
+  a hello asks for, does not prove that the worker stopped. Every other worker runs on, and that hello decides about it.
 
 ## What a Windows node cannot do
 

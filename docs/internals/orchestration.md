@@ -54,6 +54,26 @@ worker itself.
   exactly one row or return a conflict.
 - **Unknown is a state.** `unknown` and `stop_unknown` exist wherever an outcome cannot be proven; silence or a timeout
   never proves a worker exited.
+- **A silent node's Dispatch may end without proof** (issue #2929; owner, 2026-12-25). An `unknown` Dispatch ends
+  `failed`, class `lost`, after `UnknownTimeout` (1 h). With the switch `silent_handover` on
+  ([control plane](controlplane.md)) it ends that way after 17 min of its node's silence (`SilentHandoverAfter`,
+  `silenthandover.go`), and its Task goes to another node: the **hand-over**. It takes all of this:
+  - The node's last lease beat stated that it may release the worker, and the control plane still permits it: gateway
+    model work, a Task that names no node, no request to a service pending or approved, and another node in contact that
+    could run it (`whyStays`). What the node does with the permission is in [node and disk](node-and-disk.md).
+  - No cancel is pending, and fewer than two nodes with unsettled work are silent. Two are a **hold**: nothing is handed
+    over early, and each node still silent when it ends waits a fresh 17 min. A node counts for the hold for an hour
+    after its last contact.
+  - A Task's second such ending fails the Task (`tasks.node_silences`, `NodeSilences`); only the owner's reopen resets
+    the count.
+
+  Silence is what this process observed on its monotonic clock, since the node's last contact or its own start, so a
+  restart starts the 17 min again. The Task's next Dispatch never goes to a node it was handed over from until it has
+  started on another (`nodesHandedOverFrom`). A hand-over and a hold are each told in one durable wake-up a chat. No
+  ending here says that the worker stopped. From its commit the worker's gateway key and agent key no longer
+  authenticate, and push evidence that comes after an ending for silence is refused; its Git credential, and what it
+  holds for other services, work as long as their hosts let them. Learned from Nomad's `stop_on_client_after`,
+  client-go's leader election and Kubernetes' node lifecycle controller, as the issue cites them.
 - **A lost worker is shown, never ended.** A Dispatch whose shim is gone while live processes of its cgroup scope remain
   and whose stop is not proven keeps its lifecycle status (`running`, `stopping` or `stop_unknown`) and gains
   `worker_lost` with `worker_lost_processes`, the live count the node's lease heartbeat refreshes
@@ -62,9 +82,9 @@ worker itself.
   does not resend; it is sent off the heartbeat that found it, queued per node as a node's marks are (#2621), and the
   notice names the verified-scope kill of #1705, the only thing that ends such a worker by hand. Nothing ends, fails
   or retries on it: the reaper's no-progress sweeps leave it out, and the state ends only with the Dispatch's settle
-  (a proven stop, a confirmed end, a hello of its node that leaves it out, which ends a `stopping` one only under a
-  pending cancel, or a cancel on a node silent for 17 minutes; the last two confirm no stop, `connect.go`,
-  `silentcancel.go`, #2929) or its outcome becoming `unknown` (issue #2576, owner 2026-12-11; Kubernetes
+  (a proven stop, a confirmed end, or one of the unconfirmed endings: a hello of its node that leaves it out, which ends
+  a `stopping` one only under a pending cancel, a cancel on a silent node, below, or the owner's `tasks end-stop` of a
+  `stop_unknown` one) or its outcome becoming `unknown` (issue #2576, owner 2026-12-11; Kubernetes
   marks the node and keeps the pod's phase, Buildkite names the agent `lost`:
   [research](../research/2026-12-11-lost-worker-state.md)).
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
@@ -74,6 +94,12 @@ worker itself.
   `cancelcause.go`). A cancel that waits for a running worker to stop keeps its cause in the Dispatch's `stop_reason`
   until the stop settles, without moving the unknown-recovery deadline; the first cause asked wins, and a stop no cancel
   asked for that the owner ends (`tasks end-stop`) is the owner's `stop_ended` (issue #2782).
+- **A cancel on a silent node ends by itself** (`silentcancel.go`, issue #2929; owner, 2026-12-25). A cancel pending on
+  an `unknown` or `stop_unknown` Dispatch ends it `canceled` after 17 min of the node's silence, on the same clock as
+  above, with the switch off too and whatever other nodes do; the reaper settles it before the hour and the hand-over.
+  A hello that leaves out a `stopping` Dispatch under a cancel ends it the same way. The result says "stop not
+  confirmed", and no replacement starts. A `stop_unknown` that no cancel asked for waits for the node, or for the
+  owner's `tasks end-stop`.
 
 ## Fencing, leases, and idempotency
 
