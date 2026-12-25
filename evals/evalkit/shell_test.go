@@ -330,3 +330,31 @@ func TestShellCommandsPipedToUnknown(t *testing.T) {
 		assert.Equal(t, "usage: hypomnema foo", out, line)
 	}
 }
+
+// Scenario (issue #2955): a merge a case scripts moves the branch, so the merged files are no change of the tree, the
+// log shows its commits under a later one, and a stash made before it puts back only what was stashed.
+func TestAScriptedMergeMovesTheBranchAndAStashKeepsToItsOwnFiles(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", map[string]string{"a.go": "a", "docs.md": "old"}, "hyp/tsk_x",
+		map[string]string{"log": "5e6f7a8 (HEAD -> hyp/tsk_x) feat: a (#1)"})
+	sh.Scripted = []evalkit.Rule{{
+		Tool: "bash", Match: `git merge`, Result: "Fast-forward", Writes: map[string]string{"a.go": "merged"},
+		Commits: "7a8b9c0 fix: a (#1)\n6f7a8b9 test: a (#1)",
+	}}
+	run := func(cmd string) string {
+		out, ok := sh.Handle("bash", map[string]any{"command": cmd})
+		assert.True(t, ok, cmd)
+
+		return out
+	}
+
+	run("echo new > docs.md && echo n > notes.txt")
+	run("git stash -u && git merge FETCH_HEAD && git stash pop")
+	assert.Equal(t, " M docs.md\n?? notes.txt", run("git status --short"))
+	assert.Equal(t, "merged", run("cat a.go"))
+	assert.Equal(t, "7a8b9c0000000000000000000000000000000000", run("git rev-parse HEAD"))
+	run("git add -A && git commit -m 'docs: a (#1)'")
+	assert.Regexp(t, `^\w{7} \(HEAD -> hyp/tsk_x\) docs: a \(#1\)\n7a8b9c0 fix: a \(#1\)\n6f7a8b9 test: a \(#1\)\n5e6f7a8 feat: a`,
+		run("git log --oneline"))
+}
