@@ -263,7 +263,7 @@ func defaultTaskOf(branch string) string {
 func branchHasReviewableWork(ctx context.Context, q *store.Queries, branch string) (bool, error) {
 	return q.BranchHasReviewableWork(ctx, store.BranchHasReviewableWorkParams{
 		Branch: branch, DefaultTask: defaultTaskOf(branch), NodeSilent: summaryNodeSilent,
-		HandedOver: summarySilentHandover,
+		HandedOver: summarySilentHandover, SilentCancel: summarySilentCancel,
 	})
 }
 

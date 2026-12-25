@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
@@ -333,6 +334,44 @@ func TestTheCancelDeadlineAloneMakesReapWrite(t *testing.T) {
 	assert.Equal(t, 1, reap())
 	w.endedUnconfirmed(d, AddressOwner, CancelTaskAsked)
 	assert.Zero(t, reap())
+	assert.Len(t, log.queries, 2, "an idle pass asks for the cancels in one statement beside its look at all timers")
+}
+
+// The reaper asks for the pending cancels at every pass, and each hello for those being stopped, beside years of
+// history: both find their rows by an index.
+func TestTheSilentCancelsReadsUseTheirIndexes(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openMigrated(t)
+
+	for name, tt := range map[string]struct {
+		read func(q *store.Queries) error
+		uses string
+	}{
+		"ListUnknownUnderCancel": {read: func(q *store.Queries) error {
+			_, err := q.ListUnknownUnderCancel(ctx)
+
+			return err
+		}, uses: "SEARCH d USING INDEX dispatches_status (status=?)"},
+		"ListStoppingUnderCancelOfNode": {read: func(q *store.Queries) error {
+			_, err := q.ListStoppingUnderCancelOfNode(ctx, "node_1")
+
+			return err
+		}, uses: "SEARCH d USING INDEX dispatches_node_stopping (node_id=?)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := &queryRecorder{DB: db}
+			require.NoError(t, tt.read(store.New(rec)))
+			plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+			t.Log(plan)
+			assert.NotContains(t, plan, "SCAN", plan)
+			assert.Contains(t, plan, tt.uses, plan)
+			assert.Contains(t, plan, "SEARCH t USING INDEX sqlite_autoindex_tasks_1 (id=?)", plan)
+		})
+	}
 }
 
 // Scenario: with the switch on, a silent node's Dispatch that may be handed over has its Task canceled. The cancel

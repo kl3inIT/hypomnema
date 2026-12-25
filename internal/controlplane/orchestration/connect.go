@@ -134,7 +134,9 @@ func (s *Service) NodeConnect(ctx context.Context, nodeID string, h Hello, claim
 // local_process_missing_after_daemon_reconnect). A held Dispatch the node
 // does not claim is one whose accept or final report is still queued in its
 // outbox; that report settles it. The settlement is not first-hand, so the
-// Conversation is closed; a cancel that was asked for cancels the Task.
+// Conversation is closed; a cancel that was asked for cancels the Task. One
+// being stopped is passed over, unless a cancel of its Task is pending: that one
+// ends canceled, its stop not confirmed (issue #2929).
 func (s *Service) settleMissing(ctx context.Context, q *store.Queries, now int64, nodeID string, held []string,
 	claims []Claim,
 ) error {
@@ -159,6 +161,21 @@ func (s *Service) settleMissing(ctx context.Context, q *store.Queries, now int64
 
 		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
 			&Result{Summary: summaryMissingAfterReconnect}, nil, false); err != nil {
+			return err
+		}
+	}
+
+	stopping, err := q.ListStoppingUnderCancelOfNode(ctx, nodeID)
+	if err != nil {
+		return fmt.Errorf("listing the canceled dispatches node %s stops: %w", nodeID, err)
+	}
+
+	for _, d := range stopping {
+		if holds[d.ID] {
+			continue
+		}
+
+		if err := s.settleUnconfirmed(ctx, q, now, d, summaryMissingCanceled); err != nil {
 			return err
 		}
 	}

@@ -1689,14 +1689,15 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 
 // Reap applies the timers: queued Dispatches expire, lost leases make the
 // outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown or
-// no-progress zombie Dispatches are settled as lost, and stalled or overlong
+// no-progress zombie Dispatches are settled as lost, cancels on nodes silent too
+// long end (silentcancel.go), and stalled or overlong
 // Dispatches and unavailable nodes are escalated. It also drops ended
 // cooldowns, and with the switch silent_handover on it hands over the work of silent nodes (silenthandover.go). One
 // transaction, skipped when ReadDB shows no work due. What is
 // only kept for a time is Housekeep's.
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{
-		Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Lost: []string{},
+		Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Lost: []string{}, Canceled: []string{},
 		Escalations: []Escalation{},
 	}
 
@@ -1710,7 +1711,12 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return Reaped{}, fmt.Errorf("reaping: checking the silent nodes: %w", err)
 	}
 
-	if !work && !silent.work() {
+	cancels, err := s.dueSilentCancels(ctx, s.read())
+	if err != nil {
+		return Reaped{}, fmt.Errorf("reaping: checking the cancels on silent nodes: %w", err)
+	}
+
+	if !work && !silent.work() && len(cancels) == 0 {
 		return out, nil
 	}
 
@@ -1720,6 +1726,11 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		}
 
 		if err := reapLeases(ctx, q, now, &out); err != nil {
+			return err
+		}
+
+		// Before the hour and the hand-over: a cancel wins over both.
+		if err := s.reapSilentCancels(ctx, q, now, &out); err != nil {
 			return err
 		}
 
@@ -1994,16 +2005,22 @@ func unknownTimeoutSummary(ctx context.Context, q *store.Queries, now int64, d s
 }
 
 // endedByNodeSilence reports whether the control plane ended the Dispatch because its node was silent (issue #2929),
-// read from its result. Only the control plane settles a Dispatch as lost, so no worker's summary passes for one.
+// read from its result. Only the control plane settles a Dispatch as lost, or as canceled with a result, so no worker's
+// summary passes for one.
 // BranchHasReviewableWork reads the same reason: a push refused for it must not lose its review.
 func endedByNodeSilence(d store.Dispatch) (bool, error) {
-	if FailureClass(d.FailureClass.String) != FailureLost || !d.Result.Valid {
+	canceled := DispatchStatus(d.Status) == DispatchCanceled
+	if (FailureClass(d.FailureClass.String) != FailureLost && !canceled) || !d.Result.Valid {
 		return false, nil
 	}
 
 	var r Result
 	if err := json.Unmarshal([]byte(d.Result.String), &r); err != nil {
 		return false, fmt.Errorf("decoding the result of %s: %w", d.ID, err)
+	}
+
+	if canceled {
+		return r.Summary == summarySilentCancel, nil
 	}
 
 	return r.Summary == summaryNodeSilent || r.Summary == summarySilentHandover, nil

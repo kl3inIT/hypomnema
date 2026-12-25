@@ -473,5 +473,7 @@ type Reaped struct {
 	Unknown     []string
 	StopUnknown []string
 	Lost        []string
+	// Canceled ended by a cancel's deadline on a silent node, their stop not confirmed.
+	Canceled    []string
 	Escalations []Escalation
 }
