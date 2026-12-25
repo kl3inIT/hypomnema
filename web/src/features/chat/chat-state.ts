@@ -364,8 +364,9 @@ function foldOf(item: ChatItem, quiet: boolean): Fold | undefined {
 }
 
 // foldQuiet folds each stretch of wake-ups and quiet turns into one item, up to its last quiet reply (issue #2675),
-// as Orca's turn fold hides a turn's work and leaves what outlives it in sight (native-chat-turn-fold.ts). A wake-up
-// that stays in sight is drawn after the line of the turns around it, and ends the stretch at the next quiet reply.
+// as Orca's turn fold hides a turn's work and leaves what outlives it in sight (native-chat-turn-fold.ts). With every
+// line opened, what is drawn is in the order it was kept: a line does not reach across a wake-up that stays in sight,
+// so it holds the first unbroken run of the rest, and such a wake-up ends the stretch at the next quiet reply.
 // ends gives the quiet reply that ended an item's turn, and marks the places in items where a quiet turn ended.
 //
 // A wake-up may be kept long before its own turn: one whose turn did not end in the stretch it stands in is apart,
@@ -386,20 +387,25 @@ function foldQuiet(
 
   const flush = () => {
     const ended = run.slice(0, Math.max(marked, 0))
-    const held = ended.filter((e) => e.fold === "sight").map((e) => e.item)
-    const folded = ended.filter((e) => e.fold !== "sight").map((e) => e.item)
     if (marked >= 0) {
+      let from = 0
+      while (ended[from]?.fold === "sight") from++
+      let to = from
+      while (to < ended.length && ended[to]!.fold !== "sight") to++
+      const folded = ended.slice(from, to).map((e) => e.item)
       strays.push(...folded.filter((i) => !replies.includes(ends.get(i)!)))
       const updates = folded.filter((i) => i.kind === "wake").length
-      const line: ChatItem = { kind: "quiet", key: "", updates, replies, items: folded }
       // A turn that left a card says nothing more (Orca bot-quiet-result.ts quietBotSaysNothingToReport).
       // At the top of what is read, the wake-up of this turn may be on the page before.
       const acted =
-        held.length > 0 ||
+        ended.some((e) => e.fold === "sight") ||
         (earlier && out.length === 0) ||
         ["activity", "artifact", "routine-setup", "setup-change"].includes(out.at(-1)?.kind ?? "")
-      if (updates > 0) out.push(line, ...held)
-      else out.push(...held, ...(folded.length > 0 || !acted ? [line] : []))
+      out.push(...ended.slice(0, from).map((e) => e.item))
+      if (folded.length > 0 || !acted) {
+        out.push({ kind: "quiet", key: "", updates, replies, items: folded })
+      }
+      out.push(...ended.slice(to).map((e) => e.item))
     }
     out.push(...run.slice(ended.length).map((e) => e.item))
     run = []

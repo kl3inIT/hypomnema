@@ -47,7 +47,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
   The web client folds wake-ups and quiet turns into one line (`chat-state.ts` `foldQuiet`). A wake-up belongs to
   the first turn that ends after its `delivered_at`, not to the next reply in the chat, as it may arrive while an
   earlier turn runs; the stream never sends it again, so the client reads the page again (`unread`).
-  A wake-up is counted only in the line where that turn ended, else it is a card where it stands. The React key of a
+  A wake-up is counted only in the line where that turn ended, else it is a card where it stands. With every line
+  opened, the chat is drawn in the order its rows were kept: a line does not reach across a card that stays in sight,
+  and what its turn kept after that card is drawn unfolded. The React key of a
   line, and of a group of work, is remembered by member, not computed (`keepKeys`): older pages and live turns grow,
   split and join them, and what was drawn keeps its key; of a split, the newest part.
 - **Live masking.** `secretmask.Masker` redacts agent-read vault values in live streaming frames as well as persisted

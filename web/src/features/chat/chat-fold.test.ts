@@ -77,6 +77,16 @@ describe("wake-ups and quiet turns", () => {
     expect(drawn(view)).toEqual([{ 1: ["wake"] }, "wake", "reply"])
   })
 
+  // A Task ends while the Bot works on the turn before (review of #2952): nothing is drawn above an older row.
+  test("a wake-up kept between a quiet turn's work stands where it was kept", () => {
+    const rows = [wake(), tool(), wake({}, 3), tool(), quiet()]
+
+    expect(drawn(history(rows))).toEqual([{ 1: ["wake", "activity"] }, "wake", "activity"])
+    expect(drawn(history([...rows, quiet()]))).toEqual([
+      { 2: ["wake", "activity", "wake", "activity"] },
+    ])
+  })
+
   test("a wake-up that came during a quiet turn and waits for its own stays in sight", () => {
     expect(drawn(history([wake(), pending(), quiet()]))).toEqual([{ 1: ["wake"] }, "wake"])
   })
@@ -89,7 +99,14 @@ describe("wake-ups and quiet turns", () => {
   ] as const)("a $event $status card stays in sight", (event) => {
     const view = history([wake(), wake(event), tool(), quiet()])
 
-    expect(drawn(view)).toEqual([{ 1: ["wake", "activity"] }, "wake"])
+    // The work was kept after the card, so it is not in the line above it.
+    expect(drawn(view)).toEqual([{ 1: ["wake"] }, "wake", "activity"])
+  })
+
+  test("a turn's work after its failed Task's card folds below the card", () => {
+    const view = history([wake({ status: "failed" }), tool(), quiet()])
+
+    expect(drawn(view)).toEqual(["wake", { 0: ["activity"] }])
   })
 
   test.each<[string, () => ChatMessage, string]>([
