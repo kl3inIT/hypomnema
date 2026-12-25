@@ -224,7 +224,7 @@ SET status = @to_status, unknown_cause = @unknown_cause, lease_expires_at = NULL
 WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 
 -- name: SettleDispatch :execrows
--- A settled Dispatch's stop is proven or its end confirmed: a lost worker's state ends with it (issue #2576).
+-- A lost worker's state ends with its Dispatch, whether its stop was confirmed or not (issues #2576, #2929).
 UPDATE dispatches
 SET updated_at = @now, status = @to_status, failure_class = @failure_class, unknown_cause = NULL,
     result = @result, resets_at = @resets_at, lease_expires_at = NULL, settled_at = @now,

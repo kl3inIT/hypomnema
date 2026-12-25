@@ -137,22 +137,26 @@ type silentRig struct {
 	// serving counts the requests the control plane is answering, the node's connection among them.
 	serving atomic.Int64
 	restart func()
-	svc     *orchestration.Service
-	handler atomic.Pointer[http.ServeMux]
-	count   func(query string, args ...any) int
-	line    *line
-	url     string
-	state   *statedb.DB
-	runner  *fakeRunner
-	ticks   chan time.Time
-	node    string
-	other   string
-	run     orchestration.Run
+	// handover is the switch silent_handover of the control plane that restart starts.
+	handover bool
+	svc      *orchestration.Service
+	handler  atomic.Pointer[http.ServeMux]
+	count    func(query string, args ...any) int
+	line     *line
+	url      string
+	state    *statedb.DB
+	runner   *fakeRunner
+	ticks    chan time.Time
+	node     string
+	other    string
+	run      orchestration.Run
 	// pushes numbers the reports of moreBeats.
 	pushes int
 }
 
-func newSilentRig(t *testing.T) *silentRig {
+func newSilentRig(t *testing.T) *silentRig { return newSilentRigWith(t, true) }
+
+func newSilentRigWith(t *testing.T, handover bool) *silentRig {
 	t.Helper()
 
 	ctx := t.Context()
@@ -164,7 +168,7 @@ func newSilentRig(t *testing.T) *silentRig {
 	start := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
 	r := &silentRig{
 		t: t, clock: &testClock{now: start}, nodeClock: &testClock{now: start},
-		runner: newFakeRunner(), ticks: make(chan time.Time),
+		runner: newFakeRunner(), ticks: make(chan time.Time), handover: handover,
 		count: func(query string, args ...any) (n int) {
 			require.NoError(t, db.QueryRowContext(ctx, query, args...).Scan(&n))
 
@@ -172,7 +176,7 @@ func newSilentRig(t *testing.T) *silentRig {
 		},
 	}
 	r.restart = func() {
-		r.svc = orchestration.New(db, r.clock, platform.NewID, orchestration.WithSilentHandover(true))
+		r.svc = orchestration.New(db, r.clock, platform.NewID, orchestration.WithSilentHandover(r.handover))
 		gateway := modelgateway.New(db, r.clock, platform.NewID, fakeGatewayProvider("http://127.0.0.1:0"),
 			func(context.Context, string) (string, error) { return "", nil })
 		_, err := gateway.ApplyModel(ctx, "name: "+workerModel+"\ntargets: [{provider: fake, model: fake-upstream}]\n")

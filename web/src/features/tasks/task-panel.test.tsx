@@ -149,6 +149,9 @@ test("a lost worker's Task says its stop is not proven and how to kill its scope
   expect(await screen.findByRole("heading", { name: "Worker lost, stop not proven" })).toBeVisible()
   expect(screen.getByText("Worker lost, stop not proven", { selector: "span" })).toBeVisible()
   expect(screen.getByText(/9324 processes are still alive/)).toBeVisible()
+  expect(
+    screen.getByText(/once its node has been silent for 17 minutes or reconnects without it/),
+  ).toBeVisible()
   expect(screen.getByText("hypomnema-node cleanup kill-scope --yes dsp_1")).toBeVisible()
   expect(screen.queryByText("Working")).toBeNull()
 })
@@ -169,6 +172,34 @@ test("a Task asked to stop says so in its panel instead of offering Cancel Task"
 
   expect(await screen.findByText("Stopping · 4s")).toBeVisible()
   expect(screen.queryByRole("button", { name: "Cancel Task" })).toBeNull()
+})
+
+// Scenario (issue #2929): the cancel ended on a silent node. The panel says that the stop was not confirmed, in its chip
+// and its result; a cancel whose stop was confirmed says Canceled alone.
+test("a cancel that ended without a confirmed stop says so", async () => {
+  const summary =
+    "Canceled, stop not confirmed: the node stayed silent, and its worker may still run (node_silence_cancel)."
+  show(
+    task({
+      status: "canceled",
+      cancel_requested_at: "2026-11-17T10:03:08Z",
+      latest_dispatch: {
+        ...activeDispatch,
+        status: "canceled",
+        result: { summary, evidence: [] },
+      },
+    }),
+  )
+
+  expect(await screen.findByText("Canceled, stop not confirmed")).toBeVisible()
+  expect(screen.getByText(summary)).toBeVisible()
+})
+
+test("a cancel whose stop was confirmed says Canceled", async () => {
+  show(task({ status: "canceled", latest_dispatch: { ...activeDispatch, status: "canceled" } }))
+
+  expect(await screen.findByText("Canceled")).toBeVisible()
+  expect(screen.queryByText(/not confirmed/)).toBeNull()
 })
 
 // Scenario (issue #2287): a Task whose last worker's node read its scope's memory peak and CPU time shows them under
