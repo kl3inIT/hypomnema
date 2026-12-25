@@ -24,7 +24,7 @@ SELECT EXISTS (
            OR (t.id = CAST(?2 AS TEXT) AND t.push_branch IS NULL))
       AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
       AND d.started_at IS NOT NULL AND d.failure_class = 'lost'
-      AND json_extract(d.result, '$.summary') = CAST(?3 AS TEXT)
+      AND json_extract(d.result, '$.summary') IN (CAST(?3 AS TEXT), CAST(?4 AS TEXT))
 ) AS reviewable
 `
 
@@ -32,14 +32,20 @@ type BranchHasReviewableWorkParams struct {
 	Branch      string
 	DefaultTask string
 	NodeSilent  string
+	HandedOver  string
 }
 
 // Whether a Task that is not quick, and not a reviewer, reported publishing a head to branch: its work needs a
 // review, which a quick Task that continued it does not waive (issue #1977). A Dispatch its node's silence ended
-// (@node_silent is that result's summary) counts too: its late push evidence is refused, so what it pushed is not
-// known (issue #2929). @default_task is the Task whose own branch this is, or ”.
+// (@node_silent is that result's summary at the hour, @handed_over at the hand-over) counts too: its late push
+// evidence is refused, so what it pushed is not known (issue #2929). @default_task is the Task whose own branch this is, or ”.
 func (q *Queries) BranchHasReviewableWork(ctx context.Context, arg BranchHasReviewableWorkParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, branchHasReviewableWork, arg.Branch, arg.DefaultTask, arg.NodeSilent)
+	row := q.db.QueryRowContext(ctx, branchHasReviewableWork,
+		arg.Branch,
+		arg.DefaultTask,
+		arg.NodeSilent,
+		arg.HandedOver,
+	)
 	var reviewable bool
 	err := row.Scan(&reviewable)
 	return reviewable, err
@@ -459,7 +465,7 @@ func (q *Queries) ReviewTaskOfPublishedHead(ctx context.Context, arg ReviewTaskO
 }
 
 const taskThatPushed = `-- name: TaskThatPushed :one
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM tasks t
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts, t.node_silences FROM tasks t
     JOIN dispatches d ON d.task_id = t.id
     JOIN dispatch_effects e ON e.dispatch_id = d.id
 WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(?1 AS TEXT) AND e.payload = CAST(?2 AS TEXT)
@@ -507,6 +513,7 @@ func (q *Queries) TaskThatPushed(ctx context.Context, arg TaskThatPushedParams) 
 		&i.ForkReview,
 		&i.Title,
 		&i.Attempts,
+		&i.NodeSilences,
 	)
 	return i, err
 }

@@ -149,6 +149,10 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 		return Approval{}, false, fmt.Errorf("encoding the request shown to the owner: %w", err)
 	}
 
+	// A worker that waits for the owner is not released; no beat after this commit says that it may be (issue #2929).
+	withdrawn := func() {}
+	defer func() { withdrawn() }()
+
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		taskID, runID, err := runOfDispatch(ctx, q, n.DispatchID)
 		if err != nil {
@@ -162,6 +166,11 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 
 		if granted, err = standingGrant(ctx, q, n, runID, routineID); err != nil || granted {
 			return err
+		}
+
+		// From here on a request of this worker is pending or approved, whether the Approval is new or shared.
+		if n.DispatchID != "" {
+			withdrawn = s.silent.withdraw(n.DispatchID)
 		}
 
 		same, err := q.ListApprovalsByMatch(ctx, store.ListApprovalsByMatchParams{
@@ -187,12 +196,20 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 				}
 
 				if used == 1 {
+					if err := shareApproval(ctx, q, row, taskID); err != nil {
+						return err
+					}
+
 					granted = true
 					approval, err = approvalFromRow(row)
 
 					return err
 				}
 			case row.Status == string(ApprovalPending):
+				if err := shareApproval(ctx, q, row, taskID); err != nil {
+					return err
+				}
+
 				approval, err = approvalFromRow(row)
 
 				return err
@@ -243,6 +260,19 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 	}
 
 	return approval, granted, nil
+}
+
+// shareApproval records that a Task asked for the request of an Approval that names another Task of its Run.
+func shareApproval(ctx context.Context, q *store.Queries, row store.Approval, taskID string) error {
+	if taskID == "" || row.TaskID.String == taskID {
+		return nil
+	}
+
+	if err := q.ShareApproval(ctx, store.ShareApprovalParams{ApprovalID: row.ID, TaskID: taskID}); err != nil {
+		return fmt.Errorf("sharing approval %s with task %s: %w", row.ID, taskID, err)
+	}
+
+	return nil
 }
 
 // resumeRunOf lets a Routine's run go on once nothing it asked is open.
@@ -471,6 +501,10 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 
 	var out Approval
 
+	// Nor is any worker of a Run once a request is approved for the rest of it (issue #2929).
+	withdrawn := func() {}
+	defer func() { withdrawn() }()
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		row, err := q.GetApproval(ctx, id)
 		if err != nil {
@@ -492,6 +526,10 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 			return fmt.Errorf("%w: approval %s was not asked in a routine's run", ErrInvalid, id)
 		case standing == 0 && stored.String == string(ScopeSession) && !row.RunID.Valid && !row.ChatID.Valid:
 			return fmt.Errorf("%w: approval %s has no Run or chat to approve for", ErrInvalid, id)
+		}
+
+		if stored.String == string(ScopeSession) && row.RunID.Valid {
+			withdrawn = s.silent.withdraw(row.RunID.String)
 		}
 
 		if _, err := q.DecideApproval(ctx, store.DecideApprovalParams{

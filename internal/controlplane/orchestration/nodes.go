@@ -699,6 +699,8 @@ func (s *Service) NodeHello(ctx context.Context, nodeID string, h Hello) error {
 
 // nodeHello is NodeHello that says whether the hello found the node's machine rebooted (saveBootID).
 func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, error) {
+	s.silent.hear(nodeID)
+
 	for _, r := range h.Runtimes {
 		if r.Runtime == "" {
 			return false, fmt.Errorf("%w: a runtime needs a name", ErrInvalid)
@@ -820,6 +822,8 @@ func (s *Service) NodeRuntimes(ctx context.Context, nodeID string, runtimes []Ru
 // NodeHeartbeat records that the node is still there. Every node call about
 // a Dispatch counts as one too.
 func (s *Service) NodeHeartbeat(ctx context.Context, nodeID string) error {
+	s.silent.hear(nodeID)
+
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.GetNode(ctx, nodeID)
 		if err != nil {

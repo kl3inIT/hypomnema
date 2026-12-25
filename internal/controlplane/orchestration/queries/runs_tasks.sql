@@ -176,6 +176,14 @@ UPDATE tasks SET not_before = @not_before, updated_at = @now WHERE id = @id;
 -- name: RequestTaskCancel :exec
 UPDATE tasks SET cancel_requested_at = coalesce(cancel_requested_at, @now), updated_at = @now WHERE id = @id;
 
+-- name: RecordTaskNodeSilence :one
+-- A Dispatch of the Task ended early because its node was silent (issue #2929).
+UPDATE tasks SET node_silences = node_silences + 1 WHERE id = @id
+RETURNING node_silences;
+
+-- name: ResetTaskNodeSilences :exec
+UPDATE tasks SET node_silences = 0 WHERE id = @id;
+
 -- name: ResetTaskFailures :exec
 UPDATE tasks SET failure_count = 0, attempts = 0, not_before = NULL, updated_at = @now WHERE id = @id;
 

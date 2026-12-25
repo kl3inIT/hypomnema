@@ -817,6 +817,8 @@ func startBackgroundLoops(
 	bg.GoFatal(ctx, "scheduler", d.svc.Loop)
 	// What is only kept for a time goes in a loop of its own, whose failure does not stop the server (issue #2921).
 	bg.Go(ctx, "housekeeping", func(c context.Context) { d.svc.HousekeepLoop(c, d.logger) })
+	// Which workers a silent node may release (issue #2929); it returns at once while HYPOMNEMA_SILENT_HANDOVER is off.
+	bg.Go(ctx, "release_permissions", func(c context.Context) { d.svc.PermitReleasesLoop(c, d.logger) })
 	bg.Go(ctx, "videos", d.media.videoSvc.Run)
 	// The videos asked of a provider are followed until they end (issue #2474).
 	bg.Go(ctx, "video_generations", d.media.videoGen.Run)
