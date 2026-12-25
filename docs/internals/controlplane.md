@@ -26,8 +26,21 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
 - **Role chain length is a setting.** `HYPOMNEMA_ROLE_CHAIN_MAX` (2 to 20, default 10) bounds how many entries
   `roles routing-apply` takes for one role and Task kind ([role routing](../role-routing.md)).
 - **The hand-over of a silent node's work is a setting, off.** `HYPOMNEMA_SILENT_HANDOVER` (`off`, the default, or `on`)
-  lets the work of a node silent for 17 minutes go to another node (`orchestration/silenthandover.go`). Leave it off
-  until part 5 (the docs of what a hand-over does not prove) of issue #2929 is in.
+  lets the work of a node silent for 17 minutes go to another node, without proof that the old worker stopped
+  ([orchestration](orchestration.md)); only the owner decides to turn it on (issue #2929). It is read when the control
+  plane starts.
+  - **Before turning it on**: no Dispatch from before migration `00321` (#2962) may still be unsettled. That migration
+    left the table `approval_tasks` empty, so a Task that shared another Task's approval before it is not known to share
+    it, and its worker could be released too early. A node older than #2957 states nothing and keeps the hour. With the
+    switch on, a control plane away for more than 15 minutes also costs the permitted workers: their nodes release them
+    ([node and disk](node-and-disk.md)).
+  - **Turning it off**: set `off` and restart the control plane. No early ending follows, and each node that beats is
+    told to drop its permissions; one out of contact keeps its last ones and may still release those workers. Tasks
+    already handed over still keep off the node they left.
+  - **Before a rollback to an executable older than #2962**: turn it off with the present one, then let each Task handed
+    over start on another node, since the older one does not keep it off the node it left. Then look at the branches of
+    Tasks with a Dispatch whose result ends in `(node_silence_handover)` or `(node_silence_cancel)`: the older review
+    gate does not know these reasons, so a quick Task that continues such a branch can pass without the review it needs.
 - **Contract-first client API.** `api/openapi.yaml` is the source of truth for `clientapi` (`oapi-codegen`),
   `clientcli`, and `web/` (`@hey-api/openapi-ts`). Every owner/coordinator operation added to the client API gets a
   `hypomnema` CLI command in the same change.

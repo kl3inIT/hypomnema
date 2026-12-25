@@ -197,7 +197,8 @@ func tasksCancel(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, t, func() {
 		if t.CancelRequestedAt != nil && t.Status != openapi.TaskStatusCanceled {
-			e.printf("task %s: the worker is being stopped; it is canceled once the stop is confirmed\n", t.Id)
+			e.printf("task %s: the worker is asked to stop; the task is canceled once the stop is confirmed, or "+
+				"unconfirmed once its node was silent for 17 minutes or came back without the worker\n", t.Id)
 
 			return
 		}
@@ -673,7 +674,7 @@ func tasksCommands() []command {
 		},
 		{
 			name: "tasks cancel", args: "<task_id>", min: 1, max: 1,
-			summary: "cancel a Task; a running worker is stopped first", flags: jsonFlag, run: tasksCancel,
+			summary: "cancel a Task; a running worker is asked to stop first", flags: jsonFlag, run: tasksCancel,
 		},
 		{
 			name: "tasks end-stop", args: "<task_id>", min: 1, max: 1,

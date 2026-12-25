@@ -1517,7 +1517,7 @@ WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
 ORDER BY progress_at
 `
 
-// A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
+// A lost worker makes no progress while its processes live on, and is not ended for that (issue #2576).
 func (q *Queries) ListZombieNoProgress(ctx context.Context, progressBefore int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listZombieNoProgress, progressBefore)
 	if err != nil {

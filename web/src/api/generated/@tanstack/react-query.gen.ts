@@ -351,7 +351,9 @@ export const getTaskOptions = (options: Options<GetTaskData>) => queryOptions<Ge
 });
 
 /**
- * Cancel a Task; a running worker is stopped first
+ * Cancel a Task; a running worker is asked to stop first
+ *
+ * The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
  */
 export const cancelTaskMutation = (options?: Partial<Options<CancelTaskData>>): UseMutationOptions<CancelTaskResponse, CancelTaskError, Options<CancelTaskData>> => {
   const mutationOptions: UseMutationOptions<CancelTaskResponse, CancelTaskError, Options<CancelTaskData>> = {
