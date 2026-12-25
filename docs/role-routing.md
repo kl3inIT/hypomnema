@@ -4,7 +4,8 @@ The [default mapping](../internal/controlplane/orchestration/profilestore/role_r
 entries for a worker role and Task kind. `hypomnema roles routing` prints the effective YAML. The owner can
 replace it with `hypomnema roles routing-apply <file>`: every entry is validated against the provider's model
 catalog before the whole mapping is stored. The built-in mapping can refer to models that a server has not yet
-discovered; an unavailable model is reported on the Task, not silently substituted.
+discovered; an unavailable model is reported on the Task, not silently substituted. In the web client, "Edit routing"
+on a role-routed agent's page edits the same YAML, checked the same way.
 
 The shipped mapping is the owner's own routing (issue #2440), so a new deployment starts from it. Tests pin
 their scenarios to `profilestore/testdata/role_routing.yaml` in `TestMain` instead of the shipped file.
@@ -80,6 +81,10 @@ a role: its worker may write and publish on every model of that chain, where a r
 `reviewer` is read-only. Until 2026-11-28 a profile's fallbacks named backup profiles; the migration gave each
 version those profiles' models that the version's runtime can run, and nothing to a version with no model of its
 own.
+
+A Task that names its own model runs it first, then goes down its role's chain, or its profile's, when that model
+cannot be used; it shows which model it left and why. A Task that names only its runtime stays on that runtime (issue
+#2895; owner, 2026-12-23).
 
 ## Owner-confirmed cutover
 

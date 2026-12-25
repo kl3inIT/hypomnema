@@ -384,12 +384,7 @@ func (s *Server) PutGatewayModel(ctx context.Context, req openapi.PutGatewayMode
 		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
 	}
 
-	targets := make([]modelgateway.Target, 0, len(req.Body.Targets))
-	for _, t := range req.Body.Targets {
-		targets = append(targets, modelgateway.Target{Provider: t.Provider, UpstreamModel: t.UpstreamModel})
-	}
-
-	m, err := s.gatewayModels.SetTargets(ctx, req.Model, targets)
+	m, err := s.gatewayModels.SetTargets(ctx, req.Model, gatewayTargets(req.Body.Targets))
 	if err != nil {
 		return nil, gatewayKeyError(err)
 	}
@@ -400,6 +395,35 @@ func (s *Server) PutGatewayModel(ctx context.Context, req openapi.PutGatewayMode
 	}
 
 	return openapi.PutGatewayModel200JSONResponse(toGatewayModel(m, resolved)), nil
+}
+
+// CreateGatewayModel makes a combo under a name the gateway's table does not hold (issue #2923).
+func (s *Server) CreateGatewayModel(ctx context.Context, req openapi.CreateGatewayModelRequestObject,
+) (openapi.CreateGatewayModelResponseObject, error) {
+	if s.gatewayModels == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	m, err := s.gatewayModels.CreateTargets(ctx, req.Body.Name, gatewayTargets(req.Body.Targets))
+	if err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	resolved, err := s.gatewayModels.Resolve(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.CreateGatewayModel201JSONResponse(toGatewayModel(m, resolved)), nil
+}
+
+func gatewayTargets(in []openapi.GatewayModelTarget) []modelgateway.Target {
+	targets := make([]modelgateway.Target, 0, len(in))
+	for _, t := range in {
+		targets = append(targets, modelgateway.Target{Provider: t.Provider, UpstreamModel: t.UpstreamModel})
+	}
+
+	return targets
 }
 
 // DeleteGatewayModel stops serving a model of the gateway's table (issue #2868).

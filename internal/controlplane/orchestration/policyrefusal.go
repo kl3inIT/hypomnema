@@ -72,6 +72,13 @@ func refusalBlocks(ctx context.Context, q *store.Queries, now int64, d store.Dis
 		return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
 	}
 
+	// Nobody unblocks an automatic review, and a blocked one would keep its place (issue #2930).
+	if outside, err := isOutsideReview(ctx, q, d.TaskID); err != nil {
+		return err
+	} else if outside {
+		return failTask(ctx, q, now, d.TaskID, "The provider refused the review for its safety policy.")
+	}
+
 	_, e, err := moveTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedPolicyRefusal, "")
 	if err != nil {
 		return err
@@ -137,7 +144,7 @@ func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch)
 	if err != nil {
 		return false, notFound(err, "task", d.TaskID)
 	}
-	if task.Runtime.Valid || task.Model.Valid || task.Attempts >= MaxTaskAttempts {
+	if strictRuntime(task) || task.Attempts >= MaxTaskAttempts {
 		return false, nil
 	}
 
@@ -167,12 +174,12 @@ func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch)
 }
 
 // resolveRefusalFallback resolves the next entry in current after at whose vendor is identified and has not refused
-// this Task (issue #1917). It returns ok=false when the Task is pinned, has approved external writes, or has no
+// this Task (issue #1917). It returns ok=false when the Task names only its runtime, has approved external writes, or has no
 // remaining unrefused different-vendor entry.
 func resolveRefusalFallback(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch,
 	stored, current []profilestore.RoleEntry, version store.ProfileVersion, at int, open bool,
 ) (resolved, bool, error) {
-	if task.Runtime.Valid || task.Model.Valid {
+	if strictRuntime(task) {
 		return resolved{}, false, nil
 	}
 
@@ -297,5 +304,13 @@ func dispatchVendor(ctx context.Context, q *store.Queries, d store.Dispatch) (st
 	if err != nil {
 		return "", notFound(err, "conversation", d.ConversationID)
 	}
-	return profilestore.ModelVendor(conv.Runtime, d.Model.String), nil
+	entry, err := dispatchEntry(ctx, q, d, conv)
+	if err != nil {
+		return "", err
+	}
+	vendors, err := profilestore.ComboVendorsTx(ctx, q, entry)
+	if err != nil || len(vendors) == 0 {
+		return profilestore.ModelVendor(conv.Runtime, d.Model.String), err
+	}
+	return profilestore.EntryVendorTx(ctx, q, entry)
 }

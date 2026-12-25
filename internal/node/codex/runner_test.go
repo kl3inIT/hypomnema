@@ -334,6 +334,8 @@ func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 		`["perl"]`, `["php"]`, `["rake"]`, `["rspec"]`, `["ruby"]`, `["task"]`,
 		`["bash"]`, `["dash"]`, `["sh"]`, `["zsh"]`,
 		`["git", "config"]`, `["git", "-c"]`, `["git", "push"]`, `["apply_patch"]`,
+		`["glab", "mr", "approve"]`, `["glab", "mr", "merge"]`, `["glab", "mr", "accept"]`,
+		`["glab", "mr", "note"]`, `["glab", "mr", "comment"]`,
 	}
 	for _, pat := range wantPatterns {
 		assert.Contains(t, rules, `prefix_rule(pattern = `+pat+`, decision = "forbidden")`,

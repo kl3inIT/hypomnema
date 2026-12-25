@@ -255,6 +255,10 @@ func (servedModels) SetTargets(context.Context, string, []modelgateway.Target) (
 	return modelgateway.Model{}, modelgateway.ErrNotFound
 }
 
+func (servedModels) CreateTargets(context.Context, string, []modelgateway.Target) (modelgateway.Model, error) {
+	return modelgateway.Model{}, modelgateway.ErrConflict
+}
+
 func (servedModels) DeleteModel(context.Context, string) error { return modelgateway.ErrNotFound }
 
 // Scenario: the owner opens the Models page (issue #199). Each account shows

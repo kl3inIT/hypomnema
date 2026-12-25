@@ -29,10 +29,11 @@ UPDATE conversations SET cli_session_ref = @cli_session_ref, updated_at = @now W
 -- name: InsertDispatch :exec
 INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, recovery, gate_question_id, follow_up_id,
                         model, effort, profile_version_id, fallback_for, fallback_until, handoff, cpu_millis,
-                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry)
+                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry,
+                        left_model, left_reason)
 VALUES (@id, @task_id, @conversation_id, @node_id, 'queued', @recovery, @gate_question_id, @follow_up_id,
         @model, @effort, @profile_version_id, @fallback_for, @fallback_until, @handoff, @cpu_millis, @memory_bytes,
-        @memory_max_bytes, @now, @now, @role_chain, @chain_entry);
+        @memory_max_bytes, @now, @now, @role_chain, @chain_entry, @left_model, @left_reason);
 
 -- name: PreviousDispatchOfTask :one
 -- The Dispatch of a Task before this one: the worker a hand-off takes over from.
@@ -339,14 +340,33 @@ SELECT * FROM receipts WHERE caller = @caller AND request_id = @request_id;
 INSERT INTO receipts (caller, request_id, method, payload_hash, response, created_at)
 VALUES (@caller, @request_id, @method, @payload_hash, @response, @now);
 
--- name: DeleteReceiptsBefore :execrows
-DELETE FROM receipts WHERE created_at < @created_before;
+-- name: HasReceiptsBefore :one
+SELECT CAST(EXISTS (SELECT 1 FROM receipts WHERE created_at < @created_before) AS INTEGER) AS found;
 
--- name: TrimReceipts :execrows
+-- name: DeleteReceiptsBefore :execrows
+DELETE FROM receipts WHERE rowid IN (
+    SELECT rowid FROM receipts r WHERE r.created_at < @created_before ORDER BY r.created_at, rowid LIMIT @lim);
+
+-- name: NewestReceiptToTrim :one
 -- An ask's receipt is kept until the retention drops it: it links a question asked again after a reattach to the one
 -- kept (issue #1553).
+SELECT caller, request_id, created_at FROM receipts WHERE method <> 'ask'
+ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET @keep;
+
+-- name: TrimReceipts :execrows
+-- The receipts up to the one NewestReceiptToTrim read, itself included. They stay the ones to drop whatever was written
+-- since: a new receipt only adds to those newer than them.
 DELETE FROM receipts WHERE rowid IN (
-    SELECT rowid FROM receipts WHERE method <> 'ask' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET @keep);
+    SELECT rowid FROM receipts r
+    WHERE r.method <> 'ask' AND r.created_at <= @created_at AND (r.created_at < @created_at OR rowid <= (
+        SELECT rowid FROM receipts n WHERE n.caller = @caller AND n.request_id = @request_id))
+    ORDER BY r.created_at, rowid LIMIT @lim);
+
+-- name: HasUnusedMaskVersions :one
+SELECT CAST(EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
+    SELECT 1 FROM vault_mask_read_contexts r
+    WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= CAST(@settled_before AS INTEGER))
+)) AS INTEGER) AS found;
 
 -- name: RecordEffect :execrows
 -- An intent is inserted; a done either completes the intent with the same seq or is inserted on its own.
@@ -472,10 +492,11 @@ WHERE de.kind = 'git_push' AND de.phase = 'done' AND de.ref = CAST(@branch AS TE
 
 -- name: ListRecentWorkerErrorEntries :many
 -- The chain entries of role-routed Dispatches that ended worker_error since a moment, with the role and kind of their
--- Task: the entries the other Tasks skip for a while (issue #1997).
+-- Task: the entries the other Tasks skip for a while (issue #1997). The + keeps SQLite off dispatches_status, which
+-- reads every Dispatch that ever failed, and on dispatches_settled, which reads the last minute's (issue #2921).
 SELECT t.profile, t.kind, d.role_chain, d.chain_entry, CAST(max(d.settled_at) AS INTEGER) AS settled_at
 FROM dispatches d JOIN tasks t ON t.id = d.task_id
-WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
+WHERE +d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
   AND d.settled_at >= @since
 GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry;
 
@@ -485,11 +506,15 @@ SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec 
     cpu_system_usec = @cpu_system_usec
 WHERE id = @id;
 
+-- name: GetResourceSampleVersion :one
+-- Moves with every change to what ListRecentDispatchResourceSamples reads (issue #2921).
+SELECT version FROM resource_sample_version WHERE id = 1;
+
 -- name: ListRecentDispatchResourceSamples :many
 -- Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
 -- repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed;
 -- with the learned ceiling it ran under and its node's memory and reserve now, for the ceiling an OOM kill hit
--- (issue #2700).
+-- (issue #2700). A column read here needs a trigger that moves resource_sample_version.
 SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
        CAST(COALESCE(r.repo_host, '') AS TEXT) AS repo_host,
        CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,

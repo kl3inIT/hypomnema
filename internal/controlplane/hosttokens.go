@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
@@ -183,7 +184,32 @@ func (c connections) Credential(ctx context.Context, host, path string) (nodeapi
 
 	id, pending := c.identities.of(ctx, c.svc, conn, token, opened.VersionID)
 
-	return nodeapi.HostCredential{Token: token, Identity: id, Pending: pending}, true
+	return nodeapi.HostCredential{
+		Token: token, Identity: id, Pending: pending, Secret: conn.Secret, VersionID: opened.VersionID,
+	}, true
+}
+
+// maskOffered has the token of an automatic review's offer (issue #2930) masked in what the control plane keeps, as
+// a secret an agent read through its tool is: the version is recorded first, so that a restart masks it again
+// (maskReadSecrets), also after the token was replaced. The form git's header carries is masked until a restart only,
+// as nothing records it.
+func (c connections) maskOffered(mask *secretmask.Masker) func(context.Context, string, nodeapi.HostCredential) error {
+	return func(ctx context.Context, dispatchID string, cred nodeapi.HostCredential) error {
+		if cred.VersionID == "" {
+			return errors.New("the version of the token is not known")
+		}
+
+		if err := c.svc.RecordSecretRead(ctx, cred.Secret, orchestration.SecretReadBy{
+			Actor: orchestration.SecretReadByDispatch, Tool: true, DispatchID: dispatchID, VersionID: cred.VersionID,
+		}); err != nil {
+			return err
+		}
+
+		mask.Add(cred.Token)
+		mask.Add(githost.GitLabBasicAuth(cred.Token))
+
+		return nil
+	}
 }
 
 // readIdentity starts reading the account of a git host Connection's token, beside, unless it is known.

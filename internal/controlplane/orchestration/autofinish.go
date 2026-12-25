@@ -85,9 +85,20 @@ func (s *Service) FinishSettledRuns(ctx context.Context, read ReadPullRequest) (
 }
 
 func (s *Service) finishIfSettled(ctx context.Context, id string, confirmed map[string]int64) (bool, error) {
+	// Most Runs a sweep looks at are not settled. They are judged on the read pool first, as Schedule and Reap look for
+	// work, so the pins and heartbeats that wait for the one writer do not wait for that (issue #2892).
+	settled, err := s.runSettled(ctx, s.read(), s.clock.Now().UnixMilli(), id)
+	if err != nil {
+		return false, fmt.Errorf("reading whether run %s is settled: %w", id, err)
+	}
+
+	if !settled {
+		return false, nil
+	}
+
 	finished := false
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		ok, err := s.runSettled(ctx, q, now, id)
 		if err != nil || !ok {
 			return err
@@ -248,19 +259,22 @@ func requestsEnded(ctx context.Context, q *store.Queries, now int64, run store.R
 		skip[strings.ToLower(u)] = true
 	}
 
+	rows, err := q.PullRequestLatestStatesOfRun(ctx, nullString(run.ID))
+	if err != nil {
+		return false, fmt.Errorf("reading what run %s's pull requests did: %w", run.ID, err)
+	}
+
+	states := make(map[string]string, len(rows))
+	for _, r := range rows {
+		states[r.Url] = r.State
+	}
+
 	for _, url := range urls {
 		if skip[strings.ToLower(url)] {
 			continue
 		}
 
-		state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
-			RunID: nullString(run.ID), Url: url,
-		})
-		if err != nil {
-			return false, fmt.Errorf("reading what run %s's pull request %s did: %w", run.ID, url, err)
-		}
-
-		if state != string(PullRequestMerged) && state != string(PullRequestClosed) {
+		if state := states[strings.ToLower(url)]; state != string(PullRequestMerged) && state != string(PullRequestClosed) {
 			return false, nil
 		}
 	}

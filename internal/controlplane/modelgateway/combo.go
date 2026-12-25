@@ -16,6 +16,55 @@ import (
 // of an existing model's YAML, its attributes, stays as it is, as SetAttributes keeps its targets. A new name is bare
 // (ApplyModel); a subscription's own model has no row to give targets to.
 func (s *Service) SetTargets(ctx context.Context, name string, targets []Target) (Model, error) {
+	return s.editModel(ctx, name, []string{"targets"}, targetsKey(targets), func(m Model, err error) (string, error) {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return namedSource(name)
+		case err != nil:
+			return "", err
+		case !m.InTable():
+			return "", fmt.Errorf("%w: model %q is a subscription's, served with no row in the gateway's table",
+				ErrInvalid, name)
+		default:
+			return m.Source, nil
+		}
+	})
+}
+
+// CreateTargets makes a combo under a name the table does not hold, ErrConflict when it does (issue #2923), as
+// OmniRoute's POST /api/combos refuses a taken name. The write itself checks it, so of two creates at once one is
+// refused; unlike editModel it never tries again, which would replace the other's combo.
+func (s *Service) CreateTargets(ctx context.Context, name string, targets []Target) (Model, error) {
+	source, err := namedSource(name)
+	if err != nil {
+		return Model{}, err
+	}
+
+	if source, err = replaceKeys(source, nil, targetsKey(targets)); err != nil {
+		return Model{}, fmt.Errorf("writing the YAML of model %q: %w", name, err)
+	}
+
+	noRow := ""
+
+	m, err := s.applyModel(ctx, source, &noRow)
+	if errors.Is(err, errModelChanged) {
+		return Model{}, fmt.Errorf("%w: a model named %q exists", ErrConflict, name)
+	}
+
+	return m, err
+}
+
+func namedSource(name string) (string, error) {
+	named, err := yaml.Marshal(map[string]string{"name": name})
+	if err != nil {
+		return "", fmt.Errorf("encoding the name of model %q: %w", name, err)
+	}
+
+	return string(named), nil
+}
+
+// targetsKey is the targets key of a model's YAML.
+func targetsKey(targets []Target) any {
 	type target struct {
 		Provider string `yaml:"provider"`
 		Model    string `yaml:"model"`
@@ -26,26 +75,7 @@ func (s *Service) SetTargets(ctx context.Context, name string, targets []Target)
 		list = append(list, target{Provider: t.Provider, Model: t.UpstreamModel})
 	}
 
-	set := map[string][]target{"targets": list}
-
-	return s.editModel(ctx, name, []string{"targets"}, set, func(m Model, err error) (string, error) {
-		switch {
-		case errors.Is(err, ErrNotFound):
-			named, err := yaml.Marshal(map[string]string{"name": name})
-			if err != nil {
-				return "", fmt.Errorf("encoding the name of model %q: %w", name, err)
-			}
-
-			return string(named), nil
-		case err != nil:
-			return "", err
-		case !m.InTable():
-			return "", fmt.Errorf("%w: model %q is a subscription's, served with no row in the gateway's table",
-				ErrInvalid, name)
-		default:
-			return m.Source, nil
-		}
-	})
+	return map[string][]target{"targets": list}
 }
 
 // errModelChanged says a model's YAML is not the one an edit was made from.

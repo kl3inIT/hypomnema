@@ -37,6 +37,26 @@ func (w Wake) Text() string {
 	return orchestration.WakeText(orchestration.EventKind(w.Kind), w.Run, w.Task, w.Question, w.Payload)
 }
 
+// Approval is the owner's answer to an approval card of the chat, which wakes the Bot after the case's turns.
+type Approval struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Declined says he refused it; else he approved it once.
+	Declined bool `json:"declined,omitempty"`
+}
+
+// Text is the wake-up the control plane gives pi for the answer.
+func (a Approval) Text() string {
+	status := orchestration.ApprovalApproved
+	if a.Declined {
+		status = orchestration.ApprovalRejected
+	}
+
+	return coordinator.WakePrompt(orchestration.ApprovalNotice(orchestration.Approval{
+		ID: a.ID, Title: a.Title, ChatID: "cht_main", Status: status, Scope: orchestration.ScopeOnce,
+	}))
+}
+
 // Case is a point in a real Bot chat: the owner's message or the control plane's wake-ups that start a turn, how
 // the commands answer, and what the Bot should do.
 type Case struct {
@@ -45,6 +65,7 @@ type Case struct {
 	Owner    string           `json:"owner,omitempty"`
 	Wakes    []Wake           `json:"wakes,omitempty"`
 	Turns    []evalkit.Turn   `json:"turns,omitempty"`
+	Approval *Approval        `json:"approval,omitempty"`
 	Rules    []evalkit.Rule   `json:"rules"`
 	Steps    int              `json:"steps,omitempty"`
 	Until    string           `json:"until,omitempty"`
@@ -220,6 +241,9 @@ func Scene(t Texts, c Case, steps int) evalkit.Scene {
 		{User: c.First()},
 		{Tool: "bash", Args: map[string]any{"command": skillCmd}, Result: t.Guide},
 	}, c.Turns)
+	if c.Approval != nil {
+		turns = append(turns, evalkit.Turn{User: c.Approval.Text()})
+	}
 
 	s := evalkit.Scene{
 		System:   t.Prompt,

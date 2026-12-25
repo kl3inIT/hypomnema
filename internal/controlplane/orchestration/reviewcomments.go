@@ -96,6 +96,8 @@ func withAutoMerge(summary, merge string) string {
 	return heading + "\n\n" + merge + "\n\n" + rest
 }
 
+const cutNote = "\n\n(cut here: the rest is in the Task's result)"
+
 // cutText is s cut to at most n bytes, at a rune's edge, saying so.
 func cutText(s string, n int) string {
 	if len(s) <= n {
@@ -107,7 +109,7 @@ func cutText(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 
-	return s + "\n\n(cut here: the rest is in the Task's result)"
+	return s + cutNote
 }
 
 // findingPlace is a relative file path and a line, as a finding names it: `internal/x/y.go:42`, or a range
@@ -122,6 +124,28 @@ var listItem = regexp.MustCompile(`^(\s*)(?:[-*+]|[0-9]+[.)])\s+(.*)$`)
 // anchored at the first `path:line` it names. A summary with no such heading gives each list item that names a
 // priority (P0 to P3) and a place.
 func reviewFindings(result string) []ReviewFinding {
+	items, sectioned := findingItems(result)
+
+	var out []ReviewFinding
+
+	for _, item := range items {
+		if f, ok := findingOf(item.text, sectioned); ok && !item.prose {
+			out = append(out, f)
+		}
+	}
+
+	return out
+}
+
+// findingItem is a list item where a review's findings are, or a paragraph there that is in no list (prose), which
+// GitHub's comments and the ledger leave out.
+type findingItem struct {
+	text  string
+	prose bool
+}
+
+// findingItems are the items reviewFindings reads, and whether the summary has a findings heading or field.
+func findingItems(result string) ([]findingItem, bool) {
 	lines := strings.Split(result, "\n")
 	sectioned := false
 
@@ -134,20 +158,19 @@ func reviewFindings(result string) []ReviewFinding {
 	}
 
 	var (
-		out     []ReviewFinding
+		out     []findingItem
 		item    []string
 		inItem  bool
+		prose   bool
 		inPlace = !sectioned
 	)
 
 	flush := func() {
 		if len(item) > 0 {
-			if f, ok := findingOf(strings.Join(item, "\n"), sectioned); ok {
-				out = append(out, f)
-			}
+			out = append(out, findingItem{text: strings.Join(item, "\n"), prose: prose})
 		}
 
-		item, inItem = nil, false
+		item, inItem, prose = nil, false, false
 	}
 
 	for _, line := range lines {
@@ -190,14 +213,20 @@ func reviewFindings(result string) []ReviewFinding {
 			continue
 		}
 
-		if inItem && strings.TrimSpace(line) != "" {
-			item = append(item, strings.TrimSpace(line))
+		switch text := strings.TrimSpace(line); {
+		case text == "" && prose:
+			flush()
+		case text == "":
+		case inItem:
+			item = append(item, text)
+		case sectioned:
+			item, inItem, prose = []string{text}, true, true
 		}
 	}
 
 	flush()
 
-	return out
+	return out, sectioned
 }
 
 // priority is a finding's priority, as the reviewer gives one: P0 to P3.

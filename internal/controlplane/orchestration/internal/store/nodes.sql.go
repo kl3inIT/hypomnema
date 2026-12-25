@@ -984,10 +984,19 @@ func (q *Queries) ListActiveGroupCooldowns(ctx context.Context, now int64) ([]Li
 }
 
 const listAnsweredGatewayModels = `-- name: ListAnsweredGatewayModels :many
-SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
-FROM dispatches d CROSS JOIN gateway_keys k ON k.dispatch_id = d.id CROSS JOIN gateway_usage u ON u.key_id = k.id
-WHERE d.created_at >= ?1 AND u.outcome = 'ok' AND u.source = 'gateway' AND d.model IS NOT NULL
-GROUP BY d.model
+SELECT answered.model, answered.answered_at
+FROM (
+    SELECT d.model, CAST(max((
+        SELECT u.created_at FROM gateway_usage u
+        WHERE u.key_id = k.id AND u.outcome = 'ok' AND u.source = 'gateway'
+        ORDER BY u.created_at DESC LIMIT 1
+    )) AS INTEGER) AS answered_at
+    FROM dispatches d CROSS JOIN gateway_keys k ON k.dispatch_id = d.id
+    WHERE d.created_at >= ?1 AND d.model IS NOT NULL
+    GROUP BY d.model
+    LIMIT -1
+) AS answered
+WHERE answered.answered_at IS NOT NULL
 `
 
 type ListAnsweredGatewayModelsRow struct {
@@ -998,7 +1007,11 @@ type ListAnsweredGatewayModelsRow struct {
 // When a model last answered a request of a gateway Dispatch made since @since: a stale wait it answered after is
 // over for every Task (issue #1424). CROSS JOIN keeps SQLite's order, so that it reads the Dispatches and finds their
 // usage by its index; it read all of gateway_usage first (issue #1511;
-// https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join).
+// https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join). Each key's newest answer is
+// the first one found from the end of gateway_usage_key, whose other requests are not read (issue #2921). The models
+// with no answer are left out outside the subquery: a HAVING computes the aggregate a second time for each key (issue
+// #2928). Its LIMIT, which takes every row, keeps SQLite from pushing the condition back into it as that HAVING
+// (https://www.sqlite.org/optoverview.html#the_push_down_optimization).
 func (q *Queries) ListAnsweredGatewayModels(ctx context.Context, since int64) ([]ListAnsweredGatewayModelsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAnsweredGatewayModels, since)
 	if err != nil {

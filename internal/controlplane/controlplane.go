@@ -455,7 +455,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	bg.Track(clis.Start(ctx))
 
-	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
+	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).
+		WithOfferedTokens(tokens.maskOffered(mask)).WithGitHubApp(app.OfferIdentity).
 		WithModelKeys(gw.workerKeys.Key).
 		WithModelSizes(gw.workerKeys.Sizes).WithModelEfforts(gw.workerKeys.Efforts).
 		WithAgyCredentials(gw.subscriptions.AgyCredentials).

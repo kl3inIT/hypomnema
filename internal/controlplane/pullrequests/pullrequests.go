@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
@@ -21,6 +23,10 @@ const FollowEvery = time.Minute
 // RequestTimeout bounds one read or status post of a pull request, as identityTimeout bounds a read of a token's
 // account.
 const RequestTimeout = 10 * time.Second
+
+// noteTimeout bounds one pass over a merge request's note and threads. The calls of a pass are bounded in githost
+// (KeepReviewNote); a pass cut short is taken up by the next one.
+const noteTimeout = 2 * time.Minute
 
 // App is the optional GitHub App used for repositories it covers (githubapp.App).
 type App interface {
@@ -117,7 +123,90 @@ func (f *Follower) Follow(ctx context.Context, lookUp, every time.Duration) {
 			f.logger.WarnContext(ctx, "posting the review statuses of pull requests",
 				slog.String("event", "controlplane.review_statuses_failed"), slog.String("error", err.Error()))
 		}
+
+		if err := f.svc.PostGitLabNotes(ctx, statuses); err != nil && ctx.Err() == nil {
+			f.logger.WarnContext(ctx, "writing the review notes of merge requests",
+				slog.String("event", "controlplane.review_notes_failed"), slog.String("error", err.Error()))
+		}
 	}
+}
+
+// FollowOutside reviews, until ctx ends, the merge requests no worker made of the GitLab repositories whose switch is on
+// (orchestration.ReviewOutsideRequests, issue #2930), every interval. It is apart from Follow: a slow GitLab does not
+// delay the workers' merge requests.
+func (f *Follower) FollowOutside(ctx context.Context, every time.Duration) {
+	host := f.OutsideHost()
+
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+
+	for {
+		if err := f.svc.ReviewOutsideRequests(ctx, host); err != nil && ctx.Err() == nil {
+			f.logger.WarnContext(ctx, "reviewing the merge requests no worker made",
+				slog.String("event", "controlplane.outside_reviews_failed"), slog.String("error", err.Error()))
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// OutsideHost reads the merge requests of a GitLab repository with its Connection's token.
+func (f *Follower) OutsideHost() orchestration.OutsideHost {
+	return orchestration.OutsideHost{
+		List: func(ctx context.Context, repo githost.Repo, page int) (out githost.RequestPage, err error) {
+			err = f.asConnection(ctx, repo, listTimeout, func(ctx context.Context, client *http.Client, token string) error {
+				out, err = githost.ListOpenRequests(ctx, client, repo, page, token)
+
+				return err
+			})
+
+			return out, err
+		},
+		Read: func(ctx context.Context, r githost.Request) (out githost.OpenRequest, err error) {
+			err = f.asConnection(ctx, r.Repo, listTimeout, func(ctx context.Context, client *http.Client, token string) error {
+				out, err = githost.ReadOpenRequest(ctx, client, r, token)
+
+				return err
+			})
+
+			return out, err
+		},
+		Diff: func(ctx context.Context, r githost.Request) (diff string, cut bool, err error) {
+			err = f.asConnection(ctx, r.Repo, diffTimeout, func(ctx context.Context, client *http.Client, token string) error {
+				diff, cut, err = githost.RequestDiff(ctx, client, r, token)
+
+				return err
+			})
+
+			return diff, cut, err
+		},
+	}
+}
+
+// listTimeout bounds one call for the merge requests no worker made, as a page of 100 is slower than one of them.
+const listTimeout = 30 * time.Second
+
+// diffTimeout bounds the reading of a whole diff, a call for each 100 files.
+const diffTimeout = 2 * time.Minute
+
+// asConnection runs call, for at most limit, with the client and token of repo's Connection. Its error never holds the
+// token; githost's say only the host's status, so what they wrap stays readable.
+func (f *Follower) asConnection(ctx context.Context, repo githost.Repo, limit time.Duration,
+	call func(ctx context.Context, client *http.Client, token string) error,
+) error {
+	client, token, err := f.repoClient(ctx, repo)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+
+	return hideToken(call(ctx, client, token), token)
 }
 
 // finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).
@@ -198,6 +287,7 @@ func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
 	return orchestration.ReviewStatusHost{
 		Review:    review,
 		AutoMerge: f.autoMerge,
+		Note:      f.keepNote,
 		Find:      f.ReadPullRequest,
 		Read: func(ctx context.Context, kind githost.Kind, r githost.Request) (githost.RequestState, error) {
 			client, token, err := f.repoClient(ctx, r.Repo)
@@ -237,6 +327,39 @@ func (f *Follower) ReviewStatusHost() orchestration.ReviewStatusHost {
 			}, token), token)
 		},
 	}
+}
+
+// keepNote keeps a review's note and threads on its merge request, without the Connection's own token in any text.
+func (f *Follower) keepNote(ctx context.Context, n githost.ReviewNote) error {
+	client, token, err := f.repoClient(ctx, n.Request.Repo)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, noteTimeout)
+	defer cancel()
+
+	if token != "" {
+		hide := func(text string) string { return strings.ReplaceAll(text, token, secretmask.Mask) }
+
+		n.Open, n.Closed = slices.Clone(n.Open), slices.Clone(n.Closed)
+		for i := range n.Open {
+			n.Open[i].Body = hide(n.Open[i].Body)
+		}
+
+		for i := range n.Closed {
+			n.Closed[i].Reply = hide(n.Closed[i].Reply)
+		}
+
+		text := n.Text
+		n.Text = func(threads map[string]githost.ThreadNote) (string, error) {
+			body, err := text(threads)
+
+			return hide(body), err
+		}
+	}
+
+	return hideToken(githost.KeepReviewNote(ctx, client, n, token), token)
 }
 
 // autoMerge turns auto-merge on or off: on GitHub with the App, which alone may (a repository it does not cover gets

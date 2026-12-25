@@ -203,10 +203,10 @@ func TestABannedAccountsTaskWaitsForABusySiblingAsAnUnboundTaskDoes(t *testing.T
 	assert.Equal(t, "ag/gemini-4-neon-high: 3 of 3 busy on each account", w.task(task.ID).WaitingReason)
 }
 
-// Scenario (issue #2401, row 3): a Task pinned to agy loses its account to a ban while the other accounts are busy, or
-// cool on a rate limit. It waits as a pinned Task bound to no account does, for what ends by itself, and is not
-// escalated as having no account.
-func TestABannedAccountsPinnedTaskWaitsForItsSiblings(t *testing.T) {
+// Scenario (issue #2401, row 3): a Task that names an agy model loses its account to a ban. While the other accounts are
+// busy it waits for them, for what ends by itself, and is not escalated as having no account; when they cool on a rate
+// limit it goes down its role's chain (issue #2895).
+func TestABannedAccountsPinnedTaskAfterItsSiblings(t *testing.T) {
 	t.Parallel()
 
 	t.Run("busy", func(t *testing.T) {
@@ -234,7 +234,7 @@ func TestABannedAccountsPinnedTaskWaitsForItsSiblings(t *testing.T) {
 		t.Parallel()
 
 		w, accounts, _ := newAgyOpusWorld(t, 2)
-		task := w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})[0]
+		w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})
 		created := w.schedule().Created
 		require.Len(t, created, 1)
 		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
@@ -242,7 +242,11 @@ func TestABannedAccountsPinnedTaskWaitsForItsSiblings(t *testing.T) {
 			CoolingRateLimit, "agy: rate limited"))
 		banned(t, w, created[0])
 
-		assert.Empty(t, w.schedule().Created)
-		assert.Equal(t, ReasonAccountsCooling, strings.SplitN(w.task(task.ID).WaitingReason, "\n", 2)[0])
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		d := w.dispatchOf(next[0])
+		assert.NotEqual(t, "gemini-4-neon-high", d.Model)
+		assert.Equal(t, "ag/gemini-4-neon-high", d.LeftModel)
+		assert.NotEmpty(t, d.LeftReason)
 	})
 }

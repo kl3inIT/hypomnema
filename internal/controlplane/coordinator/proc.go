@@ -57,6 +57,10 @@ type proc struct {
 	stopKept  bool
 	// compacting says the owner's compaction runs (usage.go).
 	compacting bool
+	// quiet holds back, of each text block's stream, what may still become the quiet marker (quiet.go).
+	quiet map[string]*quietStream
+	// unasked says no person's message is part of the turn that runs: the control plane's lines alone began it.
+	unasked bool
 	// summarizing says pi compacts the conversation now, whoever asked: shown in the state frame (issue #2779).
 	summarizing bool
 	// The chat rows of the steers pi holds (steers.go): carrying by the prompt command that carries them until pi
@@ -492,6 +496,12 @@ func stateData(working, compacting bool, since time.Time) map[string]any {
 	}
 
 	return data
+}
+
+func (p *proc) setUnasked(unasked bool) {
+	p.mu.Lock()
+	p.unasked = unasked
+	p.mu.Unlock()
 }
 
 // askStop marks the turn that runs as stopped by the owner and says whether

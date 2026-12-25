@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 )
 
 // A Claude account Anthropic refused for good (issue #1763): the one account is taken out of use until the owner
@@ -31,6 +33,9 @@ import (
 //     this organization" as auth_permanent; OmniRoute open-sse/services/usage/claude.ts:404-416 reads
 //     oauth_not_allowed_for_organization as refusing every OAuth call for the account; sub2api
 //     ratelimit_service.go:571-583,1015-1059 disables Anthropic accounts on 403).
+//
+// Production got the disabled organization's words on a 400 too (issue #2895), as sub2api reads them
+// (ratelimit_service.go:434-438), so they are read on both statuses, whatever the type beside them.
 //
 // The account is taken off only while the token set refused is still its current one (orchestration.TakeAccountOff):
 // a 401 that comes back after the owner signed it in again records nothing.
@@ -82,21 +87,53 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, string, 
 
 	label := strings.TrimSpace(e.Type + " " + code)
 
+	disabled := code == claudeOrgDisabledCode || strings.Contains(strings.ToLower(message), claudeOrgDisabledText)
+
 	switch status {
+	case http.StatusBadRequest:
+		return label, message, disabled
 	case http.StatusUnauthorized:
 		auth := e.Type == "authentication_error" || e.Type == "permission_error"
 
 		return label, message, stood && auth && claudeRevokedText.MatchString(message)
 	case http.StatusForbidden:
-		lower := strings.ToLower(message)
-		disabled := code == claudeOrgDisabledCode || code == claudeOAuthNotAllowedCode ||
-			strings.Contains(lower, claudeOrgDisabledText) ||
-			strings.Contains(lower, claudeOAuthNotAllowedText)
+		refusesOAuth := code == claudeOAuthNotAllowedCode ||
+			strings.Contains(strings.ToLower(message), claudeOAuthNotAllowedText)
 
-		return label, message, e.Type == "permission_error" && disabled
+		return label, message, e.Type == "permission_error" && (disabled || refusesOAuth)
 	default:
 		return "", "", false
 	}
+}
+
+// claudeCreditsCode and claudeCreditsText say a plan covers a model only with usage credits (issue #2895).
+const (
+	claudeCreditsCode = "credits_required"
+	claudeCreditsText = "usage credits are required"
+)
+
+// claudeNeedsCredits reports whether Anthropic refused one model for want of usage credits, on a 429 that reads as a
+// throttle otherwise. sub2api rests that model alone, since resting the account "would unnecessarily stop Sonnet,
+// Opus, and Haiku" (backend/internal/service/ratelimit_service.go:1649-1700 persistAnthropicFableCreditsRequired).
+func claudeNeedsCredits(failure *claude.Failure) bool {
+	return failure.Detail == claudeCreditsCode || (failure.Type == "rate_limit_error" &&
+		strings.Contains(strings.ToLower(failure.Message), claudeCreditsText))
+}
+
+// claudeModelResting is the answer of an account whose model rests (claudeNeedsCredits): a 429 Anthropic is not asked
+// for, so the request goes on to the next account; nil when the model does not rest.
+func (s *Server) claudeModelResting(ctx context.Context, token AccountToken, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	rest := s.accountState.modelRest(token.AccountID, model, now)
+	if rest.Until.IsZero() {
+		return nil
+	}
+
+	noteRefusalCode(ctx, rest.Code)
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+		"the Claude account rests for model "+model+" after Anthropic refused it", rest.Until.Sub(now))
 }
 
 // RefusedAccounts is Subscriptions that can take one account out of use after its vendor refused it for good, until

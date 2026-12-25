@@ -30,13 +30,18 @@ import (
 func (s *Service) CreateDispatch(ctx context.Context, taskID string, spec DispatchSpec) (Dispatch, error) {
 	id := s.newID("dsp")
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	samples, err := readVPASamples(ctx, s.read(), s.clock.Now().UnixMilli())
+	if err != nil {
+		return Dispatch{}, fmt.Errorf("creating a dispatch: %w", err)
+	}
+
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		task, err := q.GetTask(ctx, taskID)
 		if err != nil {
 			return notFound(err, "task", taskID)
 		}
 
-		p, err := loadPlacement(ctx, q, now)
+		p, err := loadPlacement(ctx, q, now, samples)
 		if err != nil {
 			return err
 		}
@@ -135,6 +140,10 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		}
 		chainEntry = sql.NullInt64{Int64: int64(r.chainIndex + 1), Valid: true}
 	}
+	leftModel, leftReason, err := p.leftModel(ctx, q, task, last, r)
+	if err != nil {
+		return err
+	}
 	if err := q.InsertDispatch(ctx, store.InsertDispatchParams{
 		ID: id, TaskID: task.ID, ConversationID: conv, NodeID: node, Recovery: boolInt(recovery),
 		GateQuestionID: nullString(gate), FollowUpID: nullString(followUp),
@@ -143,6 +152,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		FallbackUntil: sql.NullInt64{Int64: r.fallbackUntil, Valid: r.fallbackFor != ""},
 		Handoff:       boolInt(r.handoff), CpuMillis: req.cpuMillis, MemoryBytes: req.memoryBytes, Now: now,
 		MemoryMaxBytes: nullPositive(p.memoryMax(node, r.learnedMax)), RoleChain: chainSource, ChainEntry: chainEntry,
+		LeftModel: leftModel, LeftReason: leftReason,
 	}); err != nil {
 		return fmt.Errorf("inserting dispatch: %w", err)
 	}
@@ -167,6 +177,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		created["chain_handoff"] = map[string]any{
 			"from": r.handoffFrom, "to": entryName(r.chain[r.chainIndex]), "reason": r.handoffReason,
 		}
+	}
+	if leftModel != "" {
+		created["left_model"], created["left_reason"] = leftModel, leftReason
 	}
 	if err := emit(ctx, q, now, event{
 		kind: EventDispatchCreated, run: task.RunID, task: task.ID, dispatch: id, node: node,
@@ -802,9 +815,9 @@ var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
 	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
 	// stop_unknown: the worker finished before it saw the stop.
-	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
 }
 
 // ReportFinished is the worker's final report, relayed by the node. With a
@@ -950,6 +963,14 @@ func (s *Service) settleGated(ctx context.Context, q *store.Queries, now int64, 
 
 	if TaskStatus(task.Status).terminal() {
 		return nil
+	}
+
+	// Refusing the report itself would leave the Dispatch without an end, as its node forgets a refused one, and the
+	// review would run again.
+	if outside, err := isOutsideReview(ctx, q, task.ID); err != nil {
+		return err
+	} else if outside {
+		return failTask(ctx, q, now, task.ID, "An automatic review may not end with a question: nobody answers it.")
 	}
 
 	if _, err := s.insertQuestion(ctx, q, now, d, task, QuestionGate, *o.Gate); err != nil {
@@ -1105,8 +1126,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return notFound(err, "conversation", d.ConversationID)
 	}
 	var knownGatewayReset bool
+	var gatewayWords string
 	if class == FailureRateLimited && conv.AccountRef == profilestore.GatewayAccountRef {
-		resetsAt, knownGatewayReset, err = gatewayReset(ctx, q, now, d, conv)
+		resetsAt, gatewayWords, knownGatewayReset, err = gatewayReset(ctx, q, now, d, conv)
 		if err != nil {
 			return err
 		}
@@ -1147,8 +1169,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return err
 	}
 
-	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), never as a repeated failure.
-	if to == DispatchFailed && class != FailurePolicyRefusal {
+	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), and a login each time (loginRefused),
+	// never as a repeated failure.
+	if to == DispatchFailed && class != FailurePolicyRefusal && class != FailureNeedsAuth {
 		if err := raiseRepeatedFailure(ctx, q, now, d); err != nil {
 			return err
 		}
@@ -1179,10 +1202,12 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		neverStarted = true
 	// A first Dispatch whose worker never started leaves the node, as a low-disk decline does: its Conversation holds
 	// no work, so the retry is placed anew (issue #2261; Nomad replaces a failed allocation, generic_sched.go:892).
-	// A start refused for the model or provider (FailureRateLimited before Started, issue #2866) closes the unstarted
+	// A start refused for the model or provider (FailureRateLimited before Started, issue #2866; FailureNeedsAuth,
+	// issue #2895) closes the unstarted
 	// Conversation too so placement moves on to another account or the next routing entry.
 	case (d.DeclinedLowDisk == 1 ||
-		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited))) &&
+		(to == DispatchFailed && (class == FailureStartFailed || class == FailureRateLimited ||
+			class == FailureNeedsAuth))) &&
 		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool
@@ -1208,7 +1233,9 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return cancelNow(ctx, q, now, d.TaskID, causeOfStop(d.StopReason.String))
 	}
 	if to == DispatchFailed && knownGatewayReset && resetsAt.UnixMilli() > now {
-		if err := recordTaskWait(ctx, q, task, gatewayCoolingReason(d.Model.String, resetsAt.UnixMilli())); err != nil {
+		if err := recordTaskWait(ctx, q, task, strings.Join(append(
+			[]string{gatewayCoolingReason(d.Model.String, resetsAt.UnixMilli())},
+			waitCause(task, d.Model.String, gatewayWords)...), "\n")); err != nil {
 			return err
 		}
 	}
@@ -1275,7 +1302,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 
 	switch class {
 	case FailureNeedsAuth:
-		return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
+		return loginRefused(ctx, q, now, d, conv, result)
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
@@ -1624,8 +1651,8 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 // outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown or
 // no-progress zombie Dispatches are settled as lost, and stalled or overlong
 // Dispatches and unavailable nodes are escalated. It also drops ended
-// cooldowns and old receipts. One transaction, skipped when ReadDB shows no
-// work due.
+// cooldowns. One transaction, skipped when ReadDB shows no work due. What is
+// only kept for a time is Housekeep's.
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{
 		Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Lost: []string{},
@@ -1641,7 +1668,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return out, nil
 	}
 
-	err = s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1672,7 +1699,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			}
 		}
 
-		return s.reapHousekeeping(ctx, tx, q, now)
+		return reapCooldowns(ctx, q, now)
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
@@ -1688,33 +1715,27 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		EXISTS (SELECT 1 FROM dispatches WHERE status = 'queued' AND created_at <= ?1)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status IN ('starting', 'running', 'stopping') AND lease_expires_at <= ?2)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= ?3)
-		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?9)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?6)
 		OR EXISTS (SELECT 1 FROM dispatches
-			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?10)
+			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?7)
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
-			AND progress_at = started_at AND started_at <= ?11)
+			AND progress_at = started_at AND started_at <= ?8)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL AND progress_at <= ?4)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND overrun_at IS NULL AND started_at + waited_ms + ?5 <= coalesce(waiting_since, ?2))
 		OR EXISTS (SELECT 1 FROM questions WHERE status = 'open' AND addressed_to = 'owner' AND remind_at <= ?2)
 		OR EXISTS (SELECT 1 FROM questions q WHERE q.status = 'open' AND q.addressed_to = 'coordinator'
-			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
+			AND q.created_at <= ?9 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
 		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
-			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?9)
 		OR EXISTS (SELECT 1 FROM questions q JOIN runs r ON r.id = q.run_id
-			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?13 AND r.status = 'open'
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?10 AND r.status = 'open'
 			AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id))
 		OR EXISTS (SELECT 1 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
 			WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open')
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
-		OR EXISTS (SELECT 1 FROM account_group_cooldowns WHERE until <= ?2)
-		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
-		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
-		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
-		OR EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
-			SELECT 1 FROM vault_mask_read_contexts r
-			WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= ?8)))`
+		OR EXISTS (SELECT 1 FROM account_group_cooldowns WHERE until <= ?2)`
 
 	var work bool
 	err := s.readDB.QueryRowContext(ctx, query,
@@ -1723,9 +1744,6 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-StopTimeout.Milliseconds(),
 		now-StallAfter.Milliseconds(),
 		MaxDuration.Milliseconds(),
-		now-ReceiptRetention.Milliseconds(),
-		ReceiptKeep,
-		now-ItemRetention.Milliseconds(),
 		now-UnknownTimeout.Milliseconds(),
 		now-ZombieNoProgressAfter.Milliseconds(),
 		now-WorkerErrorFirstProgress.Milliseconds(),
@@ -1847,8 +1865,13 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 			return notFound(err, "dispatch", id)
 		}
 
+		summary, err := unknownTimeoutSummary(ctx, q, now, d)
+		if err != nil {
+			return err
+		}
+
 		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
-			&Result{Summary: summaryUnknownTimeout}, nil, false); err != nil {
+			&Result{Summary: summary}, nil, false); err != nil {
 			return err
 		}
 
@@ -1896,6 +1919,41 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 	return nil
 }
 
+// unknownTimeoutSummary says why an unknown Dispatch ends at UnknownTimeout. A node counts as silent once it was not
+// heard from for as long as a lease lasts, so a missed heartbeat of a node in contact is not a silence.
+func unknownTimeoutSummary(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) (string, error) {
+	if UnknownCause(d.UnknownCause.String) != UnknownLeaseLost {
+		return summaryUnknownTimeout, nil
+	}
+
+	n, err := q.GetNode(ctx, d.NodeID)
+	if err != nil {
+		return "", notFound(err, "node", d.NodeID)
+	}
+
+	if n.LastSeenAt.Valid && now-n.LastSeenAt.Int64 < LeaseDuration.Milliseconds() {
+		return summaryUnknownTimeout, nil
+	}
+
+	return summaryNodeSilent, nil
+}
+
+// endedByNodeSilence reports whether the control plane ended the Dispatch because its node was silent (issue #2929),
+// read from its result. Only the control plane settles a Dispatch as lost, so no worker's summary passes for one.
+// BranchHasReviewableWork reads the same reason: a push refused for it must not lose its review.
+func endedByNodeSilence(d store.Dispatch) (bool, error) {
+	if FailureClass(d.FailureClass.String) != FailureLost || !d.Result.Valid {
+		return false, nil
+	}
+
+	var r Result
+	if err := json.Unmarshal([]byte(d.Result.String), &r); err != nil {
+		return false, fmt.Errorf("decoding the result of %s: %w", d.ID, err)
+	}
+
+	return r.Summary == summaryNodeSilent, nil
+}
+
 func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {
 	stalled, err := q.MarkStalled(ctx, store.MarkStalledParams{Now: now, ProgressBefore: now - StallAfter.Milliseconds()})
 	if err != nil {
@@ -1935,29 +1993,12 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 	return nil
 }
 
-func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
+func reapCooldowns(ctx context.Context, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
 	}
 	if _, err := q.DeleteExpiredGroupCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended group cooldowns: %w", err)
-	}
-
-	if _, err := q.DeleteReceiptsBefore(ctx, now-ReceiptRetention.Milliseconds()); err != nil {
-		return fmt.Errorf("dropping old receipts: %w", err)
-	}
-
-	if _, err := q.TrimReceipts(ctx, ReceiptKeep); err != nil {
-		return fmt.Errorf("trimming receipts: %w", err)
-	}
-
-	settledBefore := now - ItemRetention.Milliseconds()
-	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: settledBefore, Valid: true}); err != nil {
-		return fmt.Errorf("dropping old transcript items: %w", err)
-	}
-
-	if s.destroyUnusedMaskVersions != nil {
-		return s.destroyUnusedMaskVersions(ctx, tx, settledBefore)
 	}
 
 	return nil
@@ -2252,6 +2293,7 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		FollowUpID: d.FollowUpID.String,
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
+		LeftModel: d.LeftModel, LeftReason: d.LeftReason,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
 		WorkerLost:          d.WorkerLostAt.Valid,
 		WorkerLostProcesses: int(d.WorkerLostProcesses.Int64),

@@ -36,6 +36,7 @@ const repo = (name: string, host = "gitlab.company.example", over: Partial<Repo>
   path: host === "github.com" ? `owner/${name}` : "team/app",
   review_status: host === "github.com",
   merge_outside_on_correct: false,
+  gitlab_review_comments: false,
   created_at: new Date().toISOString(),
   ...over,
 })
@@ -293,6 +294,9 @@ function server(
         merge_outside_on_correct:
           (body as { merge_outside_on_correct?: boolean } | undefined)?.merge_outside_on_correct ??
           false,
+        gitlab_review_comments:
+          (body as { gitlab_review_comments?: boolean } | undefined)?.gitlab_review_comments ??
+          false,
         created_at: new Date().toISOString(),
       }
       repos = [...repos, added]
@@ -492,6 +496,7 @@ test("the owner moves a repository to SSH from its Edit dialog", async () => {
         ssh_host_key: hostKey,
         review_status: false,
         merge_outside_on_correct: false,
+        gitlab_review_comments: false,
       },
     },
   ])
@@ -521,11 +526,49 @@ test("the owner toggles review commit status on a repository", async () => {
         repo: "https://gitlab.company.example/team/app",
         review_status: true,
         merge_outside_on_correct: false,
+        gitlab_review_comments: false,
       },
     },
   ])
   const updatedRow = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
   expect(within(updatedRow).queryByText("Review status off")).not.toBeInTheDocument()
+})
+
+// Scenario (issue #2930): review comments on merge requests are off for a GitLab repository until the owner turns them
+// on from its Edit dialog, with the review commit status still off; the row then says so. A GitHub repository has no
+// such choice.
+test("the owner turns review comments on for a GitLab repository only", async () => {
+  const user = userEvent.setup()
+  const requests = server({ repos: [repo("app"), repo("site", "github.com")] })
+  await open(Repositories, "Repositories")
+
+  await user.click(await screen.findByRole("button", { name: "Edit site" }))
+  const github = within(await screen.findByRole("dialog"))
+  expect(github.getByRole("group", { name: "Review commit status" })).toBeInTheDocument()
+  expect(
+    github.queryByRole("group", { name: "Review comments on merge requests" }),
+  ).not.toBeInTheDocument()
+  await user.click(github.getByRole("button", { name: "Cancel" }))
+
+  await user.click(screen.getByRole("button", { name: "Edit app" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  const comments = within(dialog.getByRole("group", { name: "Review comments on merge requests" }))
+  expect(comments.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true")
+  await user.click(comments.getByRole("button", { name: "On" }))
+  await user.click(dialog.getByRole("button", { name: "Save" }))
+
+  expect(await screen.findByText("Review comments on")).toBeInTheDocument()
+  expect(requests).toEqual([
+    {
+      call: "PUT /repos/app",
+      body: {
+        repo: "https://gitlab.company.example/team/app",
+        review_status: false,
+        merge_outside_on_correct: false,
+        gitlab_review_comments: true,
+      },
+    },
+  ])
 })
 
 // Scenario (issue #2510): the owner turns on auto-merge of outside pull requests reviewed correct for a GitHub
@@ -693,6 +736,7 @@ test("the owner registers a repository under a name and removes it", async () =>
         repo: "https://gitlab.company.example/team/App.git",
         base: "develop",
         merge_outside_on_correct: false,
+        gitlab_review_comments: false,
       },
     },
     { call: "DELETE /repos/shop", body: undefined },
@@ -743,6 +787,7 @@ test("the owner registers a repository with its SSH address", async () => {
         ssh_url: "ssh://git@167.254.68.172:222/mobility/platform.git",
         ssh_host_key: hostKey,
         merge_outside_on_correct: false,
+        gitlab_review_comments: false,
       },
     },
   ])

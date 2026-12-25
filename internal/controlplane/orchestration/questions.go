@@ -154,7 +154,17 @@ func (s *Service) AskQuestion(ctx context.Context, call NodeCall, a Ask) (string
 			return "", fmt.Errorf("%w: dispatch %s is %s, not running", ErrConflict, d.ID, d.Status)
 		}
 
-		_, err := q.OpenWaitQuestionOfDispatch(ctx, d.ID)
+		outside, err := isOutsideReview(ctx, q, d.TaskID)
+		if err != nil {
+			return "", err
+		}
+
+		if outside {
+			return "", fmt.Errorf("%w: nobody answers the questions of an automatic review; report the verdict blocked "+
+				"and why", ErrConflict)
+		}
+
+		_, err = q.OpenWaitQuestionOfDispatch(ctx, d.ID)
 		if err == nil {
 			return "", fmt.Errorf("%w: dispatch %s already waits for an answer", ErrConflict, d.ID)
 		}

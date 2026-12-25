@@ -31,6 +31,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   node reads the review's pinned Git tree and includes root rules and scoped `AGENTS.md` for the changed paths
   in the first message. Automatic reviews use the request's target branch for the diff. For fork reviews, the
   target branch also supplies the rules.
+- **A read-only review's commands.** `runner.ReadOnlyDeniedCommands` is a list of command prefixes given to Claude Code
+  and Codex: it stops the plain form of a command, not another spelling, so it is no boundary. An offer marked read-only
+  names no SSH address: its mirror is fetched over HTTPS, also one cloned over SSH before (issue #2930).
 - **Read-only worktree preservation (issue #2702).** Before starting a read-only or reviewer Dispatch, the node
   records its worktree's branch, `HEAD` OID, and pre-turn baseline (status, index flags, and a tree snapshot when
   non-clean, so files created by `scripts.setup` are preserved) in `run/<dispatch>/readonly-head.json`. After exit

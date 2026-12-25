@@ -195,6 +195,14 @@ func reviewValue(result, field string, allowed ...string) string {
 
 func reviewAfterTask(ctx context.Context, q *store.Queries, now int64, task store.Task, result string,
 ) (ReviewStall, bool, error) {
+	if outside, err := isOutsideReview(ctx, q, task.ID); err != nil || outside {
+		if err != nil {
+			return ReviewStall{}, false, err
+		}
+
+		return ReviewStall{}, false, recordOutsideReview(ctx, q, now, task.ID, result)
+	}
+
 	review, err := reviewReport(ctx, q, task, result)
 	if err != nil || review.PullRequest == "" {
 		return ReviewStall{}, false, err
@@ -471,16 +479,7 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 	if head == "" || (verdict != "correct" && verdict != "incorrect" && verdict != "blocked") {
 		return false, nil
 	}
-	body, err := q.TakeReviewBodySnapshot(ctx, taskID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("reading the body review task %s started from: %w", taskID, err)
-	}
-	if err := q.RecordReviewVerdict(ctx, store.RecordReviewVerdictParams{
-		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now, BodySha256: body,
-	}); err != nil {
-		return false, fmt.Errorf("recording the review verdict: %w", err)
-	}
-	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
+	if err := keepReviewVerdict(ctx, q, now, taskID, pr, head, verdict, result); err != nil {
 		return false, err
 	}
 	queued, err := queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
@@ -488,6 +487,24 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 		return false, err
 	}
 	return queued && verdict == "correct", nil
+}
+
+// keepReviewVerdict keeps review task's verdict on pr at head with its findings, and queues its note on GitLab.
+func keepReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict, result string,
+) error {
+	body, err := q.TakeReviewBodySnapshot(ctx, taskID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading the body review task %s started from: %w", taskID, err)
+	}
+	if err := q.RecordReviewVerdict(ctx, store.RecordReviewVerdictParams{
+		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now, BodySha256: body,
+	}); err != nil {
+		return fmt.Errorf("recording the review verdict: %w", err)
+	}
+	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
+		return err
+	}
+	return queueGitLabNote(ctx, q, now, taskID, pr, head, verdict, result)
 }
 
 // snapshotReviewBody keeps, as a reviewer Task's Dispatch starts, the body its pull request had at the newest read of
@@ -563,7 +580,11 @@ func reviewedHead(ctx context.Context, q *store.Queries, nt NewTask) (string, er
 		return nt.Spec + open.String(), nil
 	}
 
-	return strings.TrimRight(nt.Spec, "\n") + fmt.Sprintf("\n\n## Reviewed head\nTask %s gave the verdict %s "+
+	return strings.TrimRight(nt.Spec, "\n") + "\n" + reviewedHeadSection(*last) + open.String(), nil
+}
+
+func reviewedHeadSection(last store.ReviewVerdict) string {
+	return fmt.Sprintf("\n## Reviewed head\nTask %s gave the verdict %s "+
 		"at head %s. Check its findings and review `git diff %s..<head>`, where <head> is the pull request's head "+
-		"now.\n", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha) + open.String(), nil
+		"now.\n", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha)
 }

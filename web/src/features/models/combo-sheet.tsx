@@ -32,16 +32,24 @@ import { Spinner } from "@/components/ui/spinner"
 import { said } from "@/lib/said"
 
 import { isStale, moveTarget, targetKey, type Catalog, type TargetGroup } from "./combos-state"
-import { usePutGatewayModel } from "./use-models"
+import { useCreateGatewayModel, usePutGatewayModel } from "./use-models"
 
-// The form asks only that something is filled in; the name's rule and the targets' are the server's, said in its
-// words (issue #2868).
-const comboSchema = z.object({
-  name: z.string().trim().min(1, "Name the combo."),
-  targets: z
-    .array(z.object({ provider: z.string(), upstream_model: z.string() }))
-    .min(1, "Add a target."),
-})
+// The form asks that something is filled in and that a new combo's name is free among those listed (issue #2874); the
+// server refuses one taken since, as OmniRoute's POST /api/combos and 9router-go's guardNameCollision do (issue #2923).
+// The name's rule and the targets' are the server's, said in its words (issue #2868).
+const comboSchema = (taken: ReadonlySet<string>) =>
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Name the combo.")
+      .refine((name) => !taken.has(name), {
+        error: (issue) => `A combo named ${String(issue.input)} exists. Edit it instead.`,
+      }),
+    targets: z
+      .array(z.object({ provider: z.string(), upstream_model: z.string() }))
+      .min(1, "Add a target."),
+  })
 
 // ComboSheet makes a combo or edits one's targets: its name, then its targets in the order they are tried, each moved
 // up or down or removed, as 9router-go's CreateComboModal.svelte and OmniRoute's combo editor hold them, with a target
@@ -50,12 +58,15 @@ export function ComboSheet({
   open,
   onOpenChange,
   editing,
+  taken,
   groups,
   catalog,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   editing?: GatewayModel
+  // taken are the names of the combos there are.
+  taken: ReadonlySet<string>
   groups: TargetGroup[]
   catalog?: Catalog
 }) {
@@ -66,6 +77,7 @@ export function ComboSheet({
           <ComboForm
             key={editing?.name ?? "new"}
             editing={editing}
+            taken={taken}
             groups={groups}
             catalog={catalog}
             onSaved={() => onOpenChange(false)}
@@ -78,16 +90,20 @@ export function ComboSheet({
 
 function ComboForm({
   editing,
+  taken,
   groups,
   catalog,
   onSaved,
 }: {
   editing?: GatewayModel
+  taken: ReadonlySet<string>
   groups: TargetGroup[]
   catalog?: Catalog
   onSaved: () => void
 }) {
-  const save = usePutGatewayModel()
+  const create = useCreateGatewayModel()
+  const replace = usePutGatewayModel()
+  const save = editing ? replace : create
   const kinds = new Map(groups.map((g) => [g.provider, g.kind] as const))
 
   const form = useForm({
@@ -98,7 +114,7 @@ function ComboForm({
         upstream_model: t.upstream_model,
       })),
     },
-    validators: { onSubmit: comboSchema },
+    validators: { onSubmit: comboSchema(editing ? new Set<string>() : taken) },
     onSubmit: ({ value }) => {
       const name = value.name.trim()
       save.mutate(

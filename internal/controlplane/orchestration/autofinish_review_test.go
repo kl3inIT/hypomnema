@@ -28,7 +28,7 @@ func outsideReviewRun(t *testing.T, w *world) (string, string) {
 
 	w.s.newID = platform.NewID // the node's cleanup takes only well-formed Run and Task IDs
 
-	_, err := w.s.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(true), nil)
+	_, err := w.s.AddRepo(t.Context(), "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(true), nil, nil)
 	require.NoError(t, err)
 
 	return outsideReviewAt(t, w, statusHead)

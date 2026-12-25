@@ -181,10 +181,11 @@ func (q *Queries) ListDispatchResultsOfRun(ctx context.Context, runID string) ([
 }
 
 const listEndedTaskPullRequests = `-- name: ListEndedTaskPullRequests :many
-SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
-JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo
+FROM runs r CROSS JOIN tasks t ON t.run_id = r.id CROSS JOIN dispatches d ON d.task_id = t.id
+CROSS JOIN pull_request_lookups l ON l.dispatch_id = d.id
 WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
-ORDER BY l.dispatch_id
+ORDER BY l.dispatch_id, l.url
 `
 
 type ListEndedTaskPullRequestsRow struct {
@@ -199,7 +200,8 @@ type ListEndedTaskPullRequestsRow struct {
 // The pull requests found for the Dispatches of Tasks of open Runs that ended other than succeeded (issue #1802).
 // The Run still waits for their merge or close, so they are read and settled on the Dispatch that found them, even
 // though no branch of a followed Task leads to it. A Task still at work or succeeded is left to the followed pass,
-// which reads its last Dispatch.
+// which reads its last Dispatch. From the open Runs to their lookups, CROSS JOIN keeping that order, so the Runs that
+// ended are not read (issue #2921).
 func (q *Queries) ListEndedTaskPullRequests(ctx context.Context) ([]ListEndedTaskPullRequestsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEndedTaskPullRequests)
 	if err != nil {
@@ -453,17 +455,20 @@ func (q *Queries) ListUnlookedReportDispatches(ctx context.Context) ([]ListUnloo
 
 const listUnsettledPullRequestLookups = `-- name: ListUnsettledPullRequestLookups :many
 SELECT l.dispatch_id, l.url, d.task_id, d.created_at AS dispatch_created_at, t.run_id, r.repo_host, r.repo
-FROM pull_request_lookups l
-JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+FROM runs r CROSS JOIN tasks t ON t.run_id = r.id CROSS JOIN dispatches d ON d.task_id = t.id
+CROSS JOIN pull_request_lookups l ON l.dispatch_id = d.id
+LEFT JOIN (
+    SELECT e.run_id, lower(json_extract(e.payload, '$.pull_request')) AS url,
+           json_extract(e.payload, '$.state') AS state, max(e.seq) AS seq
+    FROM runs o CROSS JOIN events e ON e.run_id = o.id
+    WHERE o.status = 'open' AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+      AND json_extract(e.payload, '$.state') IN ('merged', 'closed', 'reopened')
+    GROUP BY 1, 2
+) said ON said.run_id = t.run_id AND said.url = lower(l.url)
 WHERE r.status = 'open' AND l.url <> '' AND l.unreadable_at IS NULL AND coalesce(l.next_read_at, 0) <= CAST(?1 AS INTEGER)
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
-  AND coalesce((
-    SELECT json_extract(e.payload, '$.state') FROM events e
-    WHERE e.run_id = t.run_id AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
-      AND lower(json_extract(e.payload, '$.pull_request')) = lower(l.url)
-      AND json_extract(e.payload, '$.state') IN ('merged', 'closed', 'reopened')
-    ORDER BY e.seq DESC LIMIT 1), '') NOT IN ('merged', 'closed')
-ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id
+  AND coalesce(said.state, '') NOT IN ('merged', 'closed')
+ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id, l.url COLLATE NOCASE, l.url
 `
 
 type ListUnsettledPullRequestLookupsRow struct {
@@ -479,6 +484,10 @@ type ListUnsettledPullRequestLookupsRow struct {
 // The pull requests found for the Dispatches of open Runs whose Run's last word about them is not merged or closed
 // and that are due to be read (issue #2101), whichever Task found them and however it ended: the stalest first, as
 // Coder's gitsync acquires its stale rows (coderd/x/gitsync/worker.go:188). One marked unreadable is left out.
+// The last words are read once for all: a subquery for each lookup read a Run's 20,000 events 773 times, 5 seconds
+// of a GitHub delivery's 8 (issue #2892). With max(e.seq), SQLite takes state from the row that has the maximum
+// (https://www.sqlite.org/lang_select.html#bareagg). From the open Runs to their lookups, as ListEndedTaskPullRequests
+// (issue #2921).
 func (q *Queries) ListUnsettledPullRequestLookups(ctx context.Context, now int64) ([]ListUnsettledPullRequestLookupsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUnsettledPullRequestLookups, now)
 	if err != nil {
@@ -810,6 +819,47 @@ func (q *Queries) PullRequestLatestState(ctx context.Context, arg PullRequestLat
 	return state, err
 }
 
+const pullRequestLatestStatesOfRun = `-- name: PullRequestLatestStatesOfRun :many
+SELECT CAST(lower(json_extract(payload, '$.pull_request')) AS TEXT) AS url,
+       CAST(json_extract(payload, '$.state') AS TEXT) AS state, CAST(max(seq) AS INTEGER) AS seq
+FROM events
+WHERE run_id = ?1 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+  AND json_extract(payload, '$.pull_request') IS NOT NULL
+  AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
+GROUP BY 1
+`
+
+type PullRequestLatestStatesOfRunRow struct {
+	Url   string
+	State string
+	Seq   int64
+}
+
+// PullRequestLatestState of every pull request of the Run at once, its url in lower case: judging a Run asks for each
+// (issue #2892). state is of the row with max(seq), as in ListUnsettledPullRequestLookups.
+func (q *Queries) PullRequestLatestStatesOfRun(ctx context.Context, runID sql.NullString) ([]PullRequestLatestStatesOfRunRow, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestLatestStatesOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequestLatestStatesOfRunRow{}
+	for rows.Next() {
+		var i PullRequestLatestStatesOfRunRow
+		if err := rows.Scan(&i.Url, &i.State, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pullRequestLookupAt = `-- name: PullRequestLookupAt :one
 SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1 AND url = ?2
 `
@@ -958,10 +1008,11 @@ func (q *Queries) PullRequestLookupsOfDispatches(ctx context.Context, dispatchId
 
 const pullRequestStateChanges = `-- name: PullRequestStateChanges :one
 SELECT CAST(coalesce(max(state_changes), 0) AS INTEGER) AS changes FROM pull_request_lookups
-WHERE lower(url) = lower(CAST(?1 AS TEXT))
+WHERE url <> '' AND url = CAST(?1 AS TEXT) COLLATE NOCASE
 `
 
 // How many times the App said the pull request at url merged, closed or reopened (NotePullRequestStateChanged).
+// Compared without case, as NotePullRequestStateChanged, in the form pull_request_lookups_url serves (issue #2921).
 func (q *Queries) PullRequestStateChanges(ctx context.Context, url string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, pullRequestStateChanges, url)
 	var changes int64

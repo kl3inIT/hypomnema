@@ -47,6 +47,8 @@ async function fakeServer(page: Page) {
     ],
   }
   const sent: string[] = []
+  // The names another client made after the page read its list.
+  const unlisted = new Set(["team-fast"])
 
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
@@ -55,6 +57,18 @@ async function fakeServer(page: Page) {
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
 
+    if (call === "POST /gateway/models") {
+      const { name, targets } = request.postDataJSON() as { name: string; targets: Target[] }
+      sent.push(
+        `${call} ${name} ${targets.map((t) => `${t.provider}/${t.upstream_model}`).join(",")}`,
+      )
+      if (unlisted.has(name)) {
+        return json({ code: "conflict", message: `conflict: a model named "${name}" exists` }, 409)
+      }
+      const made = model(name, true, targets)
+      world.models = [...world.models, made]
+      return json(made, 201)
+    }
     if (path.startsWith("/gateway/models/") && request.method() !== "GET") {
       const name = decodeURIComponent(path.slice("/gateway/models/".length))
       if (request.method() === "PUT") {
@@ -140,8 +154,38 @@ test("the owner makes, reorders and deletes a combo", async ({ page }, info) => 
   await press("Make combo")
   await expect(page.locator('[data-combo="deepseek-v4.1-flash"]')).toBeVisible()
   expect(sent).toEqual([
-    "PUT /gateway/models/deepseek-v4.1-flash opencode-free/deepseek-v4.1-flash-free,opencode-go/deepseek-v4.1-flash",
+    "POST /gateway/models deepseek-v4.1-flash opencode-free/deepseek-v4.1-flash-free,opencode-go/deepseek-v4.1-flash",
   ])
+
+  // Its name is taken now, so another "New combo" of it is refused rather than replacing it.
+  await page.getByRole("button", { name: "New combo" }).click()
+  await page.getByLabel("Name").fill("deepseek-v4.1-flash")
+  await page.getByRole("button", { name: "Add target" }).click()
+  await page.getByRole("option").filter({ hasText: "opencode-go/muse-ember-1.1" }).click()
+  await press("Make combo")
+  await expect(
+    page.getByText("A combo named deepseek-v4.1-flash exists. Edit it instead."),
+  ).toBeVisible()
+  expect(sent).toHaveLength(1)
+  await shot(page, "combos-duplicate")
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("heading", { name: "New combo" })).toHaveCount(0)
+
+  // A name another client took since the list was read: the server refuses it, and the sheet keeps what was typed.
+  await page.getByRole("button", { name: "New combo" }).click()
+  await page.getByLabel("Name").fill("team-fast")
+  await page.getByRole("button", { name: "Add target" }).click()
+  await page.getByRole("option").filter({ hasText: "opencode-go/muse-ember-1.1" }).click()
+  await press("Make combo")
+  await expect(page.getByRole("dialog", { name: "New combo" })).toContainText(
+    'a model named "team-fast" exists',
+  )
+  await expect(page.getByLabel("Name")).toHaveValue("team-fast")
+  await expect(page.getByTestId("combo-target-row")).toHaveCount(1)
+  expect(await fits(page)).toBe(true)
+  await shot(page, "combos-taken-409")
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("heading", { name: "New combo" })).toHaveCount(0)
 
   await page.getByRole("button", { name: "Edit muse-ember-1.1" }).click()
   await expect(page.getByRole("dialog").getByTestId("stale-target")).toHaveCount(1)
@@ -155,7 +199,7 @@ test("the owner makes, reorders and deletes a combo", async ({ page }, info) => 
   await page.getByRole("button", { name: "Delete muse-ember-1.1" }).click()
   await page.getByRole("button", { name: "Delete", exact: true }).click()
   await expect(ember).toHaveCount(0)
-  expect(sent.slice(1)).toEqual([
+  expect(sent.slice(2)).toEqual([
     "PUT /gateway/models/muse-ember-1.1 opencode-free/deepseek-v4.1-flash-free,opencode-go/muse-ember-1.1",
     "DELETE /gateway/models/muse-ember-1.1",
   ])

@@ -290,7 +290,7 @@ func TestAnAnsweredApprovalStaysInItsChatAsARow(t *testing.T) {
 	msgs = rows()
 	require.Len(t, msgs, 2)
 	assert.Equal(t, second.ID, msgs[1].ApprovalID)
-	assert.Equal(t, `Denied: "Send mail: minh@example.com" (`+second.ID+`). Do not run it; say so in your report.`,
+	assert.Equal(t, `Denied: "Send mail: minh@example.com" (`+second.ID+`). Do not run it.`,
 		msgs[1].Text)
 	require.NotNil(t, msgs[1].Approval)
 	assert.Equal(t, ApprovalRejected, msgs[1].Approval.Status)

@@ -815,6 +815,8 @@ func startBackgroundLoops(
 
 	// The scheduler runs while the server does; if it fails, the server stops.
 	bg.GoFatal(ctx, "scheduler", d.svc.Loop)
+	// What is only kept for a time goes in a loop of its own, whose failure does not stop the server (issue #2921).
+	bg.Go(ctx, "housekeeping", func(c context.Context) { d.svc.HousekeepLoop(c, d.logger) })
 	bg.Go(ctx, "videos", d.media.videoSvc.Run)
 	// The videos asked of a provider are followed until they end (issue #2474).
 	bg.Go(ctx, "video_generations", d.media.videoGen.Run)
@@ -845,6 +847,9 @@ func startBackgroundLoops(
 	// The pull requests that succeeded Tasks left with auto-merge on are followed until they merge (issue #1053).
 	bg.Go(ctx, "pull_requests", func(c context.Context) {
 		d.prFollower.Follow(c, orchestration.LookUpEvery, pullrequests.FollowEvery)
+	})
+	bg.Go(ctx, "outside_reviews", func(c context.Context) {
+		d.prFollower.FollowOutside(c, orchestration.OutsideEvery)
 	})
 	bg.Go(ctx, "coordinator", func(c context.Context) { _ = d.sup.Run(c) })
 	// A social listening source not read for a day is tested, every hour (issue #1290).

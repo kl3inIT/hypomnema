@@ -4,6 +4,8 @@ import {
   bodyOf,
   fingerprints,
   formOf,
+  hostOf,
+  outsideReviewLines,
   repoRef,
   repoSchema,
   sshHostOf,
@@ -77,6 +79,7 @@ test("a registered repository is named again as the server took it", () => {
       path: "team/app",
       review_status: false,
       merge_outside_on_correct: false,
+      gitlab_review_comments: true,
       created_at,
     }),
   ).toEqual({
@@ -88,6 +91,7 @@ test("a registered repository is named again as the server took it", () => {
     sshHostKey: "",
     reviewStatus: "off",
     mergeOutside: "off",
+    gitlabComments: "on",
   })
   expect(
     bodyOf(
@@ -97,6 +101,7 @@ test("a registered repository is named again as the server took it", () => {
         path: "team/app",
         review_status: true,
         merge_outside_on_correct: true,
+        gitlab_review_comments: true,
         created_at,
       }),
     ),
@@ -105,4 +110,68 @@ test("a registered repository is named again as the server took it", () => {
     review_status: true,
     merge_outside_on_correct: true,
   })
+})
+
+test("the GitLab review comments are sent only for a repository on GitLab", () => {
+  const form = {
+    ...formOf(),
+    repo: "https://git.company.example/team/app",
+    gitlabComments: "on" as const,
+  }
+  expect(bodyOf(form, undefined, true)).toMatchObject({ gitlab_review_comments: true })
+  expect(bodyOf(form)).not.toHaveProperty("gitlab_review_comments")
+})
+
+test("a typed repository names its host once it is one", () => {
+  expect(hostOf(" owner/app ")).toBe("github.com")
+  expect(hostOf("https://Git.Company.example/team/app.git")).toBe("git.company.example")
+  expect(hostOf("https://git.company.example")).toBeUndefined()
+  expect(hostOf("own")).toBeUndefined()
+})
+
+// Scenario (issue #2930): the row says what the automatic review waits for, counted, and marks what fails.
+test("the automatic review of merge requests is said in words", () => {
+  const now = Date.parse("2026-12-24T09:00:00Z")
+  const none = { initializing: false, waiting_quiet: 0, waiting_capacity: 0, stopped: 0 }
+
+  expect(outsideReviewLines(none, now)).toEqual([{ text: "Automatic reviews on" }])
+  expect(
+    outsideReviewLines(
+      {
+        ...none,
+        waiting_quiet: 1,
+        waiting_capacity: 2,
+        stopped: 1,
+        last_note: "posted",
+        last_note_at: "2026-12-24T08:55:00Z",
+      },
+      now,
+    ),
+  ).toEqual([
+    { text: "Automatic reviews on" },
+    { text: "1 waits until no new push comes" },
+    { text: "2 wait for a free place" },
+    { text: "1 had its last automatic review" },
+    { text: "Last note was posted (5m ago)", failed: false },
+  ])
+  expect(
+    outsideReviewLines(
+      {
+        ...none,
+        initializing: true,
+        last_note: "refused",
+        last_note_error: "HTTP 403",
+        error: "git.company.example answered HTTP 401",
+        error_at: "2026-12-24T07:00:00Z",
+      },
+      now,
+    ),
+  ).toEqual([
+    { text: "Automatic reviews start once the merge requests are listed" },
+    { text: "Last note was refused by GitLab: HTTP 403", failed: true },
+    {
+      text: "Merge requests cannot be listed (first failed 2h ago): git.company.example answered HTTP 401",
+      failed: true,
+    },
+  ])
 })

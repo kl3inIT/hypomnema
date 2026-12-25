@@ -27,10 +27,12 @@ WHERE dispatch_id = @dispatch_id AND status IN ('pending', 'sent') AND mode IN (
 ORDER BY id ASC;
 
 -- name: ListUndeliveredMessagesOfNode :many
--- Active steer messages waiting for running Dispatches on this node.
+-- Active steer messages waiting for running Dispatches on this node. Every wake asks this for each node, so the +
+-- keeps SQLite off dispatches_node_created, which reads every Dispatch the node ever had, and on
+-- dispatches_status, which reads the running ones (issue #2921).
 SELECT m.* FROM dispatch_messages m
 JOIN dispatches d ON d.id = m.dispatch_id
-WHERE d.node_id = @node_id AND d.status = 'running' AND m.status IN ('pending', 'sent') AND m.mode IN ('auto', 'steer')
+WHERE +d.node_id = @node_id AND d.status = 'running' AND m.status IN ('pending', 'sent') AND m.mode IN ('auto', 'steer')
 ORDER BY m.id ASC;
 
 -- name: ListUnackedMessagesOfDispatch :many

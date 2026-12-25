@@ -114,12 +114,14 @@ LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = ?1
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL)
 `
 
-// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
-// revoked, or its node removed or being removed (a provider's machine deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read
-// before the revocation and sent after it carries none. A Dispatch not found is not refused here.
+// Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+// coordinator token that created its Run is revoked, or its node removed or being removed (a provider's machine
+// deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read before
+// the end and sent after it carries none. A Dispatch not found is not refused here.
 func (q *Queries) DispatchCredentialsEnded(ctx context.Context, dispatchID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, dispatchCredentialsEnded, dispatchID)
 	var count int64
@@ -129,8 +131,11 @@ func (q *Queries) DispatchCredentialsEnded(ctx context.Context, dispatchID strin
 
 const getAgentSessionByHash = `-- name: GetAgentSessionByHash :one
 SELECT id, key_hash, dispatch_id, uses, created_at, revoked_at, revoke_reason, last_used_at FROM agent_sessions WHERE key_hash = ?1 AND revoked_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.id = agent_sessions.dispatch_id AND d.settled_at IS NOT NULL)
 `
 
+// A key of a settled Dispatch is refused before the sweep revokes it (issue #2929). A Dispatch not found is not
+// refused here.
 func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (AgentSession, error) {
 	row := q.db.QueryRowContext(ctx, getAgentSessionByHash, keyHash)
 	var i AgentSession
@@ -218,7 +223,7 @@ func (q *Queries) GetIntegrationClient(ctx context.Context, integration string) 
 }
 
 const getRepo = `-- name: GetRepo :one
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos WHERE name = ?1
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, gitlab_review_comments FROM repos WHERE name = ?1
 `
 
 func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
@@ -235,8 +240,28 @@ func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
 		&i.SshHostKey,
 		&i.ReviewStatus,
 		&i.MergeOutsideOnCorrect,
+		&i.GitlabReviewComments,
 	)
 	return i, err
+}
+
+const gitLabReviewCommentsOfRepo = `-- name: GitLabReviewCommentsOfRepo :one
+SELECT gitlab_review_comments FROM repos
+WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY gitlab_review_comments ASC, name ASC LIMIT 1
+`
+
+type GitLabReviewCommentsOfRepoParams struct {
+	Host string
+	Path string
+}
+
+// Whether the control plane writes a review's comments on merge requests of this GitLab repository (issue #2930). As
+// ReviewStatusOfRepo, any name of the repository with it off turns it off.
+func (q *Queries) GitLabReviewCommentsOfRepo(ctx context.Context, arg GitLabReviewCommentsOfRepoParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, gitLabReviewCommentsOfRepo, arg.Host, arg.Path)
+	var gitlab_review_comments int64
+	err := row.Scan(&gitlab_review_comments)
+	return gitlab_review_comments, err
 }
 
 const insertAgentSession = `-- name: InsertAgentSession :exec
@@ -551,7 +576,7 @@ func (q *Queries) ListIntegrationClientsBySecret(ctx context.Context, secret str
 }
 
 const listRepos = `-- name: ListRepos :many
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos ORDER BY name
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, gitlab_review_comments FROM repos ORDER BY name
 `
 
 func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
@@ -574,6 +599,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 			&i.SshHostKey,
 			&i.ReviewStatus,
 			&i.MergeOutsideOnCorrect,
+			&i.GitlabReviewComments,
 		); err != nil {
 			return nil, err
 		}
@@ -1212,15 +1238,18 @@ func (q *Queries) UpsertIntegrationClient(ctx context.Context, arg UpsertIntegra
 
 const upsertRepo = `-- name: UpsertRepo :exec
 INSERT INTO repos (
-    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct,
+    gitlab_review_comments, created_at
 )
 VALUES (
-    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+    ?10, ?11
 )
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
     ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
-    merge_outside_on_correct = excluded.merge_outside_on_correct
+    merge_outside_on_correct = excluded.merge_outside_on_correct,
+    gitlab_review_comments = excluded.gitlab_review_comments
 `
 
 type UpsertRepoParams struct {
@@ -1233,6 +1262,7 @@ type UpsertRepoParams struct {
 	SshHostKey            sql.NullString
 	ReviewStatus          int64
 	MergeOutsideOnCorrect int64
+	GitlabReviewComments  int64
 	Now                   int64
 }
 
@@ -1247,6 +1277,7 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.SshHostKey,
 		arg.ReviewStatus,
 		arg.MergeOutsideOnCorrect,
+		arg.GitlabReviewComments,
 		arg.Now,
 	)
 	return err

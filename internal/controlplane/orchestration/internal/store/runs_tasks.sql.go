@@ -982,11 +982,12 @@ func (q *Queries) ResetTaskFailures(ctx context.Context, arg ResetTaskFailuresPa
 const reviewerTasksOfOpenRuns = `-- name: ReviewerTasksOfOpenRuns :many
 SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+  AND (r.created_by <> 'gitlab' OR t.status NOT IN ('succeeded', 'failed', 'canceled'))
 ORDER BY t.created_at, t.id
 `
 
 // The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
-// #1801).
+// #1801). An automatic review of a GitLab merge request no worker made (issue #2930) counts only until it ends.
 func (q *Queries) ReviewerTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, reviewerTasksOfOpenRuns)
 	if err != nil {
@@ -1073,53 +1074,35 @@ func (q *Queries) SetTaskWaitingReason(ctx context.Context, arg SetTaskWaitingRe
 }
 
 const succeededTasksOfOpenRuns = `-- name: SucceededTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.profile, t.push_branch FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position
 `
 
+type SucceededTasksOfOpenRunsRow struct {
+	ID         string
+	RunID      string
+	Profile    string
+	PushBranch sql.NullString
+}
+
 // The Tasks whose pull request the control plane may follow after they succeeded (issue #1053). From the open Runs to
 // their succeeded Tasks by tasks_run_status; CROSS JOIN keeps that order, where SQLite read all of tasks (issue #1619).
-func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
+// Only the columns followedRequestsOf uses: spec and result are most of a row (issue #2921).
+func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]SucceededTasksOfOpenRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, succeededTasksOfOpenRuns)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Task{}
+	items := []SucceededTasksOfOpenRunsRow{}
 	for rows.Next() {
-		var i Task
+		var i SucceededTasksOfOpenRunsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunID,
-			&i.Position,
 			&i.Profile,
-			&i.Spec,
-			&i.Runtime,
-			&i.Model,
-			&i.Effort,
-			&i.Status,
-			&i.BlockedReason,
-			&i.FailureCount,
-			&i.Result,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.FinishedAt,
-			&i.NotBefore,
-			&i.CancelRequestedAt,
-			&i.WaitingReason,
-			&i.Kind,
-			&i.AuthorVendor,
-			&i.Continues,
 			&i.PushBranch,
-			&i.StartFrom,
-			&i.PrBase,
-			&i.NodeID,
-			&i.PushRepo,
-			&i.ReadOnly,
-			&i.ForkReview,
-			&i.Title,
-			&i.Attempts,
 		); err != nil {
 			return nil, err
 		}

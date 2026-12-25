@@ -126,6 +126,26 @@ comment for each new finding that names a `path:line` on the diff; a finding els
 summary only. A reviewer's own token never writes: on a repository the App covers it is the App's,
 read-only.
 
+On GitLab a verdict goes on the merge request only when the repository's own switch is on (`hypomnema repos set
+<name> --gitlab-review-comments on|off`, API `gitlab_review_comments`, the web Repositories form; issue #2930).
+It is off by default, works with the review status off, and has no effect on a GitHub repository. The control
+plane then keeps one plain note, with the Connection's token and so under that account's name: the result in
+plain words, the head, the findings still open by priority, and what was fixed or withdrawn since. Each open P0 or
+P1 finding whose line is in the merge request's diff also gets one thread there, which the control plane answers and
+resolves once a review says fixed or withdrawn, unless someone else wrote in it. If the project requires all threads
+to be resolved before a merge, an open thread holds the merge until then or until a person resolves it. The token
+needs the `api` scope and a role that may comment; resolving a thread takes Developer, or being the merge request's
+author. The fixed words are English, in `internal/controlplane/orchestration/gitlabnotes.go`.
+
+While that switch is on, merge requests no worker made are reviewed too: those opened or changed from then on, against
+the repository's base branch, that are no draft and no bot's. Hypomnema asks GitLab every 2 minutes and waits until no
+push came for 10; a pass in which GitLab fails starts none. Naming another base branch ends the reviews that wait or run
+for the old one, and those open against the new one are reviewed from their next change. Each merge request gets at most
+five reviews, a repository five an hour, two run at once. The result is the same note and threads and nothing else: no fix, commit status, approval or merge. The reviewer reads with the
+Connection's token, which can also write, and only the read-only mode's list of denied commands and its instructions keep
+it from that ([ADR](decisions/2026-12-24-review-outside-merge-requests-on-gitlab.md)). `hypomnema repos list` and the
+Repositories page say what waits, what became of the last note, and why a listing fails.
+
 Later rounds follow up the earlier findings instead of posting them again (issue #2503). Each finding has
 an id, in a hidden `<!-- hypomnema-finding <id> -->` marker in its line comment; the next reviewer gets the
 open ones in its spec, or in the follow-up that asks it to review the same head again, and says of each

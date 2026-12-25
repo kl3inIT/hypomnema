@@ -29,10 +29,11 @@ func (q *Queries) EndModelCooling(ctx context.Context, arg EndModelCoolingParams
 }
 
 const recordModelCooling = `-- name: RecordModelCooling :exec
-INSERT INTO gateway_model_cooling (route, model, observed_at, resets_at)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO gateway_model_cooling (route, model, observed_at, resets_at, reason)
+VALUES (?1, ?2, ?3, ?4, ?5)
 ON CONFLICT (route, model) DO UPDATE SET
-    observed_at = excluded.observed_at, resets_at = excluded.resets_at
+    observed_at = excluded.observed_at, resets_at = excluded.resets_at,
+    reason = excluded.reason
 WHERE excluded.observed_at >= gateway_model_cooling.observed_at
 `
 
@@ -41,6 +42,7 @@ type RecordModelCoolingParams struct {
 	Model      string
 	ObservedAt int64
 	ResetsAt   int64
+	Reason     string
 }
 
 func (q *Queries) RecordModelCooling(ctx context.Context, arg RecordModelCoolingParams) error {
@@ -49,6 +51,7 @@ func (q *Queries) RecordModelCooling(ctx context.Context, arg RecordModelCooling
 		arg.Model,
 		arg.ObservedAt,
 		arg.ResetsAt,
+		arg.Reason,
 	)
 	return err
 }

@@ -50,7 +50,9 @@ type RequestState struct {
 	Branch         string
 	// HeadRepo is the repository that holds Branch when the pull request comes from a fork (owner/name on GitHub);
 	// empty when unknown (issue #2278).
-	HeadRepo  string
+	HeadRepo string
+	// Fork says, on GitLab, that Branch is another project's (issue #2930).
+	Fork      bool
 	AutoMerge bool
 	Conflict  bool
 	Failed    []string
@@ -830,6 +832,8 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		SHA            string  `json:"sha"`
 		SourceBranch   string  `json:"source_branch"`
 		TargetBranch   string  `json:"target_branch"`
+		SourceProject  int64   `json:"source_project_id"`
+		TargetProject  int64   `json:"target_project_id"`
 		AutoMerge      bool    `json:"merge_when_pipeline_succeeds"`
 		CreatedAt      string  `json:"created_at"`
 		UpdatedAt      string  `json:"updated_at"`
@@ -850,6 +854,7 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 
 	state := RequestState{
 		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
+		Fork: mr.SourceProject != mr.TargetProject,
 		Base: mr.TargetBranch, Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt, UpdatedAt: mr.UpdatedAt,
 	}
 	if mr.Description != nil {

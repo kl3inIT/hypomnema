@@ -535,8 +535,13 @@ func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstrea
 		ctx = withConversationPrefix(ctx, call.raw)
 	}
 
-	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
+	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil,
+		s.modelReset(upstreamModel),
 		func(token AccountToken) (*http.Response, error) {
+			if resting := s.claudeModelResting(ctx, token, upstreamModel); resting != nil {
+				return resting, nil
+			}
+
 			resp, stood, err := s.messagesCall(ctx, "", &token, call, upstreamModel)
 			if err != nil {
 				return nil, err
@@ -554,7 +559,7 @@ func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstrea
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				return s.claudeRefused(ctx, token, resp, stood), nil
+				return s.claudeRefused(ctx, token, upstreamModel, resp, stood), nil
 			}
 
 			// The account's failures in a row are forgotten once the answer is over, unless its client left first

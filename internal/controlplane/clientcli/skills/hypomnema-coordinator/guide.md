@@ -63,7 +63,8 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    output.
 3. In a Bot chat: handle each wake-up (Waiting, below) until every Task has ended: succeeded, failed or
    canceled. A blocked Task has not ended.
-4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left. Do not finish the Run
+4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left, when your rules for
+   wake-ups have you speak (a Task that ended well while others run needs no reply). Do not finish the Run
    yourself: the control plane finishes it (issue #1802) once every Task has ended, every pull request found for its
    Tasks is merged or closed, no question to the owner is open, no review stall is active, and the Run has been quiet
    for 5 minutes. A Task whose worker turned auto-merge on
@@ -125,7 +126,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   `review` reference has the commands.
 - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
-  explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.
+  explicit model starts on it, then walks its role's chain; one with only an explicit runtime waits instead. Report
+  fallbacks from the Dispatch's model, `chain_entry`, `left_model` and `left_reason`.
 - A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused (issue #1002). Take the name from
   `hypomnema models list` or the Dispatch's model.
 - A started Task and its follow-ups stay on their vendor unless its accounts run out. The next chain entry

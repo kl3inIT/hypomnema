@@ -58,6 +58,8 @@ type Server struct {
 	// agentKey makes a Dispatch's own key to the agent API, for the
 	// Connections its Run may use; nil when the control plane wired none.
 	agentKey func(ctx context.Context, dispatchID string, uses []string) (string, bool)
+	// offeredToken records and masks the token of a read-only offer that keeps one (WithOfferedTokens).
+	offeredToken func(ctx context.Context, dispatchID string, cred HostCredential) error
 	// toolNames are the tools a Dispatch's worker gets, read with its key, for its "Tools" block (issues #723,
 	// #789).
 	toolNames func(ctx context.Context, dispatchID, key string) []string
@@ -148,6 +150,8 @@ type HostCredential struct {
 	Token    string
 	Identity githost.Identity
 	Pending  <-chan struct{}
+	// Secret and VersionID are the vault secret the token is, and the version of it.
+	Secret, VersionID string
 }
 
 // identityWait bounds how long an offer is held for its token's account to be read (issue #991); the control plane's
@@ -157,6 +161,15 @@ const identityWait = 15 * time.Second
 // WithHostTokens sets where an offer's git host token comes from.
 func (s *Server) WithHostTokens(token func(ctx context.Context, host, path string) (HostCredential, bool)) *Server {
 	s.hostToken = token
+
+	return s
+}
+
+// WithOfferedTokens sets what is done before a read-only offer that keeps its repository's token is sent (issue #2930):
+// the token is recorded and masked in what the control plane keeps. The offer waits while it fails.
+func (s *Server) WithOfferedTokens(keep func(ctx context.Context, dispatchID string, cred HostCredential) error,
+) *Server {
+	s.offeredToken = keep
 
 	return s
 }
@@ -852,6 +865,18 @@ func (c *session) send(ctx context.Context, t nodeproto.Type, payload any) error
 	}
 }
 
+// keepOfferedToken makes the token of a read-only offer hidden in what the control plane keeps, before it is sent.
+func (c *session) keepOfferedToken(ctx context.Context, dispatchID string, cred HostCredential) error {
+	switch {
+	case cred.Token == "":
+		return errors.New("the repository has no Connection with a token")
+	case c.srv.offeredToken == nil:
+		return errors.New("this control plane cannot mask the token")
+	default:
+		return c.srv.offeredToken(ctx, dispatchID, cred)
+	}
+}
+
 // push sends what the node has not been told on this connection yet.
 func (c *session) push(ctx context.Context) error {
 	p, err := c.srv.svc.NodePending(ctx, c.nodeID)
@@ -876,11 +901,10 @@ func (c *session) push(ctx context.Context) error {
 		// The token is read when the offer is sent and is kept nowhere in the control plane but the vault.
 		// For a fork fix round (PushRepo != ""), prefer a Connection scoped to the fork before falling back to
 		// the upstream repository's Connection (issue #2376).
+		var cred HostCredential
+
 		if c.srv.hostToken != nil && o.RepoHost != "" {
-			var (
-				cred HostCredential
-				ok   bool
-			)
+			var ok bool
 			if o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo) {
 				cred, ok = c.srv.hostToken(ctx, o.RepoHost, o.PushRepo)
 			}
@@ -904,7 +928,17 @@ func (c *session) push(ctx context.Context) error {
 		// A fork's review (public or private) never gets a Connection's token, which writes (issues #2262, #2477);
 		// where the App covers the repository, the node asks for the App's, read-only for a reviewer
 		// (githubapp.App.TokenOfDispatch).
-		if o.ReadOnly || o.ForkReview {
+		// The automatic review of a GitLab merge request is the one exception, by the owner's decision (issue #2930):
+		// it reads with the Connection's token, or does not run.
+		if p.HostTokens[o.DispatchID] {
+			if err := c.keepOfferedToken(ctx, o.DispatchID, cred); err != nil {
+				c.srv.logger.WarnContext(ctx, "the review of a merge request waits for its repository's token",
+					slog.String("event", "nodeapi.review_token_held"), slog.String("dispatch", o.DispatchID),
+					slog.String("error", err.Error()))
+
+				continue
+			}
+		} else if o.ReadOnly || o.ForkReview {
 			o.RepoToken = ""
 		}
 

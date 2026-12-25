@@ -382,8 +382,9 @@ func (s *Server) recordResponsesCooling(
 			runtime = p.runtime
 			if s.svc.openCodeFree(kept, p, target.Model) {
 				// A free Go model waits only on its own rest and on a key's that is not its allowance's (issue #1424).
-				asked, modelReset = withFreeModel(kept, target.Model), s.modelReset(target.Model)
+				asked = withFreeModel(kept, target.Model)
 			}
+			modelReset = s.modelReset(target.Model)
 		}
 		if runtime == codexRuntime {
 			modelReset = s.codexModelReset(target.Model)
@@ -392,9 +393,9 @@ func (s *Server) recordResponsesCooling(
 		if err != nil || rest.Until.IsZero() {
 			return
 		}
-		cooling.add(&CoolingError{Until: rest.Until, Code: rest.Code})
+		cooling.add(&CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason})
 	}
-	s.recordModelCooling(kept, route, model, cooling.first, s.svc.clock.Now())
+	s.recordModelCooling(kept, route, model, cooling.reason, cooling.first, s.svc.clock.Now())
 }
 
 // passResponses sends a Responses request to one target: a Codex subscription

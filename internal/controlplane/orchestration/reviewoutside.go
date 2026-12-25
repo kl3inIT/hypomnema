@@ -25,7 +25,7 @@ import (
 const outsideCreatedBy = "github"
 
 // maxReviewDiff bounds the diff a fork's review is given in its spec; a longer one is cut, and the spec says so.
-const maxReviewDiff = 200 << 10
+const maxReviewDiff = githost.EnoughDiff
 
 // maxReviewContext bounds the PR context (body, linked issues, comments, checks, mergeable state) a fork's review is
 // given in its spec (issue #2477, row 4); a longer one is cut on a UTF-8 boundary, and the spec says so.
