@@ -299,6 +299,8 @@ type silenceRunner struct {
 	callRunner
 
 	startErr error
+	// releasing runs while a worker is released.
+	releasing func(id string)
 	// adoption is the context of the last adoption.
 	adoption context.Context //nolint:containedctx // the test asks whether it was canceled
 }
@@ -315,8 +317,13 @@ func (r *silenceRunner) Adopt(ctx context.Context, d statedb.Dispatch, _ Reporte
 
 	return nil
 }
-func (r *silenceRunner) Stop(id string)    { r.note("stop " + id) }
-func (r *silenceRunner) Release(id string) { r.note("release " + id) }
+func (r *silenceRunner) Stop(id string) { r.note("stop " + id) }
+func (r *silenceRunner) Release(id string) {
+	if r.releasing != nil {
+		r.releasing(id)
+	}
+	r.note("release " + id)
+}
 
 func (r *silenceRunner) released() []string {
 	var out []string
@@ -401,6 +408,12 @@ func newSilentNode(t *testing.T, held ...string) *silentNode {
 // run starts a daemon over the node's state, as the node's service does after a restart too.
 func (n *silentNode) run() {
 	n.t.Helper()
+	n.prepare()
+	n.start()
+}
+
+func (n *silentNode) prepare() {
+	n.t.Helper()
 
 	n.runner = &silenceRunner{callRunner: callRunner{starting: make(chan struct{})}}
 	n.phone = silencePhone{changed: make(chan struct{})}
@@ -410,6 +423,10 @@ func (n *silentNode) run() {
 	n.d.clock = n.clock.read
 	ticks := n.ticks
 	n.d.silenceTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+}
+
+func (n *silentNode) start() {
+	n.t.Helper()
 
 	ctx, cancel := context.WithCancel(n.t.Context())
 	done := make(chan error, 1)
@@ -421,8 +438,8 @@ func (n *silentNode) run() {
 	n.t.Cleanup(n.stop)
 }
 
-// passes moves both clocks on and has the node measure its silence there: a second tick is taken only once the first
-// was acted on.
+// passes moves both clocks on and returns once the node measured its silence there and went on: a second tick is
+// taken only once the first was acted on.
 func (n *silentNode) passes(d time.Duration) {
 	n.t.Helper()
 	n.jumps(d, d)
@@ -834,6 +851,28 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	assert.Len(t, n.plane.reportsSince(at, nodeproto.ReportFinished), 1)
 }
 
+// Scenario: a worker finishes just as it is released. Its final report is queued, so its Dispatch stays held for it
+// and is not said to be released.
+func TestAWorkerThatFinishesWhileReleasedStillSettles(t *testing.T) {
+	t.Parallel()
+
+	n := newSilentNode(t, "dsp_1")
+	n.prepare()
+	n.runner.releasing = func(id string) {
+		assert.NoError(t, n.d.worker(id).Finished(t.Context(), nodeproto.Finished{Summary: "done"}))
+	}
+	n.start()
+	n.plane.saysKept("dsp_1", true)
+	n.plane.silent()
+
+	hellos, _, _ := n.plane.count()
+	n.jumps(15*time.Minute, 15*time.Minute)
+	hello, _ := n.plane.nextHello(hellos)
+	assert.Equal(t, []string{"dsp_1"}, hello.Held)
+	assert.Empty(t, hello.Claims)
+	assert.Empty(t, n.logs.lines("node.silence_released"))
+}
+
 // Scenario: the daemon restarts while the control plane is away. The count starts afresh, the permission is kept, and
 // at the limit the worker is released though this process never followed it.
 func TestARestartedDaemonReleasesAWorkerItDoesNotFollow(t *testing.T) {
@@ -864,8 +903,11 @@ func TestAWorkerBeingStartedIsReleased(t *testing.T) {
 	t.Parallel()
 
 	n := newSilentNode(t)
-	n.run()
+	n.prepare()
 	n.runner.startErr = errors.New("the start was canceled")
+	// The canceled start returns before the release does.
+	n.runner.releasing = func(string) { n.d.starting.Wait() }
+	n.start()
 	n.plane.nextHello(0)
 	require.Eventually(t, func() bool { _, beats, _ := n.plane.count(); return beats > 0 }, silenceWait, time.Millisecond)
 	n.plane.say(nodeproto.TypeOffer, nodeproto.Offer{DispatchID: "dsp_new"})
