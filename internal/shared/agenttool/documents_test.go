@@ -42,7 +42,7 @@ func TestTheDocumentsLockPinsTheSkillsPackages(t *testing.T) {
 
 	for name, version := range map[string]string{
 		"python-docx": "1.2.0", "openpyxl": "3.1.5", "python-pptx": "1.0.2", "reportlab": "5.1.0",
-		"pypdf": "6.21.4", "pdfplumber": "0.11.10", "pypdfium2": "5.14.0",
+		"pypdf": "7.2.0", "pdfplumber": "0.11.10", "pypdfium2": "5.14.0",
 	} {
 		assert.Regexp(t, `(?m)^name = "`+regexp.QuoteMeta(name)+`"\nversion = "`+regexp.QuoteMeta(version)+`"$`,
 			string(lock), name)

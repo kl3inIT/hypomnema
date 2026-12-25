@@ -272,6 +272,14 @@ jobs:
           ffprobe=$(go run ./internal/controlplane/videos/ffmpeg/installffmpeg "$dir" | tail -n 1)
           echo "HYPOMNEMA_FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
           dirname "$ffprobe" >> "$GITHUB_PATH"
+      # The pdf skill's scripts run against the documents environment's locked packages, built with the uv version
+      # the control plane pins (agenttool.UV).
+      - name: Build the documents environment
+        if: matrix.group == 'core'
+        run: |
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/documents" \
+            pipx run --spec uv==0.13.8 uv sync --no-config --frozen --project internal/shared/agenttool/documents
+          echo "HYPOMNEMA_DOCUMENTS_PYTHON=$RUNNER_TEMP/documents/bin/python" >> "$GITHUB_ENV"
       - name: make unit
         shell: bash
         run: |
@@ -298,6 +306,7 @@ jobs:
           HYPOMNEMA_BOX_TEST: required
           HYPOMNEMA_NEED_FFPROBE: required
           HYPOMNEMA_NEED_FFMPEG: required
+          HYPOMNEMA_NEED_DOCUMENTS: required
       - name: Save the pinned ffmpeg cache
         if: matrix.group == 'videos' && github.event_name == 'push' && steps.ffmpeg_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

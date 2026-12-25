@@ -35,7 +35,7 @@ func runPython(t *testing.T, python, dir string, args ...string) (stdout, stderr
 
 	var out, errOut strings.Builder
 
-	cmd := exec.CommandContext(t.Context(), python, args...)
+	cmd := exec.CommandContext(t.Context(), python, args...) //nolint:gosec // the test's own interpreter and arguments
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
 	require.NoError(t, cmd.Run(), errOut.String())
 

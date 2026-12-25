@@ -121,17 +121,21 @@ def main() -> int:
     writer = PdfWriter()
     overlay_cache: dict[tuple[float, float], object] = {}
     for idx, page in enumerate(reader.pages, start=1):
-        if idx in pages:
+        if idx not in pages:
+            writer.add_page(page)
+        else:
+            # pypdf rewrites a page's content stream in place, and pages may
+            # share one: the stamped page gets a copy of its own.
+            stamped = writer.add_page(page, excluded_keys=["/Contents"])
+            content = page.get_contents()
+            if content is not None:
+                stamped.replace_contents(content)
             size = (float(page.mediabox.width), float(page.mediabox.height))
             if size not in overlay_cache:
                 overlay_pdf = PdfReader(io.BytesIO(build_overlay(args, *size)))
                 overlay_cache[size] = overlay_pdf.pages[0]
             stamp = overlay_cache[size]
-            if args.under:
-                page.merge_page(stamp, over=False)
-            else:
-                page.merge_page(stamp)
-        writer.add_page(page)
+            stamped.merge_page(stamp, over=not args.under)
     with open(args.output, "wb") as fh:
         writer.write(fh)
     print(json.dumps({"output": args.output, "stamped_pages": sorted(pages),
