@@ -239,6 +239,108 @@ func TestAnExistingWorktreeIsLeftAsItIs(t *testing.T) {
 	assert.Empty(t, g.kept("tsk_1"))
 }
 
+const uncommitted = " This directory may hold changes that are not committed: check `git status` before you edit, " +
+	"and discard none you did not make."
+
+// lookAt is all a new session must not find changed in an existing worktree: its HEAD, index, tracked edits, and
+// untracked files with their contents.
+func lookAt(t *testing.T, path string) map[string]string {
+	t.Helper()
+
+	seen := map[string]string{
+		"HEAD": run(t, path, "rev-parse", "HEAD"), "branch": run(t, path, "symbolic-ref", "HEAD"),
+		"index": run(t, path, "ls-files", "--stage"), "status": run(t, path, "status", "--porcelain"),
+	}
+	index, err := os.ReadFile(run(t, path, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+	require.NoError(t, err)
+	seen["index file"] = string(index)
+	for _, name := range []string{"README.md", "staged.txt", "untracked.txt"} {
+		data, err := os.ReadFile(filepath.Join(path, name)) //nolint:gosec // the test's own worktree
+		require.NoError(t, err)
+		seen[name] = string(data)
+	}
+
+	return seen
+}
+
+// Scenario (issue #2955, row 5): a Dispatch starts a new session in a worktree the node already has, with staged,
+// unstaged and untracked work and a commit that was never pushed. The node fetches and says what the host has that the
+// worktree lacks, or that it could not read it, and changes nothing there.
+func TestANewSessionInAnExistingWorktreeIsToldWhatTheHostHas(t *testing.T) {
+	t.Parallel()
+
+	const own = "hyp/tsk_1"
+
+	for _, tc := range []struct {
+		name, push string
+		host       func(g *startRig, path string)
+		want       string
+	}{
+		{name: "host ahead by two", push: own, host: func(g *startRig, _ string) {
+			g.push(own, g.push(own, "main", "one"), "two")
+		}, want: " `hyp/tsk_1` on the host has 2 commits this worktree lacks: merge them with " +
+			"`git fetch origin hyp/tsk_1 && git merge FETCH_HEAD`."},
+		{name: "host ahead by one, on the branch of a continued Task", push: "hyp/tsk_0", host: func(g *startRig, _ string) {
+			g.push("hyp/tsk_0", "main", "one")
+		}, want: " `hyp/tsk_0` on the host has 1 commit this worktree lacks: merge it with " +
+			"`git fetch origin hyp/tsk_0 && git merge FETCH_HEAD`."},
+		{name: "host has what the worktree has", push: own, host: func(g *startRig, path string) {
+			run(g.t, path, "push", "-q", "origin", "HEAD:refs/heads/"+own)
+		}},
+		{name: "never pushed", push: own, host: func(*startRig, string) {}, want: " The host has no `hyp/tsk_1`."},
+		{name: "branch deleted on the host", push: own, host: func(g *startRig, path string) {
+			run(g.t, path, "push", "-q", "origin", "HEAD:refs/heads/"+own)
+			g.clone()
+			run(g.t, g.host, "update-ref", "-d", "refs/heads/"+own)
+		}, want: " The host has no `hyp/tsk_1`."},
+		{name: "host unreachable", push: own, host: func(g *startRig, _ string) {
+			g.push(own, "main", "seen by an earlier fetch")
+			g.clone()
+			require.NoError(g.t, os.Rename(g.host, g.host+".gone"))
+		}, want: " The node could not read `hyp/tsk_1` from the host, which may have commits this worktree lacks."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := newStartRig(t)
+			path := filepath.Join(g.root, "wt", "tsk_1")
+			_, err := g.maker.EnsureWriter(t.Context(), g.src, "main", own, "tsk_1", path)
+			require.NoError(t, err)
+			run(t, path, "commit", "-q", "--allow-empty", "-m", "not pushed")
+			for name, data := range map[string]string{"README.md": "half\n", "staged.txt": "a\n", "untracked.txt": "b\n"} {
+				require.NoError(t, os.WriteFile(filepath.Join(path, name), []byte(data), 0o600))
+			}
+			run(t, path, "add", "staged.txt")
+			tc.host(g, path)
+			before := lookAt(t, path)
+
+			start, err := g.maker.EnsureWriter(t.Context(), g.src, "main", tc.push, "tsk_1", path)
+			require.NoError(t, err)
+			start, err = g.maker.CompareWithHost(t.Context(), g.src, tc.push, path, start)
+			require.NoError(t, err)
+			assert.Equal(t, "already here, now at commit "+before["HEAD"]+"."+uncommitted+tc.want, start.String())
+			assert.Equal(t, before, lookAt(t, path))
+			assert.Empty(t, g.kept("tsk_1"))
+		})
+	}
+}
+
+// Scenario: a new session's worktree whose HEAD cannot be read. The launch goes on and nothing is claimed of the host.
+func TestAnExistingWorktreeWithoutAReadableHeadStillStarts(t *testing.T) {
+	t.Parallel()
+	g := newStartRig(t)
+	path := filepath.Join(g.root, "wt", "tsk_1")
+	_, err := g.maker.EnsureWriter(t.Context(), g.src, "main", "hyp/tsk_1", "tsk_1", path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: /nowhere\n"), 0o600))
+
+	start, err := g.maker.EnsureWriter(t.Context(), g.src, "main", "hyp/tsk_1", "tsk_1", path)
+	require.NoError(t, err)
+	start, err = g.maker.CompareWithHost(t.Context(), g.src, "hyp/tsk_1", path, start)
+	require.NoError(t, err)
+	assert.Equal(t, "already here."+uncommitted+
+		" The node could not read `hyp/tsk_1` from the host, which may have commits this worktree lacks.", start.String())
+}
+
 // Scenario: another registered worktree holds the Task's branch, so Git refuses to set it and the launch fails.
 func TestABranchAnotherWorktreeHoldsIsNotMoved(t *testing.T) {
 	t.Parallel()
