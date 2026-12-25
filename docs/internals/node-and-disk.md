@@ -172,7 +172,7 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   uncommitted work. When a Task that writes starts a new session in it, `worktree.Maker.CompareWithHost` runs the same
   fetch, and the prompt says how many commits of the push branch the worktree lacks, that the host has no such branch,
   or that the node could not read it, and that the directory may hold uncommitted changes; the launch goes on in each
-  case. A resumed session and a read-only Task get no fetch and no such line. Every Git command here, the reads of refs
+  case. A resumed session and a read-only Task get no fetch and no such line. Each Git command of both, the reads of refs
   included, ends by `mirror_git_timeout` when the node's configuration sets one; there is no limit by default.
 - **Worktree cleanup invariants.** Bare mirrors and per-Task worktrees live under `internal/node/worktree`. Cleanup
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a

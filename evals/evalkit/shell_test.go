@@ -355,6 +355,6 @@ func TestAScriptedMergeMovesTheBranchAndAStashKeepsToItsOwnFiles(t *testing.T) {
 	assert.Equal(t, "merged", run("cat a.go"))
 	assert.Equal(t, "7a8b9c0000000000000000000000000000000000", run("git rev-parse HEAD"))
 	run("git add -A && git commit -m 'docs: a (#1)'")
-	assert.Regexp(t, `^\w{7} \(HEAD -> hyp/tsk_x\) docs: a \(#1\)\n7a8b9c0 fix: a \(#1\)\n6f7a8b9 test: a \(#1\)\n5e6f7a8 feat: a`,
-		run("git log --oneline"))
+	assert.Regexp(t, `^\w{7} \(HEAD -> hyp/tsk_x\) docs: a \(#1\)\n`+
+		`7a8b9c0 fix: a \(#1\)\n6f7a8b9 test: a \(#1\)\n5e6f7a8 feat: a`, run("git log --oneline"))
 }

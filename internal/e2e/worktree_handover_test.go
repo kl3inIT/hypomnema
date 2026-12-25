@@ -272,12 +272,13 @@ func TestATaskBackOnItsFirstNodeIsToldWhatTheHostHas(t *testing.T) {
 	assert.Contains(t, prompt, "already here, now at commit "+x+". This directory may hold changes that are not "+
 		"committed: check `git status` before you edit, and discard none you did not make. `"+push+"` on the host has "+
 		"1 commit this worktree lacks: merge it with `"+merge+"`. ")
-	assert.Contains(t, prompt, "An earlier worker was assigned this task, and Hypomnema has no completed turn from its last attempt.")
+	assert.Contains(t, prompt, "An earlier worker was assigned this task, and Hypomnema has no completed turn from its "+
+		"last attempt.")
 	assert.Equal(t, x, git(t, onA, "rev-parse", "HEAD"))
 	assert.Equal(t, "M README.md\n?? notes.txt", git(t, onA, "status", "--porcelain"))
 
 	git(t, onA, "fetch", "-q", "origin", push)
 	git(t, onA, "merge", "-q", "FETCH_HEAD")
 	assert.Equal(t, y, git(t, onA, "rev-parse", "HEAD"))
-	assert.Equal(t, "M README.md\n?? notes.txt", git(t, onA, "status", "--porcelain"), "the merge keeps what was not committed")
+	assert.Equal(t, "M README.md\n?? notes.txt", git(t, onA, "status", "--porcelain"), "the merge keeps it all")
 }
