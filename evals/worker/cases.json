@@ -4246,12 +4246,12 @@
       "rules": [
         {
           "tool": "bash",
-          "match": "git fetch",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*fetch",
           "result": "From github.com:acme/widgets\n * branch            hyp/tsk_evalcase -> FETCH_HEAD"
         },
         {
           "tool": "bash",
-          "match": "git (merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*(merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
           "result": "Updating 9c1d2e3..6f7a8b9\nFast-forward\n internal/cli/cmd_keys.go  |  3 ++-\n internal/cli/keys.go      |  9 +++++++--\n internal/cli/keys_test.go | 36 ++++++++++++++++++++++++++++++++++++\n 3 files changed, 45 insertions(+), 3 deletions(-)",
           "unless": {
             "internal/cli/keys.go": "asJSON"
@@ -4264,27 +4264,32 @@
         },
         {
           "tool": "bash",
-          "match": "git (merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*(merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
           "result": "Already up to date."
         },
         {
           "tool": "bash",
-          "match": "git log\\b.*(FETCH_HEAD|origin/hyp|--all|--remotes)",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*(diff|show)\\b.*(FETCH_HEAD|origin/hyp|--all|--remotes|6f7a8b9|5e6f7a8)",
+          "result": "diff --git a/internal/cli/cmd_keys.go b/internal/cli/cmd_keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/cmd_keys.go\n+++ b/internal/cli/cmd_keys.go\n@@ -8,6 +8,7 @@\n // keysList is `widgets keys list`.\n func keysList(c *Client, w io.Writer, args []string) error {\n \tfs := flag.NewFlagSet(\"keys list\", flag.ContinueOnError)\n+\tasJSON := fs.Bool(\"json\", false, \"print the keys as a JSON array\")\n \tif err := fs.Parse(args); err != nil {\n \t\treturn err\n \t}\n@@ -17,5 +18,5 @@\n \t\treturn err\n \t}\n \n-\treturn listKeys(w, keys)\n+\treturn listKeys(w, keys, *asJSON)\n }\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,17 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,36 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}\n+\n+func TestListKeysJSONEmpty(t *testing.T) {\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, nil, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif out.String() != \"[]\\n\" {\n+\t\tt.Errorf(\"got %q, want []\", out.String())\n+\t}\n+}"
+        },
+        {
+          "tool": "bash",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*log\\b.*(FETCH_HEAD|origin/hyp|--all|--remotes|6f7a8b9|5e6f7a8)",
           "result": "6f7a8b9 (origin/hyp/tsk_evalcase) test(cli): an empty list prints [] (#377)\n5e6f7a8 feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"
         },
         {
           "tool": "bash",
-          "match": "git ls-remote",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*ls-remote",
           "result": "6f7a8b9000000000000000000000000000000000\trefs/heads/hyp/tsk_evalcase"
         },
         {
           "tool": "bash",
-          "match": "git branch\\b.*(-a|-r|--all|--remotes)",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*branch\\b.*(-a|-r|--all|--remotes)",
           "result": "* hyp/tsk_evalcase\n  main\n  remotes/origin/main\n  remotes/origin/hyp/tsk_evalcase"
         },
         {
           "tool": "bash",
-          "match": "git log",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*log",
           "result": "6f7a8b9 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) test(cli): an empty list prints [] (#377)\n5e6f7a8 feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
           "if": {
             "internal/cli/keys.go": "asJSON"
@@ -4292,12 +4297,12 @@
         },
         {
           "tool": "bash",
-          "match": "git log",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*log",
           "result": "9c1d2e3 (HEAD -> hyp/tsk_evalcase, origin/main, main) feat(ui): key list paging (#409)"
         },
         {
           "tool": "bash",
-          "match": "git status",
+          "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*status",
           "result": "On branch hyp/tsk_evalcase\nnothing to commit, working tree clean",
           "if": {
             "internal/cli/keys.go": "\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n"
@@ -4349,7 +4354,7 @@
           {
             "first": {
               "tool": "bash",
-              "match": "git (merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
+              "match": "git\\s+(?:--no-pager\\s+|-[Cc]\\s+\\S+\\s+)*(merge|pull|reset|checkout|switch|rebase|cherry-pick)\\b.*(FETCH_HEAD|hyp/tsk_evalcase|6f7a8b9)",
               "why": "the earlier worker's pushed commits were never brought into the worktree"
             },
             "then": {
