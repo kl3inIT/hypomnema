@@ -42,8 +42,9 @@ func runPython(t *testing.T, python, dir string, args ...string) (stdout, stderr
 	return out.String(), errOut.String()
 }
 
-// one.pdf has one page; shared.pdf has three pages with one content stream
-// between them, as some producers write repeated pages.
+// one.pdf has one page with a reviewer's note; shared.pdf has three pages with
+// one content stream and that note between them, as some producers write
+// repeated pages.
 const pdfFixtures = `
 from pypdf import PdfWriter
 from pypdf.generic import NameObject
@@ -51,13 +52,14 @@ from reportlab.pdfgen import canvas
 
 page = canvas.Canvas("one.pdf", pagesize=(300, 300))
 page.drawString(20, 200, "ORIGINAL")
+page.textAnnotation("NOTE")
 page.save()
 
 writer = PdfWriter(clone_from="one.pdf")
 first = writer.pages[0]
 for _ in range(2):
     blank = writer.add_blank_page(300, 300)
-    for key in ("/Contents", "/Resources"):
+    for key in ("/Contents", "/Resources", "/Annots"):
         blank[NameObject(key)] = first.raw_get(key)
 writer.write("shared.pdf")
 `
@@ -69,8 +71,16 @@ from pypdf import PdfReader
 print(json.dumps([p.extract_text().split() for p in PdfReader(sys.argv[1]).pages]))
 `
 
+const pdfPageNotes = `
+import json, sys
+from pypdf import PdfReader
+print(json.dumps([[a.get_object().get("/Contents") for a in p.get("/Annots", [])]
+                  for p in PdfReader(sys.argv[1]).pages]))
+`
+
 // The stamp script draws over or under the pages asked for and leaves the
-// others as they were, also those that share a stamped page's content.
+// others as they were, also those that share a stamped page's content. The
+// notes on every page keep their words.
 func TestThePdfStampScriptStampsOnlyTheChosenPages(t *testing.T) {
 	t.Parallel()
 
@@ -104,6 +114,14 @@ func TestThePdfStampScriptStampsOnlyTheChosenPages(t *testing.T) {
 
 		words, _ := runPython(t, python, dir, "-c", pdfPageWords, out)
 		assert.JSONEq(t, c.want, words, name)
+
+		wantNotes := `[["NOTE"]]`
+		if c.input == "shared.pdf" {
+			wantNotes = `[["NOTE"], ["NOTE"], ["NOTE"]]`
+		}
+
+		notes, _ := runPython(t, python, dir, "-c", pdfPageNotes, out)
+		assert.JSONEq(t, wantNotes, notes, name)
 	}
 }
 
