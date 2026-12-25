@@ -248,7 +248,7 @@ func TestReadersOutsideAPassReadOnlyWhatTheyUse(t *testing.T) {
 }
 
 // placementStatements are what a pass and a CreateDispatch read of the placement, each once, while the gateway has a
-// wait stored for a model with no unanswered Dispatch of that model (issue #2972).
+// wait stored for a model and no account was freed after it was observed (issue #2972).
 var placementStatements = []string{
 	"ListNodes", "CountActiveDispatchesPerNode", "ListAccounts", "CountActiveDispatchesPerBot",
 	"ListLoginRequiredAccounts", "ListActiveCooldowns", "ListActiveGroupCooldowns", "ListGatewayModelCooling",

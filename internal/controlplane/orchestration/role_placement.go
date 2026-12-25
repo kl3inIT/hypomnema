@@ -255,6 +255,9 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		// The Task moved off a failed entry keeps saying so when the next entry rests and a later one runs.
 		backup.handoffFrom, backup.handoffReason = current.handoffFrom, current.handoffReason
 		backup.fresh = len(current.stored) > 0 && entryIndex(current.stored, current.routing[index]) < 0
+		if err := p.ensureAnswered(ctx, q, backup); err != nil {
+			return nil, current, reason, err
+		}
 		if rests := p.roleCoolingUntil(backup); rests != 0 {
 			*tried = append(*tried, restingLine(name, rests))
 			continue

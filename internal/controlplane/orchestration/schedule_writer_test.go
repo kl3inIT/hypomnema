@@ -132,9 +132,9 @@ func TestScheduleReloadsStaleVPASamplesOutsideTheWriter(t *testing.T) {
 	assert.Equal(t, 2, readerVPA, "read once before the move and once after rolling back")
 }
 
-// Scenario: issue #2972. While a model sits in gateway_model_cooling, Schedule does not run ListAnsweredGatewayModels
-// when no cooling model has an active unanswered gateway Dispatch (even if a non-cooling model does).
-func TestScheduleSkipsAnsweredGatewayModelsWhenNoCoolingModelIsUnanswered(t *testing.T) {
+// Scenario: issue #2972. While a model sits in gateway_model_cooling and no account was freed after the wait was
+// observed, Schedule does not run ListAnsweredGatewayModels.
+func TestScheduleSkipsAnsweredGatewayModelsWhenNoCoolingWaitIsStale(t *testing.T) {
 	t.Parallel()
 
 	const claude = "claude-subscription/claude-opus-5-5"
@@ -144,7 +144,7 @@ func TestScheduleSkipsAnsweredGatewayModelsWhenNoCoolingModelIsUnanswered(t *tes
 	running := w.next()
 	require.Equal(t, claude, running.Model)
 
-	// Another model (codex) sits in gateway_model_cooling with no unanswered Dispatch.
+	// Another model (codex) sits in gateway_model_cooling with no account freed after it was observed.
 	w.gatewayCooling("/v1/responses", codexModel, t0.Add(2*time.Hour))
 	w.tasks(NewTask{Ref: "next", Runtime: "claude", Model: claude, Spec: "next"})
 	writer, _ := w.observedPools()

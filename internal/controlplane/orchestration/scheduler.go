@@ -659,6 +659,9 @@ func handoffWithoutApprovedWrites(ctx context.Context, q *store.Queries, taskID 
 func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r *resolved, host where,
 	avoided map[string]avoid,
 ) (*DispatchSpec, string, error) {
+	if err := p.ensureAnswered(ctx, q, *r); err != nil {
+		return nil, "", err
+	}
 	if p.gatewayCoolingUntil(*r) != 0 || p.asksAlone(*r) {
 		return nil, "", nil
 	}
@@ -1179,6 +1182,9 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 			continue
 		}
 		earlier.stored, earlier.fresh = r.stored, len(r.stored) > 0 && entryIndex(r.stored, r.chain[index]) < 0
+		if err := p.ensureAnswered(ctx, q, earlier); err != nil {
+			return nil, resolved{}, err
+		}
 		if rests := p.roleCoolingUntil(earlier); rests != 0 {
 			*tried = append(*tried, restingLine(name, rests))
 			continue

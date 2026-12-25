@@ -35,6 +35,8 @@ type placement struct {
 	unanswered map[string]int64
 	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
 	answered map[string]int64
+	// answeredChecked records models already queried by ensureAnswered during this pass (issue #2972).
+	answeredChecked map[string]bool
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons      map[[2]string]string
 	codes        map[[2]string]string
@@ -430,8 +432,9 @@ func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) erro
 	for _, fact := range cooldowns {
 		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt,
 			words: fact.Reason}
-		// mayAsk only consults p.answered[model] when an active unanswered Dispatch of that model exists (issue #2972).
-		if _, ok := p.unanswered[fact.Model]; !ok {
+		// gatewayCoolingUntil only calls mayAsk (and reads p.answered[model]) when an account was freed after the wait
+		// was observed (issue #2972).
+		if !p.anyAccountFreedSince(fact.ObservedAt) {
 			continue
 		}
 		if len(models) == 0 || fact.ObservedAt < since {
@@ -461,6 +464,47 @@ func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) erro
 		p.answered[a.Model.String] = a.AnsweredAt
 	}
 
+	return nil
+}
+
+// anyAccountFreedSince reports whether any active, non-cooling control-plane account was freed after at. When false,
+// freedSince is false for every runtime so no stored wait observed at or after at can be stale (issue #2972).
+func (p *placement) anyAccountFreedSince(at int64) bool {
+	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
+		_, resting := p.cooling[[2]string{a.Runtime, a.ID}]
+		return AccountStatus(a.Status) == AccountActive && !runsOnNode(a) &&
+			a.FreedAt.Valid && a.FreedAt.Int64 > at && !resting && !a.VerifyAskedAt.Valid
+	})
+}
+
+// ensureAnswered loads whether r.model has answered any gateway Dispatch when r is a fresh role-routing entry and
+// asksAlone would otherwise hold a Task behind an unanswered Dispatch of r.model (issue #2972).
+func (p *placement) ensureAnswered(ctx context.Context, q *store.Queries, r resolved) error {
+	if !r.fresh || !r.gateway {
+		return nil
+	}
+	if _, ok := p.unanswered[r.model]; !ok {
+		return nil
+	}
+	if p.answeredChecked[r.model] {
+		return nil
+	}
+	if p.answeredChecked == nil {
+		p.answeredChecked = map[string]bool{}
+	}
+	p.answeredChecked[r.model] = true
+	if _, ok := p.answered[r.model]; ok {
+		return nil
+	}
+	rows, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+		Since: 0, Models: []sql.NullString{{String: r.model, Valid: true}},
+	})
+	if err != nil {
+		return fmt.Errorf("checking whether model %s answered: %w", r.model, err)
+	}
+	for _, a := range rows {
+		p.answered[a.Model.String] = a.AnsweredAt
+	}
 	return nil
 }
 
