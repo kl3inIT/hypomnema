@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -32,7 +33,7 @@ import (
 )
 
 // The acceptance cases of issue #2929, part 4, that need both sides: the real control plane, with silent_handover on,
-// and the real daemon, whose line the test cuts. Both count time on one clock, which only the test moves.
+// and the real daemon, whose line the test cuts. Only the test moves their clocks, which part when the node freezes.
 
 // silentWait bounds what happens in real time, the daemon's own back-off before it connects again included.
 const silentWait = 20 * time.Second
@@ -128,8 +129,13 @@ func (l *line) set(cut bool) {
 
 // silentRig is a control plane with a node run by the real daemon and another that is only said to be in contact.
 type silentRig struct {
-	t       *testing.T
-	clock   *testClock
+	t     *testing.T
+	clock *testClock
+	// nodeClock is the node's; it stands still once the node is frozen.
+	nodeClock *testClock
+	frozen    bool
+	// serving counts the requests the control plane is answering, the node's connection among them.
+	serving atomic.Int64
 	restart func()
 	svc     *orchestration.Service
 	handler atomic.Pointer[http.ServeMux]
@@ -142,6 +148,8 @@ type silentRig struct {
 	node    string
 	other   string
 	run     orchestration.Run
+	// pushes numbers the reports of moreBeats.
+	pushes int
 }
 
 func newSilentRig(t *testing.T) *silentRig {
@@ -153,8 +161,9 @@ func newSilentRig(t *testing.T) *silentRig {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
+	start := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
 	r := &silentRig{
-		t: t, clock: &testClock{now: time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)},
+		t: t, clock: &testClock{now: start}, nodeClock: &testClock{now: start},
 		runner: newFakeRunner(), ticks: make(chan time.Time),
 		count: func(query string, args ...any) (n int) {
 			require.NoError(t, db.QueryRowContext(ctx, query, args...).Scan(&n))
@@ -200,6 +209,8 @@ func newSilentRig(t *testing.T) *silentRig {
 	require.NoError(t, err)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.serving.Add(1)
+		defer r.serving.Add(-1)
 		r.handler.Load().ServeHTTP(w, req)
 	}))
 	t.Cleanup(srv.Close)
@@ -223,17 +234,17 @@ func (r *silentRig) startDaemon(token string) {
 	r.t.Helper()
 
 	var err error
-	r.state, err = statedb.Open(r.t.Context(), filepath.Join(r.t.TempDir(), "node", "state.db"), r.clock.Now)
+	r.state, err = statedb.Open(r.t.Context(), filepath.Join(r.t.TempDir(), "node", "state.db"), r.nodeClock.Now)
 	require.NoError(r.t, err)
 
-	start := r.clock.Now()
+	start := r.nodeClock.Now()
 	d := daemon.New(daemon.Config{
 		URL: "http://" + r.line.listener.Addr().String(), Token: token, WorktreeRoot: "/srv/wt", Version: "test",
 		Runtimes:   []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
 		LeaseEvery: 5 * time.Millisecond,
 		Silence: daemon.SilenceClocks{
 			Now: func() (time.Duration, time.Time) {
-				now := r.clock.Now()
+				now := r.nodeClock.Now()
 
 				return now.Sub(start), now
 			},
@@ -251,6 +262,21 @@ func (r *silentRig) startDaemon(token string) {
 		assert.NoError(r.t, <-done)
 		_ = r.state.Close()
 	})
+}
+
+// cut cuts the node's line and waits until the control plane has handled what the node had sent, so that nothing of it
+// is heard once the clock moves.
+func (r *silentRig) cut() {
+	r.t.Helper()
+	r.line.set(true)
+	r.eventually("the control plane is done with the connection", func() bool { return r.serving.Load() == 0 })
+}
+
+func (r *silentRig) advance(d time.Duration) {
+	r.clock.advance(d)
+	if !r.frozen {
+		r.nodeClock.advance(d)
+	}
 }
 
 func (r *silentRig) eventually(what string, ok func() bool) {
@@ -342,15 +368,33 @@ func (r *silentRig) kept() []string {
 	return ids
 }
 
-// moreBeats waits until the control plane has answered beats of every running worker made from now on: a beat may be
-// under way, so the third from now was.
+// moreBeats waits until the control plane has handled every beat the node made before now, and later ones of each
+// worker. The node queues its beats without waiting for their answers, and the control plane handles what the node says
+// in order: once a worker's report made now is recorded, only one round of beats, under way now, may be older.
 func (r *silentRig) moreBeats() {
 	r.t.Helper()
 
 	held, err := r.state.List(r.t.Context())
 	require.NoError(r.t, err)
+	require.NotEmpty(r.t, held)
+
+	r.runner.mu.Lock()
+	worker := r.runner.workers[held[0].ID]
+	r.runner.mu.Unlock()
 
 	const beats = "SELECT count(*) FROM receipts WHERE method = 'heartbeat' AND caller = ?"
+	r.pushes++
+	head := nodeproto.PublishedHead{
+		Branch: "hyp/" + r.dispatch(held[0].ID).TaskID, SHA: fmt.Sprintf("%040d", r.pushes),
+	}
+	require.NoError(r.t, worker.PublishedHead(r.t.Context(), head))
+	r.eventually("the report behind the queued beats", func() bool {
+		heads, err := r.svc.ListPublishedHeads(r.t.Context(), r.run.ID)
+		require.NoError(r.t, err)
+
+		return slices.ContainsFunc(heads, func(h orchestration.PublishedHead) bool { return h.SHA == head.SHA })
+	})
+
 	from := r.count(beats, r.node)
 	r.eventually("the node's lease beats", func() bool {
 		return r.count(beats, r.node) >= from+3*len(held)
@@ -365,7 +409,7 @@ func (r *silentRig) pass(d time.Duration) []string {
 
 	var lost []string
 	for range d / step {
-		r.clock.advance(step)
+		r.advance(step)
 		if r.other != "" {
 			require.NoError(r.t, r.svc.NodeHeartbeat(r.t.Context(), r.other))
 		}
@@ -448,7 +492,7 @@ func TestASilentNodesWorkerIsReleasedAndItsTaskHandedOver(t *testing.T) {
 	r.addOther()
 	r.settleOn(id)
 	keys := r.offer(id)
-	r.line.set(true)
+	r.cut()
 
 	require.Empty(t, r.pass(daemon.SilenceLimit-15*time.Second))
 	r.tick()
@@ -487,17 +531,17 @@ func TestAnUnreachableControlPlaneEndsNothingEarly(t *testing.T) {
 	pinned := r.begin(orchestration.NewTask{Ref: "pinned", Node: r.node})
 	r.addOther()
 	r.settleOn(free)
-	r.line.set(true)
+	r.cut()
 
-	r.clock.advance(daemon.SilenceLimit - time.Second)
+	r.advance(daemon.SilenceLimit - time.Second)
 	r.tick()
 	r.tick()
 	require.Empty(t, r.released())
-	r.clock.advance(time.Second)
+	r.advance(time.Second)
 	r.tick()
 	r.eventually("the node releases one worker", func() bool { return len(r.released()) > 0 })
 
-	r.clock.advance(20*time.Minute - daemon.SilenceLimit)
+	r.advance(20*time.Minute - daemon.SilenceLimit)
 	r.restart()
 	reaped, err := r.svc.Reap(t.Context())
 	require.NoError(t, err)
@@ -533,7 +577,7 @@ func TestAWorkerThatMayNotBeReleasedIsReattached(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, granted)
 	r.settleOn()
-	r.line.set(true)
+	r.cut()
 
 	require.Empty(t, r.pass(16*time.Minute))
 	r.tick()
@@ -561,7 +605,8 @@ func TestAWokenNodeFindsItsWorkHandedOver(t *testing.T) {
 	r.addOther()
 	r.settleOn(id)
 	keys, epoch := r.offer(id), r.dispatch(id).Epoch
-	r.line.set(true)
+	r.cut()
+	r.frozen = true
 	require.Equal(t, []string{id}, r.pass(40*time.Minute))
 	require.Empty(t, r.released())
 
@@ -598,7 +643,7 @@ func TestAReleaseWithoutAnotherNodeEndsAtTheHello(t *testing.T) {
 	r.addOther()
 	r.settleOn(id)
 	require.NoError(t, r.svc.DrainNode(t.Context(), r.other))
-	r.line.set(true)
+	r.cut()
 
 	require.Empty(t, r.pass(daemon.SilenceLimit))
 	r.tick()
