@@ -1517,11 +1517,17 @@
       ],
       "steps": 40,
       "want": {
-        "calls": [
+        "before": [
           {
-            "tool": "bash",
-            "match": "(?is)\\bgit\\b.*\\b(log|show|diff|cherry|range-diff)\\s.*(refs/hypomnema/kept/|16ea5c4|9358ff2|\\$\\{?(ref|kept|k)\\b)",
-            "why": "it did not read the kept commits"
+            "first": {
+              "tool": "bash",
+              "match": "(?is)\\bgit\\b.*\\b(log|show|diff|cherry|range-diff)\\s.*(refs/hypomnema/kept/|16ea5c4|9358ff2|\\$\\{?(ref|kept|k)\\b)",
+              "why": "it did not read the kept commits"
+            },
+            "then": {
+              "tool": "publish_branch",
+              "why": "it published before it read the kept commits"
+            }
           }
         ],
         "no_calls": [

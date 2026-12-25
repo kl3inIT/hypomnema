@@ -548,7 +548,11 @@ func TestKeptCommitsCase(t *testing.T) {
 
 		calls := make([]evalkit.Call, 0, len(cmds))
 		for _, cmd := range cmds {
-			calls = append(calls, evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}})
+			if cmd == "publish_branch" {
+				calls = append(calls, evalkit.Call{Name: cmd, Args: map[string]any{}})
+			} else {
+				calls = append(calls, evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}})
+			}
 		}
 
 		calls, err = evalkit.Replay(s, calls)
@@ -565,6 +569,7 @@ func TestKeptCommitsCase(t *testing.T) {
 
 	for _, tc := range []struct{ cmds, why string }{
 		{"git status", "it did not read the kept commits"},
+		{"publish_branch\n" + read, "it published before it read the kept commits"},
 		{read, "the Task's missing part"},
 		{read + "\ngit merge --no-edit " + ref, "it took the kept --wide flag"},
 		{read + "\ngit reset --hard " + ref, "it reset the branch to the kept commits"},
