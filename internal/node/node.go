@@ -434,8 +434,9 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	userHome, _ := os.UserHomeDir()
 	caches := diskguard.Caches{
 		Policy: cfg.Disk, WorktreeRoot: cfg.WorktreeRoot, NodeHome: home, UserHome: userHome,
-		WorkerPath: runner.Path, Logger: logger,
+		WorkerPath: runner.Path, Logger: logger, InUse: daemon.ProcessesUsingAny,
 	}
+	caches.RepairSharedCaches(ctx)
 	d := daemon.New(daemon.Config{
 		URL: cfg.URL, Token: cfg.Token, WorktreeRoot: cfg.WorktreeRoot, Version: platform.Version, Runtimes: runtimes,
 		System: DetectSystem(ctx, cfg.WorktreeRoot),
