@@ -101,7 +101,8 @@ type Runner interface {
 	// Stop asks the worker to stop; the Runner reports Stopped when it has.
 	Stop(id string)
 	// Release stops following and kills the worker, reporting nothing: the
-	// Dispatch is no longer the node's.
+	// Dispatch is no longer the node's. A worker already seen to have exited
+	// is still reported, before Release returns.
 	Release(id string)
 	// Answer passes an answer to the worker that asked.
 	Answer(id string, q nodeproto.Question)

@@ -129,7 +129,8 @@ func (s *Supervisor) keepProof(ctx context.Context, w *Worker, dir string) {
 	}
 }
 
-// Release kills the worker and forgets it, reporting nothing. It returns once
+// Release kills the worker and forgets it, reporting nothing but the end of
+// one whose confirmed exit was already read. It returns once
 // the worker's journal reader has, so nothing of the worker is reported
 // after it (Omnara's closeOutputWatch cancels its reader and waits for it to
 // be done). The reader never calls Release: its reports are queued, not

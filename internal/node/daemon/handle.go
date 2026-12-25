@@ -433,7 +433,7 @@ func (d *Daemon) wasReleased(id string) bool {
 }
 
 // beat acts on the committed answer to the lease beat r: a permission given or withdrawn, a stop requested, answers
-// waiting.
+// waiting. A permission that cannot be kept holds back none of the rest.
 func (d *Daemon) beat(ctx context.Context, r nodeproto.Report, raw json.RawMessage) error {
 	var b nodeproto.Beat
 	if json.Unmarshal(raw, &b) != nil {
@@ -441,9 +441,7 @@ func (d *Daemon) beat(ctx context.Context, r nodeproto.Report, raw json.RawMessa
 	}
 
 	id := r.DispatchID
-	if err := d.permission(ctx, r, b.SilentRelease); err != nil {
-		return err
-	}
+	err := d.permission(ctx, r, b.SilentRelease)
 
 	if b.StopRequested {
 		d.stop(id)
@@ -457,7 +455,7 @@ func (d *Daemon) beat(ctx context.Context, r nodeproto.Report, raw json.RawMessa
 		d.runner.Steer(id, m)
 	}
 
-	return nil
+	return err
 }
 
 // Worker is how a Runner reports what one worker does.
