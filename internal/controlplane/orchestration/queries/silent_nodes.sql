@@ -4,6 +4,12 @@ SELECT n.id, n.name, n.last_seen_at FROM nodes n
 WHERE n.id IN (SELECT d.node_id FROM dispatches d WHERE d.status IN (sqlc.slice(statuses)))
 ORDER BY n.name;
 
+-- name: ListUnknownUnderCancel :many
+-- The unknown Dispatches whose Task has a cancel pending (issue #2929). The reaper asks at every pass: CROSS JOIN keeps
+-- the order from the few unknown ones to their Tasks.
+SELECT d.id, d.node_id FROM dispatches d CROSS JOIN tasks t ON t.id = d.task_id
+WHERE d.status IN ('unknown', 'stop_unknown') AND t.cancel_requested_at IS NOT NULL;
+
 -- name: UnsettledWork :many
 -- The unsettled Dispatches of a node, '' for every node, with what decides whether their work may leave it (issue
 -- #2929). requested: a request to a service is pending or approved for the Task, its own or one it shares with another

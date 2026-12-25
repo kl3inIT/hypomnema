@@ -1,6 +1,6 @@
 import type { ChatMessage, Question, RunDetail, TaskDetail } from "@/api/generated/types.gen"
 import { allEnded } from "@/features/runs/use-run-actions"
-import { lostLine, lostProcesses, stopping } from "@/features/work/work-state"
+import { lostLine, lostProcesses, stopping, stopUnconfirmed } from "@/features/work/work-state"
 
 // What the chat docks above its composer (issue #314): its open Runs, each a strip that opens to its Tasks, after
 // Orca's task list docked above the composer (MIT, Copyright (c) 2026 Lovecast Inc., https://github.com/stablyai/orca;
@@ -124,10 +124,11 @@ export function canStop(task: TaskDetail): boolean {
 // liveLine is what a Task's row says under its title while it runs: the worker's newest activity, after t3code's
 // running subagent row (V2LifecycleRow.tsx, its progress line). No time is shown: the owner follows what a worker
 // does, not how long it runs (issue #2674, owner 2026-12-12); a Task asked to stop says so in its word. A lost
-// worker says what is left of it. The activity is the Run's last read, up to 30 s old.
+// worker says what is left of it, and a cancel that ended without a confirmed stop says so (issue #2929). The activity is the Run's last read, up to 30 s old.
 export function liveLine(task: TaskDetail): string | undefined {
   const lost = lostProcesses(task)
   if (lost !== undefined) return lostLine(lost)
+  if (stopUnconfirmed(task)) return "Stop not confirmed"
   if (stopping(task) || task.status !== "running") return undefined
 
   return oneLine(task.latest_dispatch?.activity) || undefined

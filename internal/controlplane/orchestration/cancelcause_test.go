@@ -173,6 +173,7 @@ func TestACancelOfAnUnknownTaskKeepsItsRecoveryDeadline(t *testing.T) {
 	require.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
 
 	w.advance(UnknownTimeout - time.Minute)
+	w.alive(w.node) // or the cancel would end by the node's silence (issue #2929)
 	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 
 	w.advance(time.Minute)

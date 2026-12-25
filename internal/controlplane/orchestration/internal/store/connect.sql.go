@@ -209,6 +209,91 @@ func (q *Queries) ListStoppingDispatchesOfNode(ctx context.Context, nodeID strin
 	return items, nil
 }
 
+const listStoppingUnderCancelOfNode = `-- name: ListStoppingUnderCancelOfNode :many
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec, d.worker_lost_at, d.worker_lost_processes, d.worker_lost_alerted_at, d.memory_max_bytes, d.left_model, d.left_reason, d.items_dropped_at FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE d.node_id = ?1 AND d.status = 'stopping' AND t.cancel_requested_at IS NOT NULL
+ORDER BY d.created_at, d.id
+`
+
+// The Dispatches being stopped for a cancel of their Task: ended canceled at the node's hello when it no longer holds
+// them (issue #2929).
+func (q *Queries) ListStoppingUnderCancelOfNode(ctx context.Context, nodeID string) ([]Dispatch, error) {
+	rows, err := q.db.QueryContext(ctx, listStoppingUnderCancelOfNode, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Dispatch{}
+	for rows.Next() {
+		var i Dispatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.ConversationID,
+			&i.NodeID,
+			&i.Status,
+			&i.Epoch,
+			&i.FailureClass,
+			&i.UnknownCause,
+			&i.Recovery,
+			&i.ProcessRef,
+			&i.Result,
+			&i.ResetsAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.StartedAt,
+			&i.LeaseExpiresAt,
+			&i.ProgressAt,
+			&i.StopRequestedAt,
+			&i.StopAckedAt,
+			&i.StalledAt,
+			&i.OverrunAt,
+			&i.SettledAt,
+			&i.WaitingSince,
+			&i.WaitedMs,
+			&i.GateQuestionID,
+			&i.Model,
+			&i.Effort,
+			&i.ProfileVersionID,
+			&i.Activity,
+			&i.FallbackFor,
+			&i.FallbackUntil,
+			&i.Handoff,
+			&i.StalledReason,
+			&i.FollowUpID,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.RoleChain,
+			&i.ChainEntry,
+			&i.DeclinedLowDisk,
+			&i.StopReason,
+			&i.ResumeFailed,
+			&i.MemoryPeakBytes,
+			&i.CpuUsec,
+			&i.CpuUserUsec,
+			&i.CpuSystemUsec,
+			&i.WorkerLostAt,
+			&i.WorkerLostProcesses,
+			&i.WorkerLostAlertedAt,
+			&i.MemoryMaxBytes,
+			&i.LeftModel,
+			&i.LeftReason,
+			&i.ItemsDroppedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUndeliveredAnswersOfNode = `-- name: ListUndeliveredAnswersOfNode :many
 SELECT q.id, q.dispatch_id, q.task_id, q.run_id, q.mode, q.addressed_to, q.text, q.options, q.status, q.cancel_reason, q.answer, q.answered_by, q.answered_at, q.delivered_at, q.remind_at, q.created_at, q.updated_at, q.header, q.more FROM questions q CROSS JOIN dispatches d ON d.id = q.dispatch_id
 WHERE d.node_id = ?1 AND q.mode = 'wait' AND q.status = 'answered' AND q.delivered_at IS NULL

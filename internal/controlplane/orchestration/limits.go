@@ -45,6 +45,9 @@ const (
 	// (internal/node/daemon SilenceLimit), and 2 min for its release (issue #2929; client-go's leader election waits
 	// longer than the holder, leaderelection.go:83-84).
 	SilentHandoverAfter = 17 * time.Minute
+	// SilentCancelAfter: a cancel pending on an unknown or stop_unknown Dispatch ends after the same silence, with the
+	// switch off too (silentcancel.go).
+	SilentCancelAfter = SilentHandoverAfter
 	// ReleasePermissionEvery is how often the control plane computes which workers a silent node may release, and
 	// ReleasePermissionMaxAge how old such an answer may be; an older one permits nothing (issue #2929).
 	ReleasePermissionEvery  = 30 * time.Second

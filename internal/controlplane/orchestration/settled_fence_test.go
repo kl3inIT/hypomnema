@@ -47,8 +47,8 @@ func handedOver(w *world, d Dispatch, c NodeCall) {
 }
 
 // Scenario (issue #2929): push evidence that met a passing error arrives after its Dispatch settled. It still
-// attributes the head after every ending but two: the hour that ran out after a lost lease on a node still silent, and
-// the hand-over of a silent node's work.
+// attributes the head after every ending but three: the hour that ran out after a lost lease on a node still silent, the
+// hand-over of a silent node's work, and a cancel on a silent node.
 func TestLatePushEvidenceIsRefusedOnlyAfterNodeSilence(t *testing.T) {
 	t.Parallel()
 
@@ -113,6 +113,17 @@ func TestLatePushEvidenceIsRefusedOnlyAfterNodeSilence(t *testing.T) {
 				w.advance(UnknownTimeout - 5*time.Minute)
 				require.Equal(w.t, []string{d.ID}, w.reap().Lost)
 			}},
+		{name: "a cancel its node's silence ended", status: DispatchCanceled, refused: true,
+			settle: func(w *world, d Dispatch, _ NodeCall) {
+				w.loseLease()
+				w.cancel(d.TaskID, AddressOwner)
+				w.advance(SilentHandoverAfter)
+				w.reap()
+			}},
+		{name: "a cancel whose stop was confirmed", status: DispatchCanceled, settle: func(w *world, d Dispatch, c NodeCall) {
+			w.cancel(d.TaskID, AddressOwner)
+			require.NoError(w.t, w.s.ReportStopped(w.t.Context(), w.again(c)))
+		}},
 		{name: "the hand-over of a silent node's work", status: DispatchFailed, refused: true, settle: handedOver},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -219,6 +230,7 @@ func TestAnAgentKeyIsReadByItsIndexes(t *testing.T) {
 // out, so the push evidence that arrives late is refused. The Task fails, and a quick Task continues its branch and
 // pushes the next head. What the silent worker pushed is not known, so the quick Task waives nothing: its head waits
 // for a review, and the reviewer comes. A worker whose node was in contact and reported no push still holds up nothing.
+// The same holds when a cancel was pending: a canceled Task's push needs its review as any other's does.
 func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 	t.Parallel()
 
@@ -227,10 +239,13 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 		continued bool // the silent Task itself continues another Task's branch
 		silent    bool
 		early     bool // the hand-over ended it, not the hour
+		canceled  bool // a cancel was pending, and the silence ended it
 	}{
 		{name: "its own branch", silent: true},
 		{name: "a branch it continued", continued: true, silent: true},
 		{name: "its own branch, handed over early", silent: true, early: true},
+		{name: "its own branch, canceled", silent: true, canceled: true},
+		{name: "a branch it continued, canceled", continued: true, silent: true, canceled: true},
 		{name: "the node in contact, no push reported"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,12 +266,19 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 			branch := TaskPushBranch(narrow.ID, narrow.PushBranch)
 			d, c := w.start(narrow.ID)
 
-			if tt.early {
+			switch {
+			case tt.canceled:
+				w.loseLease()
+				w.cancel(narrow.ID, AddressOwner)
+				w.advance(SilentHandoverAfter)
+				w.world.reap()
+				require.Equal(t, TaskCanceled, w.task(narrow.ID).Status)
+			case tt.early:
 				handedOver(w.world, d, c)
 				// The Task goes on where it was handed over to.
 				w.node = Node{ID: w.nodeNamed("node_b")}
 				w.branchHello(w.node.ID, true)
-			} else {
+			default:
 				w.loseLease()
 				w.advance(UnknownTimeout)
 
@@ -273,7 +295,7 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 					ErrConflict)
 			}
 
-			for w.task(narrow.ID).Status != TaskFailed {
+			for !w.task(narrow.ID).Status.terminal() {
 				w.advance(BackoffMax)
 				w.failOnce(narrow.ID, FailureWorkerError)
 			}

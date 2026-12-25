@@ -11,6 +11,41 @@ import (
 	"strings"
 )
 
+const listUnknownUnderCancel = `-- name: ListUnknownUnderCancel :many
+SELECT d.id, d.node_id FROM dispatches d CROSS JOIN tasks t ON t.id = d.task_id
+WHERE d.status IN ('unknown', 'stop_unknown') AND t.cancel_requested_at IS NOT NULL
+`
+
+type ListUnknownUnderCancelRow struct {
+	ID     string
+	NodeID string
+}
+
+// The unknown Dispatches whose Task has a cancel pending (issue #2929). The reaper asks at every pass: CROSS JOIN keeps
+// the order from the few unknown ones to their Tasks.
+func (q *Queries) ListUnknownUnderCancel(ctx context.Context) ([]ListUnknownUnderCancelRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnknownUnderCancel)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnknownUnderCancelRow{}
+	for rows.Next() {
+		var i ListUnknownUnderCancelRow
+		if err := rows.Scan(&i.ID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodesHandedOverFrom = `-- name: NodesHandedOverFrom :many
 SELECT d.task_id, d.node_id FROM dispatches d
 WHERE d.failure_class = 'lost' AND json_extract(d.result, '$.summary') = CAST(?1 AS TEXT)
