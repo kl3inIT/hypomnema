@@ -201,10 +201,15 @@ WHERE task_id IN (sqlc.slice('task_ids'))
 ORDER BY task_id, created_at, rowid;
 
 -- name: PendingFollowUpOfTask :one
--- The newest note that no Dispatch which gave it to the worker has yet ended succeeded.
+-- The newest note that no Dispatch which gave it to the worker has yet ended succeeded. Filtering by d.task_id with
+-- unary + on d.status keeps SQLite off dispatches_status (every succeeded Dispatch) and on dispatches_task_created
+-- (issue #2972).
 SELECT f.* FROM task_follow_ups f
 WHERE f.task_id = @task_id
-  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.follow_up_id = f.id AND d.status = 'succeeded')
+  AND NOT EXISTS (
+      SELECT 1 FROM dispatches d
+      WHERE d.task_id = f.task_id AND d.follow_up_id = f.id AND +d.status = 'succeeded'
+  )
 ORDER BY f.created_at DESC, f.rowid DESC
 LIMIT 1;
 

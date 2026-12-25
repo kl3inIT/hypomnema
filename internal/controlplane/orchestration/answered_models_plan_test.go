@@ -41,7 +41,9 @@ func TestAnsweredGatewayModelsDoNotScanTheUsage(t *testing.T) {
 	db := openMigrated(t)
 
 	recorder := &queryRecorder{DB: db}
-	_, err := store.New(recorder).ListAnsweredGatewayModels(ctx, 1)
+	_, err := store.New(recorder).ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+		Since: 1, Models: []sql.NullString{{String: "m", Valid: true}},
+	})
 	require.NoError(t, err)
 
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+recorder.query, recorder.args...)

@@ -72,7 +72,8 @@ func TestAnOOMKillSettledBeforeThePassTakesTheWriterSizesItsRetry(t *testing.T) 
 	require.False(t, kill, "the kill was settled")
 	// max(used*1.2, used+100 MiB) with used the peak, then VPA's safety margin.
 	assert.Equal(t, int64(math.Ceil(float64(peak)*VPAOOMBumpUpRatio*(1+VPASafetyMarginFraction))), sizes[killed.ID])
-	assert.Contains(t, writer.take(), "ListRecentDispatchResourceSamples", "the samples changed: read again")
+	assert.NotContains(t, writer.take(), "ListRecentDispatchResourceSamples",
+		"the samples changed: reloaded on the read pool outside the writer")
 }
 
 // Scenario: issue #2921. What a pass reads in its transaction when nothing changed is one row by its key.
