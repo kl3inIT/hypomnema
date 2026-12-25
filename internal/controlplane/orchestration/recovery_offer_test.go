@@ -3,6 +3,7 @@ package orchestration
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -122,6 +123,60 @@ func TestARecoveryOfferTellsWhatTheEarlierWorkerDid(t *testing.T) {
 			require.Equal(w.t, FailureStartFailed, w.dispatchOf(d.ID).FailureClass)
 
 			return []Dispatch{d}, w.retryOn(other, taskID)
+		},
+		"lost, then a start failed": func(w *world, other Node, taskID string) ([]Dispatch, Dispatch) {
+			first := w.lost(taskID)
+			second := w.retryOn(w.node, taskID)
+			w.failStart(second)
+
+			return []Dispatch{first, second}, w.retryOn(other, taskID)
+		},
+		"lost, then a start failed on another node": func(w *world, other Node, taskID string) ([]Dispatch, Dispatch) {
+			first := w.lost(taskID)
+			second := w.retryOn(other, taskID)
+			require.Equal(w.t, other.ID, second.NodeID)
+			w.failStart(second)
+
+			return []Dispatch{first, second}, w.retryOn(w.node, taskID)
+		},
+		"two starts failed in a row": func(w *world, other Node, taskID string) ([]Dispatch, Dispatch) {
+			first, c := w.start(taskID)
+			w.wrote(first)
+			gate := mergeGate()
+			require.NoError(w.t, w.finish(c, Outcome{Gate: &gate, Result: Result{Summary: "PR #7 is ready"}}))
+			open, err := w.s.ListQuestions(w.t.Context(), QuestionFilter{
+				AddressedTo: AddressOwner, Status: QuestionOpen,
+			})
+			require.NoError(w.t, err)
+			require.Len(w.t, open, 1)
+			_, err = w.s.AnswerQuestion(w.t.Context(), open[0].ID, AddressOwner, Answer{Option: choice(0)})
+			require.NoError(w.t, err)
+			resumed, err := w.create(taskID, DispatchSpec{Continue: true})
+			require.NoError(w.t, err)
+			c = w.accept(resumed)
+			require.NoError(w.t, w.s.ReportStarted(w.t.Context(), w.again(c), "pid:43@2", "sess_1"))
+			require.NoError(w.t, w.finish(c, Outcome{
+				Class: FailureWorkerError, ResumeFailed: true,
+				Result: Result{Summary: "session not found", Exit: Exit{Kind: "exit"}},
+			}))
+			require.Equal(w.t, CloseInterrupted, w.conversation(resumed.ConversationID).CloseReason)
+
+			second := w.retryOn(other, taskID)
+			require.True(w.t, second.Recovery)
+			w.failStart(second)
+			third := w.retryOn(w.node, taskID)
+			require.True(w.t, third.Recovery)
+			w.failStart(third)
+
+			return []Dispatch{first, resumed, second, third}, w.retryOn(other, taskID)
+		},
+		"a follow-up's recovery failed to start": func(w *world, other Node, taskID string) ([]Dispatch, Dispatch) {
+			first := w.failedResume(taskID)
+			second := w.retryOn(other, taskID)
+			require.True(w.t, second.Recovery)
+			w.failStart(second)
+
+			return []Dispatch{first, second}, w.retryOn(other, taskID)
 		},
 		"exited unreported": func(w *world, other Node, taskID string) ([]Dispatch, Dispatch) {
 			d, c := w.start(taskID)
@@ -275,6 +330,104 @@ func TestOnlyWorkTheNodeLetsPushIsToldOfThePushBranch(t *testing.T) {
 	assert.True(t, taskPushes(run, store.Task{Profile: "implementer"}, true))
 	assert.False(t, taskPushes(run, store.Task{Profile: "explorer"}, true))
 	assert.True(t, taskPushes(run, store.Task{Profile: "explorer"}, false))
+}
+
+// Scenario (issue #2970): the scheduler's retry of a recovery that failed to start, in the Conversation it left open,
+// is still the recovery.
+func TestTheSchedulersRetryOfARecoveryThatFailedToStartRecovers(t *testing.T) {
+	t.Parallel()
+
+	w, _, task := recoveryWorld(t)
+	first := w.lost(task.ID)
+	second := w.retryOn(w.node, task.ID)
+	w.failStart(second)
+
+	w.advance(BackoffMax)
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	third := w.dispatchOf(created[0])
+
+	assert.True(t, third.Recovery)
+	assert.Contains(t, transcriptOf(t, w.offerOn(third).Spec), `<dispatch id="`+first.ID+`"`)
+}
+
+// Scenario (issue #2970): a recovery Dispatch that started and failed under way is followed by an ordinary retry in its
+// Conversation, with no recovery text.
+func TestARecoveryThatStartedIsRetriedNormally(t *testing.T) {
+	t.Parallel()
+
+	w, other, task := recoveryWorld(t)
+	w.lost(task.ID)
+	second := w.retryOn(other, task.ID)
+	require.True(t, second.Recovery)
+
+	c := w.accept(second)
+	require.NoError(t, w.s.ReportStarted(w.t.Context(), w.again(c), "pid:42@1", "sess_1"))
+	w.wrote(second)
+	require.NoError(t, w.finish(c, Outcome{Class: FailureWorkerError, Result: Result{Summary: "stopped"}}))
+
+	w.advance(BackoffMax)
+	w.aliveAll(other)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	third := w.dispatchOf(created[0])
+	assert.Equal(t, second.ConversationID, third.ConversationID)
+	assert.False(t, third.Recovery)
+	assert.Equal(t, "write the parser", w.offerOn(third).Spec)
+}
+
+// Scenario (issue #2970): a recovery Dispatch refused at startup moves the Task down its chain entry with both the
+// hand-off and the recovery flag, and the worker gets the recovery text once, not the hand-off text on top of it.
+func TestARecoveryThatFailsToStartKeepsRecoveryDownTheChain(t *testing.T) {
+	t.Parallel()
+
+	w := unusableWorld(t)
+	run, err := w.runOn("kl3inIT/hypomnema", "")
+	require.NoError(t, err)
+	w.run = run
+	task := w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "write the parser"})[0]
+
+	first := w.next()
+	require.Equal(t, unusableFirst, first.Model)
+	c := w.begin(first.ID)
+	w.wrote(first)
+	require.NoError(t, w.s.ReportExited(w.t.Context(), w.again(c)))
+	w.advance(UnknownTimeout)
+	w.reap()
+	require.Equal(t, FailureLost, w.dispatchOf(first.ID).FailureClass)
+
+	w.advance(BackoffMax)
+	second := w.next()
+	require.Equal(t, unusableFirst, second.Model)
+	require.True(t, second.Recovery)
+	w.restModel(unusableFirst, "You've hit your usage limit.", w.clock.Now().Add(time.Hour))
+	require.NoError(t, w.finish(w.accept(second), Outcome{
+		Class: FailureRateLimited, Result: Result{Summary: "You've hit your usage limit."},
+	}))
+
+	third := w.next()
+	assert.Equal(t, unusableSecond, third.Model)
+	assert.True(t, third.Recovery)
+	assert.True(t, third.Handoff)
+
+	spec := w.offerOn(third).Spec
+	require.True(t, strings.HasPrefix(spec, "write the parser\n\n"+wantRecoveryIntro), spec)
+	transcript := transcriptOf(t, spec)
+	assert.Contains(t, transcript, `<dispatch id="`+first.ID+`"`)
+	assert.Contains(t, transcript, "] worker: "+earlierWork)
+	assert.Contains(t, transcript, `<dispatch id="`+second.ID+`"`)
+	_, rules, _ := strings.Cut(spec, "</previous_transcript>")
+	assert.Contains(t, rules, "- `hyp/"+task.ID+"` on the host may hold the earlier worker's commits")
+	assert.Equal(t, 1, strings.Count(spec, wantRecoveryIntro))
+	assert.NotContains(t, spec, "Another worker began this task")
+	assert.Equal(t, 1, strings.Count(spec, "- First inspect the repository"))
+
+	w.failStart(third)
+	w.advance(BackoffMax)
+	fourth := w.next()
+	assert.True(t, fourth.Recovery, "a hand-off that recovers and fails to start still recovers")
+	assert.Contains(t, w.offerOn(fourth).Spec, wantRecoveryIntro)
 }
 
 // Scenario (issue #2955, row 7): an unstarted offer hands on only the flag of the Dispatch it was: a first offer that

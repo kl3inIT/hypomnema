@@ -183,9 +183,10 @@ worker itself.
   and the worker eval's hand-off cases build their spec with `HandoffSpec`.
 - **A recovery Dispatch gets the same text with its own intro and rules** (issue #2955). `recovery` is set when the
   Task's last Conversation closed `interrupted` (a lost node, a worker that never started or exited without a report, a
-  failed resume). A new Conversation also inherits it when the last Dispatch had it and its Conversation closed
-  `never_started`, so an offer that expired or was withdrawn does not lose it. `recoverySpec` (`handoff.go`) replaces
-  the usage-limit intro, on any node and with or without `handoff`, and states only what holds for every such ending:
+  failed resume). The next Dispatch also inherits it when the last one had it and its worker never started (no
+  `started_at`), so an offer that expired or was withdrawn, a failed start or a low-disk decline does not lose it
+  (issue #2970). `recoverySpec` (`handoff.go`) replaces the usage-limit intro, on any node and with or without
+  `handoff`, and states only what holds for every such ending:
   nothing says the earlier worker stopped. For a Task that pushes (`taskPushes`, the opposite of the node's
   `preservesReadOnlyWorktree`) it adds that the push branch may hold that worker's commits, to fetch and merge first,
   since a node may start the worktree from the base and the push is never forced.
