@@ -275,6 +275,44 @@ func TestAddedAccountsLetOneTaskAskAtATime(t *testing.T) {
 	assert.Len(t, w.schedule().Created, 2, "a model answered: the rest go")
 }
 
+// Scenario: three Tasks wait for Codex's model until the reset of their own rate-limited Dispatches, and an account is
+// added. The answer to the one that asks deletes the model's stored wait (modelgateway's EndModelCooling), while
+// Claude's wait stays. The model answered, so both other Tasks go in the next pass.
+func TestAnAnswerThatEndsTheModelsWaitReleasesEveryTask(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	w.gatewayCooling("/v1/messages", "claude-subscription/claude-opus-5-5", t0.Add(3*time.Hour))
+	for i := range 3 {
+		w.tasks(NewTask{Ref: fmt.Sprint("role", i), Kind: "narrow", Runtime: "codex", Spec: "work"})
+	}
+	created := w.schedule().Created
+	require.Len(t, created, 3)
+	var calls []NodeCall
+	for _, id := range created {
+		calls = append(calls, w.begin(id))
+	}
+	w.codexWaits(t0.Add(2 * time.Hour))
+	for i, id := range created {
+		w.answered(id, "no_account", 0)
+		require.NoError(t, w.finish(calls[i], Outcome{Class: FailureRateLimited}))
+	}
+	w.advance(time.Minute)
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created)
+
+	w.signIn("codex", "serves")
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "one Task asks")
+	w.begin(created[0])
+	w.advance(time.Second)
+	w.answered(created[0], "ok", 40)
+	_, err := w.db.ExecContext(t.Context(), "DELETE FROM gateway_model_cooling WHERE model = ?", codexModel)
+	require.NoError(t, err)
+	w.alive(w.node)
+	assert.Len(t, w.schedule().Created, 2, "the model answered: the rest go")
+}
+
 // reviewHeldOnTheLastEntry is the live case of 2026-11-29: a review of a Claude author runs down [Codex gpt-6.2-sol,
 // DeepSeek]. It met Codex's wait, went to DeepSeek, and DeepSeek's Go key answered with the gateway's own 429 until
 // its reset: the review is held on DeepSeek's entry by its not_before.

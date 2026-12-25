@@ -202,6 +202,55 @@ func TestManyWaitingReviewsAskANewEntryOneAtATime(t *testing.T) {
 	}
 }
 
+// Scenario: Hy4 answered another Task before the waits in force were found, then is added to the chain of three waiting
+// reviews. That answer says nothing of Hy4 now: one review asks it, and the others wait for that one's answer.
+func TestAnAnswerBeforeTheWaitsDoesNotLetEveryReviewAskANewEntry(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	w.routeReviews(codexEntry, claudeEntry, deepseekEntry)
+	w.tasks(NewTask{Ref: "earlier", Runtime: "omp", Model: hy4Model, Spec: "work"})
+	earlier := w.next()
+	require.Equal(t, hy4Model, earlier.Model)
+	call := w.begin(earlier.ID)
+	w.answered(earlier.ID, "ok", 40)
+	require.NoError(t, w.finish(call, success("done")))
+	w.advance(time.Minute)
+	w.alive(w.node)
+
+	author := claudeAuthor(t, w)
+	w.codexWaits(w.clock.Now().Add(2 * time.Hour))
+	for i := range 3 {
+		w.tasks(NewTask{Ref: fmt.Sprint("review", i), Profile: "reviewer", ReviewOf: author.ID, Spec: "review"})
+	}
+	created := w.schedule().Created
+	require.Len(t, created, 3)
+	var calls []NodeCall
+	for _, id := range created {
+		calls = append(calls, w.begin(id))
+	}
+	w.gatewayCooling(ompRoute, deepseekModel, w.clock.Now().Add(15*time.Hour))
+	for i, id := range created {
+		w.answered(id, "no_account", 0)
+		require.NoError(t, w.finish(calls[i], Outcome{Class: FailureRateLimited}))
+	}
+	w.advance(time.Minute)
+
+	w.routeReviews(codexEntry, claudeEntry, deepseekEntry, hy4Entry)
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "one review asks the new entry")
+	probe := w.dispatchOf(created[0])
+	require.Equal(t, hy4Model, probe.Model)
+	w.begin(probe.ID)
+	w.advance(time.Minute)
+	w.alive(w.node)
+	assert.Empty(t, w.schedule().Created, "the others wait while it has no answer")
+
+	w.answered(probe.ID, "ok", 40)
+	w.alive(w.node)
+	assert.Len(t, w.schedule().Created, 2, "Hy4 answered: the rest go")
+}
+
 // reviewWorkedOnDeepSeek is a review a DeepSeek model answered on the last entry of its chain. end says how its
 // Dispatch ends: a rate limit after the answer, or another failure.
 func reviewWorkedOnDeepSeek(t *testing.T, w *world, end FailureClass) (Task, Dispatch) {

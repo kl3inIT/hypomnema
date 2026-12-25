@@ -1,6 +1,8 @@
 package orchestration
 
 import (
+	"bytes"
+	"log/slog"
 	"math"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
@@ -152,4 +155,26 @@ func TestScheduleSkipsAnsweredGatewayModelsWhenNoCoolingWaitIsStale(t *testing.T
 
 	require.Len(t, w.schedule().Created, 1)
 	assert.NotContains(t, writer.take(), "ListAnsweredGatewayModels")
+}
+
+// Scenario: issue #2972 is followed on production by the operation of each sqlite.slow_write line. A pass and a
+// CreateDispatch are named by themselves, not by the helper they share.
+func TestAPassAndACreateDispatchNameTheirSlowWrites(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(specs(1)...)
+	var out bytes.Buffer
+	sqlite.ReportSlowWrites(w.db, slog.New(slog.NewJSONHandler(&out, nil)), 0)
+
+	require.Len(t, w.schedule().Created, 1)
+	assert.Contains(t, out.String(), `"operation":"controlplane/orchestration.(*Service).Schedule"`)
+
+	require.NoError(t, w.finish(w.begin(w.dispatchFor(tasks[0].ID)), success("done")))
+	next := w.tasks(NewTask{Ref: "next", Profile: "implementer", Spec: "next"})[0]
+	w.alive(w.node)
+	out.Reset()
+	_, err := w.s.CreateDispatch(t.Context(), next.ID, w.spec())
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), `"operation":"controlplane/orchestration.(*Service).CreateDispatch"`)
 }
