@@ -143,7 +143,7 @@ func TestReapSettlesUnknownDispatchAfterUnknownTimeout(t *testing.T) {
 }
 
 // Scenario (issue #1941): a running Dispatch with zero semantic progress past
-// ZombieNoProgressAfter is reaped as lost even while heartbeating, whereas a
+// ZombieNoProgressAfter is stopped and ends as lost even while heartbeating, whereas a
 // Dispatch waiting on an owner question or making periodic tool progress stays
 // running.
 func TestReapSettlesRunningZombieWithoutProgressButRespectsWaiting(t *testing.T) {
@@ -174,8 +174,8 @@ func TestReapSettlesRunningZombieWithoutProgressButRespectsWaiting(t *testing.T)
 		}
 	}
 
-	r := w.reap()
-	assert.Equal(t, []string{wedged.ID}, r.Lost)
+	w.reap()
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(cw)))
 
 	gotWedged := w.dispatchOf(wedged.ID)
 	assert.Equal(t, DispatchFailed, gotWedged.Status)

@@ -157,7 +157,8 @@ type Dispatch struct {
 	WorkerLost          bool
 	WorkerLostProcesses int
 	// StalledReason says why the control plane stopped the worker, which
-	// looped (issue #359): the Dispatch ends failed with it as its summary.
+	// looped (issue #359) or made no progress (issue #2956): the Dispatch
+	// ends failed with it as its summary.
 	StalledReason string
 	// Used is what its worker used, as its node reported with its end (issue #2287).
 	Used WorkerUsage

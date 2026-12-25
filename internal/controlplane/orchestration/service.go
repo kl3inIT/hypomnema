@@ -1037,7 +1037,7 @@ func (s *Service) EndUnconfirmedStop(ctx context.Context, taskID string) error {
 				ErrConflict, d.ID, taskID, d.Status)
 		}
 
-		// A stop no cancel asked for (the loop guard's) ends as the owner's cancel.
+		// A stop no cancel asked for (the loop guard's, the reaper's) ends as the owner's cancel.
 		if !strings.HasPrefix(d.StopReason.String, cancelStopPrefix) {
 			d.StopReason = nullString(canceledBy(AddressOwner, CancelStopEnded).stopReason())
 			if err := q.SetCancelStopReason(ctx, store.SetCancelStopReasonParams{

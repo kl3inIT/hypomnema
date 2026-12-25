@@ -77,18 +77,7 @@ func judgeProgress(ctx context.Context, q *store.Queries, now int64, d store.Dis
 		return nil
 	}
 
-	n, err := q.SetStalledReason(ctx, store.SetStalledReasonParams{
-		Now: now, Reason: nullString(reason), ID: d.ID, Epoch: d.Epoch,
-	})
-	if err != nil {
-		return fmt.Errorf("recording why %s is stopped: %w", d.ID, err)
-	}
-
-	if n != 1 {
-		return nil
-	}
-
-	return requestStop(ctx, q, now, d)
+	return stopFor(ctx, q, now, d, reason, "")
 }
 
 // identicalErrors looks at a transcript, newest item first, and says whether

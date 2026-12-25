@@ -146,7 +146,7 @@ func (w *world) createdPayload(dispatchID string) map[string]any {
 }
 
 // Scenario (issue #1997, review of PR #2006): a Dispatch whose lease is kept but that sends no progress for 300 s
-// ends worker_error and the Task runs on the next entry.
+// is stopped and ends worker_error, and the Task runs on the next entry.
 func TestSilentDispatchFallsBackAfterFiveMinutes(t *testing.T) {
 	t.Parallel()
 
@@ -162,7 +162,8 @@ func TestSilentDispatchFallsBackAfterFiveMinutes(t *testing.T) {
 		w.heartbeat(call)
 		w.alive(w.node)
 	}
-	assert.Equal(t, []string{first.ID}, w.reap().Lost)
+	w.reap()
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(call)))
 	got := w.dispatchOf(first.ID)
 	assert.Equal(t, DispatchFailed, got.Status)
 	assert.Equal(t, FailureWorkerError, got.FailureClass)
@@ -345,7 +346,8 @@ func TestWorkerErrorAfterToolCallDoesNotFallBack(t *testing.T) {
 			w.heartbeat(call)
 			w.alive(w.node)
 		}
-		assert.Equal(t, []string{first.ID}, w.reap().Lost)
+		w.reap()
+		require.NoError(t, w.s.ReportStopped(t.Context(), w.again(call)))
 		assert.Equal(t, 1, w.task(task.ID).FailureCount, "counted as a failure, not moved to a fallback model")
 
 		w.advance(BackoffMax * 2)

@@ -87,6 +87,20 @@ worker itself.
   `stop_unknown` one) or its outcome becoming `unknown` (issue #2576, owner 2026-12-11; Kubernetes
   marks the node and keeps the pod's phase, Buildkite names the agent `lost`:
   [research](../research/2026-12-11-lost-worker-state.md)).
+- **A worker without progress is stopped before the next one starts** (issue #2956; Nomad's `alloc_watcher.go` holds a
+  replacement until the one before it terminated). The reaper ends no Dispatch that a node still holds for its lack of
+  progress: it records why and asks for the stop, as the loop guard does, and the Task gets no other worker until the
+  stop is confirmed. A stop that is not confirmed is `stop_unknown`, as any other. `stop_reason` keeps which limit it was,
+  and the Dispatch then ends by it:
+  - `first_prompt_timeout`, a Dispatch down a chain with no progress in its first 5 min (`WorkerErrorFirstProgress`):
+    `worker_error`. The Task goes to the next entry of its chain and no failure is counted, unless the worker had called
+    a tool.
+  - `no_progress_timeout`, none for 4 h (`ZombieNoProgressAfter`): `lost`, a failure counted.
+
+  Both close the Conversation, so the next worker starts a new session with the recovery text, never the hand-off's, which
+  says that an account met its limit. A report that comes while the stop is pending only confirms it; one that comes
+  after `stop_unknown` is kept. A message to such a worker is refused. A cancel asked meanwhile takes the place of
+  `stop_reason`: the Task then ends `canceled`, with no next worker.
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.
 - **A cancel says who and why.** A Task's `task.status` event to `canceled` carries `canceled_by` (`owner`,
