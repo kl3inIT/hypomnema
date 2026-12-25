@@ -165,9 +165,15 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   `git clone --bare` copies every branch of the host, so it may be an old copy or unpushed commits, and the node cannot
   tell. When it has commits the start lacks, its head is first kept at `refs/hypomnema/kept/<task>/<sha>`, which the
   worktree's cleanup deletes with the Task's checkpoint refs. If another registered worktree holds the branch, Git
-  refuses and the launch fails. An existing worktree is reused with no fetch and never moved. The prompt says which of
-  these happened (`worktree.Start`), so the runtime prepares its launch after the worktree. The Tasks
-  `preservesReadOnlyWorktree` names take `Ensure`: the mirror's local branch when it has one, else the start branch.
+  refuses and the launch fails. The prompt says which of these happened (`worktree.Start`), so the runtime prepares its
+  launch after the worktree. The Tasks `preservesReadOnlyWorktree` names take `Ensure`: the mirror's local branch when
+  it has one, else the start branch.
+- **An existing worktree (issue #2955).** It is never moved or reset, since it may hold the only copy of unpushed and
+  uncommitted work. When a Task that writes starts a new session in it, `worktree.Maker.CompareWithHost` runs the same
+  fetch, and the prompt says how many commits of the push branch the worktree lacks, that the host has no such branch,
+  or that the node could not read it, and that the directory may hold uncommitted changes; the launch goes on in each
+  case. A resumed session and a read-only Task get no fetch and no such line. Each Git command of both, the reads of
+  refs included, ends by `mirror_git_timeout` when the node's configuration sets one; there is no limit by default.
 - **Worktree cleanup invariants.** Bare mirrors and per-Task worktrees live under `internal/node/worktree`. Cleanup
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a
   protected set, never follows symlinks or crosses mounts, makes read-only cache directories writable on open handles
@@ -251,8 +257,16 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **A lost worker is reported, never killed by the daemon.** When a Dispatch's shim is gone while live processes of its
   verified scope remain and its stop is not proven (#1705), the Supervisor says so with the scope's live count
   (`runner.Supervisor.WorkerLost`), the daemon puts it on the lease heartbeat (`nodeproto.DispatchHeartbeat.WorkerLost`),
-  and nothing ends, retries or kills; only a proven stop ends such a worker, by the scope emptying or the owner's
-  `kill-scope` (issue #2576, owner 2026-12-11; see [orchestration](orchestration.md) for the control plane's side).
+  and nothing ends, retries or kills; on the node only a proven stop ends that state, by the scope emptying or the
+  owner's `kill-scope` (issue #2576, owner 2026-12-11). The control plane may end its Dispatch without that proof
+  ([orchestration](orchestration.md)).
+- **A silent control plane releases permitted workers after 15 minutes** (`daemon/silence.go`, issue #2929). Each lease
+  beat's answer says whether the node may release that Dispatch's worker; nothing is permitted while the control plane's
+  switch is off. After 15 min (`SilenceLimit`) without an answer to a heartbeat, counted from when the last answered one
+  was sent, on the monotonic or the wall clock, whichever shows more, and afresh at the daemon's start, the node
+  releases the permitted workers and forgets their Dispatches, then says hello with what it still holds. That is
+  before the control plane's own 17 min, also when the control plane was the one that was away. A release, like the one
+  a hello asks for, does not prove that the worker stopped. Every other worker runs on, and that hello decides about it.
 
 ## What a Windows node cannot do
 

@@ -201,8 +201,8 @@ type Config struct {
 	// a routing already stored keeps running.
 	RoleChainMax int
 	// SilentHandover hands over the work of a node silent for 17 minutes (issue #2929), from
-	// HYPOMNEMA_SILENT_HANDOVER: off by default, or on. It stays off until parts 2 and 5 of that issue are in: a cancel
-	// on a silent node, and the docs that say what a hand-over does not prove.
+	// HYPOMNEMA_SILENT_HANDOVER: off by default, or on. docs/internals/controlplane.md says what must be true before it
+	// is turned on.
 	SilentHandover bool
 	// PprofAddr serves Go's profiles (net/http/pprof) on a listener of its
 	// own (issue #586), from HYPOMNEMA_PPROF_ADDR, such as 127.0.0.1:6060, as

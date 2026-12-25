@@ -117,7 +117,7 @@ test("a lost worker's text says what ends its Dispatch", async ({ page }) => {
   )
   const panel = page.getByRole("dialog")
   await expect(
-    panel.getByText(/once its node has been silent for 17 minutes or reconnects without it/),
+    panel.getByText(/its node reconnects without it, or, when its Task is being canceled/),
   ).toBeVisible()
   await shot(page, "worker-lost")
 })

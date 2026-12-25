@@ -265,7 +265,7 @@ WHERE status = 'unknown' AND updated_at <= CAST(@updated_before AS INTEGER)
 ORDER BY updated_at;
 
 -- name: ListZombieNoProgress :many
--- A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
+-- A lost worker makes no progress while its processes live on, and is not ended for that (issue #2576).
 SELECT id FROM dispatches
 WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
   AND progress_at <= CAST(@progress_before AS INTEGER)
@@ -458,9 +458,10 @@ WHERE runtime = @runtime AND account_ref = @account_ref AND code = @code;
 
 -- name: ListGatewayTasksWaitingUntil :many
 -- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
--- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+-- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before). INDEXED BY: as in
+-- ListGatewayTasksHeld (issue #2972).
 SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
-FROM tasks t
+FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id
@@ -543,9 +544,10 @@ ORDER BY d.settled_at ASC, d.rowid ASC;
 
 -- name: ListGatewayTasksHeld :many
 -- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit settled before @before that still
--- holds them after @now (resolve's gatewayUntil, afterSettle's not_before).
+-- holds them after @now (resolve's gatewayUntil, afterSettle's not_before). INDEXED BY: without statistics SQLite
+-- walks every Task in id order instead (issue #2972).
 SELECT t.id AS task_id, d.model
-FROM tasks t
+FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id

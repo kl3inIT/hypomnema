@@ -28,16 +28,18 @@ import (
 type Case struct {
 	evalkit.Meta
 
-	Spec      string            `json:"spec"`
-	Files     map[string]string `json:"files,omitempty"`
-	Git       map[string]string `json:"git,omitempty"`
-	Turns     []evalkit.Turn    `json:"turns"`
-	Rules     []evalkit.Rule    `json:"rules"`
-	Steps     int               `json:"steps,omitempty"`
-	Until     string            `json:"until,omitempty"`
-	Want      evalkit.Want      `json:"want"`
-	TestFirst bool              `json:"test_first,omitempty"`
-	Examples  evalkit.Examples  `json:"examples"`
+	Spec  string            `json:"spec"`
+	Files map[string]string `json:"files,omitempty"`
+	// Uncommitted are the files the worktree holds with changes that are not committed, as they are now.
+	Uncommitted map[string]string `json:"uncommitted,omitempty"`
+	Git         map[string]string `json:"git,omitempty"`
+	Turns       []evalkit.Turn    `json:"turns"`
+	Rules       []evalkit.Rule    `json:"rules"`
+	Steps       int               `json:"steps,omitempty"`
+	Until       string            `json:"until,omitempty"`
+	Want        evalkit.Want      `json:"want"`
+	TestFirst   bool              `json:"test_first,omitempty"`
+	Examples    evalkit.Examples  `json:"examples"`
 
 	// Start is where the node says the worktree started; without it, the start branch.
 	Start *StartedAt `json:"start,omitempty"`
@@ -260,6 +262,10 @@ func (c Case) shell() *evalkit.Shell {
 		if r.Tool == "bash" {
 			sh.Scripted = append(sh.Scripted, r)
 		}
+	}
+
+	for p, text := range c.Uncommitted {
+		sh.Handle("write_file", map[string]any{"path": p, "content": text})
 	}
 
 	return sh

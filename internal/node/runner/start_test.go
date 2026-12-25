@@ -93,3 +93,88 @@ func TestThePromptSaysWhereTheWorktreeStarted(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2955, row 5): a Dispatch of a Task whose worktree is already on the node. A new session of a Task that
+// writes is told what the host has, whatever ended the earlier Dispatch, also when the fetch fails; a resumed session or
+// a read-only Task makes the node fetch nothing and say nothing of it.
+func TestThePromptSaysWhatTheHostHasThatAnExistingWorktreeLacks(t *testing.T) {
+	t.Parallel()
+
+	const (
+		uncommitted = " This directory may hold changes that are not committed: check `git status` before you edit, and " +
+			"discard none you did not make."
+		ahead = " `hyp/tsk_1` on the host has 2 commits this worktree lacks: merge them with " +
+			"`git fetch origin hyp/tsk_1 && git merge FETCH_HEAD`."
+		unread = " The node could not read `hyp/tsk_1` from the host, which may have commits this worktree lacks."
+	)
+
+	for _, tc := range []struct {
+		name     string
+		offer    func(o *nodeproto.Offer)
+		accepted nodeproto.Accepted
+		gone     bool
+		want     string
+		fetches  bool
+	}{
+		{name: "recovery", accepted: nodeproto.Accepted{Recovery: true}, want: uncommitted + ahead, fetches: true},
+		{name: "new session without a recovery", want: uncommitted + ahead, fetches: true},
+		{name: "GitLab", want: uncommitted + ahead, fetches: true, offer: func(o *nodeproto.Offer) {
+			o.RepoHost, o.RepoKind = "gitlab.company.example", "gitlab"
+		}},
+		{name: "host unreachable", gone: true, accepted: nodeproto.Accepted{Recovery: true}, want: uncommitted + unread},
+		{name: "session the acceptance names", accepted: nodeproto.Accepted{CLISessionRef: "ses_1"}},
+		{name: "session the offer names", offer: func(o *nodeproto.Offer) { o.CLISessionRef = "ses_1" }},
+		{name: "read-only role", offer: func(o *nodeproto.Offer) { o.RoleRouted, o.Profile = true, "explorer" }},
+		{name: "reviewer", offer: func(o *nodeproto.Offer) { o.Profile = "reviewer" }},
+		{name: "read-only Task", offer: func(o *nodeproto.Offer) { o.ReadOnly = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			origin := t.TempDir()
+			repo := filepath.Join(origin, "acme", "widgets")
+			require.NoError(t, os.MkdirAll(repo, 0o700))
+			gitRun(t, repo, "init", "-q", "-b", "main")
+			gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+
+			g := newRig(t, "success")
+			g.sup.Worktrees = worktree.Maker{Root: t.TempDir(), URL: filepath.ToSlash(origin) + "/%s"}
+			d := g.dispatch()
+			d.Offer.Repo, d.Offer.RepoHost, d.Offer.RepoKind, d.Offer.Base = "acme/widgets", "github.com", "github", "main"
+			if tc.offer != nil {
+				tc.offer(&d.Offer)
+			}
+			d.Accepted = &tc.accepted
+			src, err := g.sup.repoSource(d.Offer)
+			require.NoError(t, err)
+			wt := d.Offer.Worktree
+			_, err = g.sup.Worktrees.EnsureWriter(t.Context(), src, "main", "hyp/tsk_1", "tsk_1", wt)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(wt, "half.txt"), []byte("half\n"), 0o600))
+			head := gitRun(t, wt, "rev-parse", "HEAD")
+
+			gitRun(t, repo, "switch", "-q", "-c", "hyp/tsk_1")
+			gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "one")
+			gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "two")
+			if tc.gone {
+				require.NoError(t, os.Rename(repo, repo+".gone"))
+			}
+
+			rt := &reviewPromptCapture{}
+			require.ErrorIs(t, g.sup.Start(t.Context(), rt, d, newReporter()), errReviewPromptCaptured)
+
+			if preservesReadOnlyWorktree(d.Offer) {
+				assert.Contains(t, rt.prompt, "on branch hyp/tsk_1, started from main. ")
+			} else {
+				assert.Contains(t, rt.prompt, "on branch hyp/tsk_1, already here, now at commit "+head+"."+tc.want+" Commit your")
+			}
+			if tc.want == "" {
+				assert.NotContains(t, rt.prompt, uncommitted)
+				assert.NotContains(t, rt.prompt, "this worktree lacks")
+			}
+			assert.Equal(t, head, gitRun(t, wt, "rev-parse", "HEAD"))
+			assert.Equal(t, "?? half.txt", gitRun(t, wt, "status", "--porcelain"))
+			assert.Equal(t, tc.fetches, gitRun(t, wt, "for-each-ref", "refs/remotes/origin/hyp/tsk_1") != "", "a fetch ran")
+		})
+	}
+}
