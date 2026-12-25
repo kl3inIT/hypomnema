@@ -114,15 +114,20 @@ export type StudioQuery = { kind?: Kind; state?: Group; q?: string }
 // (caps-page-data.tsx; its layout learned, nothing copied): each page goes on after the cursor of the one before. It
 // reads again every three seconds while an item shown is still made, so a card follows its take or video.
 export function useStudio(query: StudioQuery) {
+  // Only the key and the fetch are passed on: the type of the generated options' select does not resolve under
+  // react-query 5.108.9 and would take the data's type with it (TanStack/query #12843).
+  const { queryKey, queryFn } = listStudioItemsInfiniteOptions({
+    query: {
+      limit: studioPage,
+      ...(query.kind ? { kind: query.kind } : {}),
+      ...(query.state ? { state: query.state } : {}),
+      ...(query.q?.trim() ? { q: query.q.trim() } : {}),
+    },
+  })
+
   return useInfiniteQuery({
-    ...listStudioItemsInfiniteOptions({
-      query: {
-        limit: studioPage,
-        ...(query.kind ? { kind: query.kind } : {}),
-        ...(query.state ? { state: query.state } : {}),
-        ...(query.q?.trim() ? { q: query.q.trim() } : {}),
-      },
-    }),
+    queryKey,
+    queryFn,
     initialPageParam: {},
     getNextPageParam: (last) => last.next_cursor,
     refetchInterval: (q) =>
