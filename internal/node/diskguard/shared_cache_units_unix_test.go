@@ -5,6 +5,7 @@ package diskguard
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -157,9 +158,10 @@ func TestRepairSharedCachesCorepackAndUVPython(t *testing.T) {
 	writeFileAt(t, filepath.Join(cpHealthy, ".corepack"), `{"bin":{"pnpm":"./bin/pnpm.mjs"}}`, time.Now())
 	writeFileAt(t, filepath.Join(cpHealthy, "bin", "pnpm.mjs"), "ok", time.Now())
 
-	// 3. Corepack: unknown layout (yarn berry array bin, or no .corepack) -> stays.
-	cpArray := filepath.Join(SharedCacheDir(nodeHome, "corepack"), "v1", "yarn", "4.5.0")
-	writeFileAt(t, filepath.Join(cpArray, ".corepack"), `{"bin":["yarn","yarnpkg"]}`, time.Now())
+	// 3. Corepack: unknown layout (an array for a tool corepack has none for, or no .corepack) -> stays.
+	cpArray := filepath.Join(SharedCacheDir(nodeHome, "corepack"), "v1", "newtool", "4.5.0")
+	writeFileAt(t, filepath.Join(cpArray, ".corepack"),
+		`{"locator":{"name":"newtool","reference":"4.5.0"},"bin":["newtool"]}`, time.Now())
 	cpNoMarker := filepath.Join(SharedCacheDir(nodeHome, "corepack"), "v1", "pnpm", "9.0.0")
 	writeFileAt(t, filepath.Join(cpNoMarker, "package.json"), "{}", time.Now())
 
@@ -372,4 +374,106 @@ func TestTrimSharedCachesAllOtherTrees(t *testing.T) {
 
 	// Symlink guard
 	assert.FileExists(t, filepath.Join(outside, "keep.txt"))
+}
+
+// Corepack writes a list of command names, not a map, for an install that is one JavaScript file, and takes the
+// file's name from the download URL (corepackUtils.ts:421-428): Yarn Berry's own, or a package manager named by URL.
+func TestRepairSharedCachesCorepackSingleFileInstalls(t *testing.T) {
+	nodeHome, caches, logs := setupSharedCacheTest(t, func([]string) (map[string]bool, bool) { return nil, true })
+	v1 := filepath.Join(SharedCacheDir(nodeHome, "corepack"), "v1")
+	const yarnMarker = `{"locator":{"name":"yarn","reference":"%s"},"bin":["yarn","yarnpkg"],"hash":"sha512.00"}`
+	const urlMarker = `{"locator":{"name":"yarn","reference":"https://example.test/dl/custom.js#sha1.00"},"bin":["yarn"]}`
+	const urlDir = "https%3A%2F%2Fexample.test%2Fdl%2F"
+
+	broken := filepath.Join(v1, "yarn", "4.6.0")
+	writeFileAt(t, filepath.Join(broken, ".corepack"), fmt.Sprintf(yarnMarker, "4.6.0"), time.Now())
+	healthy := filepath.Join(v1, "yarn", "4.5.0")
+	writeFileAt(t, filepath.Join(healthy, ".corepack"), fmt.Sprintf(yarnMarker, "4.5.0"), time.Now())
+	writeFileAt(t, filepath.Join(healthy, "yarn.js"), "ok", time.Now())
+	urlBroken := filepath.Join(v1, "yarn", urlDir+"custom.js")
+	writeFileAt(t, filepath.Join(urlBroken, ".corepack"), urlMarker, time.Now())
+	urlHealthy := filepath.Join(v1, "yarn", urlDir+"healthy.js")
+	writeFileAt(t, filepath.Join(urlHealthy, ".corepack"), urlMarker, time.Now())
+	writeFileAt(t, filepath.Join(urlHealthy, "custom.js"), "ok", time.Now())
+
+	caches.RepairSharedCaches(t.Context())
+
+	assert.NoDirExists(t, broken)
+	assert.FileExists(t, filepath.Join(healthy, "yarn.js"))
+	assert.NoDirExists(t, urlBroken)
+	assert.FileExists(t, filepath.Join(urlHealthy, "custom.js"))
+	assert.Equal(t, 2, strings.Count(logs.String(), "node.cache_repaired"), "logs:\n%s", logs.String())
+}
+
+// Installs that lie deeper in a cache, or in one nothing here knows, are never trimmed file by file: the oldest file
+// of each tree would go first and leave a tree its tool still takes for complete.
+func TestTrimSharedCachesNestedInstallTrees(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-5 * time.Hour)
+	epoch := time.Date(1985, time.October, 26, 8, 15, 0, 0, time.UTC)
+	nodeHome, caches, _ := setupSharedCacheTest(t, func([]string) (map[string]bool, bool) { return nil, true })
+	xdg, uv := SharedCacheDir(nodeHome, "xdg"), SharedCacheDir(nodeHome, "uv")
+	ageTree := func(root string) {
+		require.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || !entry.IsDir() {
+				return err
+			}
+			return os.Chtimes(path, old, old)
+		}))
+	}
+
+	// virtualenv 21.18.1: wheel/<python>/image/1/<installer>/<sha256>, built read-only; it reuses any that has content.
+	images := filepath.Join(xdg, "virtualenv", "wheel", "3.12", "image", "1")
+	imageOld := filepath.Join(images, "CopyPipInstall", "aaaa")
+	writeFileAt(t, filepath.Join(imageOld, "pip", "__main__.py"), "x", old)
+	imageLock := filepath.Join(images, "CopyPipInstall", "aaaa.lock")
+	writeFileAt(t, imageLock, "", old)
+	staging := filepath.Join(images, "CopyPipInstall-cccc", "pip", "__main__.py")
+	writeFileAt(t, staging, "x", old)
+	wheel := filepath.Join(xdg, "virtualenv", "wheel", "house", "pypi", "pip.whl")
+	writeFileAt(t, wheel, "whl", old)
+	ageTree(filepath.Join(xdg, "virtualenv"))
+	require.NoError(t, os.Chmod(filepath.Join(imageOld, "pip"), 0o500)) //nolint:gosec // as virtualenv leaves it
+	require.NoError(t, os.Chmod(imageOld, 0o500))                       //nolint:gosec // as virtualenv leaves it
+	t.Cleanup(func() {
+		for _, dir := range []string{imageOld, filepath.Join(imageOld, "pip")} {
+			_ = os.Chmod(dir, 0o700) //nolint:gosec // so the test's directory can be removed
+		}
+	})
+	imageFresh := filepath.Join(xdg, "virtualenv", "wheel", "3.13", "image", "1", "CopyPipInstall", "bbbb")
+	writeFileAt(t, filepath.Join(imageFresh, "pip", "__main__.py"), "x", epoch)
+	require.NoError(t, os.Mkdir(filepath.Join(imageFresh, "empty"), 0o700))
+	imageTrash := filepath.Join(filepath.Dir(imageFresh), sharedCacheTrashPrefix+"rm_1")
+	writeFileAt(t, filepath.Join(imageTrash, "pip"), "x", now)
+
+	// uv: sdists-v*/<index>/<package>/<version>/<revision>/src counts as unpacked while the directory is there.
+	sdistOld := filepath.Join(uv, "sdists-v11", "pypi", "a", "1.0", "rev1")
+	writeFileAt(t, filepath.Join(sdistOld, "src", "setup.py"), "x", epoch)
+	writeFileAt(t, filepath.Join(sdistOld, "metadata.msgpack"), "x", old)
+	ageTree(filepath.Join(uv, "sdists-v11"))
+	sdistFresh := filepath.Join(uv, "sdists-v11", "pypi", "b", "1.0", "rev2")
+	writeFileAt(t, filepath.Join(sdistFresh, "src", "setup.py"), "x", epoch)
+	require.NoError(t, os.Chtimes(filepath.Join(sdistFresh, "src"), epoch, epoch))
+
+	// An unknown application's cache under xdg goes whole, by the newest thing in it.
+	appOld := filepath.Join(xdg, "some-app")
+	writeFileAt(t, filepath.Join(appOld, "pkg", "index.js"), "x", epoch)
+	ageTree(appOld)
+	appFresh := filepath.Join(xdg, ".bun")
+	writeFileAt(t, filepath.Join(appFresh, "install", "cache", "left-pad@1.3.0", "index.js"), "x", epoch)
+
+	_ = caches.Trim(t.Context(), func(fn func()) { fn() })
+
+	assert.NoDirExists(t, imageOld)
+	assert.FileExists(t, imageLock, "a lock another process may hold must stay")
+	assert.FileExists(t, staging, "an image being built must be left alone")
+	assert.NoFileExists(t, wheel)
+	assert.FileExists(t, filepath.Join(imageFresh, "pip", "__main__.py"))
+	assert.DirExists(t, filepath.Join(imageFresh, "empty"), "a kept tree must keep its empty directories")
+	assert.NoDirExists(t, imageTrash)
+	assert.NoDirExists(t, filepath.Join(sdistOld, "src"))
+	assert.NoFileExists(t, filepath.Join(sdistOld, "metadata.msgpack"))
+	assert.FileExists(t, filepath.Join(sdistFresh, "src", "setup.py"))
+	assert.NoDirExists(t, appOld)
+	assert.FileExists(t, filepath.Join(appFresh, "install", "cache", "left-pad@1.3.0", "index.js"))
 }
