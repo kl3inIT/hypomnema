@@ -149,8 +149,12 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
-	// A Conversation whose worker never began holds no work to hand off: the Task starts fresh on the next entry.
-	started := conv.ID != "" && conv.CloseReason.String != string(CloseNeverStarted)
+	// A Task is fresh only when none of its Conversations started: a new Conversation whose worker never began holds
+	// no work to hand off, and the Task starts fresh on the next entry (issue #2891).
+	started, err := q.TaskHasStartedDispatch(ctx, task.ID)
+	if err != nil {
+		return nil, current, reason, fmt.Errorf("reading whether task %s started: %w", task.ID, err)
+	}
 	until := p.roleCoolingUntil(current)
 	if until == 0 && task.NotBefore.Int64 > p.now {
 		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)
@@ -161,15 +165,13 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	onLimit := p.accountOnUsageLimit(conv.Runtime, conv.AccountRef, current.model)
 	fullTooLong := (!p.boundToOwnAccount(conv, open, current) || onLimit) &&
 		p.fullTooLong(task, current)
-	// An entry with no active account moves a Task that has not started, as a cooling one does (issue #2888).
-	noAccount := reason == ReasonNoAccount && (open || !started)
+	// An entry with no active account moves a fresh Task, as a cooling one does (issue #2888); a Task with earlier
+	// work goes through mayHandOff (issue #2891).
+	noAccount := reason == ReasonNoAccount
 	if until == 0 && !noAccount && !current.rateLimitExhausted && !current.loginRefused && !fullTooLong {
 		return nil, current, reason, nil
 	}
 	if started {
-		if !open {
-			return nil, current, reason, nil
-		}
 		may, err := mayHandOff(ctx, q, task, true)
 		if err != nil || !may {
 			return nil, current, reason, err
