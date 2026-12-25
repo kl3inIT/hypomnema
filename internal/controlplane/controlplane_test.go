@@ -192,6 +192,29 @@ func TestLoadConfigReadsTheRoleChainLength(t *testing.T) {
 	}
 }
 
+// The hand-over of a silent node's work (issue #2929) is off unless HYPOMNEMA_SILENT_HANDOVER is on.
+func TestLoadConfigReadsTheSilentHandoverSwitch(t *testing.T) {
+	t.Parallel()
+
+	load := func(raw string) (controlplane.Config, error) {
+		return controlplane.LoadConfig(func(name string) string {
+			return map[string]string{
+				"HYPOMNEMA_DATABASE_PATH":   filepath.Join(t.TempDir(), "hypomnema.db"),
+				"HYPOMNEMA_SILENT_HANDOVER": raw,
+			}[name]
+		})
+	}
+
+	for raw, want := range map[string]bool{"": false, "off": false, "on": true} {
+		cfg, err := load(raw)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, cfg.SilentHandover, raw)
+	}
+
+	_, err := load("maybe")
+	require.ErrorContains(t, err, "HYPOMNEMA_SILENT_HANDOVER")
+}
+
 func TestLoadConfigRequiresTheDatabasePath(t *testing.T) {
 	t.Parallel()
 

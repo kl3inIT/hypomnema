@@ -36,8 +36,19 @@ func (w *world) publishedHeads() []PublishedHead {
 	return heads
 }
 
+// handedOver ends the running Dispatch d early, for its node's silence, with another node that could run its Task.
+func handedOver(w *world, d Dispatch, c NodeCall) {
+	w.t.Helper()
+
+	silent := &silentWorld{world: w, other: w.addNode("node_b", 4, "claude")}
+	silent.switchOn()
+	silent.arm(&c)
+	require.Equal(w.t, []string{d.ID}, silent.pass(SilentHandoverAfter, silent.other))
+}
+
 // Scenario (issue #2929): push evidence that met a passing error arrives after its Dispatch settled. It still
-// attributes the head after every ending but one: the hour that ran out after a lost lease on a node still silent.
+// attributes the head after every ending but two: the hour that ran out after a lost lease on a node still silent, and
+// the hand-over of a silent node's work.
 func TestLatePushEvidenceIsRefusedOnlyAfterNodeSilence(t *testing.T) {
 	t.Parallel()
 
@@ -102,6 +113,7 @@ func TestLatePushEvidenceIsRefusedOnlyAfterNodeSilence(t *testing.T) {
 				w.advance(UnknownTimeout - 5*time.Minute)
 				require.Equal(w.t, []string{d.ID}, w.reap().Lost)
 			}},
+		{name: "the hand-over of a silent node's work", status: DispatchFailed, refused: true, settle: handedOver},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -214,9 +226,11 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 		name      string
 		continued bool // the silent Task itself continues another Task's branch
 		silent    bool
+		early     bool // the hand-over ended it, not the hour
 	}{
 		{name: "its own branch", silent: true},
 		{name: "a branch it continued", continued: true, silent: true},
+		{name: "its own branch, handed over early", silent: true, early: true},
 		{name: "the node in contact, no push reported"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,14 +251,18 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 			branch := TaskPushBranch(narrow.ID, narrow.PushBranch)
 			d, c := w.start(narrow.ID)
 
-			w.loseLease()
-			w.advance(UnknownTimeout)
+			if tt.early {
+				handedOver(w.world, d, c)
+			} else {
+				w.loseLease()
+				w.advance(UnknownTimeout)
 
-			if !tt.silent {
-				w.alive(w.node)
+				if !tt.silent {
+					w.alive(w.node)
+				}
+
+				require.Equal(t, []string{d.ID}, w.world.reap().Lost)
 			}
-
-			require.Equal(t, []string{d.ID}, w.world.reap().Lost)
 			w.alive(w.node)
 
 			if tt.silent {

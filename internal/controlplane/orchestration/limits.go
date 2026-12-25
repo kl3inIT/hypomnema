@@ -40,6 +40,23 @@ const (
 	// JobRescuerRescueAfterDefault of 1 h, internal/maintenance/job_rescuer.go:30,
 	// and Coder's hung-job reaper, coderd/jobreaper/detector.go:24-29).
 	UnknownTimeout = time.Hour
+	// SilentHandoverAfter: with the switch silent_handover on, an unknown Dispatch its node may release ends after the
+	// node was silent this long, instead of after UnknownTimeout: the node's own limit, 15 min
+	// (internal/node/daemon SilenceLimit), and 2 min for its release (issue #2929; client-go's leader election waits
+	// longer than the holder, leaderelection.go:83-84).
+	SilentHandoverAfter = 17 * time.Minute
+	// ReleasePermissionEvery is how often the control plane computes which workers a silent node may release, and
+	// ReleasePermissionMaxAge how old such an answer may be; an older one permits nothing (issue #2929).
+	ReleasePermissionEvery  = 30 * time.Second
+	ReleasePermissionMaxAge = time.Minute
+	// SilentNodesHold: with this many nodes with unsettled work silent, the control plane is the likelier cause, and
+	// nothing is handed over early (issue #2929; Kubernetes stops evicting when most zones are down,
+	// node_lifecycle_controller.go:1277-1282). A node counts until SilentNodeHoldsFor after its last contact.
+	SilentNodesHold    = 2
+	SilentNodeHoldsFor = time.Hour
+	// NodeSilences: the early ending of a Task's Dispatch that fails the Task, so that a Task that takes its nodes
+	// down is handed over once (issue #2929; Hatchet's retry_count, tasks.sql:521-530).
+	NodeSilences = 2
 	// MaxReattaches: how many times a Dispatch may reattach after losing its
 	// lease before a further reconnect settles it as lost and releases it
 	// (issue #1941; max epoch is 1 + MaxReattaches).

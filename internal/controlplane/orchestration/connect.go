@@ -65,6 +65,9 @@ const (
 	summaryUnknownTimeout = "Lost: the Dispatch remained unknown past the recovery timeout (unknown_timeout)."
 	// summaryNodeSilent: UnknownTimeout ran out after a lost lease on a node still silent (issue #2929).
 	summaryNodeSilent = "Lost: the node stayed silent past the recovery timeout (node_silence_timeout)."
+	// summarySilentHandover: the node was silent for SilentHandoverAfter and the Dispatch ended early (issue #2929).
+	summarySilentHandover = "Lost: the node stayed silent past the hand-over limit; its worker's stop is not confirmed " +
+		"(node_silence_handover)."
 	// summaryReattachLimit: the Dispatch exceeded MaxReattaches across node reconnects (issue #1941).
 	summaryReattachLimit = "Lost: the Dispatch exceeded the reconnect reattach limit (reattach_limit_exceeded)."
 	// summaryFirstPromptTimeout: the Dispatch made no progress at all within WorkerErrorFirstProgress (issue #1997).

@@ -91,6 +91,8 @@ type Service struct {
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
 	// not to belong to that Task, so subsequent follower ticks do not re-query the host (issue #2278).
 	summaryRejected sync.Map
+	// silent is what this process knows of silent nodes (issue #2929).
+	silent *silentNodes
 	// outsideWaits are the repositories whose merge requests are not listed for now (issue #2930).
 	outsideWaits outsideWaits
 }
@@ -135,6 +137,13 @@ func WithVaultMaskVersionCleanup(destroy func(context.Context, *sql.Tx, int64) e
 // HYPOMNEMA_ROLE_CHAIN_MAX; 0 keeps profilestore.DefaultRoleChainMax.
 func WithRoleChainMax(n int) ServiceOption {
 	return func(s *Service) { s.roleChainMax = n }
+}
+
+// WithSilentHandover sets the switch silent_handover (issue #2929), from the control plane's
+// HYPOMNEMA_SILENT_HANDOVER. It is off by default, and stays off until a cancel on a silent node and the docs of the
+// hand-over are in (parts 2 and 5 of the issue).
+func WithSilentHandover(on bool) ServiceOption {
+	return func(s *Service) { s.silent.on = on }
 }
 
 // WithOwnerZone sets the owner's IANA time zone for system Inbox items due today (issue #2833).
@@ -199,7 +208,7 @@ func (s *Service) WithRepoAccess(r RepoAccess) *Service {
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opts ...ServiceOption) *Service {
 	s := &Service{
 		db: db, readDB: db, clock: clock, newID: newID, random: rand.Float64, notify: newNotifier(),
-		botTokens: newBotTokens(), shareViews: newShareViews(),
+		botTokens: newBotTokens(), shareViews: newShareViews(), silent: newSilentNodes(clock),
 	}
 	s.signalOrch = s.notify.signalFor(TopicOrchestration)
 	for _, o := range opts {

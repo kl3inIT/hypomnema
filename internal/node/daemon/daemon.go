@@ -193,6 +193,9 @@ type Config struct {
 	// Connection is told after each hello the control plane answered (true) and when a connection ends or fails,
 	// with why (false), as the desktop app shows its node (issue #2363); nil: nobody is.
 	Connection func(connected bool, err error)
+	// Silence are the clocks a control plane that does not answer is measured with (issue #2929), given by the tests
+	// that move them; the zero value: the machine's.
+	Silence SilenceClocks
 }
 
 // Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
@@ -316,10 +319,22 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 		tools = newToolWatch(cfg.InstallTool)
 	}
 
+	clock, ticks := systemClock(), tickSilence
+	if cfg.Silence.Now != nil {
+		clock = func() instant {
+			mono, wall := cfg.Silence.Now()
+
+			return instant{mono: mono, wall: wall}
+		}
+	}
+	if cfg.Silence.Ticks != nil {
+		ticks = cfg.Silence.Ticks
+	}
+
 	return &Daemon{
 		hosts: hosts, tools: tools, runtimes: cfg.Runtimes,
 		cfg: cfg, db: db, runner: runner, logger: logger, http: &http.Client{Timeout: 30 * time.Second},
-		newID: platform.NewID, instance: platform.NewID("ins"), clock: systemClock(), silenceTicks: tickSilence,
+		newID: platform.NewID, instance: platform.NewID("ins"), clock: clock, silenceTicks: ticks,
 		ephemeral: map[string]sentReport{}, known: map[string]bool{},
 		starts: map[string]context.CancelCauseFunc{}, stops: map[string]bool{}, released: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
