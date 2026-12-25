@@ -1783,6 +1783,7 @@ type Task struct {
 	ForkReview        int64
 	Title             sql.NullString
 	Attempts          int64
+	NodeSilences      int64
 }
 
 type TaskDep struct {

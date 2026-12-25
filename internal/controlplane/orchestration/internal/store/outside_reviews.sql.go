@@ -312,7 +312,7 @@ func (q *Queries) ListOutsideReviewRepos(ctx context.Context) ([]OutsideReviewRe
 }
 
 const liveOutsideReviews = `-- name: LiveOutsideReviews :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts, t.node_silences FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND r.created_by = 'gitlab' AND t.status NOT IN ('succeeded', 'failed', 'canceled')
 ORDER BY t.created_at, t.id
 `
@@ -358,6 +358,7 @@ func (q *Queries) LiveOutsideReviews(ctx context.Context) ([]Task, error) {
 			&i.ForkReview,
 			&i.Title,
 			&i.Attempts,
+			&i.NodeSilences,
 		); err != nil {
 			return nil, err
 		}
@@ -589,7 +590,7 @@ func (q *Queries) ReleaseOutsideRequest(ctx context.Context, pullRequest string)
 }
 
 const succeededWorkerTasksOfRepo = `-- name: SucceededWorkerTasksOfRepo :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts, t.node_silences FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND r.repo_host = ?1 AND r.repo = ?2 COLLATE NOCASE AND t.status = 'succeeded'
   AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
 ORDER BY t.created_at, t.id
@@ -641,6 +642,7 @@ func (q *Queries) SucceededWorkerTasksOfRepo(ctx context.Context, arg SucceededW
 			&i.ForkReview,
 			&i.Title,
 			&i.Attempts,
+			&i.NodeSilences,
 		); err != nil {
 			return nil, err
 		}
@@ -729,7 +731,7 @@ func (q *Queries) VerdictsOfTask(ctx context.Context, taskID string) (int64, err
 }
 
 const workerTasksOfRequest = `-- name: WorkerTasksOfRequest :many
-SELECT DISTINCT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts FROM pull_request_lookups l
+SELECT DISTINCT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title, t.attempts, t.node_silences FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id
 JOIN tasks t ON t.id = d.task_id
 WHERE l.url = ?1 COLLATE NOCASE AND l.url <> ''
@@ -777,6 +779,7 @@ func (q *Queries) WorkerTasksOfRequest(ctx context.Context, url string) ([]Task,
 			&i.ForkReview,
 			&i.Title,
 			&i.Attempts,
+			&i.NodeSilences,
 		); err != nil {
 			return nil, err
 		}

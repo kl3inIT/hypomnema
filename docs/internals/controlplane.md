@@ -25,6 +25,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   mux, never on `HYPOMNEMA_HTTP_ADDR`.
 - **Role chain length is a setting.** `HYPOMNEMA_ROLE_CHAIN_MAX` (2 to 20, default 10) bounds how many entries
   `roles routing-apply` takes for one role and Task kind ([role routing](../role-routing.md)).
+- **The hand-over of a silent node's work is a setting, off.** `HYPOMNEMA_SILENT_HANDOVER` (`off`, the default, or `on`)
+  lets the work of a node silent for 17 minutes go to another node (`orchestration/silenthandover.go`). Leave it off
+  until parts 2 (a cancel on a silent node) and 5 (the docs of what a hand-over does not prove) of issue #2929 are in.
 - **Contract-first client API.** `api/openapi.yaml` is the source of truth for `clientapi` (`oapi-codegen`),
   `clientcli`, and `web/` (`@hey-api/openapi-ts`). Every owner/coordinator operation added to the client API gets a
   `hypomnema` CLI command in the same change.

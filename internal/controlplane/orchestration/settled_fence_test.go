@@ -253,6 +253,9 @@ func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
 
 			if tt.early {
 				handedOver(w.world, d, c)
+				// The Task goes on where it was handed over to.
+				w.node = Node{ID: w.nodeNamed("node_b")}
+				w.branchHello(w.node.ID, true)
 			} else {
 				w.loseLease()
 				w.advance(UnknownTimeout)

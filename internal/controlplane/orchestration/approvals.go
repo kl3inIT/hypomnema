@@ -149,6 +149,10 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 		return Approval{}, false, fmt.Errorf("encoding the request shown to the owner: %w", err)
 	}
 
+	// A worker that waits for the owner is not released; no beat after this commit says that it may be (issue #2929).
+	withdrawn := func() {}
+	defer func() { withdrawn() }()
+
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		taskID, runID, err := runOfDispatch(ctx, q, n.DispatchID)
 		if err != nil {
@@ -197,6 +201,10 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 
 				return err
 			}
+		}
+
+		if n.DispatchID != "" {
+			withdrawn = s.silent.withdraw(n.DispatchID)
 		}
 
 		id := s.newID("apr")
@@ -471,6 +479,10 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 
 	var out Approval
 
+	// Nor is any worker of a Run once a request is approved for the rest of it (issue #2929).
+	withdrawn := func() {}
+	defer func() { withdrawn() }()
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		row, err := q.GetApproval(ctx, id)
 		if err != nil {
@@ -492,6 +504,10 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 			return fmt.Errorf("%w: approval %s was not asked in a routine's run", ErrInvalid, id)
 		case standing == 0 && stored.String == string(ScopeSession) && !row.RunID.Valid && !row.ChatID.Valid:
 			return fmt.Errorf("%w: approval %s has no Run or chat to approve for", ErrInvalid, id)
+		}
+
+		if stored.String == string(ScopeSession) && row.RunID.Valid {
+			withdrawn = s.silent.withdraw(row.RunID.String)
 		}
 
 		if _, err := q.DecideApproval(ctx, store.DecideApprovalParams{

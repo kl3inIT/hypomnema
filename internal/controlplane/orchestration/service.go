@@ -1085,6 +1085,12 @@ func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error
 			return fmt.Errorf("resetting task %s: %w", id, err)
 		}
 
+		if byOwner {
+			if err := q.ResetTaskNodeSilences(ctx, id); err != nil {
+				return fmt.Errorf("resetting the node silences of task %s: %w", id, err)
+			}
+		}
+
 		if err := transitionTask(ctx, q, now, id, TaskReady, BlockedNone, ""); err != nil {
 			return err
 		}

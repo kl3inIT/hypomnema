@@ -463,6 +463,8 @@ type Escalation struct {
 	// repeated failure counts, and which, newest first.
 	Count      int
 	Dispatches []string
+	// Silence says what a silent_handover or a silent_hold is about (issue #2929).
+	Silence *SilenceNotice
 }
 
 // Reaped is what one Reap did.

@@ -200,7 +200,7 @@ func TestASilentNodesWorkIsHandedOverAfter17Minutes(t *testing.T) {
 	require.Len(t, told, 1)
 	assert.Equal(t, "node_a", told[0]["node"])
 	assert.Equal(t, silentSince.UTC().Format(time.RFC3339), told[0]["silent_since"])
-	assert.Equal(t, []any{map[string]any{"task_id": task.ID, "ref": "a"}}, told[0]["handed_over"])
+	assert.Equal(t, []any{map[string]any{"task_id": task.ID}}, told[0]["handed_over"])
 	assert.Empty(t, w.notices(EscalationSilentHold))
 
 	w.pass(BackoffBase, w.other, w.node)
@@ -228,10 +228,10 @@ func TestTheHandoverNoticeSaysWhatIsLeftWaiting(t *testing.T) {
 	require.Equal(t, []string{d.ID}, w.pass(SilentHandoverAfter, w.other))
 	told := w.notices(EscalationSilentHandover)
 	require.Len(t, told, 1)
-	assert.Equal(t, []any{map[string]any{"task_id": free.ID, "ref": "free"}}, told[0]["handed_over"])
+	assert.Equal(t, []any{map[string]any{"task_id": free.ID}}, told[0]["handed_over"])
 	assert.ElementsMatch(t, []any{
-		map[string]any{"task_id": asked.ID, "ref": "asked", "why": stayRequest},
-		map[string]any{"task_id": named.ID, "ref": "named", "why": stayNamed},
+		map[string]any{"task_id": asked.ID, "why": stayRequest},
+		map[string]any{"task_id": named.ID, "why": stayNamed},
 	}, told[0]["waiting"])
 
 	text := strings.Join(w.wakes(), "\n")
@@ -248,7 +248,7 @@ func TestAHandedOverTaskNeverReturnsToTheNodeItLeft(t *testing.T) {
 	t.Parallel()
 
 	w := newSilentWorld(t)
-	task := w.implement("a")
+	_, task := newRepoTask(t, w.world)
 	d, c := w.start(task.ID)
 	w.arm(&c)
 	require.Equal(t, []string{d.ID}, w.pass(SilentHandoverAfter, w.other))
@@ -266,7 +266,7 @@ func TestAHandedOverTaskNeverReturnsToTheNodeItLeft(t *testing.T) {
 		require.Empty(t, w.schedule().Created, "the node it left is no choice")
 	}
 	assert.Equal(t, TaskReady, w.task(task.ID).Status)
-	assert.NotEmpty(t, w.task(task.ID).WaitingReason)
+	assert.Equal(t, ReasonNoNode, w.task(task.ID).WaitingReason)
 	assert.Len(t, w.notices(EscalationUnplaceable), 1)
 
 	_, err := w.s.CreateDispatch(t.Context(), task.ID, w.spec())
@@ -967,6 +967,50 @@ func TestAStepOfTheWallClockIsNoSilence(t *testing.T) {
 	require.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
 	require.Empty(t, step(0, SilentHandoverAfter-2*time.Second))
 	assert.Equal(t, []string{d.ID}, step(0, time.Second))
+}
+
+// Scenario (row 4): the computation runs every 30 s beside years of history. Each of its reads, and those the reaper and
+// the scheduler gained, finds its rows by an index.
+func TestTheHandoversReadsUseTheirIndexes(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openMigrated(t)
+
+	for name, tt := range map[string]struct {
+		read func(q *store.Queries) error
+		uses []string
+	}{
+		"UnsettledWork": {read: func(q *store.Queries) error {
+			_, err := q.UnsettledWork(ctx, store.UnsettledWorkParams{Statuses: activeDispatchStatuses()})
+
+			return err
+		}, uses: []string{"SEARCH d USING INDEX dispatches_status", "SEARCH a USING INDEX approvals_run (run_id=?)"}},
+		"NodesWithWork": {read: func(q *store.Queries) error {
+			_, err := q.NodesWithWork(ctx, activeDispatchStatuses())
+
+			return err
+		}, uses: []string{"SEARCH d USING INDEX dispatches_status"}},
+		"NodesHandedOverFrom": {read: func(q *store.Queries) error {
+			_, err := q.NodesHandedOverFrom(ctx, store.NodesHandedOverFromParams{
+				HandedOver: summarySilentHandover, TaskIds: []string{"tsk_1", "tsk_2"},
+			})
+
+			return err
+		}, uses: []string{"SEARCH d USING INDEX dispatches_task_created", "SEARCH s USING INDEX dispatches_task_created"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := &queryRecorder{DB: db}
+			require.NoError(t, tt.read(store.New(rec)))
+			plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+			assert.NotContains(t, plan, "SCAN", plan)
+			for _, use := range tt.uses {
+				assert.Contains(t, plan, use, plan)
+			}
+		})
+	}
 }
 
 // Scenario: a database of the release before, with a Task under way, is upgraded. Its count starts at 0, the triggers

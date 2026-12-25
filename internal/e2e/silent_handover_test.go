@@ -322,7 +322,7 @@ func (r *silentRig) settleOn(permitted ...string) {
 	slices.Sort(permitted)
 	r.eventually("the node keeps the permissions it was given", func() bool { return slices.Equal(r.kept(), permitted) })
 	r.moreBeats()
-	require.Equal(r.t, permitted, append([]string{}, r.kept()...))
+	require.ElementsMatch(r.t, permitted, r.kept())
 }
 
 func (r *silentRig) kept() []string {

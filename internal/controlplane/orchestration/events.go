@@ -306,6 +306,10 @@ func emitEscalation(ctx context.Context, q *store.Queries, now int64, e Escalati
 		ev.payload["until"] = millis(e.Until).Format(time.RFC3339)
 	}
 
+	if e.Silence != nil {
+		e.Silence.payload(ev.payload)
+	}
+
 	if e.TaskID != "" && e.DispatchID == "" {
 		task, err := q.GetTask(ctx, e.TaskID)
 		if err != nil {

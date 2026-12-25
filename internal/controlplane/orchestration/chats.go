@@ -1544,6 +1544,10 @@ func wakeText(e store.Event) string {
 			return reviewStatusWakeText(e, p)
 		case EscalationNeedsLogin:
 			return needsLoginWakeText(e, str)
+		case EscalationSilentHandover:
+			return silentHandoverWakeText(e)
+		case EscalationSilentHold:
+			return silentHoldWakeText(e)
 		case EscalationQuestionReminder:
 			if str("reason") == questionUnanswered {
 				return unansweredQuestionWakeText(e)
@@ -1575,6 +1579,42 @@ func wakeText(e store.Event) string {
 	}
 
 	return ""
+}
+
+// silentHandoverWakeText says which Tasks left a silent node, and which wait for it and why (issue #2929). It never
+// says that a worker stopped: nobody knows.
+func silentHandoverWakeText(e store.Event) string {
+	var p struct {
+		Node       string       `json:"node"`
+		Since      string       `json:"silent_since"`
+		HandedOver []SilentTask `json:"handed_over"`
+		Waiting    []SilentTask `json:"waiting"`
+	}
+	_ = json.Unmarshal([]byte(e.Payload), &p)
+
+	ids := make([]string, 0, len(p.HandedOver))
+	for _, t := range p.HandedOver {
+		ids = append(ids, t.TaskID)
+	}
+
+	text := fmt.Sprintf("Node %s is silent since %s. Its work is handed over to another node: %s. That the old workers "+
+		"stopped is not confirmed.", p.Node, p.Since, strings.Join(ids, ", "))
+	for _, t := range p.Waiting {
+		text += fmt.Sprintf(" Task %s waits for the node: %s.", t.TaskID, t.Why)
+	}
+
+	return text + fmt.Sprintf(" Read it: hypomnema tasks show %s --json", e.TaskID.String)
+}
+
+func silentHoldWakeText(e store.Event) string {
+	var p struct {
+		Nodes []string `json:"nodes"`
+	}
+	_ = json.Unmarshal([]byte(e.Payload), &p)
+
+	return fmt.Sprintf("The nodes %s are silent together, so nothing is handed over early; their work waits for them, "+
+		"for up to an hour, as task %s of run %s does: hypomnema tasks show %s --json",
+		strings.Join(p.Nodes, ", "), e.TaskID.String, e.RunID.String, e.TaskID.String)
 }
 
 // refusalWakeText tells the coordinator a provider refused a Task's worker for its safety policy (issue #1413): what
