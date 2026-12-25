@@ -17,15 +17,15 @@ func TestHeartbeatSaysAWorkerLostItsShimWithItsProcessCount(t *testing.T) {
 	t.Parallel()
 
 	var beat nodeproto.DispatchHeartbeat
-	require.NoError(t, json.Unmarshal(heartbeatPayload("dsp_1", nil, fakeLost{lost: true, processes: 9324}), &beat))
+	require.NoError(t, json.Unmarshal(heartbeatPayload("dsp_1", false, nil, fakeLost{lost: true, processes: 9324}), &beat))
 	assert.True(t, beat.WorkerLost)
 	assert.Equal(t, 9324, beat.WorkerLostProcesses)
 
-	assert.Nil(t, heartbeatPayload("dsp_1", nil, fakeLost{}), "a worker that is not lost adds no payload")
-	assert.Nil(t, heartbeatPayload("dsp_1", nil, nil), "a runner that cannot say adds no payload")
+	assert.Nil(t, heartbeatPayload("dsp_1", false, nil, fakeLost{}), "a worker that is not lost adds no payload")
+	assert.Nil(t, heartbeatPayload("dsp_1", false, nil, nil), "a runner that cannot say adds no payload")
 
 	require.NoError(t, json.Unmarshal(
-		heartbeatPayload("dsp_1", fakeBackground{}, fakeLost{lost: true, processes: 2}), &beat))
+		heartbeatPayload("dsp_1", false, fakeBackground{}, fakeLost{lost: true, processes: 2}), &beat))
 	assert.True(t, beat.BackgroundWork)
 	assert.True(t, beat.WorkerLost)
 	assert.Equal(t, 2, beat.WorkerLostProcesses)

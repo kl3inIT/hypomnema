@@ -15,7 +15,8 @@ import (
 
 // ended reports the outcome once the worker exited. An exit that is not
 // confirmed reports nothing and keeps the worker (N1 of the joint design for
-// issues #1546 and #1548).
+// issues #1546 and #1548). Canceling ctx, as Release does, spares the worker's
+// scope but does not cancel the report (issue #2929).
 func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	if exit.Unconfirmed {
 		return
@@ -32,6 +33,8 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	// Marked before the worker is forgotten, so no look finds it neither followed nor being emptied.
 	s.setEmptying(w, true)
 	s.forget(w)
+
+	ctx = context.WithoutCancel(ctx)
 
 	s.restoreReadOnlyWorktree(ctx, w)
 	postCheckpoint := s.captureTurnCheckpoint(ctx, w.id, w.offer, "post")

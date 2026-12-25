@@ -43,10 +43,19 @@ const (
 	LeaseEvery = 30 * time.Second
 	// retryTransient: a report answered transient_error is sent again after this.
 	retryTransient = 5 * time.Second
+	// SilenceLimit is how long the control plane may leave the node without an answer before the node releases the
+	// workers it was permitted to (issue #2929). The control plane's own limit is 2 minutes longer.
+	SilenceLimit = 15 * time.Minute
+	// silenceEvery is how often the node compares its silence with SilenceLimit.
+	silenceEvery = time.Second
 )
 
 // ErrUnauthorized is returned when the control plane refuses the node's token; the daemon stops.
 var ErrUnauthorized = errors.New("the control plane refused the node token")
+
+// errReleaseFailed: the node could not forget a worker it released; it says no hello that would claim it, and tries
+// again after the backoff.
+var errReleaseFailed = errors.New("releasing the workers of a silent control plane")
 
 var errReplaced = errors.New("another connection of this node took over")
 
@@ -92,7 +101,8 @@ type Runner interface {
 	// Stop asks the worker to stop; the Runner reports Stopped when it has.
 	Stop(id string)
 	// Release stops following and kills the worker, reporting nothing: the
-	// Dispatch is no longer the node's.
+	// Dispatch is no longer the node's. A worker already seen to have exited
+	// is still reported, before Release returns.
 	Release(id string)
 	// Answer passes an answer to the worker that asked.
 	Answer(id string, q nodeproto.Question)
@@ -217,6 +227,12 @@ type Phone interface {
 	Call(ctx context.Context, agent, tool string, arguments json.RawMessage) nodeproto.DeviceAnswer
 }
 
+// sentReport is an ephemeral report that waits for its answer, and when it was sent.
+type sentReport struct {
+	report nodeproto.Report
+	sent   instant
+}
+
 // Daemon is one node's connection.
 type Daemon struct {
 	diskWorkers sync.RWMutex
@@ -243,13 +259,20 @@ type Daemon struct {
 	newID          func(prefix string) string
 	// instance identifies this process to the control plane.
 	instance string
+	// clock reads the time that silence is measured with, and silenceTicks says when to measure it.
+	clock        func() instant
+	silenceTicks func() (ticks <-chan time.Time, stop func())
 
 	mu        sync.Mutex
 	out       chan nodeproto.Message // the current session's send queue; nil while disconnected
-	ephemeral map[string]nodeproto.Report
-	known     map[string]bool // Dispatches the Runner has this process
-	starts    map[string]context.CancelCauseFunc
-	stops     map[string]bool
+	ephemeral map[string]sentReport
+	// answeredAt is when the last heartbeat that was answered was sent, or Run began; unanswered are the send times of
+	// the session's heartbeats that have no answer yet (issue #2929).
+	answeredAt instant
+	unanswered []instant
+	known      map[string]bool // Dispatches the Runner has this process
+	starts     map[string]context.CancelCauseFunc
+	stops      map[string]bool
 	// released holds the starts a release canceled, while they return.
 	released map[string]bool
 	// hosts knows which git hosts this machine reaches; nil when the node does not try.
@@ -296,8 +319,8 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 	return &Daemon{
 		hosts: hosts, tools: tools, runtimes: cfg.Runtimes,
 		cfg: cfg, db: db, runner: runner, logger: logger, http: &http.Client{Timeout: 30 * time.Second},
-		newID: platform.NewID, instance: platform.NewID("ins"),
-		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
+		newID: platform.NewID, instance: platform.NewID("ins"), clock: systemClock(), silenceTicks: tickSilence,
+		ephemeral: map[string]sentReport{}, known: map[string]bool{},
 		starts: map[string]context.CancelCauseFunc{}, stops: map[string]bool{}, released: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
 		dryRuns: make(chan chan<- CleanupReport),
@@ -338,6 +361,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 func (d *Daemon) run(ctx context.Context) error {
 	wait := backoffMin
+	d.answeredAt = d.clock()
 
 	if d.hosts != nil {
 		go d.hosts.run(ctx)
@@ -350,7 +374,7 @@ func (d *Daemon) run(ctx context.Context) error {
 	go d.uploadTakes(ctx)
 
 	for {
-		healthy, err := d.connectOnce(ctx)
+		healthy, err := d.connectUntilDue(ctx)
 		if d.cfg.Connection != nil && ctx.Err() == nil {
 			d.cfg.Connection(false, err)
 		}
@@ -373,14 +397,37 @@ func (d *Daemon) run(ctx context.Context) error {
 		// Jitter between half and the full delay (Omnara).
 		delay := wait/2 + time.Duration(rand.Int64N(int64(wait/2)+1)) //nolint:gosec // jitter, not security
 
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(delay):
+		pause := func(ctx context.Context) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(delay):
+			}
+		}
+
+		if errors.Is(err, errReleaseFailed) {
+			pause(ctx)
+		} else {
+			d.untilReleaseDue(ctx, pause)
 		}
 
 		wait = min(wait*2, backoffMax)
 	}
+}
+
+// connectUntilDue releases what is due and then holds one connection, which ends once a release is due.
+func (d *Daemon) connectUntilDue(ctx context.Context) (healthy bool, err error) {
+	if err := d.releasePermitted(ctx); err != nil {
+		return false, fmt.Errorf("%w: %w", errReleaseFailed, err)
+	}
+
+	err = errReleaseDue
+	d.untilReleaseDue(ctx, func(session context.Context) {
+		if healthy, err = d.connectOnce(session); errors.Is(context.Cause(session), errReleaseDue) {
+			err = errReleaseDue
+		}
+	})
+
+	return healthy, err
 }
 
 // connectOnce says hello, applies the dispositions and holds one session. It
@@ -406,6 +453,11 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 	resp, err := d.hello(ctx, claims, ids)
 	if err != nil {
 		return false, err
+	}
+
+	// A machine that slept through the limit may get this answer before it measured its silence.
+	if d.releaseDue(ctx) {
+		return false, errReleaseDue
 	}
 
 	if d.cfg.Connection != nil {
@@ -569,9 +621,7 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		case nodeproto.DispositionRelease:
 			// A release is no stop: a start still running is canceled, and the worker released, never asked to stop,
 			// which would retry the kill of its scope (N4 of the joint design for issues #1546 and #1548).
-			d.cancelStart(h.ID, true)
-			d.runner.Release(h.ID)
-			d.forget(h.ID)
+			d.releaseWorker(h.ID)
 
 			if err := d.db.Remove(ctx, h.ID); err != nil {
 				return err
@@ -590,11 +640,11 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 				}
 			}
 
-			if err := d.adopt(ctx, h); err != nil {
+			if err := d.adopt(h); err != nil {
 				return err
 			}
 		case nodeproto.DispositionRetain:
-			if err := d.adopt(ctx, h); err != nil {
+			if err := d.adopt(h); err != nil {
 				return err
 			}
 		}
@@ -603,12 +653,21 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 	return nil
 }
 
-func (d *Daemon) adopt(ctx context.Context, h statedb.Dispatch) error {
+// releaseWorker cancels the start of a Dispatch if it runs, releases its worker and forgets it.
+func (d *Daemon) releaseWorker(id string) {
+	d.cancelStart(id, true)
+	d.runner.Release(id)
+	d.forget(id)
+}
+
+// adopt takes a worker back under Run's context, not the connection's: the runner asks that context whether a release
+// or a shutdown canceled the worker (runner.Worker.spared).
+func (d *Daemon) adopt(h statedb.Dispatch) error {
 	if !d.remember(h.ID) {
 		return nil
 	}
 
-	if err := d.runner.Adopt(ctx, h, d.worker(h.ID)); err != nil {
+	if err := d.runner.Adopt(d.base, h, d.worker(h.ID)); err != nil {
 		return fmt.Errorf("adopting %s: %w", h.ID, err)
 	}
 
@@ -735,6 +794,11 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 				return healthy, err
 			}
 		case msg := <-in:
+			// An answer that comes after the limit does not undo it.
+			if d.releaseDue(ctx) {
+				return healthy, errReleaseDue
+			}
+
 			if msg.Type == nodeproto.TypeCleanupAck {
 				if err := deliverCleanup(ctx, msg.Payload, acks); err != nil {
 					return healthy, err
@@ -743,6 +807,7 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 			}
 			if msg.Type == nodeproto.TypeHeartbeatAck {
 				healthy = true
+				d.heartbeatAcked()
 
 				var ack nodeproto.HeartbeatAck
 				if json.Unmarshal(msg.Payload, &ack) == nil {
@@ -823,7 +888,7 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 			out <- msg
 		}
 	}
-	d.out = out
+	d.out, d.unanswered = out, nil
 
 	return out, nil
 }
@@ -850,7 +915,7 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		if h.State == statedb.StateAccepted && !reattaching[h.ID] {
 			d.ephemeralReport(nodeproto.Report{
 				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch,
-				Payload: heartbeatPayload(h.ID, checker, lostChecker),
+				Payload: heartbeatPayload(h.ID, h.ReleasePermitted, checker, lostChecker),
 			})
 		}
 	}
@@ -861,9 +926,12 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 // heartbeatPayload is the optional payload of the lease heartbeat of one Dispatch: nil when it says nothing, which
 // every older control plane reads as the empty heartbeat. A worker whose shim is gone while live processes remain in
 // its verified scope and whose stop is not proven says so with the scope's count (issue #2576); the control plane
-// alerts the owner once and ends nothing.
-func heartbeatPayload(id string, background BackgroundWorkChecker, lost WorkerLostChecker) json.RawMessage {
-	var beat nodeproto.DispatchHeartbeat
+// alerts the owner once and ends nothing. A permission to release the worker that the node keeps is stated too (issue
+// #2929).
+func heartbeatPayload(
+	id string, permitted bool, background BackgroundWorkChecker, lost WorkerLostChecker,
+) json.RawMessage {
+	beat := nodeproto.DispatchHeartbeat{ReleasePermitted: permitted}
 	if background != nil && background.WorkingInBackground(id) {
 		beat.BackgroundWork = true
 	}
@@ -963,15 +1031,18 @@ func (d *Daemon) heartbeat(ctx context.Context) nodeproto.Message {
 
 func (d *Daemon) send(msg nodeproto.Message) bool {
 	d.mu.Lock()
-	out := d.out
-	d.mu.Unlock()
+	defer d.mu.Unlock()
 
-	if out == nil {
+	if d.out == nil {
 		return false
 	}
 
 	select {
-	case out <- msg:
+	case d.out <- msg:
+		if msg.Type == nodeproto.TypeHeartbeat {
+			d.unanswered = append(d.unanswered, d.clock())
+		}
+
 		return true
 	default:
 		d.logger.Warn("send queue full; dropping a message",
@@ -1250,7 +1321,7 @@ func (d *Daemon) ephemeralReport(r nodeproto.Report) {
 	r.ReportID = d.newID("rep")
 
 	d.mu.Lock()
-	d.ephemeral[r.ReportID] = r
+	d.ephemeral[r.ReportID] = sentReport{report: r, sent: d.clock()}
 	d.mu.Unlock()
 
 	d.sendReport(r)
