@@ -99,7 +99,8 @@ worker itself.
 
   Both close the Conversation, so the next worker starts a new session with the recovery text, never the hand-off's, which
   says that an account met its limit. A report that comes while the stop is pending only confirms it; one that comes
-  after `stop_unknown` is kept. A message to such a worker is refused.
+  after `stop_unknown` is kept. A message to such a worker is refused. A cancel asked meanwhile takes the place of
+  `stop_reason`: the Task then ends `canceled`, with no next worker.
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.
 - **A cancel says who and why.** A Task's `task.status` event to `canceled` carries `canceled_by` (`owner`,

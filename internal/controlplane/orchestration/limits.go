@@ -64,10 +64,10 @@ const (
 	// lease before a further reconnect settles it as lost and releases it
 	// (issue #1941; max epoch is 1 + MaxReattaches).
 	MaxReattaches = 3
-	// ZombieNoProgressAfter: a running or reattaching Dispatch that is not
-	// waiting on a question and has made no semantic tool progress for this
-	// long is stopped, and ends as lost once its stop is confirmed (issues
-	// #1941, #2956; OpenClaw's watchdog separates transport liveness from
+	// ZombieNoProgressAfter: a running Dispatch that is not waiting on a
+	// question and has made no semantic tool progress for this long is
+	// stopped, and ends as lost once its stop is confirmed; an unknown one
+	// ends as lost when its node would reattach it (issues #1941, #2956; OpenClaw's watchdog separates transport liveness from
 	// semantic progress, session-controller.watchdog.ts:67-68).
 	ZombieNoProgressAfter = MaxDuration
 	// BreakerFailures: the counted failure that fails the Task (Orca
