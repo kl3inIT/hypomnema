@@ -20,35 +20,38 @@ func TestAnEvidenceReminderIsNeverAFinding(t *testing.T) {
 	t.Parallel()
 
 	const (
-		head = "Verdict: correct\nHead: " + firstHead + "\nEvidence: test-verified\n\n"
-		real = "- P2 `internal/bar.go:7`: slow on big files."
+		head   = "Verdict: correct\nHead: " + firstHead + "\nEvidence: test-verified\n\n"
+		defect = "- P2 `internal/bar.go:7`: slow on big files."
 	)
 
 	for name, c := range map[string]struct {
 		summary string
-		// found is whether the real finding is in the summary, outside the section.
+		// found is whether the defect is in the summary, outside the section.
 		found bool
 	}{
-		"last, after findings":         {head + "## Findings\n\n" + real + "\n\n## Evidence reminder\n\n" + reminderItem, true},
-		"no findings heading":          {head + "## Evidence reminder\n\n" + reminderItem, false},
-		"no findings heading, a list":  {head + real + "\n\n## Evidence reminder\n\n" + reminderItem, true},
-		"a bold heading":               {head + "**Findings**\n\n" + real + "\n\n**Evidence reminder**\n\n" + reminderItem, true},
-		"a field":                      {head + "Findings: none\n\nEvidence reminder:\n" + reminderItem, false},
-		"a field with its text":        {head + "Evidence reminder: P1 `internal/foo.go:12` evidence missing: phone screenshot.", false},
-		"under the findings":           {head + "## Findings\n\n" + real + "\n\n### Evidence reminder\n\n" + reminderItem, true},
-		"a lower heading in it":        {head + "## Evidence reminder\n\n### Screenshots\n\n" + reminderItem, false},
-		"a bold line in it":            {head + "## Evidence reminder\n\n**Screenshots**\n\n" + reminderItem, false},
-		"a comment in its code":        {head + "## Evidence reminder\n\n```sh\n# run it\n```\n\n" + reminderItem, false},
-		"a findings heading after it":  {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Findings\n\n" + real, true},
-		"a lower findings heading":     {head + "## Evidence reminder\n\n" + reminderItem + "\n\n### Findings\n\n" + real, true},
-		"a findings field after it":    {head + "## Evidence reminder\n\n" + reminderItem + "\n\nFindings:\n" + real, true},
-		"bold findings after it":       {head + "## Evidence reminder\n\n" + reminderItem + "\n\n**Follow-ups**\n" + real, true},
-		"another heading after it":     {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Notes\n\n" + real, true},
-		"Windows line ends":            {strings.ReplaceAll(head+"## Evidence reminder\n\n"+reminderItem, "\n", "\r\n"), false},
-		"a heading that says more":     {head + "## Evidence reminder (does not block)\n\n" + reminderItem, false},
-		"a bold findings field after":  {head + "## Evidence reminder\n\n" + reminderItem + "\n\n**Findings:** " + real[2:], true},
-		"two of them":                  {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Evidence reminder\n\n" + reminderItem, false},
-		"in a fence that never closes": {head + "```\nout\n\n## Evidence reminder\n\n" + reminderItem, false},
+		"last, after findings":              {head + "## Findings\n\n" + defect + "\n\n## Evidence reminder\n\n" + reminderItem, true},
+		"no findings heading":               {head + "## Evidence reminder\n\n" + reminderItem, false},
+		"no findings heading, a list":       {head + defect + "\n\n## Evidence reminder\n\n" + reminderItem, true},
+		"a bold heading":                    {head + "**Findings**\n\n" + defect + "\n\n**Evidence reminder**\n\n" + reminderItem, true},
+		"a field":                           {head + "Findings: none\n\nEvidence reminder:\n" + reminderItem, false},
+		"a field with its text":             {head + "Evidence reminder: P1 `internal/foo.go:12` evidence missing: phone screenshot.", false},
+		"under the findings":                {head + "## Findings\n\n" + defect + "\n\n### Evidence reminder\n\n" + reminderItem, true},
+		"a lower heading in it":             {head + "## Evidence reminder\n\n### Screenshots\n\n" + reminderItem, false},
+		"a bold line in it":                 {head + "## Evidence reminder\n\n**Screenshots**\n\n" + reminderItem, false},
+		"a comment in its code":             {head + "## Evidence reminder\n\n```sh\n# run it\n```\n\n" + reminderItem, false},
+		"a findings heading after it":       {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Findings\n\n" + defect, true},
+		"a lower findings heading":          {head + "## Evidence reminder\n\n" + reminderItem + "\n\n### Findings\n\n" + defect, true},
+		"a findings field after it":         {head + "## Evidence reminder\n\n" + reminderItem + "\n\nFindings:\n" + defect, true},
+		"bold findings after it":            {head + "## Evidence reminder\n\n" + reminderItem + "\n\n**Follow-ups**\n" + defect, true},
+		"another heading after it":          {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Notes\n\n" + defect, true},
+		"a bold reminder ends at bold":      {head + "**Evidence reminder**\n\n" + reminderItem + "\n\n**Follow-ups**\n\n" + defect, true},
+		"a bold reminder ends at a heading": {head + "**Evidence reminder**\n\n" + reminderItem + "\n\n### Findings\n\n" + defect, true},
+		"a field reminder ends at a field":  {head + "Evidence reminder:\n" + reminderItem + "\n\nFindings: " + defect[2:], true},
+		"Windows line ends":                 {strings.ReplaceAll(head+"## Evidence reminder\n\n"+reminderItem, "\n", "\r\n"), false},
+		"a heading that says more":          {head + "## Evidence reminder (does not block)\n\n" + reminderItem, false},
+		"a bold findings field after":       {head + "## Evidence reminder\n\n" + reminderItem + "\n\n**Findings:** " + defect[2:], true},
+		"two of them":                       {head + "## Evidence reminder\n\n" + reminderItem + "\n\n## Evidence reminder\n\n" + reminderItem, false},
+		"in a fence that never closes":      {head + "```\nout\n\n## Evidence reminder\n\n" + reminderItem, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -255,4 +258,21 @@ func TestADefectUnderTheEvidenceReminderStillGetsItsFixRound(t *testing.T) {
 	state, description := reviewStatusOf(githost.GitHub, "incorrect", row)
 	assert.Equal(t, githost.StatusFailure, state)
 	assert.Equal(t, "incorrect: see review Task "+review.ID, description)
+}
+
+// Scenario (issue #2976): an incorrect review also listed a reminder, and auto-merge is on with a red check. The
+// follow-up about the check does not say that nothing blocks: the review's findings go to a fix round, whole.
+func TestAnIncorrectReviewsEvidenceReminderStaysOutOfTheRedFollowUp(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix it.")
+	w.verdict(firstHead, fixFinding+"\n\n## Evidence reminder\n\n"+reminderItem)
+	w.pr = green(firstHead, "")
+	w.pr.AutoMerge, w.pr.Failed = true, []string{"Required"}
+	w.follow()
+
+	sent := w.followUps(author.ID)
+	require.Len(t, sent, 1)
+	assert.NotContains(t, sent[0].Note, "reminder")
 }
