@@ -2416,7 +2416,7 @@ type SettleDispatchParams struct {
 	FromStatuses []string
 }
 
-// A settled Dispatch's stop is proven or its end confirmed: a lost worker's state ends with it (issue #2576).
+// A lost worker's state ends with its Dispatch, whether its stop was confirmed or not (issues #2576, #2929).
 func (q *Queries) SettleDispatch(ctx context.Context, arg SettleDispatchParams) (int64, error) {
 	query := settleDispatch
 	var queryParams []interface{}

@@ -948,7 +948,8 @@ func cancelNow(ctx context.Context, q *store.Queries, now int64, id string, caus
 // CancelTask cancels a Task that has not ended, by the owner or the coordinator. If its Dispatch may still be
 // running, the Dispatch is asked to stop and the Task is canceled only once
 // the stop is confirmed or the Dispatch otherwise settles, so no second worker
-// starts while the first may still push (Orca's beginWorkerStop).
+// starts while the first may still push (Orca's beginWorkerStop). On a silent
+// node that is after SilentCancelAfter, the stop not confirmed.
 func (s *Service) CancelTask(ctx context.Context, id string, by Addressee) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		return s.cancelTask(ctx, q, now, id, canceledBy(by, CancelTaskAsked))
@@ -994,8 +995,15 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 		return s.settle(ctx, q, now, d, DispatchCanceled, FailureNone, nil, nil, true)
 	case DispatchStarting, DispatchRunning:
 		return requestStop(ctx, q, now, d)
+	case DispatchUnknown, DispatchStopUnknown:
+		if s.cancelDeadlinePassed(d.NodeID) {
+			return s.settleUnconfirmed(ctx, q, now, d, summarySilentCancel)
+		}
+
+		// The cancel applies when the Dispatch settles, by the reaper once the node was silent long enough.
+		return nil
 	default:
-		// stopping, unknown, stop_unknown: the cancel applies when the Dispatch settles.
+		// stopping: the cancel applies when the Dispatch settles.
 		return nil
 	}
 }

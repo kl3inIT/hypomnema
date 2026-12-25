@@ -176,6 +176,18 @@ export function stopping(task: TaskDetail): boolean {
   return !!task.cancel_requested_at && !["succeeded", "failed", "canceled"].includes(task.status)
 }
 
+// stopUnconfirmed says whether a Task's cancel ended without a confirmed stop: its node was silent, or came back
+// without the worker (issue #2929). Only the control plane writes a canceled Dispatch's result (silentcancel.go).
+export function stopUnconfirmed(task: TaskDetail): boolean {
+  const dispatch = task.latest_dispatch
+
+  return (
+    task.status === "canceled" &&
+    dispatch?.status === "canceled" &&
+    !!dispatch.result?.summary.includes("stop not confirmed")
+  )
+}
+
 export type PullRequestBadgeTone =
   | "open"
   | "draft"

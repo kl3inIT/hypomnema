@@ -7,6 +7,13 @@ ORDER BY d.created_at, d.id;
 -- name: ListStoppingDispatchesOfNode :many
 SELECT id, epoch FROM dispatches WHERE node_id = @node_id AND status = 'stopping' ORDER BY created_at, id;
 
+-- name: ListStoppingUnderCancelOfNode :many
+-- The Dispatches being stopped for a cancel of their Task: ended canceled at the node's hello when it no longer holds
+-- them (issue #2929).
+SELECT d.* FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE d.node_id = @node_id AND d.status = 'stopping' AND t.cancel_requested_at IS NOT NULL
+ORDER BY d.created_at, d.id;
+
 -- name: ListUndeliveredAnswersOfNode :many
 -- From the few undelivered answers (questions_undelivered_answers) to their Dispatches. CROSS JOIN keeps that order:
 -- without statistics SQLite started from the node's Dispatches, all of them, on every wake (issue #1619).
