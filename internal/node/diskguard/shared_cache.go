@@ -9,7 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,11 +33,12 @@ const (
 
 // regenerableSharedCaches are the node-shared caches under <nodeHome>/cache that do not have a
 // specialized trimmer (unlike go-build, golangci-lint, and pnpm-store). Caches whose single files
-// are safe to lose (pip, ccache, npm/_cacache, cargo/registry/cache, rustup/downloads, flat uv and
-// xdg caches) are evicted oldest-first by file mtime; install trees (corepack, uv-python,
-// ms-playwright, rustup/toolchains, cargo unpacked sources/git, uv archives/envs/builds/git/bins,
-// npm/_npx, xdg/pnpm/dlx) go whole via rename-aside or stay, aged by install/use metadata rather
-// than inner archive mtimes (issue #2961). go-mod is intentionally excluded and kept protected.
+// are safe to lose (pip, ccache, npm/_cacache, cargo/registry/cache, rustup/downloads, flat uv caches
+// and those of singleFileXDGCaches) are evicted oldest-first by file mtime; install trees (corepack,
+// uv-python, ms-playwright, rustup/toolchains, cargo unpacked sources/git, uv
+// archives/envs/builds/git/bins/unpacked sdists, npm/_npx, xdg/pnpm/dlx, xdg/virtualenv images) and
+// every other xdg cache go whole via rename-aside or stay, aged by install/use metadata rather than
+// inner archive mtimes (issue #2961). go-mod is intentionally excluded and kept protected.
 var regenerableSharedCaches = []string{
 	"uv",
 	"pip",
@@ -49,13 +52,59 @@ var regenerableSharedCaches = []string{
 	"ms-playwright",
 }
 
+// singleFileXDGCaches are the caches under xdg known to hold only files that stand alone: gh's API responses and
+// run logs, fontconfig's index of each font directory, and Claude Code's MCP logs. An application not named here
+// may keep installs, as bun does in .bun/install/cache, so its cache goes whole (issue #2961).
+var singleFileXDGCaches = []string{"gh", "fontconfig", "claude-cli-nodejs"}
+
+type treeAction int
+
+const (
+	trimFiles treeAction = iota
+	trimWhole
+	leaveAlone
+)
+
+// treeRule says what to do with the entry at rel, its path from the cache's root, while a cache is walked. Files are
+// asked about too, and trimWhole counts for directories only.
+type treeRule func(rel []string) treeAction
+
+// virtualenvRule keeps whole the images virtualenv installs seed packages from, xdg/virtualenv/wheel/<python>/image/
+// <format>/<installer>/<image>: it reuses any image that has content (pypa/virtualenv@21.18.1
+// seed/embed/via_app_data/pip_install/base.py:354-368). The locks beside the images, and the <installer>-<image>
+// directory one is built in (base.py:261-282), are left to virtualenv.
+func virtualenvRule(rel []string) treeAction {
+	// virtualenv, wheel, <python>, image, <format>, <installer>, <image>
+	if len(rel) < 6 || rel[1] != "wheel" || rel[3] != "image" {
+		return trimFiles
+	}
+	if len(rel) == 6 {
+		if strings.Contains(rel[5], "-") {
+			return leaveAlone
+		}
+		return trimFiles
+	}
+	if strings.HasSuffix(rel[6], ".lock") {
+		return leaveAlone
+	}
+	return trimWhole
+}
+
+// uvSdistRule keeps whole a source distribution uv unpacked, sdists-v*/.../<revision>/src: uv takes it for complete
+// while the directory exists (astral-sh/uv@26bb5c7 crates/uv-distribution/src/source/mod.rs:225,720).
+func uvSdistRule(rel []string) treeAction {
+	if rel[len(rel)-1] == "src" {
+		return trimWhole
+	}
+	return trimFiles
+}
+
 type sharedCacheHandle struct {
 	name      string
 	path      string
 	root      *os.Root
 	mount     mountID
 	protected []os.FileInfo
-	touched   bool
 }
 
 type sharedCacheEntry struct {
@@ -66,6 +115,8 @@ type sharedCacheEntry struct {
 	isUnit       bool
 	fullPath     string
 	siblingFiles []string
+	// byNewest says that age is the newest mtime in the unit's whole tree, which a write since the scan changes.
+	byNewest bool
 }
 
 // RepairSharedCaches sweeps any leftover rename-aside trash directories from an interrupted removal and removes
@@ -234,15 +285,13 @@ func (c Caches) trimSharedCaches(ctx context.Context, worktreeVolume string, nee
 			if !known || inUse[entry.fullPath] {
 				continue
 			}
-			if removed, err := c.removeSharedCacheUnit(ctx, entry, true); err != nil && !os.IsNotExist(err) {
+			if _, err := c.removeSharedCacheUnit(ctx, entry, true); err != nil && !os.IsNotExist(err) {
 				if c.Logger != nil {
 					c.Logger.WarnContext(ctx, "could not remove shared cache unit",
 						slog.String("cache", entry.cache.name),
 						slog.String("unit", strings.Join(entry.rel, "/")),
 						slog.Any("error", err))
 				}
-			} else if removed {
-				entry.cache.touched = true
 			}
 			continue
 		}
@@ -251,17 +300,6 @@ func (c Caches) trimSharedCaches(ctx context.Context, worktreeVolume string, nee
 				c.Logger.WarnContext(ctx, "could not remove shared cache entry",
 					slog.String("cache", entry.cache.name), slog.Any("error", err))
 			}
-		} else if err == nil {
-			entry.cache.touched = true
-		}
-	}
-
-	for _, h := range handles {
-		if ctx.Err() != nil {
-			return
-		}
-		if h.touched {
-			pruneEmptyCacheDirs(ctx, h, h.root)
 		}
 	}
 }
@@ -426,7 +464,7 @@ func scanCargo(ctx context.Context, h *sharedCacheHandle, candidates []sharedCac
 }
 
 // scanUV scans uv's install/checkout buckets (archive-v0, environments-v2, builds-v0, git-v2, binaries-v0)
-// as whole units and the remaining metadata/wheel/content-addressed buckets as single-file LRU.
+// and unpacked source distributions (sdists-v*, uvSdistRule) as whole units and the remaining metadata/wheel/content-addressed buckets as single-file LRU.
 func scanUV(ctx context.Context, h *sharedCacheHandle, candidates []sharedCacheEntry) []sharedCacheEntry {
 	entries, err := fs.ReadDir(h.root.FS(), ".")
 	if err != nil {
@@ -464,6 +502,8 @@ func scanUV(ctx context.Context, h *sharedCacheHandle, candidates []sharedCacheE
 				)
 				_ = dbDir.Close()
 			}
+		case strings.HasPrefix(name, "sdists-v"):
+			candidates = scanSharedCacheTree(ctx, h, sub, []string{name}, uvSdistRule, candidates)
 		default:
 			candidates = scanSharedCacheDir(ctx, h, sub, []string{name}, candidates)
 		}
@@ -583,7 +623,9 @@ func scanNPM(ctx context.Context, h *sharedCacheHandle, candidates []sharedCache
 }
 
 // scanXDG scans xdg/pnpm/dlx/<hash> as whole units (aged by pkg symlink or prepare-dir lockfile/mtime,
-// never inner node_modules files) and everything else under xdg as single-file LRU.
+// never inner node_modules files), xdg/virtualenv by virtualenvRule, and the rest of xdg/pnpm and
+// singleFileXDGCaches as single-file LRU. Any other application's cache is one unit, aged by the newest entry in it:
+// what it wrote at install or use keeps the archive mtimes beside it.
 func scanXDG(ctx context.Context, h *sharedCacheHandle, candidates []sharedCacheEntry) []sharedCacheEntry {
 	entries, err := fs.ReadDir(h.root.FS(), ".")
 	if err != nil {
@@ -609,10 +651,24 @@ func scanXDG(ctx context.Context, h *sharedCacheHandle, candidates []sharedCache
 			continue
 		}
 		if info.IsDir() {
-			if child, err := openCheckedChild(h, h.root, name); err == nil {
-				candidates = scanSharedCacheDir(ctx, h, child, []string{name}, candidates)
-				_ = child.Close()
+			child, err := openCheckedChild(h, h.root, name)
+			if err != nil {
+				continue
 			}
+			switch {
+			case name == "virtualenv":
+				candidates = scanSharedCacheTree(ctx, h, child, []string{name}, virtualenvRule, candidates)
+			case slices.Contains(singleFileXDGCaches, name):
+				candidates = scanSharedCacheDir(ctx, h, child, []string{name}, candidates)
+			default:
+				if age, ok := newestEntry(ctx, h, child, info.ModTime()); ok {
+					candidates = append(candidates, sharedCacheEntry{
+						cache: h, rel: []string{name}, info: info, age: age, isUnit: true,
+						fullPath: filepath.Join(h.path, name), byNewest: true,
+					})
+				}
+			}
+			_ = child.Close()
 			continue
 		}
 		if info.Mode().IsRegular() {
@@ -895,6 +951,17 @@ func (c Caches) removeSharedCacheUnit(ctx context.Context, entry sharedCacheEntr
 	if err := CheckTree(ctx, entry.fullPath); err != nil {
 		return false, err
 	}
+	if entry.byNewest {
+		dir, err := openCheckedChild(h, parent, unitName)
+		if err != nil {
+			return false, err
+		}
+		newest, ok := newestEntry(ctx, h, dir, info.ModTime())
+		_ = dir.Close()
+		if !ok || !newest.Equal(entry.age) {
+			return false, nil
+		}
+	}
 	if c.InUse != nil {
 		inUse, known := c.InUse([]string{entry.fullPath})
 		if (requireUnused && !known) || (known && inUse[entry.fullPath]) {
@@ -921,7 +988,11 @@ func (c Caches) removeSharedCacheUnit(ctx context.Context, entry sharedCacheEntr
 		}
 		return true, err
 	}
-	return true, removeAt(ctx, parent, trashName, h.mount, trashInfo, h.protected)
+	if err := removeAt(ctx, parent, trashName, h.mount, trashInfo, h.protected); err != nil {
+		return true, err
+	}
+	pruneEmptyParents(h, opened, entry.rel)
+	return true, nil
 }
 
 // sweepTrashedUnits removes leftover .hypomnema-trash-* directories in every unit-parent directory of h
@@ -1004,6 +1075,30 @@ func (c Caches) sweepTrashedUnits(ctx context.Context, h *sharedCacheHandle) {
 		}
 	}
 
+	// sweepTree sweeps every directory of name's tree that rule trims by file, so not the installs themselves.
+	var sweepTree func(parent *os.Root, rel []string, rule treeRule)
+	sweepTree = func(parent *os.Root, rel []string, rule treeRule) {
+		dir, err := openCheckedChild(h, parent, rel[len(rel)-1])
+		if err != nil {
+			return
+		}
+		defer dir.Close() //nolint:errcheck // directory handle
+		sweepDir(dir)
+		entries, err := fs.ReadDir(dir.FS(), ".")
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			child := append(slices.Clone(rel), entry.Name())
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), sharedCacheTrashPrefix) && rule(child) == trimFiles {
+				sweepTree(dir, child, rule)
+			}
+		}
+	}
+
 	switch h.name {
 	case "corepack":
 		sweepEachChild(h.root, "v1")
@@ -1018,7 +1113,9 @@ func (c Caches) sweepTrashedUnits(ctx context.Context, h *sharedCacheHandle) {
 	case "npm":
 		sweepSub(h.root, "_npx")
 	case "xdg":
+		sweepDir(h.root)
 		sweepSub(h.root, "pnpm", "dlx")
+		sweepTree(h.root, []string{"virtualenv"}, virtualenvRule)
 	case "uv":
 		entries, err := fs.ReadDir(h.root.FS(), ".")
 		if err != nil {
@@ -1042,18 +1139,52 @@ func (c Caches) sweepTrashedUnits(ctx context.Context, h *sharedCacheHandle) {
 			case strings.HasPrefix(name, "git-v"):
 				sweepEachChild(h.root, name, "checkouts")
 				sweepSub(h.root, name, "db")
+			case strings.HasPrefix(name, "sdists-v"):
+				sweepTree(h.root, []string{name}, uvSdistRule)
 			}
 		}
 	}
 }
 
 type corepackMarker struct {
+	Locator struct {
+		Name      string `json:"name"`
+		Reference string `json:"reference"`
+	} `json:"locator"`
 	Bin json.RawMessage `json:"bin"`
 }
 
+// binTargets are the files the marker's commands run, by command. It is empty for a layout corepack does not write.
+func (m corepackMarker) binTargets() map[string]string {
+	var byName map[string]string
+	if json.Unmarshal(m.Bin, &byName) == nil {
+		return byName
+	}
+	var names []string
+	if json.Unmarshal(m.Bin, &names) != nil {
+		return nil
+	}
+	// A list means one JavaScript file, named by the download URL (corepackUtils.ts:421-428): the reference itself
+	// when that is a URL, else the URL of config.json, where only Yarn Berry has a list (.../bin/yarn.js).
+	file := ""
+	if ref, err := url.Parse(m.Locator.Reference); err == nil && ref.Scheme != "" {
+		file = path.Base(ref.Path)
+	} else if m.Locator.Name == "yarn" {
+		file = "yarn.js"
+	}
+	if path.Ext(file) != ".js" {
+		return nil
+	}
+	targets := make(map[string]string, len(names))
+	for _, name := range names {
+		targets[name] = file
+	}
+	return targets
+}
+
 // repairCorepack removes any corepack/v1/<tool>/<version> directory whose .corepack marker is present and
-// names a bin map entry whose target file is missing (corepackUtils.ts:221-235,431-438). Installs in progress
-// (v1/corepack-*) and unknown layouts (missing .corepack, non-map bin such as yarn berry array) are left alone.
+// names a command whose file is missing (corepackUtils.ts:221-235,421-438). Installs in progress (v1/corepack-*)
+// and unknown layouts (missing .corepack, a bin corepack does not write) are left alone.
 func (c Caches) repairCorepack(ctx context.Context, h *sharedCacheHandle) {
 	v1, err := openCheckedChild(h, h.root, "v1")
 	if err != nil {
@@ -1147,10 +1278,7 @@ func corepackIncompleteReason(verRoot *os.Root) string {
 	if err := json.Unmarshal(data, &marker); err != nil || len(marker.Bin) == 0 {
 		return ""
 	}
-	var binMap map[string]string
-	if err := json.Unmarshal(marker.Bin, &binMap); err != nil || len(binMap) == 0 {
-		return ""
-	}
+	binMap := marker.binTargets()
 	names := make([]string, 0, len(binMap))
 	for k := range binMap {
 		names = append(names, k)
@@ -1265,7 +1393,50 @@ func uvPythonIncompleteReason(unitRoot *os.Root) string {
 	return ""
 }
 
+// newestEntry is the newest mtime of anything in dir's tree, or newest if that is later. ok is false when part of the
+// tree cannot be read or is not the cache's to remove.
+func newestEntry(ctx context.Context, h *sharedCacheHandle, dir *os.Root, newest time.Time) (_ time.Time, ok bool) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return newest, false
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return newest, false
+		}
+		info, err := dir.Lstat(entry.Name())
+		if err != nil {
+			return newest, false
+		}
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		if !info.IsDir() {
+			continue
+		}
+		child, err := openCheckedChild(h, dir, entry.Name())
+		if err != nil {
+			return newest, false
+		}
+		newest, ok = newestEntry(ctx, h, child, newest)
+		_ = child.Close()
+		if !ok {
+			return newest, false
+		}
+	}
+	return newest, true
+}
+
+// scanSharedCacheDir collects every file under dir to be evicted on its own.
 func scanSharedCacheDir(ctx context.Context, h *sharedCacheHandle, dir *os.Root, prefix []string,
+	candidates []sharedCacheEntry,
+) []sharedCacheEntry {
+	return scanSharedCacheTree(ctx, h, dir, prefix, func([]string) treeAction { return trimFiles }, candidates)
+}
+
+// scanSharedCacheTree collects the files under dir and the directories rule keeps whole. Such a directory is as old
+// as itself or the directory it was put in, whichever is newer: a rename into place may bring an archive's mtime.
+func scanSharedCacheTree(ctx context.Context, h *sharedCacheHandle, dir *os.Root, prefix []string, rule treeRule,
 	candidates []sharedCacheEntry,
 ) []sharedCacheEntry {
 	if ctx.Err() != nil {
@@ -1291,16 +1462,30 @@ func scanSharedCacheDir(ctx context.Context, h *sharedCacheHandle, dir *os.Root,
 			continue
 		}
 		rel := append(slices.Clone(prefix), name)
-		if info.IsDir() {
-			child, err := openChild(dir, name)
+		action := rule(rel)
+		if action == leaveAlone {
+			continue
+		}
+		if info.IsDir() && action == trimWhole {
+			placed, err := dir.Stat(".")
 			if err != nil {
 				continue
 			}
-			if opened, err := child.Stat("."); err == nil && os.SameFile(info, opened) &&
-				checkMountAt(child, ".", h.mount) == nil {
-				candidates = scanSharedCacheDir(ctx, h, child, rel, candidates)
+			age := info.ModTime()
+			if placed.ModTime().After(age) {
+				age = placed.ModTime()
 			}
-			_ = child.Close()
+			candidates = append(candidates, sharedCacheEntry{
+				cache: h, rel: rel, info: info, age: age, isUnit: true,
+				fullPath: filepath.Join(append([]string{h.path}, rel...)...),
+			})
+			continue
+		}
+		if info.IsDir() {
+			if child, err := openCheckedChild(h, dir, name); err == nil {
+				candidates = scanSharedCacheTree(ctx, h, child, rel, rule, candidates)
+				_ = child.Close()
+			}
 			continue
 		}
 		if info.Mode().IsRegular() {
@@ -1356,49 +1541,39 @@ func removeSharedCacheEntry(ctx context.Context, entry sharedCacheEntry) error {
 		if errors.Is(err, os.ErrPermission) {
 			if pInfo, statErr := parent.Stat("."); statErr == nil && pInfo.Mode().Perm()&0o200 == 0 {
 				if ownerWritable(parent, pInfo) == nil {
-					return parent.Remove(fileName)
+					err = parent.Remove(fileName)
 				}
 			}
 		}
-		return err
+		if err != nil {
+			return err
+		}
 	}
+	pruneEmptyParents(h, opened, entry.rel)
 	return nil
 }
 
-// pruneEmptyCacheDirs removes empty subdirectories beneath dir bottom-up, never removing dir itself.
-func pruneEmptyCacheDirs(ctx context.Context, h *sharedCacheHandle, dir *os.Root) {
-	if ctx.Err() != nil {
-		return
-	}
-	entries, err := fs.ReadDir(dir.FS(), ".")
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
+// pruneEmptyParents removes the directories of rel that its removal left empty, deepest first and never the cache's
+// root. opened holds the handle of each of them. Only these are looked at: an empty directory elsewhere may belong
+// to an install that stays, or to one in progress.
+func pruneEmptyParents(h *sharedCacheHandle, opened []*os.Root, rel []string) {
+	for i := len(opened) - 1; i >= 0; i-- {
+		name := rel[i]
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "__") {
 			return
 		}
-		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
-			continue
+		parent := h.root
+		if i > 0 {
+			parent = opened[i-1]
 		}
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "__") {
-			continue
+		info, err := parent.Lstat(name)
+		if err != nil || !info.IsDir() || sameIdentity(info, h.protected) || checkMountAt(parent, name, h.mount) != nil {
+			return
 		}
-		info, err := dir.Lstat(name)
-		if err != nil || !info.IsDir() || sameIdentity(info, h.protected) || checkMountAt(dir, name, h.mount) != nil {
-			continue
+		_ = opened[i].Close() // Windows removes no open directory
+		// Remove fails, and ends this, when the directory is not empty.
+		if parent.Remove(name) != nil {
+			return
 		}
-		child, err := openChild(dir, name)
-		if err != nil {
-			continue
-		}
-		if opened, err := child.Stat("."); err == nil && os.SameFile(info, opened) &&
-			checkMountAt(child, ".", h.mount) == nil {
-			pruneEmptyCacheDirs(ctx, h, child)
-		}
-		_ = child.Close()
-		// Remove succeeds only if the directory is now empty.
-		_ = dir.Remove(name)
 	}
 }

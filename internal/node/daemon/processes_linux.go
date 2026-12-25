@@ -23,7 +23,8 @@ import (
 // lets the lock go when StartProcess returns, before the child's exec. The node sets neither today; a start that
 // does must find another way to keep such a child out of the scan (issue #1555).
 //
-// An agent CLI's old version is judged the same way (issue #919), and by the file a process runs.
+// An agent CLI's old version is judged the same way (issue #919), and by the file a process runs. A package manager
+// that corepack runs names its install nowhere, and is told by corepack's launcher (corepackUse, issue #2961).
 func ProcessesUsing(dir string) (inUse, known bool) {
 	used, known := ProcessesUsingAny([]string{dir})
 	return used[dir], known
@@ -56,10 +57,16 @@ func ProcessesUsingAny(dirs []string) (inUse map[string]bool, known bool) {
 
 // processUses marks in inUse each of dirs the process at proc uses.
 func processUses(proc string, dirs []string, inUse map[string]bool) {
-	var records [][]byte
+	var (
+		records [][]byte
+		cmdline []byte
+	)
 	for _, name := range []string{"cmdline", "environ", "maps"} {
 		if raw, err := os.ReadFile(filepath.Join(proc, name)); err == nil { //nolint:gosec // a process's own record
 			records = append(records, raw)
+			if name == "cmdline" {
+				cmdline = raw
+			}
 		}
 	}
 	links := []string{"cwd", "exe"}
@@ -74,8 +81,13 @@ func processUses(proc string, dirs []string, inUse map[string]bool) {
 			targets = append(targets, target)
 		}
 	}
+	corepack, runsCorepack := corepackUseOf(proc, cmdline)
 	for _, dir := range dirs {
 		if inUse[dir] {
+			continue
+		}
+		if runsCorepack && corepack.uses(dir) {
+			inUse[dir] = true
 			continue
 		}
 		needle := []byte(dir)
