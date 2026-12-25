@@ -160,7 +160,7 @@ func (m Maker) ensure(ctx context.Context, src Source, base, push, taskID, path 
 			return Start{}, nil
 		}
 
-		return existingStart(ctx, path), ctx.Err()
+		return m.existingStart(ctx, path), ctx.Err()
 	}
 	if !recovering {
 		entries, err := os.ReadDir(path)
@@ -358,14 +358,46 @@ func (git mirrorGit) fetch(ctx context.Context, path, url string, env []string) 
 	return err
 }
 
+// bounded limits one Git command to the node's Git timeout; without one, only ctx ends it.
+func (git mirrorGit) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if git.timeout > 0 {
+		return context.WithTimeout(ctx, git.timeout)
+	}
+
+	return ctx, func() {}
+}
+
+// read is a command that changes nothing, for its output.
+func (git mirrorGit) read(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := git.bounded(ctx)
+	defer cancel()
+
+	out, err := runCheckpointGit(ctx, dir, nil, args...)
+	if err != nil {
+		return nil, errors.Join(err, ctx.Err())
+	}
+
+	return out, nil
+}
+
+// resolve is resolveCommitRef, bounded.
+func (git mirrorGit) resolve(ctx context.Context, dir, ref string) (string, error) {
+	ctx, cancel := git.bounded(ctx)
+	defer cancel()
+
+	sha, err := resolveCommitRef(ctx, dir, ref)
+	if err != nil {
+		return "", errors.Join(err, ctx.Err())
+	}
+
+	return sha, nil
+}
+
 // run runs git in dir with env added to the node's own. The error names the
 // arguments and what git printed; a token is in neither, only in env.
 func (git mirrorGit) run(ctx context.Context, dir string, env []string, args ...string) error {
-	if git.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, git.timeout)
-		defer cancel()
-	}
+	ctx, cancel := git.bounded(ctx)
+	defer cancel()
 	if git.lock != nil && (args[0] == "fetch" || args[0] == "remote") {
 		git.lockDir = dir
 	}

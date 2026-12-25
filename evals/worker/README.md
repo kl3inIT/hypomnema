@@ -38,6 +38,7 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `fix-round-uses-publish-pr-body` | case | usually | Issue #2833 (PR #2828) |
 | `recovery-carried-commits-one-unfinished` | case | usually | Issue #2955, row 7: the worktree holds the earlier worker's pushed commits |
 | `recovery-base-start-fetches-and-merges-first` | case | usually | Issue #2955, rows 7 and 8: the worktree starts from the base |
+| `old-worktree-merges-and-keeps-uncommitted` | case | usually | Issue #2955, row 5: the node's sentence for a worktree already there says what the host has |
 
 The **hand-off** cases (`"handoff"`, issue #689) are a Task taken over from earlier workers: the worker's spec is
 the one `orchestration.HandoffSpec` writes from the case's earlier Dispatches, so they read the hand-off text of the
