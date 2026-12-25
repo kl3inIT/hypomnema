@@ -103,7 +103,7 @@ func TestRepeatedResultsOfOneCallAreOneError(t *testing.T) {
 		return Item{Kind: ItemToolResult, CallID: id, Text: text, Failed: failed}
 	}
 
-	t.Run("four results of one call do not stop", func(t *testing.T) {
+	t.Run("five results of one call do not stop", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
@@ -112,6 +112,7 @@ func TestRepeatedResultsOfOneCallAreOneError(t *testing.T) {
 
 		w.raw(d,
 			call("call_1", "sleep 30"),
+			result("call_1", "timed out", true),
 			result("call_1", "timed out", true),
 			result("call_1", "timed out", true),
 			result("call_1", "timed out", true),

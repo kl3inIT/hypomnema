@@ -475,30 +475,31 @@ func (g *rig) hold() {
 	g.f.Decoders["fake"] = newHoldDecoder
 }
 
-// drain steps and acknowledges until a step sends nothing and finds nothing left to move past.
+// drain steps and acknowledges until no batch is on its way and a step sends none.
 func (g *rig) drain() {
 	g.t.Helper()
 
+	acked := len(g.p.sent())
+
 	for range 200 {
-		n := len(g.p.sent())
 		g.tick()
 
 		sent := g.p.sent()
-		if len(sent) == n {
-			g.tick()
-
-			if len(g.p.sent()) == n {
+		if len(sent) == acked {
+			// A step that only moved the cursor or closed the transcript may leave more to do.
+			if g.tick(); len(g.p.sent()) == acked {
 				return
 			}
 
 			continue
 		}
 
-		last := sent[len(sent)-1].Items
-		g.ack(last[len(last)-1].Seq)
-		sent = g.p.sent()
-		last = sent[len(sent)-1].Items
-		g.ack(last[len(last)-1].Seq)
+		for len(sent) > acked {
+			acked = len(sent)
+			last := sent[acked-1].Items
+			g.ack(last[len(last)-1].Seq)
+			sent = g.p.sent()
+		}
 	}
 
 	g.t.Fatal("the transcript does not come to rest")
