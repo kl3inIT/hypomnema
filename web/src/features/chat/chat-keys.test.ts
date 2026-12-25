@@ -14,6 +14,7 @@ import {
   type ChatItem,
   type Keys,
   type Setup,
+  type Step,
 } from "./chat-state"
 import { chooseFor, choiceOf } from "./group-choice"
 
@@ -146,7 +147,7 @@ function check(was: State, now: State) {
   // With every line opened. Rows the server has not kept, and set-up cards, have no seq.
   const seqs = now.items
     .flatMap((i) => (i.kind === "quiet" ? i.items : [i]))
-    .flatMap((i) => (i.kind === "activity" ? i.steps : [i]))
+    .flatMap<ChatItem | Step>((i) => (i.kind === "activity" ? i.steps : [i]))
     .map((i) => Number.parseInt(i.key, 10))
     .filter(Number.isFinite)
   expect(seqs, "drawn in the order the rows were kept").toEqual(seqs.toSorted((a, b) => a - b))
