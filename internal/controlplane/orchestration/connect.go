@@ -63,6 +63,8 @@ const (
 	summaryNotStarted = "The worker never started before its outcome became unknown (execution_not_started)."
 	// summaryUnknownTimeout: an unknown Dispatch was not recovered within UnknownTimeout (issue #1941).
 	summaryUnknownTimeout = "Lost: the Dispatch remained unknown past the recovery timeout (unknown_timeout)."
+	// summaryNodeSilent: UnknownTimeout ran out after a lost lease on a node still silent (issue #2929).
+	summaryNodeSilent = "Lost: the node stayed silent past the recovery timeout (node_silence_timeout)."
 	// summaryReattachLimit: the Dispatch exceeded MaxReattaches across node reconnects (issue #1941).
 	summaryReattachLimit = "Lost: the Dispatch exceeded the reconnect reattach limit (reattach_limit_exceeded)."
 	// summaryFirstPromptTimeout: the Dispatch made no progress at all within WorkerErrorFirstProgress (issue #1997).

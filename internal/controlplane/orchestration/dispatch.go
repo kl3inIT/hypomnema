@@ -1865,8 +1865,13 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 			return notFound(err, "dispatch", id)
 		}
 
+		summary, err := unknownTimeoutSummary(ctx, q, now, d)
+		if err != nil {
+			return err
+		}
+
 		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
-			&Result{Summary: summaryUnknownTimeout}, nil, false); err != nil {
+			&Result{Summary: summary}, nil, false); err != nil {
 			return err
 		}
 
@@ -1912,6 +1917,40 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 	}
 
 	return nil
+}
+
+// unknownTimeoutSummary says why an unknown Dispatch ends at UnknownTimeout. A node counts as silent once it was not
+// heard from for as long as a lease lasts, so a missed heartbeat of a node in contact is not a silence.
+func unknownTimeoutSummary(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) (string, error) {
+	if UnknownCause(d.UnknownCause.String) != UnknownLeaseLost {
+		return summaryUnknownTimeout, nil
+	}
+
+	n, err := q.GetNode(ctx, d.NodeID)
+	if err != nil {
+		return "", notFound(err, "node", d.NodeID)
+	}
+
+	if n.LastSeenAt.Valid && now-n.LastSeenAt.Int64 < LeaseDuration.Milliseconds() {
+		return summaryUnknownTimeout, nil
+	}
+
+	return summaryNodeSilent, nil
+}
+
+// endedByNodeSilence reports whether the control plane ended the Dispatch because its node was silent (issue #2929),
+// read from its result. Only the control plane settles a Dispatch as lost, so no worker's summary passes for one.
+func endedByNodeSilence(d store.Dispatch) (bool, error) {
+	if FailureClass(d.FailureClass.String) != FailureLost || !d.Result.Valid {
+		return false, nil
+	}
+
+	var r Result
+	if err := json.Unmarshal([]byte(d.Result.String), &r); err != nil {
+		return false, fmt.Errorf("decoding the result of %s: %w", d.ID, err)
+	}
+
+	return r.Summary == summaryNodeSilent, nil
 }
 
 func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {

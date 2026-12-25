@@ -125,7 +125,11 @@ SELECT * FROM gateway_keys WHERE chat_id = @chat_id ORDER BY created_at DESC, ro
 SELECT * FROM gateway_keys WHERE dispatch_id = @dispatch_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
 -- name: GetGatewayKeyByHash :one
-SELECT * FROM gateway_keys WHERE key_hash = @key_hash;
+-- dispatch_settled says the key's Dispatch settled, which ends the key before the sweep revokes it (issue #2929).
+SELECT sqlc.embed(gateway_keys), CAST(EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.id = gateway_keys.dispatch_id AND d.settled_at IS NOT NULL
+) AS INTEGER) AS dispatch_settled
+FROM gateway_keys WHERE key_hash = @key_hash;
 
 -- name: ListGatewayKeys :many
 SELECT * FROM gateway_keys ORDER BY name;
@@ -762,15 +766,17 @@ WHERE gateway_keys.id IN (sqlc.slice('ids')) AND revoked_at IS NOT NULL AND NOT 
       ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1));
 
 -- name: DispatchKeysEnded :one
--- Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
--- revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+-- Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+-- coordinator token that created its Run is revoked, or its node removed or being removed; read in the transaction
+-- that would make a key. A Dispatch not found is not refused.
 SELECT count(*) FROM dispatches d
 LEFT JOIN nodes n ON n.id = d.node_id
 LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = @dispatch_id
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL);
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL);
 
 -- name: CountLiveClientToken :one
 SELECT count(*) FROM client_tokens WHERE id = @id AND revoked_at IS NULL;

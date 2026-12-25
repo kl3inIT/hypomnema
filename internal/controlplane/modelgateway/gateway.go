@@ -1029,8 +1029,8 @@ func RevokeDeletedChatKeysTx(ctx context.Context, tx *sql.Tx, chatID string, now
 }
 
 // keyParentLive refuses a key whose parent has ended, read in the transaction that makes it (issue #996), so a
-// revocation committed first is seen and one committed after ends the key with the rest: a Dispatch's whose Run's
-// coordinator token is revoked or whose node is removed, and a chat's whose pi runs under a revoked coordinator
+// revocation committed first is seen and one committed after ends the key with the rest: a Dispatch's that settled
+// (issue #2929), whose Run's coordinator token is revoked or whose node is removed, and a chat's whose pi runs under a revoked coordinator
 // token, or whose chat or its Bot is gone. A chat's new key that names no coordinator token keeps the one of the
 // chat's newest key.
 func keyParentLive(ctx context.Context, q *store.Queries, owner *keyOwner) error {
@@ -1041,7 +1041,7 @@ func keyParentLive(ctx context.Context, q *store.Queries, owner *keyOwner) error
 		}
 
 		if ended > 0 {
-			return fmt.Errorf("%w: the coordinator token of dispatch %s's run is revoked or its node removed",
+			return fmt.Errorf("%w: dispatch %s settled, its run's coordinator token is revoked or its node removed",
 				ErrConflict, owner.dispatchID)
 		}
 	}
@@ -1390,14 +1390,14 @@ func (s *Service) RevokeKeyFor(ctx context.Context, id string, reason bearertoke
 }
 
 // Authenticate returns the key a secret belongs to. A malformed, unknown or
-// revoked secret is ErrUnauthorized; the form is checked before the database
+// revoked secret, or one whose Dispatch settled, is ErrUnauthorized; the form is checked before the database
 // is read, as the client API's tokens are.
 func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) {
 	if kind, err := bearertoken.Parse(secret); err != nil || kind != bearertoken.Gateway {
 		return Key{}, fmt.Errorf("%w: not a gateway key", ErrUnauthorized)
 	}
 
-	row, err := s.read().GetGatewayKeyByHash(ctx, bearertoken.Hash(secret))
+	found, err := s.read().GetGatewayKeyByHash(ctx, bearertoken.Hash(secret))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Key{}, ErrUnauthorized
 	}
@@ -1406,8 +1406,14 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) 
 		return Key{}, fmt.Errorf("authenticating a key: %w", err)
 	}
 
+	row := found.GatewayKey
+
 	if row.RevokedAt.Valid {
 		return Key{}, fmt.Errorf("%w: key %s is revoked", ErrUnauthorized, row.ID)
+	}
+
+	if found.DispatchSettled != 0 {
+		return Key{}, fmt.Errorf("%w: the dispatch of key %s settled", ErrUnauthorized, row.ID)
 	}
 
 	if row.ExpiresAt.Valid && s.clock.Now().UnixMilli() >= row.ExpiresAt.Int64 {
