@@ -15,8 +15,8 @@ import (
 // command line in /proc for as long as the test runs.
 func startWaiting(t *testing.T, argv0, script, dir string, env []string, args ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", append([]string{script}, args...)...)
-	cmd.Args[0] = argv0
+	cmd := exec.CommandContext(t.Context(), "/bin/sh")
+	cmd.Args = append([]string{argv0, script}, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()

@@ -414,12 +414,16 @@ func TestTrimSharedCachesNestedInstallTrees(t *testing.T) {
 	nodeHome, caches, _ := setupSharedCacheTest(t, func([]string) (map[string]bool, bool) { return nil, true })
 	xdg, uv := SharedCacheDir(nodeHome, "xdg"), SharedCacheDir(nodeHome, "uv")
 	ageTree := func(root string) {
+		var dirs []string
 		require.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-			if err != nil || !entry.IsDir() {
-				return err
+			if err == nil && entry.IsDir() {
+				dirs = append(dirs, path)
 			}
-			return os.Chtimes(path, old, old)
+			return err
 		}))
+		for _, dir := range dirs {
+			require.NoError(t, os.Chtimes(dir, old, old))
+		}
 	}
 
 	// virtualenv 21.18.1: wheel/<python>/image/1/<installer>/<sha256>, built read-only; it reuses any that has content.
