@@ -2,7 +2,9 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 )
@@ -50,9 +52,9 @@ func (s Start) String() string {
 
 	switch {
 	case s.Existing && s.Commit == "":
-		return "already here."
+		return "already here." + s.Host.sentences(s.Push)
 	case s.Existing:
-		return "already here, now at commit " + s.Commit + "."
+		return "already here, now at commit " + s.Commit + "." + s.Host.sentences(s.Push)
 	case s.Commit == "":
 		return ""
 	case s.OnHost:
@@ -76,11 +78,36 @@ func (s Start) String() string {
 	return b.String()
 }
 
+// sentences tell a new session what to check before it edits a worktree it did not make; empty for nil.
+func (h *HostState) sentences(push string) string {
+	if h == nil {
+		return ""
+	}
+
+	text := " This directory may hold changes that are not committed: check `git status` before you edit, and discard " +
+		"none you did not make."
+	switch {
+	case h.Unread:
+		text += fmt.Sprintf(" The node could not read `%s` from the host, which may have commits this worktree lacks.", push)
+	case !h.OnHost:
+		text += fmt.Sprintf(" The host has no `%s`.", push)
+	case h.Lacking > 0:
+		commits, them := "commits", "them"
+		if h.Lacking == 1 {
+			commits, them = "commit", "it"
+		}
+		text += fmt.Sprintf(" `%s` on the host has %d %s this worktree lacks: merge %s with "+
+			"`git fetch origin %s && git merge FETCH_HEAD`.", push, h.Lacking, commits, them, push)
+	}
+
+	return text
+}
+
 // EnsureWriter is Ensure for a Task that writes and pushes to push (issue #2955). A new worktree starts from the head
 // of push on the host, or from base when the host has no such branch, never from a local branch left in the mirror:
 // the push is never forced, so any other start ends in a merge. OpenHands (issue_resolver.py:649-656) and Gitpod
 // (git.go:263) set the local branch to the host's too. The local branch's own commits are kept under a ref first. An
-// existing worktree is neither fetched for nor moved.
+// existing worktree is not moved, and CompareWithHost says what it lacks.
 func (m Maker) EnsureWriter(ctx context.Context, src Source, base, push, taskID, path string) (Start, error) {
 	if push == "" {
 		return Start{}, fmt.Errorf("the Task %s has no branch to push to", taskID)
@@ -89,16 +116,59 @@ func (m Maker) EnsureWriter(ctx context.Context, src Source, base, push, taskID,
 	return m.ensure(ctx, src, base, push, taskID, path)
 }
 
-// CompareWithHost adds to start what the host has on push that the existing worktree at path lacks.
-func (m Maker) CompareWithHost(ctx context.Context, _ Source, push, _ string, start Start) (Start, error) {
+// CompareWithHost adds to start, an existing worktree's, what the host has on push that the worktree lacks, for a
+// Dispatch that starts a new session there (issue #2955). It runs the fetch a new worktree gets, under the same mirror
+// lock and limits, and changes nothing in the worktree, which may hold the only copy of unpushed and uncommitted work. A
+// host it cannot read is told to the worker, and fails no launch.
+func (m Maker) CompareWithHost(ctx context.Context, src Source, push, path string, start Start) (Start, error) {
 	start.Push = push
 
-	return start, ctx.Err()
+	host, err := m.hostState(ctx, src, push, path, start.Commit)
+	if ctx.Err() != nil {
+		return Start{}, ctx.Err()
+	}
+	if err != nil {
+		host = HostState{Unread: true}
+		if m.Logger != nil {
+			m.Logger.WarnContext(ctx, "could not compare an existing worktree with its host",
+				slog.String("event", "node.worktree_compare_failed"), slog.String("worktree", path),
+				slog.String("error", err.Error()))
+		}
+	}
+	start.Host = &host
+
+	return start, nil
+}
+
+func (m Maker) hostState(ctx context.Context, src Source, push, path, head string) (HostState, error) {
+	if head == "" {
+		return HostState{}, errors.New("the worktree's HEAD could not be read")
+	}
+
+	mirror := m.mirrorPath(src.Repo)
+	lock, err := m.lockMirror(ctx, mirror)
+	if err != nil {
+		return HostState{}, err
+	}
+	defer func() { _ = lock.Close() }()
+
+	git := m.git(lock)
+	if err := m.updateMirror(ctx, git, src, mirror); err != nil {
+		return HostState{}, err
+	}
+	// The mirror's fetch prunes, so a branch the host no longer has is gone here too.
+	onHost, err := git.resolve(ctx, mirror, "refs/remotes/origin/"+push)
+	if err != nil || onHost == "" {
+		return HostState{}, err
+	}
+	lacking, err := git.commitsLacking(ctx, path, head, onHost)
+
+	return HostState{OnHost: true, Lacking: lacking}, err
 }
 
 // existingStart describes a worktree that is already there. One whose HEAD cannot be read still launches.
-func existingStart(ctx context.Context, path string) Start {
-	head, err := resolveCommitRef(ctx, path, "HEAD")
+func (m Maker) existingStart(ctx context.Context, path string) Start {
+	head, err := m.git(nil).resolve(ctx, path, "HEAD")
 	if err != nil {
 		head = ""
 	}
@@ -110,12 +180,12 @@ func addFromHost(ctx context.Context, git mirrorGit, mirror, base, push, taskID,
 	start := Start{Base: base, Push: push, Branch: Branch(taskID)}
 
 	var err error
-	if start.Commit, err = resolveCommitRef(ctx, mirror, "refs/remotes/origin/"+push); err != nil {
+	if start.Commit, err = git.resolve(ctx, mirror, "refs/remotes/origin/"+push); err != nil {
 		return Start{}, err
 	}
 	start.OnHost = start.Commit != ""
 	if !start.OnHost {
-		if start.Commit, err = resolveCommitRef(ctx, mirror, "refs/remotes/origin/"+base); err != nil {
+		if start.Commit, err = git.resolve(ctx, mirror, "refs/remotes/origin/"+base); err != nil {
 			return Start{}, err
 		}
 	}
@@ -127,7 +197,7 @@ func addFromHost(ctx context.Context, git mirrorGit, mirror, base, push, taskID,
 		return Start{}, err
 	}
 	// Read back from the refs, so that a start made again after an interruption still names what the first one kept.
-	if start.Kept, err = keptHeads(ctx, mirror, taskID, start.Commit); err != nil {
+	if start.Kept, err = git.keptHeads(ctx, mirror, taskID, start.Commit); err != nil {
 		return Start{}, err
 	}
 
@@ -140,11 +210,11 @@ func errNoBranch(name string) error {
 
 // keepLocal gives the Task's local branch a ref of its own when it has commits start lacks.
 func keepLocal(ctx context.Context, git mirrorGit, mirror, taskID, start string) error {
-	local, err := resolveCommitRef(ctx, mirror, "refs/heads/"+Branch(taskID))
+	local, err := git.resolve(ctx, mirror, "refs/heads/"+Branch(taskID))
 	if err != nil || local == "" {
 		return err
 	}
-	lacking, err := commitsLacking(ctx, mirror, start, local)
+	lacking, err := git.commitsLacking(ctx, mirror, start, local)
 	if err != nil || lacking == 0 {
 		return err
 	}
@@ -153,9 +223,8 @@ func keepLocal(ctx context.Context, git mirrorGit, mirror, taskID, start string)
 }
 
 // keptHeads lists the Task's kept heads that have commits start lacks.
-func keptHeads(ctx context.Context, mirror, taskID, start string) ([]Kept, error) {
-	out, err := runCheckpointGit(ctx, mirror, nil,
-		"for-each-ref", "--format=%(refname) %(objectname)", TaskKeptPrefix(taskID))
+func (git mirrorGit) keptHeads(ctx context.Context, mirror, taskID, start string) ([]Kept, error) {
+	out, err := git.read(ctx, mirror, "for-each-ref", "--format=%(refname) %(objectname)", TaskKeptPrefix(taskID))
 	if err != nil {
 		return nil, fmt.Errorf("listing kept refs for %s: %w", taskID, err)
 	}
@@ -163,7 +232,7 @@ func keptHeads(ctx context.Context, mirror, taskID, start string) ([]Kept, error
 	var kept []Kept
 	for line := range strings.Lines(string(out)) {
 		ref, sha, _ := strings.Cut(strings.TrimSpace(line), " ")
-		lacking, err := commitsLacking(ctx, mirror, start, sha)
+		lacking, err := git.commitsLacking(ctx, mirror, start, sha)
 		if err != nil {
 			return nil, err
 		}
@@ -176,8 +245,8 @@ func keptHeads(ctx context.Context, mirror, taskID, start string) ([]Kept, error
 }
 
 // commitsLacking counts the commits of head that start lacks.
-func commitsLacking(ctx context.Context, mirror, start, head string) (int, error) {
-	out, err := runCheckpointGit(ctx, mirror, nil, "rev-list", "--count", start+".."+head)
+func (git mirrorGit) commitsLacking(ctx context.Context, dir, start, head string) (int, error) {
+	out, err := git.read(ctx, dir, "rev-list", "--count", start+".."+head)
 	if err != nil {
 		return 0, fmt.Errorf("counting the commits of %s that %s lacks: %w", head, start, err)
 	}
