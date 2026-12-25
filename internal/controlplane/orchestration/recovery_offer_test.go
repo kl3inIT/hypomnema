@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
 const (
@@ -261,6 +263,18 @@ func TestARecoveryOfferOfWorkThatPushesNothingHasNoPushRules(t *testing.T) {
 			assert.NotContains(t, spec, "auto-merge")
 		})
 	}
+}
+
+// Scenario (issue #2955, row 7): a role that only reads pushes nothing while its Dispatch runs down the role's chain; one
+// down its profile's fallbacks is a writer to the node (issue #1336), so it gets the push branch's rules.
+func TestOnlyWorkTheNodeLetsPushIsToldOfThePushBranch(t *testing.T) {
+	t.Parallel()
+
+	run := store.Run{Repo: nullString("acme/widgets")}
+
+	assert.True(t, taskPushes(run, store.Task{Profile: "implementer"}, true))
+	assert.False(t, taskPushes(run, store.Task{Profile: "explorer"}, true))
+	assert.True(t, taskPushes(run, store.Task{Profile: "explorer"}, false))
 }
 
 // Scenario (issue #2955, row 7): an unstarted offer hands on only the flag of the Dispatch it was: a first offer that

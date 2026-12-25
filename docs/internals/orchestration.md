@@ -156,11 +156,11 @@ worker itself.
 - **A recovery Dispatch gets the same text with its own intro and rules** (issue #2955). `recovery` is set when the
   Task's last Conversation closed `interrupted` (a lost node, a worker that never started or exited without a report, a
   failed resume). A new Conversation also inherits it when the last Dispatch had it and its Conversation closed
-  `never_started`, so an offer that expired or was withdrawn does not lose it. `recoverySpec` (`handoff.go`) replaces the usage-limit intro, on any
-  node and with or without `handoff`, and states only what holds for every such ending: nothing says the earlier worker
-  stopped. For a Task that pushes (`taskPushes`, the node's `preservesReadOnlyWorktree`) it adds that the push branch may
-  hold that worker's commits, to fetch and merge first, since a node may start the worktree from the base and the push
-  is never forced.
+  `never_started`, so an offer that expired or was withdrawn does not lose it. `recoverySpec` (`handoff.go`) replaces
+  the usage-limit intro, on any node and with or without `handoff`, and states only what holds for every such ending:
+  nothing says the earlier worker stopped. For a Task that pushes (`taskPushes`, the opposite of the node's
+  `preservesReadOnlyWorktree`) it adds that the push branch may hold that worker's commits, to fetch and merge first,
+  since a node may start the worktree from the base and the push is never forced.
 - **A login the vendor refused rests its account until the owner signs in again** (issue #2724). The vault's
   login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes placement treat the account as
   cooling with code `auth` and `checkAccount` refuse it; a new sign-in writes a new secret version and clears the mark.
