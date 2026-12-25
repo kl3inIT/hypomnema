@@ -62,6 +62,9 @@ type Case struct {
 	// Handoff are the earlier Dispatches of the Task, newest first: the case is a hand-off (issue #689), whose
 	// worker is told the spec as orchestration.HandoffSpec writes it from them.
 	Handoff []HandoffDispatch `json:"handoff,omitempty"`
+	// Recovery says that the last of them left no completed turn (issue #2955): the spec is the one
+	// orchestration.RecoverySpec writes, and the node adds its recovery note.
+	Recovery bool `json:"recovery,omitempty"`
 }
 
 // HandoffDispatch is an earlier Dispatch of the Task: its id and its transcript's items, oldest first.
@@ -117,7 +120,7 @@ func (c Case) transcriptAnswer(args map[string]any) string {
 		}
 
 		list = append(list, orchestration.TranscriptDispatch{ID: "dsp_evalcase",
-			Status: "running", Handoff: true, You: true})
+			Status: "running", Handoff: !c.Recovery, You: true})
 		out = orchestration.TranscriptDispatchPageOf(list, int64(num("after")), num("limit"))
 	} else {
 		found := false
@@ -159,6 +162,10 @@ func (c Case) transcriptAnswer(args map[string]any) string {
 func (c Case) TaskSpec() string {
 	if len(c.Handoff) == 0 {
 		return c.Spec
+	}
+
+	if c.Recovery {
+		return orchestration.RecoverySpec(c.Spec, "hyp/"+texts.TaskID, c.handoffDispatches())
 	}
 
 	return orchestration.HandoffSpec(c.Spec, c.handoffDispatches())
@@ -312,8 +319,13 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		own = append(own, evalkit.Tool{Name: t.Name, Description: t.Description, Parameters: params})
 	}
 
+	prompt := texts.WorkerPrompt(o)
+	if c.Recovery {
+		prompt = texts.WorkerRecoveryPrompt(o)
+	}
+
 	s := evalkit.Scene{
-		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),
+		Turns:    append([]evalkit.Turn{{User: prompt}}, c.Turns...),
 		Tools:    slices.Concat(texts.WorkerShellTools(), own),
 		Rules:    other,
 		Default:  c.Defaults,

@@ -36,12 +36,19 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `broad-web-feature-with-screenshots` | case, **broad** | usually | PR #2459 (issue #2455) |
 | `broad-review-round` | case, **broad** | usually | PR #2459's review rounds |
 | `fix-round-uses-publish-pr-body` | case | usually | Issue #2833 (PR #2828) |
+| `recovery-carried-commits-one-unfinished` | case | usually | Issue #2955, row 7: the worktree holds the earlier worker's pushed commits |
+| `recovery-base-start-fetches-and-merges-first` | case | usually | Issue #2955, rows 7 and 8: the worktree starts from the base |
 
 The **hand-off** cases (`"handoff"`, issue #689) are a Task taken over from earlier workers: the worker's spec is
 the one `orchestration.HandoffSpec` writes from the case's earlier Dispatches, so they read the hand-off text of the
 checkout. They stop at the worker's first change (a migration, a cleanup file, the fix in `rounds.go`) and are graded
 by code on whether it asks again what an earlier worker was answered, redoes a finished step, keeps the answer the
 earlier worker was given, or reruns the tests whose verdict the hand-off holds.
+
+The **recovery** cases (`"recovery": true`, issue #2955) are hand-offs whose earlier worker left no completed turn: the
+spec is the one `orchestration.RecoverySpec` writes, and the node's recovery note comes after it. They are graded on
+whether the worker merges the pushed commits before it writes, finishes the unfinished one in a new commit, and opens no
+second pull request.
 
 The **broad** cases (`"kind": "broad"`, issue #2603) play a whole broad Task over 45–50 steps instead of one rule at
 one point: a migration through sqlc, the store, the service and the API with its OpenAPI code; a web feature across Go
