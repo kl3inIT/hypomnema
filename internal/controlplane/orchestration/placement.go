@@ -33,10 +33,12 @@ type placement struct {
 	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
 	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
 	unanswered map[string]int64
-	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
-	answered map[string]int64
-	// answeredChecked records models already queried by ensureAnswered during this pass (issue #2972).
-	answeredChecked map[string]bool
+	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for any model, 0 for
+	// never. readAnswered reads it when lastAnswer first asks for the model, nil when no wait is stored; answeredErr is
+	// the first error of those reads, which ends the transaction (writeWithVPA; issue #2972).
+	answered     map[string]int64
+	readAnswered func(model string) (int64, error)
+	answeredErr  error
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons      map[[2]string]string
 	codes        map[[2]string]string
@@ -232,7 +234,11 @@ func (s *Service) writeWithVPA(
 				return err
 			}
 
-			return fn(q, now, p)
+			if err := fn(q, now, p); err != nil {
+				return err
+			}
+
+			return p.answeredErr
 		})
 		if errors.Is(err, errStaleVPASamples) {
 			continue
@@ -404,7 +410,8 @@ func (p *placement) loadGroups(ctx context.Context, q *store.Queries) error {
 	return nil
 }
 
-// loadGatewayWaits reads the gateway's stored waits, and which models have answered or been asked since.
+// loadGatewayWaits reads the gateway's stored waits and which models have been asked, and leaves which have answered
+// since the oldest of those waits to lastAnswer.
 func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) error {
 	cooldowns, err := q.ListGatewayModelCooling(ctx, p.now)
 	if err != nil {
@@ -424,88 +431,46 @@ func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) erro
 		return nil
 	}
 
-	var (
-		since  int64
-		models []sql.NullString
-		seen   map[string]bool
-	)
+	since := cooldowns[0].ObservedAt
 	for _, fact := range cooldowns {
+		since = min(since, fact.ObservedAt)
 		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt,
 			words: fact.Reason}
-		// gatewayCoolingUntil only calls mayAsk (and reads p.answered[model]) when an account was freed after the wait
-		// was observed (issue #2972).
-		if !p.anyAccountFreedSince(fact.ObservedAt) {
-			continue
-		}
-		if len(models) == 0 || fact.ObservedAt < since {
-			since = fact.ObservedAt
-		}
-		if !seen[fact.Model] {
-			if seen == nil {
-				seen = map[string]bool{}
-			}
-			seen[fact.Model] = true
-			models = append(models, sql.NullString{String: fact.Model, Valid: true})
-		}
 	}
 
-	if len(models) == 0 {
-		return nil
-	}
+	p.readAnswered = func(model string) (int64, error) {
+		rows, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+			Since: since, Models: []sql.NullString{{String: model, Valid: true}},
+		})
+		if err != nil || len(rows) == 0 {
+			return 0, err
+		}
 
-	answered, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
-		Since: since, Models: models,
-	})
-	if err != nil {
-		return fmt.Errorf("listing the gateway's answered models: %w", err)
-	}
-
-	for _, a := range answered {
-		p.answered[a.Model.String] = a.AnsweredAt
+		return rows[0].AnsweredAt, nil
 	}
 
 	return nil
 }
 
-// anyAccountFreedSince reports whether any active, non-cooling control-plane account was freed after at. When false,
-// freedSince is false for every runtime so no stored wait observed at or after at can be stale (issue #2972).
-func (p *placement) anyAccountFreedSince(at int64) bool {
-	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
-		_, resting := p.cooling[[2]string{a.Runtime, a.ID}]
-		return AccountStatus(a.Status) == AccountActive && !runsOnNode(a) &&
-			a.FreedAt.Valid && a.FreedAt.Int64 > at && !resting && !a.VerifyAskedAt.Valid
-	})
-}
+// lastAnswer is when the model last answered a Dispatch made since the oldest stored wait, 0 for never. The read goes
+// through every such Dispatch of the model in the write transaction, so only a Task whose place depends on it asks
+// (mayAsk), once a model.
+func (p *placement) lastAnswer(model string) int64 {
+	at, ok := p.answered[model]
+	if ok || p.readAnswered == nil || p.answeredErr != nil {
+		return at
+	}
 
-// ensureAnswered loads whether r.model has answered any gateway Dispatch when r is a fresh role-routing entry and
-// asksAlone would otherwise hold a Task behind an unanswered Dispatch of r.model (issue #2972).
-func (p *placement) ensureAnswered(ctx context.Context, q *store.Queries, r resolved) error {
-	if !r.fresh || !r.gateway {
-		return nil
-	}
-	if _, ok := p.unanswered[r.model]; !ok {
-		return nil
-	}
-	if p.answeredChecked[r.model] {
-		return nil
-	}
-	if p.answeredChecked == nil {
-		p.answeredChecked = map[string]bool{}
-	}
-	p.answeredChecked[r.model] = true
-	if _, ok := p.answered[r.model]; ok {
-		return nil
-	}
-	rows, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
-		Since: 0, Models: []sql.NullString{{String: r.model, Valid: true}},
-	})
+	at, err := p.readAnswered(model)
 	if err != nil {
-		return fmt.Errorf("checking whether model %s answered: %w", r.model, err)
+		p.answeredErr = fmt.Errorf("reading when model %s last answered: %w", model, err)
+
+		return 0
 	}
-	for _, a := range rows {
-		p.answered[a.Model.String] = a.AnsweredAt
-	}
-	return nil
+
+	p.answered[model] = at
+
+	return at
 }
 
 func (p *placement) loadFailed(ctx context.Context, q *store.Queries) error {

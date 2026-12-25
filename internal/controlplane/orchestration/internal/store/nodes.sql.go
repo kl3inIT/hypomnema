@@ -1014,7 +1014,7 @@ type ListAnsweredGatewayModelsRow struct {
 // their usage by its index; it read all of gateway_usage first (issue #1511;
 // https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join). Each key's newest answer is
 // the first one found from the end of gateway_usage_key, whose other requests are not read (issue #2921). Filtering
-// d.model IN (sqlc.slice('models')) keeps SQLite from looking up keys and usage of non-cooling models (issue #2972).
+// d.model IN (sqlc.slice('models')) keeps SQLite from looking up keys and usage of the other models (issue #2972).
 // @since comes before the slice because sqlc numbers a parameter after a slice by its place in the query. The models
 // with no answer are left out outside the subquery: a HAVING computes the aggregate a second time for each key (issue
 // #2928). Its LIMIT, which takes every row, keeps SQLite from pushing the condition back into it as that HAVING
