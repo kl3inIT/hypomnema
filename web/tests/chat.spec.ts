@@ -582,6 +582,287 @@ test("wake-ups are cards that name their Task and open it", async ({ page }) => 
   await shot(page, "chat-wake-task-open")
 })
 
+// Scenario: two workers end while the Bot has nothing to say about either (issue #2675). The wake-ups and the quiet
+// turns fold into one line that opens to their cards and work; a wake-up the Bot answered with words stays in sight.
+// The stream sends a wake-up before pi has it, so the page reads when it got each one.
+test("quiet wake-ups fold into one line that opens to their cards", async ({ page }, info) => {
+  await page.setViewportSize(
+    info.project.name === "phone" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+  )
+  // What the server has of the rows, read back with when pi got each one.
+  const stored: { seq: number }[] = []
+  await fakeServer(
+    page,
+    (text) => ({ status: 201, body: message(2, { role: "owner", text }) }),
+    noWork(),
+    botFolder(),
+    chat,
+    stored,
+  )
+  await open(page)
+
+  const second = (n: number) => `2026-11-09T10:00:${String(n).padStart(2, "0")}Z`
+  const row = (seq: number, m: object) => {
+    const sent = { created_at: second(seq), ...m }
+    stored.push(message(seq, { ...sent, delivered_at: second(seq) }))
+
+    return kept(seq, sent)
+  }
+  const wake = (seq: number, w: object) =>
+    row(seq, {
+      role: "system",
+      kind: "wake",
+      event_seq: seq,
+      text: "A Run event",
+      wake: { run_id: run.id, ...w },
+    })
+  const done = { event: "task.status", task_id: "tsk_1", status: "succeeded" }
+  const checked = (seq: number) =>
+    row(seq, {
+      role: "tool",
+      text: "ran",
+      parts: [
+        { type: "tool_result", id: `t${seq}`, name: "bash", args: { command: "gh pr list" } },
+      ],
+    })
+  const quiet = (seq: number) => row(seq, { role: "coordinator", parts: [{ type: "text" }] })
+
+  await write(
+    page,
+    state(false) +
+      row(1, { role: "owner", text: "add a /health page and deploy it" }) +
+      row(2, { role: "coordinator", text: "Given to two workers." }) +
+      wake(3, done) +
+      checked(4) +
+      quiet(5) +
+      wake(6, { event: "run.finished", status: "finished" }) +
+      checked(7) +
+      quiet(8),
+  )
+
+  const log = page.getByRole("log")
+  const line = log.getByRole("button", { name: "2 worker updates" })
+  const card = log.getByRole("note", { name: "Task Add the /health handler and its test done" })
+  await expect(line).toHaveAttribute("aria-expanded", "false")
+  await expect(card).toHaveCount(0)
+  await shot(page, "chat-quiet-closed")
+
+  await line.focus()
+  await page.keyboard.press("Enter")
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  await expect(card).toBeVisible()
+  await expect(log.getByRole("note", { name: /finished$/ })).toBeVisible()
+  await expect(log.getByRole("button", { name: /gh pr list/ })).toHaveCount(2)
+  await shot(page, "chat-quiet-open")
+
+  await line.click()
+  await expect(line).toHaveAttribute("aria-expanded", "false")
+  await expect(card).toHaveCount(0)
+
+  await write(
+    page,
+    wake(9, { event: "task.status", task_id: "tsk_2", status: "succeeded" }) +
+      row(10, { role: "coordinator", text: "The deploy is live on zm." }),
+  )
+  await expect(log.getByText("The deploy is live on zm.")).toBeVisible()
+  await expect(
+    log.getByRole("note", { name: "Task Deploy the control plane to zm done" }),
+  ).toBeVisible()
+  await expect(line).toHaveAttribute("aria-expanded", "false")
+  await shot(page, "chat-quiet-beside-reply")
+})
+
+// Scenario: a second worker ends while the Bot is still at work on the first one's wake-up, and that turn ends quiet
+// (review of #2952). Its card stands where it was kept, between the work before it and the work after it.
+test("a wake-up kept while the Bot works is not drawn below later work", async ({ page }, info) => {
+  await page.setViewportSize(
+    info.project.name === "phone" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+  )
+  const second = (n: number) => `2026-11-09T10:00:${String(n).padStart(2, "0")}Z`
+  const stored: { seq: number }[] = []
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, stored)
+  await open(page)
+
+  // pi has not got the second wake-up, so what the server reads back has no time for it.
+  const row = (seq: number, m: object, delivered = true) => {
+    const sent = { created_at: second(seq), ...m }
+    stored.push(message(seq, { ...sent, ...(delivered && { delivered_at: second(seq) }) }))
+
+    return kept(seq, sent)
+  }
+  const wake = (seq: number, task: string, delivered?: boolean) =>
+    row(
+      seq,
+      {
+        role: "system",
+        kind: "wake",
+        event_seq: seq,
+        text: "A Run event",
+        wake: { run_id: run.id, event: "task.status", task_id: task, status: "succeeded" },
+      },
+      delivered,
+    )
+  const ran = (seq: number, command: string) =>
+    row(seq, {
+      role: "tool",
+      text: "ran",
+      parts: [{ type: "tool_result", id: `t${seq}`, name: "bash", args: { command } }],
+    })
+
+  await write(
+    page,
+    state(false) +
+      row(1, { role: "owner", text: "add a /health page and deploy it" }) +
+      row(2, { role: "coordinator", text: "Given to two workers." }) +
+      wake(3, "tsk_1") +
+      ran(4, "gh pr list") +
+      wake(5, "tsk_2", false) +
+      ran(6, "gh pr view 9") +
+      row(7, { role: "coordinator", parts: [{ type: "text" }] }),
+  )
+
+  const log = page.getByRole("log")
+  const line = log.getByRole("button", { name: "1 worker update" })
+  const late = log.getByRole("note", { name: "Task Deploy the control plane to zm done" })
+  const after = log.getByRole("button", { name: /gh pr view 9/ })
+  const top = async (l: Locator) => (await l.boundingBox())!.y
+  await expect(line).toHaveAttribute("aria-expanded", "false")
+  await expect(late).toBeVisible()
+  await expect(after).toBeVisible()
+  expect(await top(line)).toBeLessThan(await top(late))
+  expect(await top(late)).toBeLessThan(await top(after))
+  await shot(page, "chat-quiet-late-wake-closed")
+
+  await line.click()
+  const card = log.getByRole("note", { name: "Task Add the /health handler and its test done" })
+  const before = log.getByRole("button", { name: /gh pr list/ })
+  await expect(before).toBeVisible()
+  expect(await top(card)).toBeLessThan(await top(before))
+  expect(await top(before)).toBeLessThan(await top(late))
+  expect(await top(late)).toBeLessThan(await top(after))
+  await shot(page, "chat-quiet-late-wake-open")
+})
+
+// Scenario: the newest 50 rows open on a quiet reply with a thought, whose wake-up is on the page before, above the
+// turn the Bot is on (review of #2952). The owner opens that line from the keyboard; the turn ends quiet and joins it,
+// then the older page brings the wake-up. The line they are on stays the same button, open and with focus.
+test("an open quiet line keeps focus as a live turn and an older page join it", async ({
+  page,
+}) => {
+  const second = (n: number) => new Date(Date.UTC(2026, 10, 9, 10, 0, n)).toISOString()
+  const row = (seq: number, m: object) =>
+    message(seq, { created_at: second(seq), delivered_at: second(seq), ...m })
+  const wake = (seq: number) =>
+    row(seq, {
+      role: "system",
+      kind: "wake",
+      wake: { run_id: run.id, event: "task.status", task_id: "tsk_1", status: "succeeded" },
+    })
+  const older = [
+    row(1, { role: "owner", text: "add a /health page" }),
+    wake(2),
+    row(3, {
+      role: "coordinator",
+      parts: [{ type: "thinking", text: "Nothing for the owner." }, { type: "text" }],
+    }),
+    wake(4),
+    ...Array.from({ length: 48 }, (_, i) =>
+      row(i + 5, {
+        role: "tool",
+        parts: [
+          { type: "tool_result", id: `t${i}`, name: "bash", args: { command: `make step${i}` } },
+        ],
+      }),
+    ),
+  ]
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, older)
+  // The older page waits until the test lets it through.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/messages\?.*before=3(&|$)/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await open(page)
+  await write(page, state(true))
+
+  const log = page.getByRole("log")
+  const line = log.getByRole("button", { name: /^(Nothing to report|\d worker updates?)$/ })
+  await expect(line).toHaveText("Nothing to report")
+  await line.focus()
+  await page.keyboard.press("Enter")
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  const button = await line.elementHandle()
+  const same = () => line.evaluate((el, was) => el === was, button)
+
+  const end = row(53, { role: "coordinator", parts: [{ type: "text" }] })
+  older.push(end)
+  await write(page, kept(53, end) + state(false))
+  await expect(line).toHaveText("1 worker update")
+  await expect(line).toBeFocused()
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  expect(await same()).toBe(true)
+
+  // The turn's work, opened, is longer than the screen, so scrolling up brings the older page.
+  await log.getByRole("button", { name: "Ran 48 tools" }).click()
+  await line.focus()
+  await log.hover()
+  await page.mouse.wheel(0, -1_000_000)
+  release()
+  await expect(line).toHaveText("2 worker updates")
+  await expect(line).toBeFocused()
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  expect(await same()).toBe(true)
+})
+
+// Scenario: the newest page cuts a long turn of tools whose group the owner opened (review of #2952). The older page
+// adds tools at its start: the group stays open, and the calls they were reading stay where they were.
+test("an open group of work stays open and in place when an older page adds to it", async ({
+  page,
+}) => {
+  const older = [
+    message(1, { role: "owner", text: "build it" }),
+    ...Array.from({ length: 80 }, (_, i) =>
+      message(i + 2, {
+        role: "tool",
+        parts: [
+          { type: "tool_result", id: `t${i}`, name: "bash", args: { command: `make step${i}` } },
+        ],
+      }),
+    ),
+    message(82, { role: "coordinator", text: "Built." }),
+  ]
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, older)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/messages\?.*before=33(&|$)/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await open(page)
+  await write(page, state(false))
+
+  const log = page.getByRole("log")
+  const group = log.getByRole("button", { name: /^Ran \d+ tools$/ })
+  await expect(group).toHaveText("Ran 49 tools")
+  await group.click()
+  const step = log.getByText("step40", { exact: false })
+  await expect(step).toBeVisible()
+  await log.hover()
+  await page.mouse.wheel(0, -1_000_000)
+  const settled = async () => Math.round((await step.boundingBox())!.y)
+  await expect.poll(settled).toBeGreaterThan(0)
+  await expect(log.getByRole("button", { name: "Load earlier messages" })).toBeDisabled()
+  const before = await settled()
+
+  release()
+  await expect(group).toHaveText("Ran 80 tools")
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(log.getByText("step0", { exact: false })).toBeAttached()
+  await expect.poll(settled).toBeGreaterThan(before - 60)
+  expect(await settled()).toBeLessThan(before + 60)
+})
+
 // The Task the owner saw end with an empty "done:" (issue #2631): a spec that opens with a markdown heading, a long
 // result with markdown in it, and a merged pull request.
 const reported = {

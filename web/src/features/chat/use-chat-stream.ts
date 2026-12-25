@@ -24,7 +24,7 @@ import {
   waitForReconnect,
 } from "@/lib/reconnect-backoff"
 
-import { chatReducer, emptyChat, type ChatAction } from "./chat-state"
+import { chatReducer, emptyChat, unread, type ChatAction } from "./chat-state"
 
 // page is how many messages one read of older history brings (OpenMausBot's MESSAGE_PAGE_SIZE, Orca's history pages).
 const page = 200
@@ -224,6 +224,27 @@ export function useChatStream(chatId: string) {
       noteChatLiveStep(chatId, undefined)
     }
   }, [chatId, queryClient])
+
+  // The rows before a quiet reply are read again for when pi got their wake-ups (chat-state.ts unread). A read that
+  // fails leaves those wake-ups drawn as cards.
+  const stale = unread(view)
+  useEffect(() => {
+    if (stale === undefined) return
+    const controller = new AbortController()
+    const delivered = (messages: ChatMessage[]) => {
+      if (!controller.signal.aborted) dispatch({ type: "delivered", messages, upto: stale })
+    }
+    void listChatMessages({
+      path: { chat_id: chatId },
+      query: { before: stale + 1, limit: page },
+      signal: controller.signal,
+    }).then(
+      ({ data }) => delivered(data?.data ?? []),
+      () => delivered([]),
+    )
+
+    return () => controller.abort()
+  }, [chatId, stale])
 
   const loadEarlier = useCallback(async () => {
     if (before.current === undefined || loadingEarlier) return

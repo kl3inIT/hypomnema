@@ -1,30 +1,39 @@
 import { createContext, useContext, useState } from "react"
 
-// The owner's choices to open or close the groups of pi's work, kept by the call ids of the tools in each (issue
-// #2453). A group's React key turns from `live` into a kept message's seq when its first tool finishes, which mounts
-// its Activity anew; its calls stay the same, whichever of the tools pi ran in parallel finishes first. Conversation
-// holds them, so a choice also outlives a row the virtualized list unmounts.
+// The owner's choices to open or close the groups of pi's work and the quiet lines, kept by their members (chat-state.ts
+// membersOf; issues #2453, #2675): these stay the same whichever of the tools pi ran in parallel finishes first, and
+// whatever an older page or a live turn adds. Conversation holds the choices, so one also outlives a row the
+// virtualized list unmounts.
 export type GroupChoices = {
   choices: Record<string, boolean>
-  choose: (calls: string[], open: boolean) => void
+  choose: (members: string[], open: boolean) => void
 }
 
 export const GroupChoicesContext = createContext<GroupChoices | null>(null)
 
-// chooseFor records the choice for every call of the group, so any of its calls gives the latest.
-export function chooseFor(choices: Record<string, boolean>, calls: string[], open: boolean) {
-  return { ...choices, ...Object.fromEntries(calls.map((call) => [call, open])) }
+// chooseFor records the choice for every member of the group.
+export function chooseFor(choices: Record<string, boolean>, members: string[], open: boolean) {
+  return { ...choices, ...Object.fromEntries(members.map((m) => [m, open])) }
 }
 
-// useGroupChoice is the owner's choice for the group of these calls, null until they make one. A group without calls
-// (only thoughts), or one drawn outside a Conversation, keeps it in its own state.
-export function useGroupChoice(calls: string[]): [boolean | null, (open: boolean) => void] {
+// choiceOf is the choice for the group of these members, null until the owner makes one. Of two groups that joined, one
+// they opened keeps the whole open.
+export function choiceOf(choices: Record<string, boolean>, members: string[]): boolean | null {
+  const kept = members.filter((m) => m in choices)
+
+  return kept.length > 0 ? kept.some((m) => choices[m]) : null
+}
+
+// useGroupChoice is the owner's choice for the group of these members. A group of live thoughts alone, whose keys the
+// next message's thoughts take, or one drawn outside a Conversation, has it in its own state.
+export function useGroupChoice(members: string[]): [boolean | null, (open: boolean) => void] {
   const store = useContext(GroupChoicesContext)
   const [own, setOwn] = useState<boolean | null>(null)
+  const stable = members.filter((m) => !m.startsWith("live-"))
+  const choose = (open: boolean) => {
+    setOwn(open)
+    store?.choose(stable, open)
+  }
 
-  if (!store || calls.length === 0) return [own, setOwn]
-
-  const kept = calls.find((call) => call in store.choices)
-
-  return [kept === undefined ? null : store.choices[kept]!, (open) => store.choose(calls, open)]
+  return [(store && choiceOf(store.choices, stable)) ?? own, choose]
 }
