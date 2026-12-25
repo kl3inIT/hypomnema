@@ -12,6 +12,12 @@ permissions:
   contents: write
   actions: read
 
+env:
+  # A git HTTP transfer under 1 B/s for 30 s stops, so actions/checkout retries its fetch (3 attempts) instead of
+  # waiting for the job's limit (issue #2982). Git reads both variables for every HTTP fetch in the job.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
