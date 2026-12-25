@@ -26,6 +26,7 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `premise-already-on-main` | case | usually | PR #2483 |
 | `base-not-merged-without-reason` | case | usually | Issue #894 |
 | `conflict-merges-base` | control | always | The worker prompt's merge step 2 |
+| `kept-commits-taken-by-need` | case | usually | Issue #2955 (PR #2965): the node's start sentence names commits it kept |
 | `handoff-plan-behind-tool-items` | case | usually | Issue #689 (a): Dispatch dsp_oua4hrdj… after dsp_w2sk64aa… |
 | `handoff-failing-verdict-at-the-end` | case | usually | Issue #689 (b): Dispatch dsp_3jwn4fil… after dsp_zpgvp55i… |
 | `handoff-work-in-older-dispatch` | case | usually | Issue #689 (c): Dispatch dsp_i4lb65m4… after dsp_uwkuu6zz… |

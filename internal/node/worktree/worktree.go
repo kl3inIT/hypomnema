@@ -125,19 +125,27 @@ func Branch(taskID string) string { return "hyp/" + taskID }
 // holds that Task's branch, does not stop it (t3code's local branch also
 // differs from the pull request's head it pushes to, GitManager.ts:3236).
 // Setup runs on a new checkout only, after it is marked complete so a retry
-// preserves its changes.
+// preserves its changes. A Task that only reads starts so, from its own local
+// branch when the mirror has one; one that writes takes EnsureWriter.
 func (m Maker) Ensure(ctx context.Context, src Source, base, taskID, path string) error {
+	_, err := m.ensure(ctx, src, base, "", taskID, path)
+
+	return err
+}
+
+// ensure is Ensure with an empty push, and EnsureWriter with one.
+func (m Maker) ensure(ctx context.Context, src Source, base, push, taskID, path string) (Start, error) {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("the worktree %q is not absolute", path)
+		return Start{}, fmt.Errorf("the worktree %q is not absolute", path)
 	}
 
 	state, err := m.lockPath("worktree", path)
 	if err != nil {
-		return err
+		return Start{}, err
 	}
 	lock, err := openMirrorLock(ctx, state)
 	if err != nil {
-		return err
+		return Start{}, err
 	}
 	defer func() { _ = lock.Close() }()
 
@@ -145,65 +153,76 @@ func (m Maker) Ensure(ctx context.Context, src Source, base, taskID, path string
 	_, err = os.Stat(pending)
 	recovering := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return Start{}, err
 	}
 	if !recovering && worktreeExists(path) {
-		return nil
+		if push == "" {
+			return Start{}, nil
+		}
+
+		return existingStart(ctx, path), ctx.Err()
 	}
 	if !recovering {
 		entries, err := os.ReadDir(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return Start{}, err
 		}
 		if len(entries) != 0 {
-			return fmt.Errorf("worktree path %s is not empty", path)
+			return Start{}, fmt.Errorf("worktree path %s is not empty", path)
 		}
 		if err := markPending(pending); err != nil {
-			return err
+			return Start{}, err
 		}
 	}
 
-	if err := m.add(ctx, src, base, taskID, path, recovering); err != nil {
-		return err
+	start, err := m.add(ctx, src, base, push, taskID, path, recovering)
+	if err != nil {
+		return Start{}, err
 	}
 	if err := os.Remove(pending); err != nil {
-		return err
+		return Start{}, err
 	}
 	m.setup(ctx, path, lock, src.commitEnv())
-	return ctx.Err()
+	return start, ctx.Err()
 }
 
-func (m Maker) add(ctx context.Context, src Source, base, taskID, path string, recovering bool) error {
+func (m Maker) add(
+	ctx context.Context, src Source, base, push, taskID, path string, recovering bool,
+) (Start, error) {
 	if src.Repo.Path == "" || src.URL == "" {
-		return errors.New("the offer names no repository")
+		return Start{}, errors.New("the offer names no repository")
 	}
 
 	mirror := m.mirrorPath(src.Repo)
 	lock, err := m.lockMirror(ctx, mirror)
 	if err != nil {
-		return err
+		return Start{}, err
 	}
 	defer func() { _ = lock.Close() }()
 
 	if err := os.MkdirAll(filepath.Dir(mirror), 0o700); err != nil {
-		return fmt.Errorf("making %s: %w", filepath.Dir(mirror), err)
+		return Start{}, fmt.Errorf("making %s: %w", filepath.Dir(mirror), err)
 	}
 
 	git := m.git(lock)
 	if err := m.updateMirror(ctx, git, src, mirror); err != nil {
-		return err
+		return Start{}, err
 	}
 	if recovering {
 		if err := os.RemoveAll(path); err != nil { // #nosec G703 -- The pending checkout path comes from the Dispatch.
-			return err
+			return Start{}, err
 		}
 		if err := git.removeRegistration(ctx, mirror, path); err != nil {
-			return err
+			return Start{}, err
 		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { // #nosec G703 -- Dispatch sets the checkout path.
-		return fmt.Errorf("making %s: %w", filepath.Dir(path), err)
+		return Start{}, fmt.Errorf("making %s: %w", filepath.Dir(path), err)
+	}
+
+	if push != "" {
+		return addFromHost(ctx, git, mirror, base, push, taskID, path)
 	}
 
 	branch := Branch(taskID)
@@ -213,18 +232,18 @@ func (m Maker) add(ctx context.Context, src Source, base, taskID, path string, r
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 ||
 			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return err
+			return Start{}, err
 		}
 		start := "refs/remotes/origin/" + base
 		if err := git.run(ctx, mirror, nil, "rev-parse", "--verify", "--quiet", start+"^{commit}"); err != nil {
-			return fmt.Errorf("the branch %s does not exist on the repository's host", base)
+			return Start{}, errNoBranch(base)
 		}
 		args = append(args, "--no-track", "-b", branch, path, start)
 	} else {
 		args = append(args, path, branch)
 	}
 
-	return git.run(ctx, mirror, nil, args...)
+	return Start{}, git.run(ctx, mirror, nil, args...)
 }
 
 func worktreeExists(path string) bool {

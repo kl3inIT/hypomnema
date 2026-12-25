@@ -1,0 +1,169 @@
+package worktree
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// KeptRefPrefix is the hidden Git ref namespace for the head of a local Task branch a new worktree did not start
+// from: refs/hypomnema/kept/<task>/<sha> (issue #2955).
+const KeptRefPrefix = "refs/hypomnema/kept/"
+
+// TaskKeptPrefix returns the hidden ref prefix for every kept head of taskID.
+func TaskKeptPrefix(taskID string) string { return KeptRefPrefix + taskID + "/" }
+
+// Start is where the worktree of a Task that writes is: where a new one started, or that it was already there.
+type Start struct {
+	// Existing says the worktree was already there; it was left as it is.
+	Existing bool
+	// Commit is the worktree's HEAD; empty for an existing one whose HEAD could not be read.
+	Commit string
+	// Base is the start branch and Push the branch the Task pushes to; OnHost says the host has Push.
+	Base, Push string
+	OnHost     bool
+	// Branch is the Task's local branch, and Kept its earlier heads.
+	Branch string
+	Kept   []Kept
+}
+
+// Kept is a head the Task's local branch had in the node's mirror, with commits the worktree lacks.
+type Kept struct {
+	Ref, Commit string
+	Commits     int
+}
+
+// String says it to the worker, as the rest of "a git worktree of R on branch B, ..."; empty for the zero Start.
+func (s Start) String() string {
+	var b strings.Builder
+
+	switch {
+	case s.Existing && s.Commit == "":
+		return "already here."
+	case s.Existing:
+		return "already here, now at commit " + s.Commit + "."
+	case s.Commit == "":
+		return ""
+	case s.OnHost:
+		fmt.Fprintf(&b, "started from commit %s, then the head of `%s` on the host.", s.Commit, s.Push)
+	case len(s.Kept) > 0:
+		fmt.Fprintf(&b, "started from %s; the host has no `%s`.", s.Base, s.Push)
+	default:
+		fmt.Fprintf(&b, "started from %s.", s.Base)
+	}
+
+	for _, k := range s.Kept {
+		commits, are, them := "commits", "They are", "them"
+		if k.Commits == 1 {
+			commits, are, them = "commit", "It is", "it"
+		}
+		fmt.Fprintf(&b, " This node's copy of the repository had a local `%s` at `%s`, with %d %s this worktree lacks, "+
+			"copied from the host earlier or made on this node. %s kept at `%s`: read %s (`git log HEAD..%s`) and merge "+
+			"only what the task still needs.", s.Branch, k.Commit, k.Commits, commits, are, k.Ref, them, k.Ref)
+	}
+
+	return b.String()
+}
+
+// EnsureWriter is Ensure for a Task that writes and pushes to push (issue #2955). A new worktree starts from the head
+// of push on the host, or from base when the host has no such branch, never from a local branch left in the mirror:
+// the push is never forced, so any other start ends in a merge. OpenHands (issue_resolver.py:649-656) and Gitpod
+// (git.go:263) set the local branch to the host's too. The local branch's own commits are kept under a ref first. An
+// existing worktree is neither fetched for nor moved.
+func (m Maker) EnsureWriter(ctx context.Context, src Source, base, push, taskID, path string) (Start, error) {
+	if push == "" {
+		return Start{}, fmt.Errorf("the Task %s has no branch to push to", taskID)
+	}
+
+	return m.ensure(ctx, src, base, push, taskID, path)
+}
+
+// existingStart describes a worktree that is already there. One whose HEAD cannot be read still launches.
+func existingStart(ctx context.Context, path string) Start {
+	head, err := resolveCommitRef(ctx, path, "HEAD")
+	if err != nil {
+		head = ""
+	}
+
+	return Start{Existing: true, Commit: head}
+}
+
+func addFromHost(ctx context.Context, git mirrorGit, mirror, base, push, taskID, path string) (Start, error) {
+	start := Start{Base: base, Push: push, Branch: Branch(taskID)}
+
+	var err error
+	if start.Commit, err = resolveCommitRef(ctx, mirror, "refs/remotes/origin/"+push); err != nil {
+		return Start{}, err
+	}
+	start.OnHost = start.Commit != ""
+	if !start.OnHost {
+		if start.Commit, err = resolveCommitRef(ctx, mirror, "refs/remotes/origin/"+base); err != nil {
+			return Start{}, err
+		}
+	}
+	if start.Commit == "" {
+		return Start{}, errNoBranch(base)
+	}
+
+	if err := keepLocal(ctx, git, mirror, taskID, start.Commit); err != nil {
+		return Start{}, err
+	}
+	// Read back from the refs, so that a start made again after an interruption still names what the first one kept.
+	if start.Kept, err = keptHeads(ctx, mirror, taskID, start.Commit); err != nil {
+		return Start{}, err
+	}
+
+	return start, git.run(ctx, mirror, nil, "worktree", "add", "--no-track", "-B", start.Branch, path, start.Commit)
+}
+
+func errNoBranch(name string) error {
+	return fmt.Errorf("the branch %s does not exist on the repository's host", name)
+}
+
+// keepLocal gives the Task's local branch a ref of its own when it has commits start lacks.
+func keepLocal(ctx context.Context, git mirrorGit, mirror, taskID, start string) error {
+	local, err := resolveCommitRef(ctx, mirror, "refs/heads/"+Branch(taskID))
+	if err != nil || local == "" {
+		return err
+	}
+	lacking, err := commitsLacking(ctx, mirror, start, local)
+	if err != nil || lacking == 0 {
+		return err
+	}
+
+	return git.run(ctx, mirror, nil, "update-ref", TaskKeptPrefix(taskID)+local, local)
+}
+
+// keptHeads lists the Task's kept heads that have commits start lacks.
+func keptHeads(ctx context.Context, mirror, taskID, start string) ([]Kept, error) {
+	out, err := runCheckpointGit(ctx, mirror, nil,
+		"for-each-ref", "--format=%(refname) %(objectname)", TaskKeptPrefix(taskID))
+	if err != nil {
+		return nil, fmt.Errorf("listing kept refs for %s: %w", taskID, err)
+	}
+
+	var kept []Kept
+	for line := range strings.Lines(string(out)) {
+		ref, sha, _ := strings.Cut(strings.TrimSpace(line), " ")
+		lacking, err := commitsLacking(ctx, mirror, start, sha)
+		if err != nil {
+			return nil, err
+		}
+		if lacking > 0 {
+			kept = append(kept, Kept{Ref: ref, Commit: sha, Commits: lacking})
+		}
+	}
+
+	return kept, nil
+}
+
+// commitsLacking counts the commits of head that start lacks.
+func commitsLacking(ctx context.Context, mirror, start, head string) (int, error) {
+	out, err := runCheckpointGit(ctx, mirror, nil, "rev-list", "--count", start+".."+head)
+	if err != nil {
+		return 0, fmt.Errorf("counting the commits of %s that %s lacks: %w", head, start, err)
+	}
+
+	return strconv.Atoi(strings.TrimSpace(string(out)))
+}

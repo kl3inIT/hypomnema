@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/transcript"
+	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -61,15 +62,6 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	reviewer := nodeproto.IsReviewerProfile(o.Profile)
-	var launch Launch
-	if !reviewer {
-		var err error
-		launch, err = rt.Prepare(ctx, d)
-		if err != nil {
-			return err
-		}
-	}
-
 	var (
 		hostEnv []string
 		// appCLI says the GitHub App's scripts, `hypomnema` among them, were written.
@@ -107,7 +99,14 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			maker.CacheEnv = SharedCacheEnv(s.Home)
 		}
 
-		if err := maker.Ensure(ctx, src, startBranch(o), o.TaskID, o.Worktree); err != nil {
+		if preservesReadOnlyWorktree(o) {
+			err = maker.Ensure(ctx, src, startBranch(o), o.TaskID, o.Worktree)
+		} else {
+			var start worktree.Start
+			start, err = maker.EnsureWriter(ctx, src, startBranch(o), pushBranch(o), o.TaskID, o.Worktree)
+			d.WorktreeStart = start.String()
+		}
+		if err != nil {
 			return err
 		}
 
@@ -124,12 +123,10 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("making the worktree: %w", err)
 	}
 
-	if reviewer {
-		var err error
-		launch, err = rt.Prepare(ctx, d)
-		if err != nil {
-			return err
-		}
+	// After the worktree: the prompt says where it started and, for a review, its repository's instructions.
+	launch, err := rt.Prepare(ctx, d)
+	if err != nil {
+		return err
 	}
 
 	// Every worker reads the vault's secrets with `hypomnema secret` and its Dispatch's key (issue #1785); the App's

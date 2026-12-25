@@ -39,6 +39,9 @@ type Case struct {
 	TestFirst bool              `json:"test_first,omitempty"`
 	Examples  evalkit.Examples  `json:"examples"`
 
+	// Start is where the node says the worktree started; without it, the start branch.
+	Start *StartedAt `json:"start,omitempty"`
+
 	// Kind is the Task kind the case stands for ("broad", issue #2603); empty for a case of one rule.
 	Kind string `json:"kind,omitempty"`
 	// Final checks the tree the run leaves, replayed from its calls on the case's stand-in.
@@ -329,6 +332,10 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		World:    sh.Handle,
 		Ends:     []string{"finish"},
 		MaxSteps: steps,
+	}
+
+	if c.Start != nil {
+		s.Turns[0].User = texts.WorkerPromptStarted(o, c.Start.worktreeStart())
 	}
 
 	if c.Until != "" {

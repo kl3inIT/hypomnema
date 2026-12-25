@@ -289,7 +289,8 @@ exit 1
 
 // Scenario: the first Dispatch of a Task makes a worktree on its own branch
 // from the base; a continued one reuses it; a retry after the worktree was
-// removed gets the branch back with what was committed on it.
+// removed starts from the base again, as nothing was pushed, and what was
+// committed on the branch is kept under a ref (issue #2955).
 func TestWorktreeIsMadeReusedAndRemade(t *testing.T) {
 	t.Parallel()
 
@@ -306,15 +307,21 @@ func TestWorktreeIsMadeReusedAndRemade(t *testing.T) {
 	repo, err := SourceOf("github.com", "github", "kl3inIT/second-bite", "")
 	require.NoError(t, err)
 
-	require.NoError(t, m.Ensure(t.Context(), repo, "main", "tsk_1", path))
+	ensure := func() error {
+		_, err := m.EnsureWriter(t.Context(), repo, "main", "hyp/tsk_1", "tsk_1", path)
+
+		return err
+	}
+	require.NoError(t, ensure())
 	assert.Equal(t, "hyp/tsk_1", run(t, path, "rev-parse", "--abbrev-ref", "HEAD"))
 	assert.FileExists(t, filepath.Join(path, "README.md"))
 
 	require.NoError(t, os.WriteFile(filepath.Join(path, "login.go"), []byte("package login\n"), 0o600))
 	run(t, path, "add", "login.go")
 	run(t, path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "login")
+	login := run(t, path, "rev-parse", "HEAD")
 
-	require.NoError(t, m.Ensure(t.Context(), repo, "main", "tsk_1", path), "a continued Conversation")
+	require.NoError(t, ensure(), "a continued Conversation")
 	assert.FileExists(t, filepath.Join(path, "login.go"))
 
 	if !diskguard.ScopeAvailable() {
@@ -323,8 +330,9 @@ func TestWorktreeIsMadeReusedAndRemade(t *testing.T) {
 	require.NoError(t, m.Clean(t.Context(), path, true, func() bool { return true }))
 	assert.NoDirExists(t, path)
 
-	require.NoError(t, m.Ensure(t.Context(), repo, "main", "tsk_1", path), "a retry")
-	assert.FileExists(t, filepath.Join(path, "login.go"), "the branch keeps the earlier commit")
+	require.NoError(t, ensure(), "a retry")
+	assert.NoFileExists(t, filepath.Join(path, "login.go"))
+	assert.Equal(t, login, run(t, path, "rev-parse", "refs/hypomnema/kept/tsk_1/"+login), "the earlier commit is kept")
 
 	assert.DirExists(t, filepath.Join(dir, "node", "repos", "kl3inIT", "second-bite.git"),
 		"a GitHub mirror stays where it was before hosts existed")
