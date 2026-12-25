@@ -47,7 +47,9 @@ func TestKeptCommitsAreToldWithTheACPPrompt(t *testing.T) {
 	require.NoError(t, g.sup.Worktrees.Ensure(t.Context(), src, "main", "seed", seed))
 	local := testGit(t, seed, "commit-tree", "-p", "HEAD", "-m", "only on this node", "HEAD^{tree}")
 	testGit(t, seed, "update-ref", "refs/heads/hyp/tsk_1", local)
-	kept := "kept at `refs/hypomnema/kept/tsk_1/" + local + "`"
+	kept := "This node's copy of the repository had a local `hyp/tsk_1` at `" + local +
+		"`, with 1 commit this worktree lacks, copied from the host earlier or made on this node. It is kept at " +
+		"`refs/hypomnema/kept/tsk_1/" + local + "`: read it"
 
 	start := func(rt runner.Runtime, id, mode string) (*reporter, error) {
 		g.rt.Env = []string{"FAKE_ACP=" + mode}
@@ -71,6 +73,7 @@ func TestKeptCommitsAreToldWithTheACPPrompt(t *testing.T) {
 	told, err := start(g.rt, "dsp_2", "success")
 	require.NoError(t, err)
 	told.wait(t)
+	assert.Equal(t, "initialize\nsession/new\nsession/prompt", g.file("methods.txt"))
 	assert.Contains(t, g.file("prompt.txt"), kept)
 
 	after, err := start(g.rt, "dsp_3", "success")
@@ -83,8 +86,8 @@ func TestKeptCommitsAreToldWithTheACPPrompt(t *testing.T) {
 func testGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), "git",
-		append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...) //nolint:gosec // the test's own
+	cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // the test's own git commands
+		append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))

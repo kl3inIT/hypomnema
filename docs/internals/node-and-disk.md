@@ -176,7 +176,7 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   case. A resumed session and a read-only Task get no fetch and no such line. Each Git command of both, the reads of
   refs included, ends by `mirror_git_timeout` when the node's configuration sets one; there is no limit by default.
 - **A launch that fails keeps the kept commits to be told (issue #2971).** A worktree made with kept heads holds the
-  per-worktree ref `refs/worktree/hypomnema/untold` until a worker's input was sent (`worktree.Maker.KeptTold`). While it
+  per-worktree ref `refs/worktree/hypomnema/untold` until a worker was sent its prompt (`worktree.Maker.KeptTold`). While it
   is there, the prompt of a Dispatch in that existing worktree, resumed or not, also names the kept heads HEAD lacks.
 - **Worktree cleanup invariants.** Bare mirrors and per-Task worktrees live under `internal/node/worktree`. Cleanup
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a

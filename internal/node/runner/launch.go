@@ -197,6 +197,12 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		}
 	}
 
+	if tellsKept {
+		if err := os.WriteFile(filepath.Join(dir, tellsKeptFile), nil, 0o600); err != nil {
+			return err
+		}
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -218,7 +224,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o,
-		preCheckpoint: preCheckpoint,
+		preCheckpoint: preCheckpoint, worktrees: s.Worktrees, logger: s.Logger,
 	}
 	w.startCause = cancelCause(ctx)
 	s.initLoopGuard(w, launch.Format)
@@ -231,12 +237,8 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	switch {
 	case err != nil:
 		s.startFailed(ctx, w, err)
-	case tellsKept:
-		if err := s.Worktrees.KeptTold(ctx, o.Worktree); err != nil {
-			s.Logger.WarnContext(ctx, "could not record that a worker was told of its kept commits",
-				slog.String("event", "node.kept_told_failed"), slog.String("dispatch_id", d.ID),
-				slog.String("error", err.Error()))
-		}
+	case !launch.PromptLater:
+		w.Prompted(ctx)
 	}
 
 	s.watch(ctx, w)
@@ -376,7 +378,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
 		started: d.StartQueued,
-		adopted: true,
+		adopted: true, worktrees: s.Worktrees,
 	}
 
 	pid, err := shim.PID(dir)
