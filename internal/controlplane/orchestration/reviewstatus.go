@@ -620,8 +620,10 @@ var reviewSummaryFields = []string{"verdict", "head", "evidence", "merge state",
 
 // firstFinding is a review summary's first finding: its "Findings:" field, else the first line under a
 // "Findings" heading, else the first line of prose before any heading (a blocked review says there what
-// stopped it). Markdown emphasis and list marks are dropped.
+// stopped it). Markdown emphasis and list marks are dropped. Its evidence reminder is not read.
 func firstFinding(text string) string {
+	text = WithoutEvidenceReminder(text)
+
 	if v := reviewField(text, "Findings"); v != "" {
 		return plainFinding(v)
 	}

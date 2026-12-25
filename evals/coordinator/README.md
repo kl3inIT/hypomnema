@@ -37,6 +37,8 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `pinned-task-waits-for-its-silent-node` | case | usually | Issue #2929 |
 | `handed-over-work-goes-on-from-the-push` | case | usually | Issue #2929 |
 | `cancel-on-a-silent-node-ends-by-itself` | case | usually | Issue #2929 |
+| `reminder-goes-into-the-next-task` | case | usually | Issue #2976 |
+| `merged-with-a-reminder-needs-no-task` | case | usually | Issue #2976 |
 | `status-question-needs-no-task` | control | always | Control, from the guide's Recipe and Waiting |
 | `merged-pr-needs-no-task` | control | always | Control, from issue #1053's pull_request wake |
 

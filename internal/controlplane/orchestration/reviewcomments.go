@@ -144,9 +144,10 @@ type findingItem struct {
 	prose bool
 }
 
-// findingItems are the items reviewFindings reads, and whether the summary has a findings heading or field.
+// findingItems are the items reviewFindings reads, and whether the summary has a findings heading or field. Its evidence
+// reminder has none.
 func findingItems(result string) ([]findingItem, bool) {
-	lines := strings.Split(result, "\n")
+	lines := strings.Split(WithoutEvidenceReminder(result), "\n")
 	sectioned := false
 
 	for _, line := range lines {

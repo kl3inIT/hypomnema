@@ -400,6 +400,11 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		payload["review_task"] = review.ID
 	}
 
+	reminder, err := reminderOfVerdict(ctx, q, plan.verdict)
+	if err != nil {
+		return err
+	}
+
 	var nt NewTask
 
 	switch plan.action {
@@ -416,7 +421,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 			break
 		}
 
-		nt = ciFixTask(ctx, q, plan.author, f, head, st)
+		nt = ciFixTask(ctx, q, plan.author, f, head, st, reminder)
 	}
 
 	if nt.Spec != "" {
@@ -479,7 +484,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		}
 	case reviewRoundAutoMerge, reviewRoundRereview:
 		fid := s.newID("fup")
-		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)
+		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)+reminderNote(reminder)
 		if plan.action == reviewRoundRereview {
 			target, note = review.ID, rereviewNote(plan.author, f, head)
 		}
@@ -571,9 +576,9 @@ func continuingTask(ref string, author store.Task, f FollowedRequest, st githost
 
 // ciFixTask is the Task that makes author's pull request at head mergeable again: it conflicts or failed a required
 // check with auto-merge off (issue #2370). Its spec says what settling's follow-up says (pullrequests.go), and that a
-// canceled check is run again once before it counts as failed.
+// canceled check is run again once before it counts as failed. reminder is that of the head's correct review.
 func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f FollowedRequest, head string,
-	st githost.RequestState,
+	st githost.RequestState, reminder string,
 ) NewTask {
 	origin := originOf(ctx, q, author)
 
@@ -608,7 +613,8 @@ func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f Follo
 		"- Regenerate generated files from their source; never edit them by hand.\n" +
 		"- Push to the same branch with `publish_branch`; do not open another pull request.\n" +
 		"- Do not merge, and do not turn on auto-merge: the control plane starts the review of the new head once its " +
-		"checks are green.\n")
+		"checks are green.")
+	b.WriteString(reminderNote(reminder) + "\n")
 	fmt.Fprintf(&b, "\n## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
 
 	return continuingTask("ci-fix", author, f, st, b.String())
@@ -754,14 +760,14 @@ func deniedByNo(before string) bool {
 }
 
 // fixRoundExpectedBodyUpdate reports whether a no-commit fix round was expected or claimed to update the PR body
-// (issue #2833): it published one with publish_pr_body, the review's findings include "evidence missing", or its
-// finish summary claims it updated the PR body or Verification section.
+// (issue #2833): it published one with publish_pr_body, the review's findings, its reminder left out, include
+// "evidence missing", or its finish summary claims it updated the PR body or Verification section.
 func fixRoundExpectedBodyUpdate(published bool, finishText, reviewResult string) bool {
 	if published {
 		return true
 	}
 
-	if strings.Contains(strings.ToLower(reviewResult), "evidence missing") {
+	if strings.Contains(strings.ToLower(WithoutEvidenceReminder(reviewResult)), "evidence missing") {
 		return true
 	}
 

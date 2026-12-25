@@ -832,9 +832,14 @@ func (s *Service) settlePullRequest(ctx context.Context, f FollowedRequest, outc
 		}
 
 		if note != "" {
+			reminder, err := reminderOfHead(ctx, q, f.URL, f.Head)
+			if err != nil {
+				return err
+			}
+
 			fid := s.newID("fup")
 
-			switch err := s.followUpIn(ctx, q, now, f.TaskID, AddressCoordinator, fid, note); {
+			switch err := s.followUpIn(ctx, q, now, f.TaskID, AddressCoordinator, fid, note+reminderNote(reminder)); {
 			case err == nil:
 				payload["follow_up"] = fid
 			case errors.Is(err, ErrConflict):

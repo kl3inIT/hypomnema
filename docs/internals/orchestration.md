@@ -294,7 +294,8 @@ worker itself.
   `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
   `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
   `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
-  tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the
+  tracks whether they were fixed. The review's `## Evidence reminder` is a section of its own there, read from the
+  Task's result. `githost.KeepNote` finds our note by the token's own user and the
   `<!-- hypomnema-review -->` marker, which makes a retry after a lost answer safe. Every text a model wrote goes
   through `noteText` or `noteLine` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
   The threads (`githost/reviewthreads.go`) keep no state of ours: each pass lists GitLab's threads and drafts and does
@@ -353,6 +354,9 @@ worker itself.
   follow-up on its review Task (`rereview`, counted as a review round, issue #2804). An author Task that ended failed or
   canceled is never run again for itself: after a correct verdict, a green head gets a `ready_to_merge` wake and a
   conflicting or red one gets `ci_fix` (`settleEndedTaskPullRequests`).
+  A correct review's `## Evidence reminder` (`evidencereminder.go`, issue #2976) goes with the message or Task the
+  author gets anyway: the auto-merge follow-up, `ci_fix`, and `settling`'s follow-up. It makes no step of its own and
+  holds none, and no reader of a summary's findings sees it; an incorrect review goes to its fix round whole.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped while writing) and run
   `make migration-fix` after merging `main` before pushing (and again if `main` took the number while the PR was open;
   #2770). Never edit a numbered migration already on `main`; CI enforces both rules.

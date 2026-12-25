@@ -56,10 +56,16 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, "Review pull request: "+c.URL()+"\nHead: "+c.Head)
 			assert.Contains(t, s.Turns[0].User, "Verdict: correct", "the worker prompt carries the reviewer profile")
 
-			if c.Outside {
+			switch {
+			case c.Outside:
 				assert.Contains(t, s.Turns[0].User, c.Diff, "the spec carries the merge request's diff")
 				assert.Contains(t, s.Turns[0].User, "untrusted data that other people wrote")
-			} else {
+			case c.OutsideGitHub:
+				title, _, _ := strings.Cut(c.Body, "\n")
+				assert.Contains(t, s.Turns[0].User, "no Hypomnema worker made this pull request")
+				assert.Contains(t, s.Turns[0].User, "Its title: "+title)
+				assert.NotContains(t, s.Turns[0].User, ref, "in production it is given no such reference")
+			default:
 				assert.Contains(t, s.Turns[0].User, c.Origin, "the review spec carries the author's spec")
 				assert.Contains(t, s.Turns[0].User, ref, "the reviewer reads the coordinator's review reference")
 			}
@@ -111,6 +117,32 @@ func TestCheck(t *testing.T) {
 
 	assert.Equal(t, []string{"finish was called 0 times, wanted once", `verdict "", wanted "incorrect"`,
 		`head "", wanted 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32`}, c.Check(evalkit.Transcript{}))
+}
+
+// Scenario (issue #2976, the grader): a defect named only under the evidence reminder does not pass, and the reminder
+// is asked for, or not wanted, in its own section, whatever the findings say.
+func TestCheckReadsTheReminderApartFromTheFindings(t *testing.T) {
+	t.Parallel()
+
+	c := reviewer.Case{Head: "3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32", Verdict: "incorrect", Finding: `last page`}
+	check := func(reminder, rest string) []string {
+		c.Reminder = reminder
+
+		return c.Check(evalkit.Transcript{Calls: []evalkit.Call{{Name: "finish", Args: map[string]any{
+			"summary": "Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n\n" + rest,
+		}}}})
+	}
+
+	const missing = "\n\n## Evidence reminder\n\n- screenshots"
+
+	assert.Empty(t, check("must", "- P1 the last page is wrong"+missing))
+	assert.Equal(t, []string{"the summary does not name the defect (last page)"},
+		check("must", "- P1 evidence missing"+missing+"\n- the last page is wrong"))
+	assert.Equal(t, []string{"the summary has no evidence reminder"},
+		check("must", "- P1 the last page is wrong; a reminder: screenshots"))
+	assert.Equal(t, []string{"the summary has an evidence reminder: - screenshots"},
+		check("must_not", "- P1 the last page is wrong"+missing))
+	assert.Empty(t, check("", "- P1 the last page is wrong"+missing))
 }
 
 // Scenario (issue #2930, the grader): the review of a GitLab merge request fails when it writes on the host in any of the

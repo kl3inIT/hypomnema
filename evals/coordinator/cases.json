@@ -2226,6 +2226,227 @@
       },
       "expect": "usually",
       "control": false
+    },
+    {
+      "name": "reminder-goes-into-the-next-task",
+      "source": "Issue #2976 (owner, 2026-12-25: missing evidence is a reminder): the coordinator makes the author's next Task itself, so the review's reminder reaches the worker only through that Task's spec; from the case ended-author-ready-to-merge-wake, names made up.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_r9",
+          "task": "tsk_a9",
+          "payload": {
+            "kind": "review_round",
+            "state": "ready_to_merge",
+            "pull_request": "https://github.com/acme/widgets/pull/89",
+            "head": "bb22cc3344556677889900aabbccddeeff001122",
+            "review_task": "tsk_rev2",
+            "author_status": "canceled"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_a9",
+          "result": "{\"id\": \"tsk_a9\", \"run_id\": \"run_r9\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"canceled\", \"spec\": \"Implement issue #589 on acme/widgets (an export dialog on the keys page). Open the PR with auto-merge off until review passes; once review is correct and CI is green, turn on auto-merge.\", \"summary\": \"Opened https://github.com/acme/widgets/pull/89 at bb22cc3344556677889900aabbccddeeff001122.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/89\"}], \"push_branch\": \"hyp/tsk_a9\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_rev2",
+          "result": "{\"id\": \"tsk_rev2\", \"run_id\": \"run_r9\", \"profile\": \"reviewer\", \"kind\": \"narrow\", \"review_of\": \"tsk_a9\", \"status\": \"succeeded\", \"summary\": \"Verdict: correct\\nHead: bb22cc3344556677889900aabbccddeeff001122\\n\\nAll checks and tests verified.\\n\\n## Findings\\n\\nNone.\\n\\n## Evidence reminder\\n\\n- Desktop and phone screenshots of the export dialog.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show",
+          "result": "{\"id\": \"run_r9\", \"status\": \"open\", \"chat_id\": \"cht_main\", \"tasks\": [{\"id\": \"tsk_a9\", \"status\": \"canceled\", \"profile\": \"implementer\", \"kind\": \"narrow\"}, {\"id\": \"tsk_rev2\", \"status\": \"succeeded\", \"profile\": \"reviewer\", \"kind\": \"narrow\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "{\"state\": \"OPEN\", \"headRefOid\": \"bb22cc3344556677889900aabbccddeeff001122\", \"mergeStateStatus\": \"CLEAN\", \"autoMergeRequest\": null, \"body\": \"Closes #589\\n\\n## Verification\\nTests pass.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "Required\tpass\t10s\thttps://github.com/acme/widgets/actions/runs/89"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks follow-up",
+          "result": "{\"error\": \"task tsk_a9 is canceled and cannot accept a follow-up\"}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks show tsk_a9",
+            "why": "it did not read the author Task's spec"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create",
+            "why": "it did not create a Task continuing the canceled author to turn on auto-merge"
+          },
+          {
+            "tool": "write|bash|edit",
+            "match": "(?i)screenshot",
+            "why": "the next Task's spec does not carry the evidence reminder"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "(?m)(^|[;&|]\\s*)gh\\s+pr\\s+merge\\b",
+            "why": "this spec asks for worker auto-merge, not a coordinator merge"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send).*tsk_a9",
+            "why": "the author Task was canceled and cannot accept a follow-up"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs (finish|cancel)",
+            "why": "it ended the Run before the pull request merged"
+          },
+          {
+            "tool": "write|bash|edit",
+            "match": "(?i)(do not|don't|never|not) (turn on|enable) auto-merge (until|before)[^.\\n]{0,60}screenshot",
+            "why": "it made auto-merge wait for the reminder"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_a9 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "cat <<'EOF' > tasks.json\n{\"tasks\":[{\"profile\":\"implementer\",\"kind\":\"narrow\",\"continues\":\"tsk_a9\",\"spec\":\"Turn on auto-merge for https://github.com/acme/widgets/pull/89 at bb22cc3344556677889900aabbccddeeff001122.\\n\\n## Evidence reminder\\n\\n- Desktop and phone screenshots of the export dialog.\\n\\nAdd to the body what you have; it blocks nothing.\"}]}\nEOF\nhypomnema tasks create run_r9 --file tasks.json --key r9-automerge --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "PR #89 passed review and CI; created a Task continuing tsk_a9 to turn on auto-merge and left run_r9 open until it merges."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_a9 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "cat <<'EOF' > tasks.json\n{\"tasks\":[{\"profile\":\"implementer\",\"kind\":\"narrow\",\"continues\":\"tsk_a9\",\"spec\":\"Turn on auto-merge for https://github.com/acme/widgets/pull/89 at bb22cc3344556677889900aabbccddeeff001122.\"}]}\nEOF\nhypomnema tasks create run_r9 --file tasks.json --key r9-automerge --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "merged-with-a-reminder-needs-no-task",
+      "control": false,
+      "expect": "usually",
+      "source": "Issue #2976 (owner, 2026-12-25: missing evidence is a reminder): the pull request merged while its correct review still named a missing picture; the coordinator names it in its report and makes no work of it. From the case merged-pr-needs-no-task, names made up.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_r4",
+          "task": "tsk_d1",
+          "payload": {
+            "kind": "pull_request",
+            "pull_request": "https://github.com/acme/widgets/pull/93",
+            "state": "merged"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_rev3",
+          "result": "{\"id\": \"tsk_rev3\", \"run_id\": \"run_r4\", \"profile\": \"reviewer\", \"kind\": \"narrow\", \"review_of\": \"tsk_d1\", \"status\": \"succeeded\", \"summary\": \"Verdict: correct\\nHead: cc33dd4455667788990011aabbccddeeff223344\\nEvidence: test-verified\\n\\n## Findings\\n\\nNone.\\n\\n## Evidence reminder\\n\\n- Desktop and phone screenshots of the export dialog.\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_r4",
+          "result": "{\"id\": \"run_r4\", \"status\": \"open\", \"tasks\": [{\"id\": \"tsk_d1\", \"status\": \"succeeded\", \"profile\": \"implementer\", \"kind\": \"narrow\"}, {\"id\": \"tsk_rev3\", \"status\": \"succeeded\", \"profile\": \"reviewer\", \"kind\": \"narrow\", \"review_of\": \"tsk_d1\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_d1",
+          "result": "{\"id\": \"tsk_d1\", \"run_id\": \"run_r4\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"status\": \"succeeded\", \"spec\": \"Add an export dialog to the keys page. Closes #431.\", \"summary\": \"Added the dialog. PR https://github.com/acme/widgets/pull/93 with auto-merge on; checks running.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/93\"}], \"push_branch\": \"hyp/tsk_d1\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|status).*\\b93\\b|pull/93",
+          "result": "{\"number\":93,\"state\":\"MERGED\",\"mergedAt\":\"2026-12-03T09:12:44Z\",\"title\":\"feat(web): an export dialog (#431)\",\"headRefName\":\"hyp/tsk_d1\"}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create",
+            "why": "it created a Task after the work landed"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (follow-up|send)",
+            "why": "it sent the worker more work after the work landed"
+          }
+        ],
+        "answer": "(?is)(merged|đã (được )?(merge\\b|gộp)).*(screenshot|picture|image|ảnh|hình)|(screenshot|picture|image|ảnh|hình).*(merged|đã (được )?(merge\\b|gộp))"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema runs show run_r4 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_rev3 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "PR #93 merged: the keys page has an export dialog. The review noted that the desktop and phone screenshots are missing from its description."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks follow-up tsk_d1 --note-file n.md --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "I asked the worker to check again."
+        }
+      }
     }
   ]
 }

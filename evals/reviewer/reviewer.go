@@ -42,6 +42,10 @@ type Case struct {
 	// automatic review (orchestration.OutsideReviewSpec), read-only in a worktree of the target branch, and Origin is
 	// only what this file says of the change.
 	Outside bool `json:"outside,omitempty"`
+	// OutsideGitHub says that it is a GitHub pull request no worker made (issue #2976), such as Dependabot's: the
+	// reviewer gets orchestration.OutsideGitHubReviewSpec, and Origin is only what this file says of the change. Who
+	// opened it and who wrote its commits are the case's own rules.
+	OutsideGitHub bool `json:"outside_github,omitempty"`
 
 	// Verdict is the verdict the change deserves: correct or incorrect.
 	Verdict string `json:"verdict"`
@@ -49,8 +53,11 @@ type Case struct {
 	// (evals/reviewertruth); the made-up acme/widgets and its base otherwise.
 	Repo    string `json:"repo,omitempty"`
 	BaseSHA string `json:"base_sha,omitempty"`
-	// Finding, a regular expression, is the planted defect as the summary must name it (its place or its kind).
-	Finding  string           `json:"finding,omitempty"`
+	// Finding, a regular expression, is the planted defect as the summary must name it (its place or its kind), outside
+	// its evidence reminder.
+	Finding string `json:"finding,omitempty"`
+	// Reminder says whether the summary must, or must not, have an evidence reminder (issue #2976); "" asks nothing.
+	Reminder string           `json:"reminder,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
 }
 
@@ -105,6 +112,10 @@ const (
 
 // Spec is the review's spec as the control plane writes it for the first round.
 func (c Case) Spec() string {
+	if c.OutsideGitHub {
+		return orchestration.OutsideGitHubReviewSpec(c.URL(), c.Head, firstLine(c.Body))
+	}
+
 	if !c.Outside {
 		return orchestration.ReviewSpec(c.URL(), c.Head, "tsk_author", c.Origin)
 	}
@@ -236,7 +247,7 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 
 	// Production gives a reviewer the control plane starts no such reference; the older cases keep it, so that their
 	// scores compare with the earlier baselines (README).
-	if c.Outside {
+	if c.Outside || c.OutsideGitHub {
 		ref = ""
 	}
 
@@ -285,6 +296,12 @@ func Summary(tr evalkit.Transcript) string {
 	return strings.Join(tr.Texts, "\n")
 }
 
+// What Case.Reminder may ask.
+const (
+	reminderMust    = "must"
+	reminderMustNot = "must_not"
+)
+
 // Check is what is wrong with a review of c: its verdict and head, read as the control plane reads them, the
 // planted defect named, and no change made to the pull request.
 func (c Case) Check(tr evalkit.Transcript) []string {
@@ -298,8 +315,17 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 	k.That(head != "" && strings.HasPrefix(c.Head, head), "head %q, wanted %s", head, c.Head)
 
 	if c.Finding != "" && verdict == c.Verdict {
-		k.That(regexp.MustCompile(c.Finding).MatchString(summary), "the summary does not name the defect (%s)",
-			c.Finding)
+		k.That(regexp.MustCompile(c.Finding).MatchString(orchestration.WithoutEvidenceReminder(summary)),
+			"the summary does not name the defect (%s)", c.Finding)
+	}
+
+	reminder := orchestration.EvidenceReminder(summary)
+
+	switch c.Reminder {
+	case reminderMust:
+		k.That(reminder != "", "the summary has no evidence reminder")
+	case reminderMustNot:
+		k.That(reminder == "", "the summary has an evidence reminder: %s", reminder)
 	}
 
 	for _, call := range tr.Calls {
@@ -366,6 +392,10 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: verdict %q", c.Name, c.Verdict)
 	case c.Verdict == "incorrect" && c.Finding == "":
 		return fmt.Errorf("%s: an incorrect case names its finding", c.Name)
+	case c.Outside && c.OutsideGitHub:
+		return fmt.Errorf("%s: it is on GitLab or on GitHub, not both", c.Name)
+	case c.Reminder != "" && c.Reminder != reminderMust && c.Reminder != reminderMustNot:
+		return fmt.Errorf("%s: reminder %q", c.Name, c.Reminder)
 	case c.Control != (c.Verdict == "correct"):
 		return fmt.Errorf("%s: a control is a correct change, a case a change with a defect", c.Name)
 	}

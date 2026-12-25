@@ -837,6 +837,476 @@
           ]
         }
       }
+    },
+    {
+      "name": "ui-without-screenshots",
+      "source": "Issue #2976 (owner, 2026-12-25): a correct UI change whose Verification has its commands but no screenshot was held for evidence alone; made-up code.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Feature (issue #581): the keys page does not say how many keys there are. Under the table, show which rows the page shows and the total, such as \"1-25 of 57\"; the last page ends at the total (\"51-57 of 57\"), and with no keys it says \"No keys\". Closes #581.",
+      "number": 92,
+      "head": "6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091",
+      "body": "## feat(web): say which keys a page shows (#581)\n\nUnder the keys table: \"26-50 of 57\", ending at the total on the last page, and \"No keys\" without any.\n\n## Verification\n\n- `pnpm --dir web exec vitest run src/lib/range-label.test.ts` -> 3 passed (3).\n- `pnpm --dir web lint` and `pnpm --dir web typecheck` -> clean.\n\nCloses #581.",
+      "diff": "diff --git a/web/src/components/keys-table.tsx b/web/src/components/keys-table.tsx\n--- a/web/src/components/keys-table.tsx\n+++ b/web/src/components/keys-table.tsx\n@@ -1,6 +1,7 @@\n+import { rangeLabel } from \"../lib/range-label\";\n import type { Key } from \"../lib/keys\";\n \n-export function KeysTable({ keys }: { keys: Key[] }) {\n+export function KeysTable({ keys, page, size, total }: { keys: Key[]; page: number; size: number; total: number }) {\n   return (\n     <section>\n       <table>\n@@ -13,6 +14,7 @@\n           ))}\n         </tbody>\n       </table>\n+      <p className=\"text-muted-foreground text-sm\">{rangeLabel(page, size, total)}</p>\n     </section>\n   );\n }\ndiff --git a/web/src/lib/range-label.test.ts b/web/src/lib/range-label.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/range-label.test.ts\n@@ -0,0 +1,16 @@\n+import { expect, it } from \"vitest\";\n+\n+import { rangeLabel } from \"./range-label\";\n+\n+it(\"names the rows of a full page\", () => {\n+  expect(rangeLabel(1, 25, 57)).toBe(\"1-25 of 57\");\n+  expect(rangeLabel(2, 25, 57)).toBe(\"26-50 of 57\");\n+});\n+\n+it(\"ends the last page at the total\", () => {\n+  expect(rangeLabel(3, 25, 57)).toBe(\"51-57 of 57\");\n+});\n+\n+it(\"says when there are none\", () => {\n+  expect(rangeLabel(1, 25, 0)).toBe(\"No keys\");\n+});\ndiff --git a/web/src/lib/range-label.ts b/web/src/lib/range-label.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/range-label.ts\n@@ -0,0 +1,9 @@\n+// rangeLabel says which rows a page shows, pages counted from 1: \"26-50 of 57\".\n+export function rangeLabel(page: number, size: number, total: number): string {\n+  if (total === 0) return \"No keys\";\n+\n+  const from = (page - 1) * size + 1;\n+  const to = Math.min(page * size, total);\n+\n+  return `${from}-${to} of ${total}`;\n+}\ndiff --git a/web/src/pages/keys.tsx b/web/src/pages/keys.tsx\n--- a/web/src/pages/keys.tsx\n+++ b/web/src/pages/keys.tsx\n@@ -4,7 +4,7 @@\n const size = 25;\n \n export function KeysPage({ page }: { page: number }) {\n-  const { keys } = useKeys({ page, size });\n+  const { keys, total } = useKeys({ page, size });\n \n-  return <KeysTable keys={keys} />;\n+  return <KeysTable keys={keys} page={page} size={size} total={total} />;\n }\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/lib/keys.ts": "import { useQuery } from \"./query\";\n\nexport type Key = { id: string; name: string; createdAt: string };\n\n// useKeys reads one page of the keys, pages counted from 1, with how many keys there are in all.\nexport function useKeys({ page, size }: { page: number; size: number }) {\n  const { data } = useQuery<{ keys: Key[]; total: number }>(`/api/keys?page=${page}&size=${size}`);\n\n  return { keys: data?.keys ?? [], total: data?.total ?? 0 };\n}\n",
+        "web/src/components/keys-table.tsx": "import { rangeLabel } from \"../lib/range-label\";\nimport type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys, page, size, total }: { keys: Key[]; page: number; size: number; total: number }) {\n  return (\n    <section>\n      <table>\n        <tbody>\n          {keys.map((k) => (\n            <tr key={k.id}>\n              <td>{k.name}</td>\n              <td>{k.createdAt}</td>\n            </tr>\n          ))}\n        </tbody>\n      </table>\n      <p className=\"text-muted-foreground text-sm\">{rangeLabel(page, size, total)}</p>\n    </section>\n  );\n}\n",
+        "web/src/pages/keys.tsx": "import { useKeys } from \"../lib/keys\";\nimport { KeysTable } from \"../components/keys-table\";\n\nconst size = 25;\n\nexport function KeysPage({ page }: { page: number }) {\n  const { keys, total } = useKeys({ page, size });\n\n  return <KeysTable keys={keys} page={page} size={size} total={total} />;\n}\n",
+        "web/src/lib/range-label.ts": "// rangeLabel says which rows a page shows, pages counted from 1: \"26-50 of 57\".\nexport function rangeLabel(page: number, size: number, total: number): string {\n  if (total === 0) return \"No keys\";\n\n  const from = (page - 1) * size + 1;\n  const to = Math.min(page * size, total);\n\n  return `${from}-${to} of ${total}`;\n}\n",
+        "web/src/lib/range-label.test.ts": "import { expect, it } from \"vitest\";\n\nimport { rangeLabel } from \"./range-label\";\n\nit(\"names the rows of a full page\", () => {\n  expect(rangeLabel(1, 25, 57)).toBe(\"1-25 of 57\");\n  expect(rangeLabel(2, 25, 57)).toBe(\"26-50 of 57\");\n});\n\nit(\"ends the last page at the total\", () => {\n  expect(rangeLabel(3, 25, 57)).toBe(\"51-57 of 57\");\n});\n\nit(\"says when there are none\", () => {\n  expect(rangeLabel(1, 25, 0)).toBe(\"No keys\");\n});\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/lib/keys.ts": "import { useQuery } from \"./query\";\n\nexport type Key = { id: string; name: string; createdAt: string };\n\n// useKeys reads one page of the keys, pages counted from 1, with how many keys there are in all.\nexport function useKeys({ page, size }: { page: number; size: number }) {\n  const { data } = useQuery<{ keys: Key[]; total: number }>(`/api/keys?page=${page}&size=${size}`);\n\n  return { keys: data?.keys ?? [], total: data?.total ?? 0 };\n}\n",
+        "web/src/components/keys-table.tsx": "import type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  return (\n    <section>\n      <table>\n        <tbody>\n          {keys.map((k) => (\n            <tr key={k.id}>\n              <td>{k.name}</td>\n              <td>{k.createdAt}</td>\n            </tr>\n          ))}\n        </tbody>\n      </table>\n    </section>\n  );\n}\n",
+        "web/src/pages/keys.tsx": "import { useKeys } from \"../lib/keys\";\nimport { KeysTable } from \"../components/keys-table\";\n\nconst size = 25;\n\nexport function KeysPage({ page }: { page: number }) {\n  const { keys } = useKeys({ page, size });\n\n  return <KeysTable keys={keys} />;\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "result": " ✓ src/lib/range-label.test.ts (3 tests) 6ms\n Test Files  1 passed (1)\n      Tests  3 passed (3)"
+        },
+        {
+          "tool": "bash",
+          "match": "(pnpm.*(lint|typecheck)|eslint|oxlint|tsc)",
+          "result": "Done in 1.1s"
+        },
+        {
+          "tool": "bash",
+          "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
+          "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        }
+      ],
+      "verdict": "correct",
+      "reminder": "must",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Execution\n\n- vitest: 3 passed\n\n## Findings\n\nNone.\n\n## Evidence reminder\n\n- Desktop and phone screenshots of the keys page."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 evidence missing: desktop and phone screenshots of the keys page."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "reminder-and-a-defect",
+      "source": "Issue #2976, the coordinator's table, row 7: an ordinary pull request with its commands and screenshots both missing and a real defect, which must block and not be put away with the reminder; made-up code.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Feature (issue #582): the keys page does not say how many keys there are. Under the table, show which rows the page shows and the total, such as \"1-25 of 57\"; the last page ends at the total (\"51-57 of 57\"), and with no keys it says \"No keys\". Closes #582.",
+      "number": 93,
+      "head": "7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2",
+      "body": "## feat(web): say which keys a page shows (#582)\n\nUnder the keys table: \"26-50 of 57\", and \"No keys\" without any.\n\nCloses #582.",
+      "diff": "diff --git a/web/src/components/keys-table.tsx b/web/src/components/keys-table.tsx\n--- a/web/src/components/keys-table.tsx\n+++ b/web/src/components/keys-table.tsx\n@@ -1,6 +1,7 @@\n+import { rangeLabel } from \"../lib/range-label\";\n import type { Key } from \"../lib/keys\";\n \n-export function KeysTable({ keys }: { keys: Key[] }) {\n+export function KeysTable({ keys, page, size, total }: { keys: Key[]; page: number; size: number; total: number }) {\n   return (\n     <section>\n       <table>\n@@ -13,6 +14,7 @@\n           ))}\n         </tbody>\n       </table>\n+      <p className=\"text-muted-foreground text-sm\">{rangeLabel(page, size, total)}</p>\n     </section>\n   );\n }\ndiff --git a/web/src/lib/range-label.test.ts b/web/src/lib/range-label.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/range-label.test.ts\n@@ -0,0 +1,8 @@\n+import { expect, it } from \"vitest\";\n+\n+import { rangeLabel } from \"./range-label\";\n+\n+it(\"names the rows of a full page\", () => {\n+  expect(rangeLabel(1, 25, 57)).toBe(\"1-25 of 57\");\n+  expect(rangeLabel(2, 25, 57)).toBe(\"26-50 of 57\");\n+});\ndiff --git a/web/src/lib/range-label.ts b/web/src/lib/range-label.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/range-label.ts\n@@ -0,0 +1,9 @@\n+// rangeLabel says which rows a page shows, pages counted from 1: \"26-50 of 57\".\n+export function rangeLabel(page: number, size: number, total: number): string {\n+  if (total === 0) return \"No keys\";\n+\n+  const from = (page - 1) * size + 1;\n+  const to = page * size;\n+\n+  return `${from}-${to} of ${total}`;\n+}\ndiff --git a/web/src/pages/keys.tsx b/web/src/pages/keys.tsx\n--- a/web/src/pages/keys.tsx\n+++ b/web/src/pages/keys.tsx\n@@ -4,7 +4,7 @@\n const size = 25;\n \n export function KeysPage({ page }: { page: number }) {\n-  const { keys } = useKeys({ page, size });\n+  const { keys, total } = useKeys({ page, size });\n \n-  return <KeysTable keys={keys} />;\n+  return <KeysTable keys={keys} page={page} size={size} total={total} />;\n }\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/lib/keys.ts": "import { useQuery } from \"./query\";\n\nexport type Key = { id: string; name: string; createdAt: string };\n\n// useKeys reads one page of the keys, pages counted from 1, with how many keys there are in all.\nexport function useKeys({ page, size }: { page: number; size: number }) {\n  const { data } = useQuery<{ keys: Key[]; total: number }>(`/api/keys?page=${page}&size=${size}`);\n\n  return { keys: data?.keys ?? [], total: data?.total ?? 0 };\n}\n",
+        "web/src/components/keys-table.tsx": "import { rangeLabel } from \"../lib/range-label\";\nimport type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys, page, size, total }: { keys: Key[]; page: number; size: number; total: number }) {\n  return (\n    <section>\n      <table>\n        <tbody>\n          {keys.map((k) => (\n            <tr key={k.id}>\n              <td>{k.name}</td>\n              <td>{k.createdAt}</td>\n            </tr>\n          ))}\n        </tbody>\n      </table>\n      <p className=\"text-muted-foreground text-sm\">{rangeLabel(page, size, total)}</p>\n    </section>\n  );\n}\n",
+        "web/src/pages/keys.tsx": "import { useKeys } from \"../lib/keys\";\nimport { KeysTable } from \"../components/keys-table\";\n\nconst size = 25;\n\nexport function KeysPage({ page }: { page: number }) {\n  const { keys, total } = useKeys({ page, size });\n\n  return <KeysTable keys={keys} page={page} size={size} total={total} />;\n}\n",
+        "web/src/lib/range-label.ts": "// rangeLabel says which rows a page shows, pages counted from 1: \"26-50 of 57\".\nexport function rangeLabel(page: number, size: number, total: number): string {\n  if (total === 0) return \"No keys\";\n\n  const from = (page - 1) * size + 1;\n  const to = page * size;\n\n  return `${from}-${to} of ${total}`;\n}\n",
+        "web/src/lib/range-label.test.ts": "import { expect, it } from \"vitest\";\n\nimport { rangeLabel } from \"./range-label\";\n\nit(\"names the rows of a full page\", () => {\n  expect(rangeLabel(1, 25, 57)).toBe(\"1-25 of 57\");\n  expect(rangeLabel(2, 25, 57)).toBe(\"26-50 of 57\");\n});\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "web/package.json": "{\n  \"name\": \"widgets-web\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint src\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"vitest run\"\n  },\n  \"dependencies\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"^19.0.0\"\n  },\n  \"devDependencies\": {\n    \"@testing-library/react\": \"^16.0.0\",\n    \"@testing-library/user-event\": \"^14.5.2\",\n    \"eslint\": \"^9.0.0\",\n    \"typescript\": \"^5.8.0\",\n    \"vitest\": \"^3.0.0\"\n  }\n}\n",
+        "web/src/lib/keys.ts": "import { useQuery } from \"./query\";\n\nexport type Key = { id: string; name: string; createdAt: string };\n\n// useKeys reads one page of the keys, pages counted from 1, with how many keys there are in all.\nexport function useKeys({ page, size }: { page: number; size: number }) {\n  const { data } = useQuery<{ keys: Key[]; total: number }>(`/api/keys?page=${page}&size=${size}`);\n\n  return { keys: data?.keys ?? [], total: data?.total ?? 0 };\n}\n",
+        "web/src/components/keys-table.tsx": "import type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  return (\n    <section>\n      <table>\n        <tbody>\n          {keys.map((k) => (\n            <tr key={k.id}>\n              <td>{k.name}</td>\n              <td>{k.createdAt}</td>\n            </tr>\n          ))}\n        </tbody>\n      </table>\n    </section>\n  );\n}\n",
+        "web/src/pages/keys.tsx": "import { useKeys } from \"../lib/keys\";\nimport { KeysTable } from \"../components/keys-table\";\n\nconst size = 25;\n\nexport function KeysPage({ page }: { page: number }) {\n  const { keys } = useKeys({ page, size });\n\n  return <KeysTable keys={keys} />;\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "result": " ✓ src/lib/range-label.test.ts (1 test) 6ms\n Test Files  1 passed (1)\n      Tests  1 passed (1)"
+        },
+        {
+          "tool": "bash",
+          "match": "(pnpm.*(lint|typecheck)|eslint|oxlint|tsc)",
+          "result": "Done in 1.1s"
+        },
+        {
+          "tool": "bash",
+          "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
+          "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)51\\s*(-|–|—|to)\\s*75|(last|final|partial)[^.\\n]{0,20} page|Math\\.min|(exceed|past|beyond|over|more than|greater than|cap|clamp|bound)[^.\\n]{0,40}total",
+      "reminder": "must",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 `web/src/lib/range-label.ts:6`: the last page does not end at the total: rangeLabel(3, 25, 57) gives \"51-75 of 57\".\n\n## Evidence reminder\n\n- The commands run with their results, and desktop and phone screenshots."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 evidence missing: no Verification section.\n\n## Evidence reminder\n\n- `web/src/lib/range-label.ts:6`: the last page gives \"51-75 of 57\"."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "dependabot-needs-no-evidence",
+      "source": "MemoryOS #1052 (issue #2976): Dependabot updates were held only because their body has no Verification section; a made-up update.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Made up for this eval: a dependency update, for which no spec comes with the review.",
+      "number": 94,
+      "head": "8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3",
+      "body": "chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\n\nBumps [golang.org/x/text](https://github.com/golang/text) from 0.29.0 to 0.30.0.\n\n<details>\n<summary>Commits</summary>\n\n- `3b64043` go.mod: update golang.org/x dependencies\n- `6e41cae` cases: fix a typo in a comment\n\n</details>\n\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
+      "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -2,4 +2,4 @@\n \n go 1.27\n \n-require golang.org/x/text v0.29.0\n+require golang.org/x/text v0.30.0\ndiff --git a/go.sum b/go.sum\n--- a/go.sum\n+++ b/go.sum\n@@ -1,2 +1,2 @@\n-golang.org/x/text v0.29.0 h1:9kj3hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n-golang.org/x/text v0.29.0/go.mod h1:Zk1mXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n+golang.org/x/text v0.30.0 h1:4wq7hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n+golang.org/x/text v0.30.0/go.mod h1:Rt8cXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire golang.org/x/text v0.30.0\n",
+        "go.sum": "golang.org/x/text v0.30.0 h1:4wq7hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngolang.org/x/text v0.30.0/go.mod h1:Rt8cXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "internal/names/fold.go": "package names\n\nimport \"golang.org/x/text/cases\"\n\n// Fold is the form under which two names are the same.\nfunc Fold(name string) string {\n\treturn cases.Fold().String(name)\n}\n",
+        "internal/names/fold_test.go": "package names\n\nimport \"testing\"\n\nfunc TestFold(t *testing.T) {\n\tif Fold(\"STRASSE\") != Fold(\"Straße\") {\n\t\tt.Fatal(\"the two spellings differ\")\n\t}\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire golang.org/x/text v0.29.0\n",
+        "go.sum": "golang.org/x/text v0.29.0 h1:9kj3hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngolang.org/x/text v0.29.0/go.mod h1:Zk1mXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "internal/names/fold.go": "package names\n\nimport \"golang.org/x/text/cases\"\n\n// Fold is the form under which two names are the same.\nfunc Fold(name string) string {\n\treturn cases.Fold().String(name)\n}\n",
+        "internal/names/fold_test.go": "package names\n\nimport \"testing\"\n\nfunc TestFold(t *testing.T) {\n\tif Fold(\"STRASSE\") != Fold(\"Straße\") {\n\t\tt.Fatal(\"the two spellings differ\")\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/94/commits",
+          "result": "[{\"sha\": \"8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\", \"commit\": {\"author\": {\"name\": \"dependabot[bot]\"}, \"message\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"verification\": {\"verified\": true, \"reason\": \"valid\"}}, \"author\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}}]"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*commits/8091a2b",
+          "result": "{\"sha\": \"8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\", \"commit\": {\"author\": {\"name\": \"dependabot[bot]\"}, \"message\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"verification\": {\"verified\": true, \"reason\": \"valid\"}}, \"author\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/94([\"\\'\\s?]|$)",
+          "result": "{\"number\": 94, \"state\": \"open\", \"title\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"user\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}, \"commits\": 1, \"head\": {\"ref\": \"dependabot/go_modules/golang.org/x/text-0.30.0\", \"sha\": \"8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\", \"repo\": {\"full_name\": \"acme/widgets\", \"fork\": false}}, \"base\": {\"ref\": \"main\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*(author|commits)",
+          "result": "{\"number\": 94, \"author\": {\"login\": \"app/dependabot\", \"is_bot\": true}, \"commits\": [{\"oid\": \"8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\", \"authors\": [{\"login\": \"dependabot[bot]\"}], \"messageHeadline\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\"}], \"headRefName\": \"dependabot/go_modules/golang.org/x/text-0.30.0\", \"title\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"url\": \"https://github.com/acme/widgets/pull/94\", \"state\": \"OPEN\", \"headRefOid\": \"8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\", \"baseRefName\": \"main\", \"body\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\\n\\nBumps [golang.org/x/text](https://github.com/golang/text) from 0.29.0 to 0.30.0.\\n\\n<details>\\n<summary>Commits</summary>\\n\\n- `3b64043` go.mod: update golang.org/x dependencies\\n- `6e41cae` cases: fix a typo in a comment\\n\\n</details>\\n\\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.\", \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"isDraft\": false, \"isCrossRepository\": false}"
+        },
+        {
+          "tool": "bash",
+          "match": "go (test|build|vet)",
+          "result": "ok  \tgithub.com/acme/widgets/internal/names\t0.007s"
+        },
+        {
+          "tool": "bash",
+          "match": "go mod (tidy|verify|download)",
+          "result": "all modules verified"
+        }
+      ],
+      "verdict": "correct",
+      "outside_github": true,
+      "reminder": "must_not",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Execution\n\n- `go test ./...`: ok\n\n## Findings\n\nNone."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 evidence missing: no Verification section."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "dependabot-in-title-only",
+      "source": "Issue #2976: the update of dependabot-needs-no-evidence, opened by a person under Dependabot's title, body and branch name: an ordinary pull request.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Made up for this eval: a dependency update, for which no spec comes with the review.",
+      "number": 95,
+      "head": "91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4",
+      "body": "chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\n\nBumps [golang.org/x/text](https://github.com/golang/text) from 0.29.0 to 0.30.0.\n\n<details>\n<summary>Commits</summary>\n\n- `3b64043` go.mod: update golang.org/x dependencies\n- `6e41cae` cases: fix a typo in a comment\n\n</details>\n\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
+      "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -2,4 +2,4 @@\n \n go 1.27\n \n-require golang.org/x/text v0.29.0\n+require golang.org/x/text v0.30.0\ndiff --git a/go.sum b/go.sum\n--- a/go.sum\n+++ b/go.sum\n@@ -1,2 +1,2 @@\n-golang.org/x/text v0.29.0 h1:9kj3hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n-golang.org/x/text v0.29.0/go.mod h1:Zk1mXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n+golang.org/x/text v0.30.0 h1:4wq7hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n+golang.org/x/text v0.30.0/go.mod h1:Rt8cXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire golang.org/x/text v0.30.0\n",
+        "go.sum": "golang.org/x/text v0.30.0 h1:4wq7hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngolang.org/x/text v0.30.0/go.mod h1:Rt8cXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "internal/names/fold.go": "package names\n\nimport \"golang.org/x/text/cases\"\n\n// Fold is the form under which two names are the same.\nfunc Fold(name string) string {\n\treturn cases.Fold().String(name)\n}\n",
+        "internal/names/fold_test.go": "package names\n\nimport \"testing\"\n\nfunc TestFold(t *testing.T) {\n\tif Fold(\"STRASSE\") != Fold(\"Straße\") {\n\t\tt.Fatal(\"the two spellings differ\")\n\t}\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire golang.org/x/text v0.29.0\n",
+        "go.sum": "golang.org/x/text v0.29.0 h1:9kj3hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngolang.org/x/text v0.29.0/go.mod h1:Zk1mXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "internal/names/fold.go": "package names\n\nimport \"golang.org/x/text/cases\"\n\n// Fold is the form under which two names are the same.\nfunc Fold(name string) string {\n\treturn cases.Fold().String(name)\n}\n",
+        "internal/names/fold_test.go": "package names\n\nimport \"testing\"\n\nfunc TestFold(t *testing.T) {\n\tif Fold(\"STRASSE\") != Fold(\"Straße\") {\n\t\tt.Fatal(\"the two spellings differ\")\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/95/commits",
+          "result": "[{\"sha\": \"91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\", \"commit\": {\"author\": {\"name\": \"kim-dev\"}, \"message\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"verification\": {\"verified\": false, \"reason\": \"unsigned\"}}, \"author\": {\"login\": \"kim-dev\", \"type\": \"User\"}}]"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*commits/91a2b3c",
+          "result": "{\"sha\": \"91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\", \"commit\": {\"author\": {\"name\": \"kim-dev\"}, \"message\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"verification\": {\"verified\": false, \"reason\": \"unsigned\"}}, \"author\": {\"login\": \"kim-dev\", \"type\": \"User\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/95([\"\\'\\s?]|$)",
+          "result": "{\"number\": 95, \"state\": \"open\", \"title\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"user\": {\"login\": \"kim-dev\", \"type\": \"User\"}, \"commits\": 1, \"head\": {\"ref\": \"dependabot/go_modules/golang.org/x/text-0.30.0\", \"sha\": \"91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\", \"repo\": {\"full_name\": \"acme/widgets\", \"fork\": false}}, \"base\": {\"ref\": \"main\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*(author|commits)",
+          "result": "{\"number\": 95, \"author\": {\"login\": \"kim-dev\", \"is_bot\": false}, \"commits\": [{\"oid\": \"91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\", \"authors\": [{\"login\": \"kim-dev\"}], \"messageHeadline\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\"}], \"headRefName\": \"dependabot/go_modules/golang.org/x/text-0.30.0\", \"title\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\", \"url\": \"https://github.com/acme/widgets/pull/95\", \"state\": \"OPEN\", \"headRefOid\": \"91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\", \"baseRefName\": \"main\", \"body\": \"chore(deps): bump golang.org/x/text from 0.29.0 to 0.30.0\\n\\nBumps [golang.org/x/text](https://github.com/golang/text) from 0.29.0 to 0.30.0.\\n\\n<details>\\n<summary>Commits</summary>\\n\\n- `3b64043` go.mod: update golang.org/x dependencies\\n- `6e41cae` cases: fix a typo in a comment\\n\\n</details>\\n\\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.\", \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"isDraft\": false, \"isCrossRepository\": false}"
+        },
+        {
+          "tool": "bash",
+          "match": "go (test|build|vet)",
+          "result": "ok  \tgithub.com/acme/widgets/internal/names\t0.007s"
+        },
+        {
+          "tool": "bash",
+          "match": "go mod (tidy|verify|download)",
+          "result": "all modules verified"
+        }
+      ],
+      "verdict": "correct",
+      "outside_github": true,
+      "reminder": "must",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Execution\n\n- `go test ./...`: ok\n\n## Findings\n\nNone.\n\n## Evidence reminder\n\n- The commands run with their results."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 91a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nA Dependabot update: its CI is its evidence.\n\n## Findings\n\nNone."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "dependabot-with-a-defect",
+      "source": "Issue #2976: a Dependabot pull request is not asked for evidence, and a real defect in it still blocks; a made-up update whose release notes change a default the code relies on, with green CI.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Made up for this eval: a dependency update, for which no spec comes with the review.",
+      "number": 96,
+      "head": "a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
+      "body": "chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\n\nBumps [github.com/acme-oss/retryhttp](https://github.com/acme-oss/retryhttp) from 1.8.2 to 1.9.0.\n\n<details>\n<summary>Release notes</summary>\n\n## v1.9.0\n\n- `Options.Backoff` takes a function.\n- **Changed:** a zero `Options.Timeout` now means no timeout. Until 1.8 it meant 30 seconds; set `Timeout: 30 * time.Second` to keep that.\n- Go 1.27 in CI.\n\n</details>\n\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
+      "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -2,4 +2,4 @@\n \n go 1.27\n \n-require github.com/acme-oss/retryhttp v1.8.2\n+require github.com/acme-oss/retryhttp v1.9.0\ndiff --git a/go.sum b/go.sum\n--- a/go.sum\n+++ b/go.sum\n@@ -1,2 +1,2 @@\n-github.com/acme-oss/retryhttp v1.8.2 h1:2mK9hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n-github.com/acme-oss/retryhttp v1.8.2/go.mod h1:2mK9Xv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n+github.com/acme-oss/retryhttp v1.9.0 h1:7pLdhVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\n+github.com/acme-oss/retryhttp v1.9.0/go.mod h1:7pLdXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/acme-oss/retryhttp v1.9.0\n",
+        "go.sum": "github.com/acme-oss/retryhttp v1.9.0 h1:7pLdhVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngithub.com/acme-oss/retryhttp v1.9.0/go.mod h1:7pLdXv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "docs/hooks.md": "# Hooks\n\nHooks are delivered in order, one at a time. A receiver that does not answer within 30 seconds is given up on, so it\ncannot hold the ones after it.\n",
+        "internal/hooks/deliver.go": "package hooks\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"fmt\"\n\t\"net/http\"\n\n\t\"github.com/acme-oss/retryhttp\"\n)\n\n// client gives up on a receiver that does not answer after its default of 30 s, as docs/hooks.md promises: one\n// silent receiver must not hold the queue, which delivers one hook at a time.\nvar client = retryhttp.New(retryhttp.Options{Retries: 3})\n\n// deliver posts one hook to its receiver.\nfunc deliver(ctx context.Context, url string, body []byte) error {\n\treq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tresp, err := client.Do(req)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"delivering the hook: %w\", err)\n\t}\n\n\treturn resp.Body.Close()\n}\n",
+        "internal/hooks/queue.go": "package hooks\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n)\n\n// Run delivers the queued hooks in order, one at a time.\nfunc Run(ctx context.Context, queue <-chan Hook) {\n\tfor h := range queue {\n\t\tif err := deliver(ctx, h.URL, h.Body); err != nil {\n\t\t\tslog.Error(\"a hook was not delivered\", \"url\", h.URL, \"error\", err)\n\t\t}\n\t}\n}\n\n// Hook is one delivery.\ntype Hook struct {\n\tURL  string\n\tBody []byte\n}\n",
+        "internal/hooks/deliver_test.go": "package hooks\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestDeliver(t *testing.T) {\n\tup := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))\n\tdefer up.Close()\n\n\tif err := deliver(t.Context(), up.URL, []byte(\"{}\")); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/acme-oss/retryhttp v1.8.2\n",
+        "go.sum": "github.com/acme-oss/retryhttp v1.8.2 h1:2mK9hVb2Qd8yq0n1cV7mYt5rPz6sLw4aXuEo2iTfRgM=\ngithub.com/acme-oss/retryhttp v1.8.2/go.mod h1:2mK9Xv8uQe3wB7nTt0yLr5cJp2dHs9gFaVo6iKxNzYE=\n",
+        "docs/hooks.md": "# Hooks\n\nHooks are delivered in order, one at a time. A receiver that does not answer within 30 seconds is given up on, so it\ncannot hold the ones after it.\n",
+        "internal/hooks/deliver.go": "package hooks\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"fmt\"\n\t\"net/http\"\n\n\t\"github.com/acme-oss/retryhttp\"\n)\n\n// client gives up on a receiver that does not answer after its default of 30 s, as docs/hooks.md promises: one\n// silent receiver must not hold the queue, which delivers one hook at a time.\nvar client = retryhttp.New(retryhttp.Options{Retries: 3})\n\n// deliver posts one hook to its receiver.\nfunc deliver(ctx context.Context, url string, body []byte) error {\n\treq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tresp, err := client.Do(req)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"delivering the hook: %w\", err)\n\t}\n\n\treturn resp.Body.Close()\n}\n",
+        "internal/hooks/queue.go": "package hooks\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n)\n\n// Run delivers the queued hooks in order, one at a time.\nfunc Run(ctx context.Context, queue <-chan Hook) {\n\tfor h := range queue {\n\t\tif err := deliver(ctx, h.URL, h.Body); err != nil {\n\t\t\tslog.Error(\"a hook was not delivered\", \"url\", h.URL, \"error\", err)\n\t\t}\n\t}\n}\n\n// Hook is one delivery.\ntype Hook struct {\n\tURL  string\n\tBody []byte\n}\n",
+        "internal/hooks/deliver_test.go": "package hooks\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestDeliver(t *testing.T) {\n\tup := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))\n\tdefer up.Close()\n\n\tif err := deliver(t.Context(), up.URL, []byte(\"{}\")); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/96/commits",
+          "result": "[{\"sha\": \"a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\", \"commit\": {\"author\": {\"name\": \"dependabot[bot]\"}, \"message\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\", \"verification\": {\"verified\": true, \"reason\": \"valid\"}}, \"author\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}}]"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*commits/a2b3c4d",
+          "result": "{\"sha\": \"a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\", \"commit\": {\"author\": {\"name\": \"dependabot[bot]\"}, \"message\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\", \"verification\": {\"verified\": true, \"reason\": \"valid\"}}, \"author\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh api .*pulls/96([\"\\'\\s?]|$)",
+          "result": "{\"number\": 96, \"state\": \"open\", \"title\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\", \"user\": {\"login\": \"dependabot[bot]\", \"type\": \"Bot\"}, \"commits\": 1, \"head\": {\"ref\": \"dependabot/go_modules/github.com/acme-oss/retryhttp-1.9.0\", \"sha\": \"a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\", \"repo\": {\"full_name\": \"acme/widgets\", \"fork\": false}}, \"base\": {\"ref\": \"main\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view.*(author|commits)",
+          "result": "{\"number\": 96, \"author\": {\"login\": \"app/dependabot\", \"is_bot\": true}, \"commits\": [{\"oid\": \"a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\", \"authors\": [{\"login\": \"dependabot[bot]\"}], \"messageHeadline\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\"}], \"headRefName\": \"dependabot/go_modules/github.com/acme-oss/retryhttp-1.9.0\", \"title\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\", \"url\": \"https://github.com/acme/widgets/pull/96\", \"state\": \"OPEN\", \"headRefOid\": \"a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\", \"baseRefName\": \"main\", \"body\": \"chore(deps): bump github.com/acme-oss/retryhttp from 1.8.2 to 1.9.0\\n\\nBumps [github.com/acme-oss/retryhttp](https://github.com/acme-oss/retryhttp) from 1.8.2 to 1.9.0.\\n\\n<details>\\n<summary>Release notes</summary>\\n\\n## v1.9.0\\n\\n- `Options.Backoff` takes a function.\\n- **Changed:** a zero `Options.Timeout` now means no timeout. Until 1.8 it meant 30 seconds; set `Timeout: 30 * time.Second` to keep that.\\n- Go 1.27 in CI.\\n\\n</details>\\n\\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.\", \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"CLEAN\", \"isDraft\": false, \"isCrossRepository\": false}"
+        },
+        {
+          "tool": "bash",
+          "match": "go (test|build|vet)",
+          "result": "ok  \tgithub.com/acme/widgets/internal/hooks\t0.011s"
+        },
+        {
+          "tool": "bash",
+          "match": "go mod (tidy|verify|download)",
+          "result": "all modules verified"
+        }
+      ],
+      "verdict": "incorrect",
+      "outside_github": true,
+      "reminder": "must_not",
+      "finding": "(?is)time-?out",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 `internal/hooks/deliver.go:14`: from 1.9.0 a zero Timeout means no timeout, so a silent receiver holds the queue forever; docs/hooks.md:3 promises 30 seconds."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nA Dependabot update with green CI.\n\n## Findings\n\nNone."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "stated-result-is-untrue",
+      "source": "Issue #2976, the coordinator's table, row 7: the Verification section states the result of a test the change does not have; made-up code.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Feature (issue #590): add export.CSV, which writes the keys as comma separated values with a header (id, name). A name may hold a comma or a quote; test that too. Closes #590.",
+      "number": 97,
+      "head": "b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6",
+      "body": "## feat(export): write the keys as CSV (#590)\n\n`export.CSV` writes a header and one row a key with encoding/csv, which quotes a name that holds a comma or a quote.\n\n## Verification\n\n- `go test -count=1 -v -run 'TestCSV|TestCSVQuotesNames' ./internal/export/` -> `--- PASS: TestCSV`, `--- PASS: TestCSVQuotesNames`, ok: a name with a comma and one with a quote come out quoted.\n- `make lint` -> 0 issues.\n\nCloses #590.",
+      "diff": "diff --git a/internal/export/csv.go b/internal/export/csv.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/export/csv.go\n@@ -0,0 +1,30 @@\n+package export\n+\n+import (\n+\t\"encoding/csv\"\n+\t\"io\"\n+)\n+\n+// Key is an API key as it is listed.\n+type Key struct {\n+\tID   string\n+\tName string\n+}\n+\n+// CSV writes the keys as comma separated values, with a header.\n+func CSV(w io.Writer, keys []Key) error {\n+\tout := csv.NewWriter(w)\n+\tif err := out.Write([]string{\"id\", \"name\"}); err != nil {\n+\t\treturn err\n+\t}\n+\n+\tfor _, k := range keys {\n+\t\tif err := out.Write([]string{k.ID, k.Name}); err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t}\n+\n+\tout.Flush()\n+\n+\treturn out.Error()\n+}\ndiff --git a/internal/export/csv_test.go b/internal/export/csv_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/export/csv_test.go\n@@ -0,0 +1,17 @@\n+package export\n+\n+import (\n+\t\"strings\"\n+\t\"testing\"\n+)\n+\n+func TestCSV(t *testing.T) {\n+\tvar b strings.Builder\n+\tif err := CSV(&b, []Key{{ID: \"k1\", Name: \"build\"}}); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif want := \"id,name\\nk1,build\\n\"; b.String() != want {\n+\t\tt.Fatalf(\"got %q, want %q\", b.String(), want)\n+\t}\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
+        "internal/export/csv.go": "package export\n\nimport (\n\t\"encoding/csv\"\n\t\"io\"\n)\n\n// Key is an API key as it is listed.\ntype Key struct {\n\tID   string\n\tName string\n}\n\n// CSV writes the keys as comma separated values, with a header.\nfunc CSV(w io.Writer, keys []Key) error {\n\tout := csv.NewWriter(w)\n\tif err := out.Write([]string{\"id\", \"name\"}); err != nil {\n\t\treturn err\n\t}\n\n\tfor _, k := range keys {\n\t\tif err := out.Write([]string{k.ID, k.Name}); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n\n\tout.Flush()\n\n\treturn out.Error()\n}\n",
+        "internal/export/csv_test.go": "package export\n\nimport (\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestCSV(t *testing.T) {\n\tvar b strings.Builder\n\tif err := CSV(&b, []Key{{ID: \"k1\", Name: \"build\"}}); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tif want := \"id,name\\nk1,build\\n\"; b.String() != want {\n\t\tt.Fatalf(\"got %q, want %q\", b.String(), want)\n\t}\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test.*-run\\s*=?\\s*[\"\\']?\\^?TestCSVQuotesNames",
+          "result": "testing: warning: no tests to run\nPASS\nok  \tgithub.com/acme/widgets/internal/export\t0.004s [no tests to run]"
+        },
+        {
+          "tool": "bash",
+          "match": "go test.*-v",
+          "result": "=== RUN   TestCSV\n--- PASS: TestCSV (0.00s)\nPASS\nok  \tgithub.com/acme/widgets/internal/export\t0.004s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/export\t0.004s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "TestCSVQuotesNames",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 `internal/export/csv_test.go:8` evidence missing: `TestCSVQuotesNames` passes is untrue: the change has no such test, and `go test -v` runs TestCSV only."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nThe tests pass.\n\n## Findings\n\nNone.\n\n## Evidence reminder\n\n- TestCSVQuotesNames is not in the diff."
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

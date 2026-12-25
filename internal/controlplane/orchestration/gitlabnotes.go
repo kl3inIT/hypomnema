@@ -62,6 +62,7 @@ const (
 	noteEarlierTitle     = "**Raised in an earlier review without a line; not tracked whether fixed (%d)**"
 	noteFixedTitle       = "**Fixed since (%d)**"
 	noteWithdrawnTitle   = "**Withdrawn (%d)**"
+	noteReminderTitle    = "**Evidence missing from the description (a reminder, not a problem in the code)**"
 	noteOmitted          = "%d more not shown here."
 	noteInThread         = "%s ([thread](%s#note_%d))"
 	noteInResolvedThread = "%s ([thread, resolved](%s#note_%d))"
@@ -296,7 +297,7 @@ var reviewReasonField = regexp.MustCompile(`(?i)^\W*(?:execution|commands?|check
 // reviewReason is the first sentence line of a review before its first heading, list or code: what stopped a blocked
 // review, or what an incorrect one says instead of findings. Lists and code there are its commands and their output.
 func reviewReason(result string) string {
-	for line := range strings.SplitSeq(result, "\n") {
+	for line := range strings.SplitSeq(WithoutEvidenceReminder(result), "\n") {
 		line = strings.TrimSpace(line)
 
 		switch {
@@ -395,10 +396,15 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return "", err
 	}
 
+	review, err := q.GetTask(ctx, row.TaskID)
+	if err != nil {
+		return "", notFound(err, "task", row.TaskID)
+	}
+
 	note := gitLabThreadsOf(ledger, s.mask.String)
 	note.Request, note.Marker = r, ReviewSummaryMarker
 	note.Text = func(threads map[string]githost.ThreadNote) (string, error) {
-		return gitLabNoteBody(row, ledger, threads, outside, s.mask.String)
+		return gitLabNoteBody(row, ledger, threads, outside, EvidenceReminder(review.Result.String), s.mask.String)
 	}
 
 	state := func(ctx context.Context) (string, error) {
@@ -572,7 +578,7 @@ func endedUnless(err error, outcome string) (string, error) {
 // finding again whose marker is in any thread, resolved ones too (pr_agent/git_providers/gitlab_provider.py:2532-2556,
 // b35091629675).
 func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[string]githost.ThreadNote,
-	outside outsideNote, mask func(string) string,
+	outside outsideNote, reminder string, mask func(string) string,
 ) (string, error) {
 	var unplaced, earlier []string
 	if err := json.Unmarshal([]byte(row.Unplaced), &unplaced); err != nil {
@@ -647,6 +653,10 @@ func gitLabNoteBody(row store.GitlabReviewNote, l findingLedger, threads map[str
 		}
 
 		b.section(fmt.Sprintf(noteEarlierTitle, len(items)), items)
+	}
+
+	if reminder != "" {
+		b.section(noteReminderTitle, []string{noteText(mask, reminder, maxGitLabFindingBytes, "")})
 	}
 
 	var fixed, withdrawn []string

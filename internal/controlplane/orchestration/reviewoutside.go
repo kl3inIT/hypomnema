@@ -242,6 +242,12 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 	})
 }
 
+// OutsideGitHubReviewSpec is the spec of the review of a GitHub pull request no worker made, from the repository itself
+// and not a fork, such as Dependabot's. The reviewer eval (evals/reviewer) runs it.
+func OutsideGitHubReviewSpec(pr, head, title string) string {
+	return outsideReviewSpec(pr, head, ReviewHead{Title: title}, nil)
+}
+
 // outsideReviewSpec is the spec of the review of a pull request no worker made: the `review` reference's first two
 // lines, what it is judged against, and for a fork the read-only rule and its diff.
 func outsideReviewSpec(pr, head string, h ReviewHead, o *outsideReview) string {
