@@ -143,13 +143,12 @@ func (p *silencePlane) socket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		p.took(conn, msg)
+		p.took(conn, msg) //nolint:contextcheck // an answer outlives the request, as the test sends some later
 	}
 }
 
 func (p *silencePlane) took(conn *websocket.Conn, msg nodeproto.Message) {
-	switch msg.Type {
-	case nodeproto.TypeHeartbeat:
+	if msg.Type == nodeproto.TypeHeartbeat {
 		p.mu.Lock()
 		p.heartbeats++
 		deaf := p.deaf
@@ -158,7 +157,9 @@ func (p *silencePlane) took(conn *websocket.Conn, msg nodeproto.Message) {
 		if !deaf {
 			p.send(conn, nodeproto.TypeHeartbeatAck, nodeproto.HeartbeatAck{})
 		}
-	case nodeproto.TypeReport:
+	}
+
+	if msg.Type == nodeproto.TypeReport {
 		var report nodeproto.Report
 		if err := json.Unmarshal(msg.Payload, &report); err != nil {
 			p.t.Error(err)

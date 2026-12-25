@@ -421,7 +421,7 @@ func (d *Daemon) connectUntilDue(ctx context.Context) (healthy bool, err error) 
 
 	err = errReleaseDue
 	d.untilReleaseDue(ctx, func(session context.Context) {
-		if healthy, err = d.connectOnce(session); context.Cause(session) == errReleaseDue { //nolint:errorlint // the cause itself
+		if healthy, err = d.connectOnce(session); errors.Is(context.Cause(session), errReleaseDue) {
 			err = errReleaseDue
 		}
 	})
@@ -927,7 +927,9 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 // its verified scope and whose stop is not proven says so with the scope's count (issue #2576); the control plane
 // alerts the owner once and ends nothing. A permission to release the worker that the node keeps is stated too (issue
 // #2929).
-func heartbeatPayload(id string, permitted bool, background BackgroundWorkChecker, lost WorkerLostChecker) json.RawMessage {
+func heartbeatPayload(
+	id string, permitted bool, background BackgroundWorkChecker, lost WorkerLostChecker,
+) json.RawMessage {
 	beat := nodeproto.DispatchHeartbeat{ReleasePermitted: permitted}
 	if background != nil && background.WorkingInBackground(id) {
 		beat.BackgroundWork = true

@@ -350,7 +350,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	for !d.diskWorkers.TryRLock() {
 		select {
 		case <-ctx.Done():
-			d.startCanceled(h.ID) //nolint:contextcheck // report with the uncanceled daemon context
+			d.startCanceled(h.ID)
 			return nil
 		case <-time.After(50 * time.Millisecond):
 		}
@@ -363,7 +363,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 		}
 	}
 	if ctx.Err() != nil {
-		d.startCanceled(h.ID) //nolint:contextcheck // report with the uncanceled daemon context
+		d.startCanceled(h.ID)
 		return nil
 	}
 	err := d.runner.Start(ctx, h, d.worker(h.ID))
@@ -376,7 +376,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	}
 	if ctx.Err() != nil && d.base.Err() == nil {
 		if err != nil {
-			d.startCanceled(h.ID) //nolint:contextcheck // report with the uncanceled daemon context
+			d.startCanceled(h.ID)
 		} else {
 			d.runner.Stop(h.ID)
 		}
@@ -395,6 +395,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 }
 
 // startCanceled confirms the stop that canceled a start. A release asked no stop and reports nothing.
+// The report is queued under Run's context, as the start's own is canceled.
 func (d *Daemon) startCanceled(id string) {
 	if !d.wasReleased(id) {
 		_ = d.worker(id).stoppedBare(d.base)
