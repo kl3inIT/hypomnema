@@ -128,6 +128,28 @@ describe("a docked Run", () => {
     expect(runState(run("r", [ended]), new Set()).word).not.toBe("Needs you")
   })
 
+  // Scenario (issue #2929): a cancel ended by itself on a silent node. The dock's and the sidebar's rows say under
+  // the title that the stop was not confirmed; a cancel whose stop was confirmed says only Canceled.
+  test("says that a canceled Task's stop was not confirmed", () => {
+    const canceled = (summary?: string) =>
+      task("a", "canceled", {
+        latest_dispatch: {
+          id: "dsp_1",
+          task_id: "a",
+          node_id: "nod_1",
+          status: "canceled",
+          epoch: 1,
+          ...(summary && { result: { summary, evidence: [] } }),
+          created_at: "2026-12-23T09:00:00Z",
+          updated_at: "2026-12-23T09:00:00Z",
+        },
+      })
+    const unconfirmed = canceled("Canceled, stop not confirmed: the node stayed silent.")
+    expect(taskState(unconfirmed).word).toBe("Canceled")
+    expect(liveLine(unconfirmed)).toBe("Stop not confirmed")
+    expect(liveLine(canceled())).toBeUndefined()
+  })
+
   // Scenario: each Task row says its status in words; a block on a failed dependency waits on that Task, any
   // other block waits for the owner, as on the Team page.
   test("says a Task's status in the Team page's words", () => {

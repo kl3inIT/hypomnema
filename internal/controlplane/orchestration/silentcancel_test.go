@@ -238,36 +238,53 @@ func TestACancelAfterTheControlPlanesAbsenceWaitsForTheNode(t *testing.T) {
 	})
 }
 
-// Scenario: the node is heard after the reaper found its silence and before the reaper has the writer. The silence is
-// tested again there: the cancel keeps its ordinary stop.
+// Scenario: the node is heard after the reaper found its silence: before the reaper has the writer, or once it has it
+// and listed what is due. The silence is tested again before each settle: the cancel keeps its ordinary stop.
 func TestANodeHeardBeforeTheCancelSettlesKeepsItsStop(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
-	_, d, _ := w.one()
-	w.cancel(d.TaskID, AddressOwner)
-	w.loseLease()
+	for _, tt := range []struct {
+		name           string
+		onBegin, onRow bool
+	}{
+		{name: "before the reaper has the writer", onBegin: true},
+		{name: "after the reaper listed what is due", onRow: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	var path string
-	require.NoError(t, w.db.QueryRowContext(t.Context(),
-		"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path))
+			w := newWorld(t)
+			_, d, _ := w.one()
+			w.cancel(d.TaskID, AddressOwner)
+			w.loseLease()
 
-	var s *Service
-	begun := 0
-	db, err := sqlitetest.OpenObserved(t.Context(), sqlite.Config{Path: path}, func(string) {},
-		sqlitetest.OnBegin(func() {
-			begun++
-			s.silent.hear(w.node.ID)
-		}))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	s = New(db, w.clock, w.s.newID)
+			var path string
+			require.NoError(t, w.db.QueryRowContext(t.Context(),
+				"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path))
 
-	w.advance(SilentHandoverAfter)
-	_, err = s.Reap(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, 1, begun, "the reaper found the silence")
-	w.waits(d, DispatchStopUnknown)
+			var s *Service
+			heard := 0
+			hear := func(now bool) {
+				if now {
+					heard++
+					s.silent.hear(w.node.ID)
+				}
+			}
+			db, err := sqlitetest.OpenObserved(t.Context(), sqlite.Config{Path: path},
+				func(query string) { hear(tt.onRow && sqlitetest.IsQuery(query, "GetDispatch")) },
+				sqlitetest.OnBegin(func() { hear(tt.onBegin) }))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			s = New(db, w.clock, w.s.newID)
+
+			w.advance(SilentHandoverAfter)
+			out, err := s.Reap(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, heard, "the reaper found the silence")
+			assert.Empty(t, out.Canceled)
+			w.waits(d, DispatchStopUnknown)
+		})
+	}
 }
 
 // Scenario: the owner cancels, and the node lets the worker go before it hears of the stop: its next hello leaves the
