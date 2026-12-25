@@ -14,6 +14,9 @@ SELECT installation_id, repository_id FROM github_app_installations WHERE reposi
 -- name: ListGitHubAppInstallations :many
 SELECT * FROM github_app_installations ORDER BY repository;
 
+-- name: HasGitHubDelivery :one
+SELECT EXISTS(SELECT 1 FROM github_deliveries WHERE id = @id);
+
 -- name: RecordGitHubDelivery :execrows
 -- A delivery already recorded is left as it is: zero rows says it was handled before.
 INSERT INTO github_deliveries (id, event, action, repository, payload, received_at)

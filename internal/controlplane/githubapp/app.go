@@ -38,6 +38,19 @@ const ciReadEvery = 5 * time.Minute
 // gitHubRead bounds one read of GitHub's for the App: an event is answered within GitHub's ten seconds.
 const gitHubRead = 8 * time.Second
 
+const (
+	// deliverySyncWait bounds how long ServeEvents waits for synchronous handling before answering 202 Accepted and
+	// continuing in the background, staying under GitHub's 10-second webhook timeout (Woodpecker
+	// server/api/hook.go:225-260).
+	deliverySyncWait = 5 * time.Second
+	// deliveryTimeout bounds background delivery handling and recording under the server's context, independent of
+	// the HTTP request's (Woodpecker server/api/hook.go:67, backgroundPipelineCreationTimeout).
+	deliveryTimeout = 2 * time.Minute
+	// maxInFlightDeliveries caps concurrent in-flight deliveries so a flood cannot grow memory without limit
+	// (Argo CD util/webhook/scm.go:192-198).
+	maxInFlightDeliveries = 128
+)
+
 // App is the owner's GitHub App (issue #1262) between the vault, GitHub and the orchestration core: the APIs may
 // not open a secret (issue #66), so they ask it through the control plane's adapters. It registers the App from its
 // manifest, records where it is installed, gives the installations' tokens, receives the App's deliveries, and keeps
@@ -63,6 +76,13 @@ type App struct {
 	// its merge commit, so ReadMergedCI re-reads a still-open wait every ciReadEvery when a final webhook is dropped
 	// (issue #1788; bors-ng lib/worker/batcher.ex:13-15,81-84,230-237).
 	mergeReads map[string]time.Time
+	// inFlight tracks signed delivery IDs currently being handled so concurrent redeliveries do not run twice, and
+	// draining stops new deliveries during shutdown (issue #2973; Argo CD util/webhook/webhook.go:873-879).
+	inFlight       map[string]struct{}
+	draining       bool
+	deliveriesWG   sync.WaitGroup
+	stopDeliveries chan struct{}
+	stopOnce       sync.Once
 }
 
 // New returns the App over the orchestration core and the vault. publicURL is the control plane's address as GitHub
@@ -75,7 +95,32 @@ func New(svc *orchestration.Service, secrets *vault.Service, publicURL string, c
 	return &App{
 		svc: svc, vault: secrets, client: c, tokens: &Tokens{Client: c}, publicURL: publicURL,
 		logger: logger, now: time.Now, states: map[string]time.Time{}, waiters: map[string]map[chan struct{}]struct{}{},
-		mergeReads: map[string]time.Time{},
+		mergeReads: map[string]time.Time{}, inFlight: map[string]struct{}{},
+		stopDeliveries: make(chan struct{}),
+	}
+}
+
+// Drain stops accepting new deliveries and waits for all accepted in-flight deliveries to finish before the server
+// closes its database, or cancels them when ctx expires (issue #2973; Argo CD util/webhook/webhook.go:873-879).
+func (a *App) Drain(ctx context.Context) error {
+	a.mu.Lock()
+	a.draining = true
+	a.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		a.deliveriesWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		a.stopOnce.Do(func() { close(a.stopDeliveries) })
+		<-done
+
+		return ctx.Err()
 	}
 }
 
@@ -454,34 +499,133 @@ func (a *App) ServeEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// No delivery's body is kept: a call's words go to its Inbox item, and anything else's to nothing (issue #1232).
-	delivery := githubstore.Delivery{ID: ev.Delivery, Event: ev.Name, Action: ev.Action, Repository: ev.Repo()}
-
-	recorded, err := a.store().RecordDelivery(ctx, delivery)
+	seen, err := a.store().HasDelivery(ctx, ev.Delivery)
 	if err != nil {
-		a.logger.ErrorContext(ctx, "recording a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
-			slog.String("delivery", ev.Delivery), slog.String("error", err.Error()))
-		http.Error(w, "the delivery could not be recorded", http.StatusInternalServerError)
+		a.logger.ErrorContext(ctx, "checking a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+		http.Error(w, "the delivery could not be checked", http.StatusInternalServerError)
 
 		return
 	}
 
-	if !recorded {
+	if seen {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "handled before\n")
 
 		return
 	}
 
-	a.handle(ctx, cred, ev)
-	w.WriteHeader(http.StatusAccepted)
+	a.mu.Lock()
+	if a.draining {
+		a.mu.Unlock()
+		http.Error(w, "the server is shutting down", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	if _, dup := a.inFlight[ev.Delivery]; dup {
+		a.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "handled before\n")
+
+		return
+	}
+
+	if len(a.inFlight) >= maxInFlightDeliveries {
+		a.mu.Unlock()
+		a.logger.WarnContext(ctx, "too many GitHub deliveries in flight",
+			slog.String("event", "githubapp.delivery_failed"), slog.String("delivery", ev.Delivery),
+			slog.String("kind", ev.Name), slog.String("action", ev.Action))
+		http.Error(w, "too many deliveries in flight", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	a.inFlight[ev.Delivery] = struct{}{}
+	a.deliveriesWG.Add(1)
+	a.mu.Unlock()
+
+	bgCtx := context.WithoutCancel(ctx)
+	done := make(chan error, 1)
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			delete(a.inFlight, ev.Delivery)
+			a.mu.Unlock()
+			a.deliveriesWG.Done()
+		}()
+
+		done <- a.processDelivery(bgCtx, cred, ev)
+	}()
+
+	timer := time.NewTimer(deliverySyncWait)
+	defer timer.Stop()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			http.Error(w, "the delivery could not be handled", http.StatusInternalServerError)
+
+			return
+		}
+
+		w.WriteHeader(http.StatusAccepted)
+	case <-timer.C:
+		w.WriteHeader(http.StatusAccepted)
+	case <-ctx.Done():
+	}
 }
 
-// handle acts on a delivery recorded now. What fails is logged: the five-minute read of a waited pull request's
-// checks, and the minute's read of a followed one, make up for it.
-func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitHubRead)
+// processDelivery handles ev under a detached bounded context and records its delivery ID only after handling
+// succeeds. A delivery whose handling fails is not recorded so a redelivery is handled rather than answered
+// "handled before" (issue #2973).
+func (a *App) processDelivery(baseCtx context.Context, cred Credential, ev Event) error {
+	ctx, cancel := context.WithTimeout(baseCtx, deliveryTimeout)
 	defer cancel()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+
+	go func() {
+		select {
+		case <-a.stopDeliveries:
+			cancel()
+		case <-stopWatch:
+		}
+	}()
+
+	keep, err := a.handle(ctx, cred, ev)
+	if err != nil {
+		a.logger.WarnContext(ctx, "acting on a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+
+		return err
+	}
+
+	if !keep {
+		return nil
+	}
+
+	// No delivery's body is kept: a call's words go to its Inbox item, and anything else's to nothing (issue #1232).
+	delivery := githubstore.Delivery{ID: ev.Delivery, Event: ev.Name, Action: ev.Action, Repository: ev.Repo()}
+	if _, err := a.store().RecordDelivery(ctx, delivery); err != nil {
+		a.logger.ErrorContext(ctx, "recording a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+
+		return err
+	}
+
+	return nil
+}
+
+// handle acts on a signed delivery and reports whether its ID should be recorded in github_deliveries. Conversation
+// deliveries that are not calls taken are not recorded so refused senders leave no trace (issue #1232).
+func (a *App) handle(ctx context.Context, cred Credential, ev Event) (bool, error) {
+	keep := true
 
 	var err error
 
@@ -495,7 +639,7 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 		}
 
 		if ev.Action != "completed" || suite == nil {
-			return
+			return true, nil
 		}
 
 		var errs []error
@@ -543,15 +687,12 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			}
 		}
 	case "issue_comment", "pull_request_review_comment", "pull_request_review":
-		err = a.conversed(ctx, cred, ev)
+		keep, err = a.call(ctx, cred, ev)
 	}
 
 	err = errors.Join(err, a.dispatchRoutineEvents(ctx, cred, ev))
 
-	if err != nil {
-		a.logger.WarnContext(ctx, "acting on a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
-			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name), slog.String("error", err.Error()))
-	}
+	return keep, err
 }
 
 // ciEnded reads again the checks of a pull request someone waits for, after a check suite or workflow run on it

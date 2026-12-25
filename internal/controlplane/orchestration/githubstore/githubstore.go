@@ -133,6 +133,17 @@ type Delivery struct {
 	ReceivedAt time.Time
 }
 
+// HasDelivery says whether a delivery id was already recorded as handled. It reads from the concurrent read pool
+// so duplicate checks do not block behind a busy SQLite writer (issue #2973).
+func (s *Store) HasDelivery(ctx context.Context, id string) (bool, error) {
+	exists, err := s.read().HasGitHubDelivery(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("checking GitHub's delivery %s: %w", id, err)
+	}
+
+	return exists, nil
+}
+
 // RecordDelivery records a delivery by its id, and says false when that id was recorded before: a delivery
 // GitHub sends again is then handled once. Deliveries older than keepGitHubRows go.
 func (s *Store) RecordDelivery(ctx context.Context, d Delivery) (bool, error) {

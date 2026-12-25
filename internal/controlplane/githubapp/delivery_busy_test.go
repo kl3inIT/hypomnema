@@ -331,21 +331,38 @@ func TestDeliveryRedeliveredAfterHandlingFailsOnBusyWriter(t *testing.T) {
 
 		w = newBusyWorld(t, path, gh, client)
 
-		body := w.commentPayload(9003, "@"+githubapptest.Slug+" redeliver me", time.Now().Add(time.Second))
+		body := w.commentPayload(9003, "@"+githubapptest.Slug+" redeliver me secret-comment-text",
+			time.Now().Add(time.Second))
 
-		// First attempt: writer becomes busy during handle and stays busy past gitHubRead (8s).
+		// First attempt: writer becomes busy during handle and stays busy past deliveryTimeout (2m).
 		releaserDone := make(chan struct{})
 		go func() {
 			defer close(releaserDone)
 			<-txHeld
-			time.Sleep(10 * time.Second)
+			time.Sleep(3 * time.Minute)
 			close(releaseTx)
 		}()
 		t.Cleanup(func() { <-releaserDone })
 
 		rec1 := w.deliverWithContext(t.Context(), "issue_comment", "del-handle-fail", body)
-		_ = rec1
+		require.Equal(t, http.StatusAccepted, rec1.Code)
+
+		// Wait until the first attempt fails past deliveryTimeout and releases the writer.
+		<-releaserDone
 		synctest.Wait()
+
+		assert.Empty(t, w.inboxCalls(), "first attempt must fail while writer is held past deliveryTimeout")
+		assert.Empty(t, w.routineRuns(), "routine must not run on failed first attempt")
+
+		seen, err := w.svc.GitHub().HasDelivery(t.Context(), "del-handle-fail")
+		require.NoError(t, err)
+		assert.False(t, seen, "failed delivery must not be recorded as handled")
+
+		logs := w.logText()
+		assert.Contains(t, logs, "event=githubapp.delivery_failed")
+		assert.Contains(t, logs, "kind=issue_comment")
+		assert.Contains(t, logs, "action=created")
+		assert.NotContains(t, logs, "secret-comment-text", "failure log must never include event text")
 
 		// Redelivery with the same ID once the writer is free must handle it (not answer "handled before").
 		rec2 := w.deliverWithContext(t.Context(), "issue_comment", "del-handle-fail", body)
@@ -355,5 +372,169 @@ func TestDeliveryRedeliveredAfterHandlingFailsOnBusyWriter(t *testing.T) {
 
 		require.Len(t, w.inboxCalls(), 1, "App call must be created on redelivery")
 		require.Len(t, w.routineRuns(), 1, "Routine run must be created on redelivery")
+
+		seen, err = w.svc.GitHub().HasDelivery(t.Context(), "del-handle-fail")
+		require.NoError(t, err)
+		assert.True(t, seen, "handled delivery must be recorded")
+	})
+}
+
+// Scenario (issue #2973): the same delivery ID sent twice — both concurrently while the writer is busy and again
+// after it has been handled — is acted on once.
+func TestDeliverySameIDTwiceActedOnOnce(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	gh := githubapptest.New(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newBusyWorld(t, path, gh, nil)
+
+		tx, err := sqlite.BeginWrite(t.Context(), w.pool.WriteDB())
+		require.NoError(t, err)
+
+		release := make(chan struct{})
+		released := make(chan struct{})
+		go func() {
+			defer close(released)
+			select {
+			case <-time.After(7 * time.Second):
+			case <-release:
+			}
+			_ = tx.Rollback()
+		}()
+		t.Cleanup(func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+			<-released
+		})
+
+		body := w.commentPayload(9004, "@"+githubapptest.Slug+" only once", time.Now().Add(time.Second))
+
+		// First delivery enters background after syncWait (5s) while writer is still busy.
+		rec1 := w.deliverWithContext(t.Context(), "issue_comment", "del-dup-1", body)
+		require.Equal(t, http.StatusAccepted, rec1.Code)
+
+		// Second delivery with the same ID while the first is still in flight is deduplicated.
+		rec2 := w.deliverWithContext(t.Context(), "issue_comment", "del-dup-1", body)
+		assert.Equal(t, http.StatusOK, rec2.Code)
+		assert.Contains(t, rec2.Body.String(), "handled before")
+
+		<-released
+		synctest.Wait()
+
+		// Third delivery with the same ID after handling finished is also answered "handled before".
+		rec3 := w.deliverWithContext(t.Context(), "issue_comment", "del-dup-1", body)
+		assert.Equal(t, http.StatusOK, rec3.Code)
+		assert.Contains(t, rec3.Body.String(), "handled before")
+
+		require.Len(t, w.inboxCalls(), 1, "App call must be created once")
+		require.Len(t, w.routineRuns(), 1, "Routine run must be created once")
+	})
+}
+
+// Scenario (issue #2973, #1232): an unsigned delivery leaves nothing, and a signed comment from a refused sender
+// leaves no row in github_deliveries.
+func TestDeliveryUnsignedAndRefusedSenderLeaveNoTrace(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	gh := githubapptest.New(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newBusyWorld(t, path, gh, nil)
+
+		body := w.commentPayload(9005, "@"+githubapptest.Slug+" forged", time.Now().Add(time.Second))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, githubapp.EventsPath, bytes.NewReader(body))
+		req.Header.Set(githubapp.EventHeader, "issue_comment")
+		req.Header.Set(githubapp.DeliveryHeader, "del-unsigned")
+		req.Header.Set(githubapp.SignatureHeader, githubapp.Sign(body, "wrong-secret"))
+
+		rec := httptest.NewRecorder()
+		w.app.ServeEvents(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+		seen, err := w.svc.GitHub().HasDelivery(t.Context(), "del-unsigned")
+		require.NoError(t, err)
+		assert.False(t, seen)
+		assert.Empty(t, w.inboxCalls())
+		assert.Empty(t, w.routineRuns())
+
+		// Signed comment from a read-only visitor mentioning the App leaves no trace in github_deliveries.
+		refusedBody, err := json.Marshal(map[string]any{
+			"action":       "created",
+			"installation": map[string]any{"id": githubapptest.Installation},
+			"repository":   map[string]any{"full_name": "kl3inIT/hypomnema"},
+			"sender":       map[string]any{"login": "visitor", "id": 601, "type": "User"},
+			"issue":        map[string]any{"number": 1300, "title": "Visitor comment", "pull_request": map[string]any{}},
+			"comment": map[string]any{
+				"id":         9006,
+				"body":       "@" + githubapptest.Slug + " unauthorized words",
+				"html_url":   "https://github.com/kl3inIT/hypomnema/pull/1300#issuecomment-2",
+				"user":       map[string]any{"login": "visitor", "id": 601, "type": "User"},
+				"created_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339),
+			},
+		})
+		require.NoError(t, err)
+
+		rec2 := w.deliverWithContext(t.Context(), "issue_comment", "del-refused", refusedBody)
+		assert.Equal(t, http.StatusAccepted, rec2.Code)
+
+		seen, err = w.svc.GitHub().HasDelivery(t.Context(), "del-refused")
+		require.NoError(t, err)
+		assert.False(t, seen, "refused sender's delivery must leave no trace in github_deliveries")
+		assert.Empty(t, w.inboxCalls())
+	})
+}
+
+// Scenario (issue #2973): Drain stops accepting new deliveries and waits for accepted in-flight deliveries to
+// finish before returning.
+func TestDeliveryDrainFinishesAcceptedDeliveries(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	gh := githubapptest.New(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newBusyWorld(t, path, gh, nil)
+
+		tx, err := sqlite.BeginWrite(t.Context(), w.pool.WriteDB())
+		require.NoError(t, err)
+
+		body := w.commentPayload(9007, "@"+githubapptest.Slug+" finish before stop", time.Now().Add(time.Second))
+		rec := w.deliverWithContext(t.Context(), "issue_comment", "del-drain", body)
+		require.Equal(t, http.StatusAccepted, rec.Code)
+
+		drainDone := make(chan error, 1)
+		go func() {
+			drainCtx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			drainDone <- w.app.Drain(drainCtx)
+		}()
+
+		synctest.Wait()
+
+		select {
+		case err := <-drainDone:
+			t.Fatalf("Drain returned before in-flight delivery finished: %v", err)
+		default:
+		}
+
+		// New deliveries during drain are refused with 503.
+		recDuringDrain := w.deliverWithContext(t.Context(), "issue_comment", "del-after-drain", body)
+		assert.Equal(t, http.StatusServiceUnavailable, recDuringDrain.Code)
+
+		require.NoError(t, tx.Rollback())
+		require.NoError(t, <-drainDone)
+
+		require.Len(t, w.inboxCalls(), 1, "accepted delivery must complete during Drain")
+		require.Len(t, w.routineRuns(), 1, "accepted delivery's routine must complete during Drain")
+
+		seen, err := w.svc.GitHub().HasDelivery(t.Context(), "del-drain")
+		require.NoError(t, err)
+		assert.True(t, seen)
 	})
 }

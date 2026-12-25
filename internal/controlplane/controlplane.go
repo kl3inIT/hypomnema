@@ -720,6 +720,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	serveErr := platform.Serve(ctx, ln, mux, logger)
 
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	if err := app.Drain(drainCtx); err != nil {
+		logger.WarnContext(ctx, "draining in-flight GitHub deliveries",
+			slog.String("event", "githubapp.drain_failed"), slog.String("error", err.Error()))
+	}
+
+	cancelDrain()
+
 	stopShareViews()
 	bg.Stop()
 

@@ -89,6 +89,17 @@ func (q *Queries) GitHubAppInstallationOf(ctx context.Context, repository string
 	return i, err
 }
 
+const hasGitHubDelivery = `-- name: HasGitHubDelivery :one
+SELECT EXISTS(SELECT 1 FROM github_deliveries WHERE id = ?1)
+`
+
+func (q *Queries) HasGitHubDelivery(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasGitHubDelivery, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const latestGitHubDelivery = `-- name: LatestGitHubDelivery :one
 SELECT id, event, action, repository, received_at FROM github_deliveries
 ORDER BY received_at DESC, id DESC LIMIT 1
