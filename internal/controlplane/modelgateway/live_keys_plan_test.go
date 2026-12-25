@@ -40,3 +40,22 @@ func TestDispatchesWithKeysReadTheLiveKeysAlone(t *testing.T) {
 	assert.Contains(t, plan, "USING INDEX gateway_keys_live_dispatch", plan)
 	assert.NotContains(t, plan, "TEMP B-TREE")
 }
+
+// Scenario: issue #2929 with #2921. Every model request reads its key: with the Dispatch's end in the same statement,
+// both rows are found by their indexes.
+func TestAKeyIsReadByItsIndexes(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	r := &lastQuery{DB: db}
+	_, _ = store.New(r).GetGatewayKeyByHash(t.Context(), "hash")
+
+	plan := queryPlan(t, db, r)
+	t.Log(plan)
+	assert.Contains(t, plan, "SEARCH gateway_keys USING INDEX")
+	assert.Contains(t, plan, "SEARCH d USING INDEX sqlite_autoindex_dispatches_1 (id=?)")
+	assert.NotContains(t, plan, "SCAN")
+}
