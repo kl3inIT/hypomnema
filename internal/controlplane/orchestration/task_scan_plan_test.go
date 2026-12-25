@@ -93,7 +93,15 @@ func TestUnfinishedTaskPushingToDoesNotScanTheTasks(t *testing.T) {
 	assert.NotContains(t, plan, "SCAN t", plan)
 }
 
-func TestListGatewayTasksHeldDoesNotScanTheTasks(t *testing.T) {
+// assertReadyTasksOnly checks that a plan walks only the partial index of the ready Tasks: that good plan says SCAN.
+func assertReadyTasksOnly(t *testing.T, plan string) {
+	t.Helper()
+
+	assert.Contains(t, plan, "t USING INDEX tasks_ready", plan)
+	assert.Equal(t, strings.Count(plan, "SCAN t"), strings.Count(plan, "SCAN t USING INDEX tasks_ready"), plan)
+}
+
+func TestGatewayTaskReadsDoNotScanTheTasks(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -136,7 +144,7 @@ func TestListGatewayTasksHeldDoesNotScanTheTasks(t *testing.T) {
 	held("tsk_pending", "pending", nil, now+1)
 
 	task("tsk_settled_late", "ready", nil)
-	dispatch("dsp_late", "tsk_settled_late", "gateway", "rate_limited", now+1, before, 1)
+	dispatch("dsp_tsk_settled_late", "tsk_settled_late", "gateway", "rate_limited", now+1, before, 1)
 	task("tsk_other_account", "ready", nil)
 	dispatch("dsp_account", "tsk_other_account", "acc", "rate_limited", now+1, before-1, 1)
 	task("tsk_other_failure", "ready", nil)
@@ -171,8 +179,22 @@ func TestListGatewayTasksHeldDoesNotScanTheTasks(t *testing.T) {
 	_, err = store.New(rec).ListGatewayTasksHeld(ctx, params)
 	require.NoError(t, err)
 
-	plan := queryPlan(ctx, t, db, rec.query, rec.args...)
-	// The good plan says SCAN, over the partial index of the ready Tasks alone.
-	assert.Contains(t, plan, "t USING INDEX tasks_ready", plan)
-	assert.Equal(t, strings.Count(plan, "SCAN t"), strings.Count(plan, "SCAN t USING INDEX tasks_ready"), plan)
+	assertReadyTasksOnly(t, queryPlan(ctx, t, db, rec.query, rec.args...))
+
+	// The wait that EndUsageCooldown ends is the one that resets at the time given.
+	waiting, err := store.New(rec).ListGatewayTasksWaitingUntil(ctx, store.ListGatewayTasksWaitingUntilParams{
+		AccountRef: "gateway", ResetsAt: sql.NullInt64{Int64: now + 1, Valid: true},
+	})
+	require.NoError(t, err)
+
+	got = nil
+	for _, w := range waiting {
+		got = append(got, w.TaskID)
+		assert.Equal(t, "dsp_"+w.TaskID, w.DispatchID)
+	}
+
+	// Unlike a held Task's, the time the Dispatch settled does not count.
+	assert.Equal(t, []string{"tsk_resets_after", "tsk_resets_after_only", "tsk_settled_late"}, got)
+
+	assertReadyTasksOnly(t, queryPlan(ctx, t, db, rec.query, rec.args...))
 }
