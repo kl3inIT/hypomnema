@@ -672,6 +672,126 @@ test("quiet wake-ups fold into one line that opens to their cards", async ({ pag
   await shot(page, "chat-quiet-beside-reply")
 })
 
+// Scenario: the newest 50 rows open on a quiet reply with a thought, whose wake-up is on the page before, above the
+// turn the Bot is on (review of #2952). The owner opens that line from the keyboard; the turn ends quiet and joins it,
+// then the older page brings the wake-up. The line they are on stays the same button, open and with focus.
+test("an open quiet line keeps focus as a live turn and an older page join it", async ({
+  page,
+}) => {
+  const second = (n: number) => new Date(Date.UTC(2026, 10, 9, 10, 0, n)).toISOString()
+  const row = (seq: number, m: object) =>
+    message(seq, { created_at: second(seq), delivered_at: second(seq), ...m })
+  const wake = (seq: number) =>
+    row(seq, {
+      role: "system",
+      kind: "wake",
+      wake: { run_id: run.id, event: "task.status", task_id: "tsk_1", status: "succeeded" },
+    })
+  const older = [
+    row(1, { role: "owner", text: "add a /health page" }),
+    wake(2),
+    row(3, {
+      role: "coordinator",
+      parts: [{ type: "thinking", text: "Nothing for the owner." }, { type: "text" }],
+    }),
+    wake(4),
+    ...Array.from({ length: 48 }, (_, i) =>
+      row(i + 5, {
+        role: "tool",
+        parts: [
+          { type: "tool_result", id: `t${i}`, name: "bash", args: { command: `make step${i}` } },
+        ],
+      }),
+    ),
+  ]
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, older)
+  // The older page waits until the test lets it through.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/messages\?.*before=3(&|$)/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await open(page)
+  await write(page, state(true))
+
+  const log = page.getByRole("log")
+  const line = log.getByRole("button", { name: /^(Nothing to report|\d worker updates?)$/ })
+  await expect(line).toHaveText("Nothing to report")
+  await line.focus()
+  await page.keyboard.press("Enter")
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  const button = await line.elementHandle()
+  const same = () => line.evaluate((el, was) => el === was, button)
+
+  const end = row(53, { role: "coordinator", parts: [{ type: "text" }] })
+  older.push(end)
+  await write(page, kept(53, end) + state(false))
+  await expect(line).toHaveText("1 worker update")
+  await expect(line).toBeFocused()
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  expect(await same()).toBe(true)
+
+  // The turn's work, opened, is longer than the screen, so scrolling up brings the older page.
+  await log.getByRole("button", { name: "Ran 48 tools" }).click()
+  await line.focus()
+  await log.hover()
+  await page.mouse.wheel(0, -1_000_000)
+  release()
+  await expect(line).toHaveText("2 worker updates")
+  await expect(line).toBeFocused()
+  await expect(line).toHaveAttribute("aria-expanded", "true")
+  expect(await same()).toBe(true)
+})
+
+// Scenario: the newest page cuts a long turn of tools whose group the owner opened (review of #2952). The older page
+// adds tools at its start: the group stays open, and the calls they were reading stay where they were.
+test("an open group of work stays open and in place when an older page adds to it", async ({
+  page,
+}) => {
+  const older = [
+    message(1, { role: "owner", text: "build it" }),
+    ...Array.from({ length: 80 }, (_, i) =>
+      message(i + 2, {
+        role: "tool",
+        parts: [
+          { type: "tool_result", id: `t${i}`, name: "bash", args: { command: `make step${i}` } },
+        ],
+      }),
+    ),
+    message(82, { role: "coordinator", text: "Built." }),
+  ]
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, older)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/messages\?.*before=33(&|$)/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await open(page)
+  await write(page, state(false))
+
+  const log = page.getByRole("log")
+  const group = log.getByRole("button", { name: /^Ran \d+ tools$/ })
+  await expect(group).toHaveText("Ran 49 tools")
+  await group.click()
+  const step = log.getByText("step40", { exact: false })
+  await expect(step).toBeVisible()
+  await log.hover()
+  await page.mouse.wheel(0, -1_000_000)
+  const settled = async () => Math.round((await step.boundingBox())!.y)
+  await expect.poll(settled).toBeGreaterThan(0)
+  await expect(log.getByRole("button", { name: "Load earlier messages" })).toBeDisabled()
+  const before = await settled()
+
+  release()
+  await expect(group).toHaveText("Ran 80 tools")
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(log.getByText("step0", { exact: false })).toBeAttached()
+  await expect.poll(settled).toBeGreaterThan(before - 60)
+  expect(await settled()).toBeLessThan(before + 60)
+})
+
 // The Task the owner saw end with an empty "done:" (issue #2631): a spec that opens with a markdown heading, a long
 // result with markdown in it, and a merged pull request.
 const reported = {

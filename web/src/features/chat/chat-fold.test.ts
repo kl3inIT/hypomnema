@@ -7,6 +7,8 @@ import {
   chatItems,
   chatReducer,
   emptyChat,
+  keepKeys,
+  noKeys,
   unread,
   type ChatItem,
   type ChatView,
@@ -214,14 +216,24 @@ describe("wake-ups and quiet turns", () => {
     expect(drawn(view)).toEqual([{ 1: ["wake"] }])
   })
 
-  const keys = (view: ChatView) =>
-    chatItems(view).flatMap((i) => (i.kind === "quiet" ? [i.key] : []))
+  // The keys of the lines as one page draws them, each time after what it drew before.
+  const page = () => {
+    let was = noKeys
+
+    return (view: ChatView) => {
+      const { items, keys } = keepKeys(chatItems(view), was)
+      was = keys
+
+      return items.flatMap((i) => (i.kind === "quiet" ? [i.key] : []))
+    }
+  }
 
   test("a stretch cut by the page of history joins once the older page is read", () => {
     const oldest = [wake(), tool()]
     // The older page ends with the tool call of the newer page's first turn, so the two work groups join too.
     const older = [quiet(), wake(), tool()]
     const newer = [tool(), quiet(), wake(), quiet()]
+    const keys = page()
     let view = history(newer, true)
     const [key] = keys(view)
 
@@ -243,6 +255,7 @@ describe("wake-ups and quiet turns", () => {
   test("a stretch keeps its key when a page older than the one that showed it joins", () => {
     const oldest = [wake(), quiet()]
     const older = [wake(), quiet(), row({ role: "owner", text: "thanks" })]
+    const keys = page()
     let view = history([row({ role: "owner", text: "bye" })], true)
     view = chatReducer(view, { type: "history", messages: older, earlier: true })
     const [key] = keys(view)
@@ -257,6 +270,7 @@ describe("wake-ups and quiet turns", () => {
     "a stretch keeps its key when an older $event card splits off what was before it",
     (event) => {
       const older = [wake(event)]
+      const keys = page()
       let view = history([quiet(), wake(), quiet()], true)
       const [key] = keys(view)
 
@@ -269,6 +283,7 @@ describe("wake-ups and quiet turns", () => {
 
   test("a line a live turn filled keeps its key when an older card splits off what was before it", () => {
     const older = [wake({ event: "escalation" })]
+    const keys = page()
     let view = history([quiet()], true)
     view = chatReducer(view, { type: "message", message: wake() })
     view = chatReducer(view, { type: "message", message: quiet() })
@@ -282,6 +297,7 @@ describe("wake-ups and quiet turns", () => {
 
   test("a line first drawn when its wake-up was read keeps its key when a live turn joins it", () => {
     const older = [wake()]
+    const keys = page()
     let view = history([quiet()], true)
     view = chatReducer(view, { type: "history", messages: older, earlier: false })
     const [key] = keys(view)
@@ -308,5 +324,41 @@ describe("wake-ups and quiet turns", () => {
     const view = history([row({ role: "owner", text: "thanks" }), quiet()])
 
     expect(drawn(view)).toEqual(["owner", { 0: [] }])
+  })
+
+  // Kept while the Bot answers the owner, the second wake-up is given to it after that answer (review of #2952).
+  test("a wake-up whose turn ended past the owner's message is a card where it stands", () => {
+    const first = wake()
+    const second = wake({}, 3)
+    const view = history([
+      first,
+      second,
+      quiet(),
+      row({ role: "owner", text: "how is it going?" }),
+      spoke(),
+      quiet(),
+    ])
+
+    expect(drawn(view)).toEqual([{ 1: ["wake"] }, "wake", "owner", "reply", { 0: [] }])
+  })
+
+  test("a wake-up whose turn ended in the next stretch is not counted in this one", () => {
+    const escalated = [wake(), wake({}, 5), quiet(), wake({ event: "escalation" }), quiet()]
+    const view = history([...escalated, tool(), quiet()])
+
+    expect(drawn(view)).toEqual([{ 1: ["wake"] }, "wake", "wake", { 0: ["activity"] }])
+  })
+
+  test("a quiet reply that was drawn stays when an older page brings a wake-up that waits", () => {
+    const older = [pending()]
+    const newest = [row({ role: "owner", text: "thanks" })]
+    let view = history(newest, true)
+    view = chatReducer(view, { type: "message", message: tool() })
+    view = chatReducer(view, { type: "message", message: quiet() })
+    const before = drawn(view)
+
+    view = chatReducer(view, { type: "history", messages: older, earlier: false })
+
+    expect(drawn(view)).toEqual(["wake", ...before])
   })
 })
