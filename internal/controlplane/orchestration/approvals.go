@@ -168,6 +168,11 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 			return err
 		}
 
+		// From here on a request of this worker is pending or approved, whether the Approval is new or shared.
+		if n.DispatchID != "" {
+			withdrawn = s.silent.withdraw(n.DispatchID)
+		}
+
 		same, err := q.ListApprovalsByMatch(ctx, store.ListApprovalsByMatchParams{
 			MatchHash: n.MatchHash, Integration: n.Integration, Label: n.Label, Action: n.Action,
 		})
@@ -191,20 +196,24 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 				}
 
 				if used == 1 {
+					if err := shareApproval(ctx, q, row, taskID); err != nil {
+						return err
+					}
+
 					granted = true
 					approval, err = approvalFromRow(row)
 
 					return err
 				}
 			case row.Status == string(ApprovalPending):
+				if err := shareApproval(ctx, q, row, taskID); err != nil {
+					return err
+				}
+
 				approval, err = approvalFromRow(row)
 
 				return err
 			}
-		}
-
-		if n.DispatchID != "" {
-			withdrawn = s.silent.withdraw(n.DispatchID)
 		}
 
 		id := s.newID("apr")
@@ -251,6 +260,19 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 	}
 
 	return approval, granted, nil
+}
+
+// shareApproval records that a Task asked for the request of an Approval that names another Task of its Run.
+func shareApproval(ctx context.Context, q *store.Queries, row store.Approval, taskID string) error {
+	if taskID == "" || row.TaskID.String == taskID {
+		return nil
+	}
+
+	if err := q.ShareApproval(ctx, store.ShareApprovalParams{ApprovalID: row.ID, TaskID: taskID}); err != nil {
+		return fmt.Errorf("sharing approval %s with task %s: %w", row.ID, taskID, err)
+	}
+
+	return nil
 }
 
 // resumeRunOf lets a Routine's run go on once nothing it asked is open.

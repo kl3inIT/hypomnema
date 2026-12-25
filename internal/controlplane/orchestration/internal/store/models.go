@@ -181,6 +181,11 @@ type Approval struct {
 	AttemptID    sql.NullString
 }
 
+type ApprovalTask struct {
+	TaskID     string
+	ApprovalID string
+}
+
 type Artifact struct {
 	ID         string
 	ChatID     string

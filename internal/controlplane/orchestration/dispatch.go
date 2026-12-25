@@ -1432,6 +1432,15 @@ func silencesUsed(ctx context.Context, q *store.Queries, now int64, taskID strin
 		return false, nil
 	}
 
+	// The Task ends here, before attemptsUsed and countFailure count this ending as they do any other.
+	if _, err := q.RecordTaskAttempt(ctx, taskID); err != nil {
+		return false, fmt.Errorf("counting an attempt of %s: %w", taskID, err)
+	}
+
+	if _, err := q.RecordTaskFailure(ctx, store.RecordTaskFailureParams{Now: now, ID: taskID}); err != nil {
+		return false, fmt.Errorf("counting a failure of %s: %w", taskID, err)
+	}
+
 	return true, failTask(ctx, q, now, taskID, "two attempts ended after node silence")
 }
 

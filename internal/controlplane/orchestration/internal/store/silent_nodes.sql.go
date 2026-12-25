@@ -15,7 +15,8 @@ const nodesHandedOverFrom = `-- name: NodesHandedOverFrom :many
 SELECT d.task_id, d.node_id FROM dispatches d
 WHERE d.failure_class = 'lost' AND json_extract(d.result, '$.summary') = CAST(?1 AS TEXT)
   AND NOT EXISTS (SELECT 1 FROM dispatches s
-                  WHERE s.task_id = d.task_id AND s.node_id <> d.node_id AND s.started_at >= d.settled_at)
+                  WHERE s.task_id = d.task_id AND s.node_id <> d.node_id AND s.rowid > d.rowid
+                    AND s.started_at IS NOT NULL)
   AND d.task_id IN (/*SLICE:task_ids*/?)
 `
 
@@ -30,7 +31,8 @@ type NodesHandedOverFromRow struct {
 }
 
 // The nodes each Task was handed over from (@handed_over is such an ending's summary) with no Dispatch of it started
-// on another node since (issue #2929). @handed_over comes before the slice, as in NodesToAvoidForTasks.
+// on another node since (issue #2929). Since is by the order of creation, which a step of the wall clock does not
+// change: a Task has one unsettled Dispatch at a time. @handed_over comes before the slice, as in NodesToAvoidForTasks.
 func (q *Queries) NodesHandedOverFrom(ctx context.Context, arg NodesHandedOverFromParams) ([]NodesHandedOverFromRow, error) {
 	query := nodesHandedOverFrom
 	var queryParams []interface{}
@@ -117,6 +119,9 @@ SELECT d.id, d.epoch, d.status, d.node_id, c.account_ref, tasks.id, tasks.run_id
            SELECT 1 FROM approvals a WHERE a.run_id = runs.id
              AND ((a.task_id = tasks.id AND a.status IN ('pending', 'approved'))
                   OR (a.status = 'approved' AND a.scope = 'session'))
+       ) OR EXISTS (
+           SELECT 1 FROM approval_tasks t JOIN approvals a ON a.id = t.approval_id
+           WHERE t.task_id = tasks.id AND a.status IN ('pending', 'approved')
        ) AS INTEGER) AS requested
 FROM dispatches d
 JOIN conversations c ON c.id = d.conversation_id
@@ -143,8 +148,8 @@ type UnsettledWorkRow struct {
 }
 
 // The unsettled Dispatches of a node, ” for every node, with what decides whether their work may leave it (issue
-// #2929). requested: a request to a service is pending or approved for the Task, or one is approved for the rest of
-// its Run; an approval's Run is its Task's.
+// #2929). requested: a request to a service is pending or approved for the Task, its own or one it shares with another
+// Task of its Run (approval_tasks), or one is approved for the rest of its Run; an approval's Run is its Task's.
 func (q *Queries) UnsettledWork(ctx context.Context, arg UnsettledWorkParams) ([]UnsettledWorkRow, error) {
 	query := unsettledWork
 	var queryParams []interface{}

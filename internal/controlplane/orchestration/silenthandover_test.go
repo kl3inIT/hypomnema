@@ -1101,7 +1101,7 @@ func TestTheHandoversReadsUseTheirIndexes(t *testing.T) {
 
 			return err
 		}, uses: []string{"SEARCH d USING INDEX dispatches_status", "SEARCH a USING INDEX approvals_run (run_id=?)",
-			"SEARCH t USING PRIMARY KEY (approval_id=? AND task_id=?)"}},
+			"SEARCH t USING PRIMARY KEY (task_id=?)"}},
 		"NodesWithWork": {read: func(q *store.Queries) error {
 			_, err := q.NodesWithWork(ctx, activeDispatchStatuses())
 

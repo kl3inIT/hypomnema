@@ -1581,8 +1581,8 @@ func wakeText(e store.Event) string {
 	return ""
 }
 
-// silentHandoverWakeText says which Tasks left a silent node, and which wait for it and why (issue #2929). It never
-// says that a worker stopped: nobody knows.
+// silentHandoverWakeText says which Tasks leave a silent node, and which wait for it and why (issue #2929). It
+// never says that a worker stopped, which nobody knows, nor that a replacement started: none is placed yet.
 func silentHandoverWakeText(e store.Event) string {
 	var p struct {
 		Node       string       `json:"node"`
@@ -1597,8 +1597,9 @@ func silentHandoverWakeText(e store.Event) string {
 		ids = append(ids, t.TaskID)
 	}
 
-	text := fmt.Sprintf("Node %s is silent since %s. Its work is handed over to another node: %s. That the old workers "+
-		"stopped is not confirmed.", p.Node, p.Since, strings.Join(ids, ", "))
+	text := fmt.Sprintf("Node %s is silent since %s. The old attempt of each of these tasks ended, and the task waits "+
+		"for a place on another node: %s. That the old workers stopped is not confirmed.",
+		p.Node, p.Since, strings.Join(ids, ", "))
 	for _, t := range p.Waiting {
 		text += fmt.Sprintf(" Task %s waits for the node: %s.", t.TaskID, t.Why)
 	}

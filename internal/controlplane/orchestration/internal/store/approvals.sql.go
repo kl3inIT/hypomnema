@@ -451,6 +451,22 @@ func (q *Queries) OpenQuestionOfDispatch(ctx context.Context, dispatchID string)
 	return id, err
 }
 
+const shareApproval = `-- name: ShareApproval :exec
+INSERT INTO approval_tasks (task_id, approval_id) VALUES (?1, ?2)
+ON CONFLICT (task_id, approval_id) DO NOTHING
+`
+
+type ShareApprovalParams struct {
+	TaskID     string
+	ApprovalID string
+}
+
+// Another Task of the Run asked for the request of an Approval (issue #2929).
+func (q *Queries) ShareApproval(ctx context.Context, arg ShareApprovalParams) error {
+	_, err := q.db.ExecContext(ctx, shareApproval, arg.TaskID, arg.ApprovalID)
+	return err
+}
+
 const upsertActionPolicy = `-- name: UpsertActionPolicy :exec
 INSERT INTO action_policies (integration, label, action, policy, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5)
