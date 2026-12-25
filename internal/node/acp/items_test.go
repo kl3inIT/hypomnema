@@ -341,10 +341,10 @@ func TestAJournalIsForwardedAcrossARestart(t *testing.T) {
 
 // Scenario: a real omp 18.18.6 turn (testdata/omp-18.18.6-wait-timeout.jsonl, 2026-12-25) where `sleep 30` is
 // auto-backgrounded and the model then calls `wait` with no input ({}). The wait call is open while the backgrounded
-// bash call times out and reports its failed result: that result must wait behind the open call, be sent once, and
-// not be repeated on every acknowledgement while the wait call is open. The bash call's two results (the backgrounded
+// bash call times out and reports its failed result: that result is sent once,
+// at once, and is not repeated on every acknowledgement or after a restart while the wait call is open. The bash call's two results (the backgrounded
 // completed result and the later timed out failed result) both stay.
-func TestAnOmpWaitCallHoldsTheFailedResultBehindIt(t *testing.T) {
+func TestAnOmpWaitCallDoesNotRepeatTheResultsBehindIt(t *testing.T) {
 	t.Parallel()
 
 	raw, err := os.ReadFile(filepath.Join("testdata", "omp-18.18.6-wait-timeout.jsonl"))
@@ -402,7 +402,7 @@ func TestAnOmpWaitCallHoldsTheFailedResultBehindIt(t *testing.T) {
 	f.Step(t.Context())
 
 	got := p.items()
-	require.Len(t, got, 2, "the bash call and its backgrounded result; the failed result waits behind the open wait call")
+	require.Len(t, got, 3, "the bash call and both its results; the wait call's input may still come")
 	assert.Equal(t, nodeproto.Item{
 		Kind: nodeproto.ItemToolCall, Seq: 1, CallID: "call_repro_bash", Tool: "bash",
 		Input: json.RawMessage(`{"command":"sleep 30","timeout":12}`),
@@ -411,14 +411,14 @@ func TestAnOmpWaitCallHoldsTheFailedResultBehindIt(t *testing.T) {
 	assert.Equal(t, "call_repro_bash", got[1].CallID)
 	assert.False(t, got[1].Failed, "the backgrounded result is not a failure")
 
-	f.ItemsAcked(nodeproto.ItemsAck{DispatchID: "dsp_1", Seq: 2, Status: nodeproto.AckCommitted})
+	f.ItemsAcked(nodeproto.ItemsAck{DispatchID: "dsp_1", Seq: 3, Status: nodeproto.AckCommitted})
 	f.Step(t.Context())
 	f.Step(t.Context())
-	assert.Len(t, p.items(), 2, "the failed result is not re-sent while the wait call is open")
+	assert.Len(t, p.items(), 3, "the failed result is not re-sent while the wait call is open")
 
 	f = forwarder()
 	f.Step(t.Context())
-	assert.Len(t, p.items(), 2, "a restart neither sends the result nor loses the open wait call")
+	assert.Len(t, p.items(), 3, "a restart neither repeats the result nor loses the open wait call")
 
 	write(lines[split+1:]...)
 	f.Step(t.Context())

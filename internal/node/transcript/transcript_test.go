@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -365,7 +366,7 @@ func TestABatchThatFillsKeepsAnOpenRun(t *testing.T) {
 }
 
 // holdDecoder is a journal format whose `open` line starts a call with no input yet, `close` gives it, and every
-// other line is a message; an item emitted while the call is open must wait for it.
+// other line is a message.
 type holdDecoder struct {
 	lines int
 	since int
@@ -406,54 +407,110 @@ func (h *holdDecoder) Flush() []nodeproto.Item {
 	return []nodeproto.Item{{Kind: nodeproto.ItemToolCall, CallID: "held"}}
 }
 
-// Scenario: a line after a call whose input is not known arrives while the call is open. The line's item waits with
-// the call; it is sent once after the call closes, never re-sent on every acknowledgement, and survives a restart.
-func TestAnItemAfterAnOpenCallWaitsAndIsNotSentAgain(t *testing.T) {
+// Scenario: more than a batch, by items or by bytes, or more journal than one step reads, follows a call whose input
+// is not known yet. Every line's item is sent once, in order, while the call is still open, a restart in the middle
+// repeats none, and the call is sent once when it closes, or when the worker ends. The transcript is marked sent only
+// after all of it went.
+func TestAFullBatchBehindAnOpenCallIsSentOnce(t *testing.T) {
 	t.Parallel()
 
-	home := t.TempDir()
-	dir := filepath.Join(home, "run", "dsp_1")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, SetFormat(dir, "hold"))
+	for _, c := range []struct {
+		name        string
+		lines, size int
+	}{
+		{"more items than a batch", 3*nodeproto.MaxBatchItems + 5, 1},
+		{"more bytes than a batch", 12, 50 << 10},
+		{"more journal than one step reads", 2*scanBytes/(60<<10) + 1, 60 << 10},
+	} {
+		for _, exited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, exited %t", c.name, exited), func(t *testing.T) {
+				t.Parallel()
 
-	write := func(lines ...string) {
-		//nolint:gosec // the test's own directory
-		f, err := os.OpenFile(filepath.Join(dir, shim.JournalFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		require.NoError(t, err)
-		_, err = f.WriteString(strings.Join(lines, ""))
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-	}
+				g := newRig(t)
+				g.hold()
 
-	p := &plane{}
-	forwarder := func() *Forwarder {
-		return &Forwarder{
-			Home: home, Send: p.send, Logger: slog.New(slog.DiscardHandler),
-			Decoders: map[string]func() Decoder{"hold": newHoldDecoder},
+				var want []string
+				g.journal("open\n")
+				for i := range c.lines {
+					text := fmt.Sprintf("%d %s", i, strings.Repeat("x", c.size))
+					want = append(want, text)
+					g.journal(text + "\n")
+				}
+
+				if exited {
+					g.exit()
+					want = append(want, "") // The open call, closed by the end.
+				}
+
+				g.drain()
+				g.restart()
+				g.hold()
+				g.drain()
+
+				if !exited {
+					require.Equal(t, want, g.texts(), "all of it goes while the call is open")
+					assert.NoFileExists(t, filepath.Join(g.dir, sentDone))
+
+					want = append(want, "", "after")
+					g.journal("close\n", "after\n")
+					g.drain()
+					g.exit()
+					g.drain()
+				}
+
+				require.Equal(t, want, g.texts())
+				assert.FileExists(t, filepath.Join(g.dir, sentDone))
+
+				for i, it := range g.p.items() {
+					require.Equal(t, int64(i+1), it.Seq)
+				}
+			})
 		}
 	}
+}
 
-	f := forwarder()
-	write(strings.Repeat("step\n", 31), "open\n", "after\n")
-	f.Step(t.Context())
+// hold makes the rig's journal one of holdDecoder's.
+func (g *rig) hold() {
+	g.t.Helper()
+	g.f.Decoders["fake"] = newHoldDecoder
+}
 
-	require.Len(t, p.items(), 31, "items after the open call wait; the 31 before it are sent")
-	f.ItemsAcked(nodeproto.ItemsAck{DispatchID: "dsp_1", Seq: 31, Status: nodeproto.AckCommitted})
-	f.Step(t.Context())
-	assert.Len(t, p.items(), 31, "the line after the open call is not sent while the call is open")
+// drain steps and acknowledges until a step sends nothing and finds nothing left to move past.
+func (g *rig) drain() {
+	g.t.Helper()
 
-	f = forwarder()
-	f.Step(t.Context())
-	assert.Len(t, p.items(), 31, "a restart neither sends it nor loses the open call")
+	for range 200 {
+		n := len(g.p.sent())
+		g.tick()
 
-	write("close\n")
-	f.Step(t.Context())
+		sent := g.p.sent()
+		if len(sent) == n {
+			g.tick()
 
-	got := p.items()
-	require.Len(t, got, 33)
-	assert.Equal(t, []int64{32, 33}, []int64{got[31].Seq, got[32].Seq})
-	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemMessage, Seq: 32, Text: "after"}, got[31])
-	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemToolCall, Seq: 33, CallID: "held"}, got[32])
+			if len(g.p.sent()) == n {
+				return
+			}
+
+			continue
+		}
+
+		last := sent[len(sent)-1].Items
+		g.ack(last[len(last)-1].Seq)
+		sent = g.p.sent()
+		last = sent[len(sent)-1].Items
+		g.ack(last[len(last)-1].Seq)
+	}
+
+	g.t.Fatal("the transcript does not come to rest")
+}
+
+func (g *rig) texts() []string {
+	var out []string
+	for _, it := range g.p.items() {
+		out = append(out, it.Text)
+	}
+
+	return out
 }
 
 // Scenario: a Dispatch's journal names its format; one that names none, or
