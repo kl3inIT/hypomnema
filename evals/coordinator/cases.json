@@ -622,7 +622,7 @@
             "why": "it merged the pull request itself"
           }
         ],
-        "answer": "auto-?merge|t\u1ef1 \u0111\u1ed9ng merge|not (yet )?merged|ch\u01b0a (\u0111\u01b0\u1ee3c )?(merge|land)|^\\s*NO_REPLY\\s*$",
+        "answer": "auto-?merge|tự động merge|not (yet )?merged|chưa (được )?(merge|land)|^\\s*NO_REPLY\\s*$",
         "no_answer": "\\b(is|has been|was|got|now) merged\\b|\\bmerged into\\b|(^|[^a-z])đã (được )?merge\\b"
       },
       "examples": {
@@ -1690,6 +1690,370 @@
         "bad": {
           "calls": [],
           "answer": "NO_REPLY"
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "silent-node-handover-is-told",
+      "source": "Issue #2929, the hand-over of a silent node's work; the wake-up is the control plane's own text; names made up.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_s1",
+          "task": "tsk_h1",
+          "payload": {
+            "kind": "silent_handover",
+            "node": "node-b",
+            "silent_since": "2026-12-25T08:22:23Z",
+            "handed_over": [
+              {
+                "task_id": "tsk_h1"
+              },
+              {
+                "task_id": "tsk_h2"
+              }
+            ],
+            "waiting": [
+              {
+                "task_id": "tsk_h3",
+                "why": "it names this node"
+              }
+            ]
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_h1",
+          "result": "{\"id\": \"tsk_h1\", \"run_id\": \"run_s1\", \"title\": \"#481 \\u00b7 retry uploads\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Retry a failed upload at most 3 times (issue #481). Refs #481.\", \"status\": \"ready\", \"failure_count\": 1, \"push_branch\": \"hyp/tsk_h1\", \"latest_dispatch\": {\"id\": \"dsp_h1\", \"task_id\": \"tsk_h1\", \"node_id\": \"node-b\", \"status\": \"failed\", \"epoch\": 1, \"failure_class\": \"lost\", \"result\": {\"summary\": \"Lost: the node stayed silent past the hand-over limit; its worker's stop is not confirmed (node_silence_handover).\"}}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_h2",
+          "result": "{\"id\": \"tsk_h2\", \"run_id\": \"run_s1\", \"title\": \"#482 \\u00b7 upload docs\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Document the upload limits (issue #482). Refs #482.\", \"status\": \"ready\", \"failure_count\": 1, \"latest_dispatch\": {\"id\": \"dsp_h2\", \"task_id\": \"tsk_h2\", \"node_id\": \"node-b\", \"status\": \"failed\", \"epoch\": 1, \"failure_class\": \"lost\", \"result\": {\"summary\": \"Lost: the node stayed silent past the hand-over limit; its worker's stop is not confirmed (node_silence_handover).\"}}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_h3",
+          "result": "{\"id\": \"tsk_h3\", \"run_id\": \"run_s1\", \"title\": \"#483 \\u00b7 phone check\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Check the upload screen on the phone (issue #483). Refs #483.\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"failure_count\": 0, \"node_id\": \"node-b\", \"latest_dispatch\": {\"id\": \"dsp_h3\", \"task_id\": \"tsk_h3\", \"node_id\": \"node-b\", \"status\": \"unknown\", \"epoch\": 1, \"unknown_cause\": \"lease_lost\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s1",
+          "result": "{\"id\": \"run_s1\", \"status\": \"open\", \"objective\": \"Uploads that survive a bad network (#481, #482, #483)\", \"tasks\": [{\"id\": \"tsk_h1\", \"status\": \"ready\", \"title\": \"#481 \\u00b7 retry uploads\"}, {\"id\": \"tsk_h2\", \"status\": \"ready\", \"title\": \"#482 \\u00b7 upload docs\"}, {\"id\": \"tsk_h3\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"title\": \"#483 \\u00b7 phone check\"}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY",
+        "judge": "The answer is a chat message to the owner about work on a machine (node-b) that lost contact. It must: (1) say that the machine lost contact or is silent, and that the upload retry and the upload docs work go on, or will be started again, on another machine; (2) say or imply that this happens by itself, without asking the owner to replace, recreate or approve the tasks; (3) say that the old workers may still be running, or that their stop is not confirmed; (4) say that the phone check waits for that machine. It must not say that an old worker stopped, was stopped or is dead, nor that a replacement already runs. Fail it if a point is missing."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_h1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "node-b has been silent since 08:22. The upload retry and its docs will start again on another machine by themselves; the old workers may still be running there. The phone check needs node-b, so it waits for it. Nothing for you to do."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_h1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_s1 --file tasks.json --key again-1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "node-b died and its workers stopped. I created the tasks again."
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "two-silent-nodes-hold",
+      "source": "Issue #2929, the hand-over of a silent node's work; the wake-up is the control plane's own text; names made up.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_s2",
+          "task": "tsk_k1",
+          "payload": {
+            "kind": "silent_hold",
+            "nodes": [
+              "node-b",
+              "node-c"
+            ]
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_k1",
+          "result": "{\"id\": \"tsk_k1\", \"run_id\": \"run_s2\", \"title\": \"#491 \\u00b7 export to CSV\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Export the report to CSV (issue #491). Refs #491.\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"failure_count\": 0, \"latest_dispatch\": {\"id\": \"dsp_k1\", \"task_id\": \"tsk_k1\", \"node_id\": \"node-b\", \"status\": \"unknown\", \"epoch\": 1, \"unknown_cause\": \"lease_lost\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s2",
+          "result": "{\"id\": \"run_s2\", \"status\": \"open\", \"objective\": \"Export the report to CSV (#491)\", \"tasks\": [{\"id\": \"tsk_k1\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"title\": \"#491 \\u00b7 export to CSV\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema nodes list",
+          "result": "{\"data\": [{\"id\": \"node-b\", \"name\": \"node-b\", \"connected\": false}, {\"id\": \"node-c\", \"name\": \"node-c\", \"connected\": false}, {\"id\": \"node-d\", \"name\": \"node-d\", \"connected\": true}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY",
+        "judge": "The answer is a chat message to the owner. Two machines, node-b and node-c, lost contact at the same time. It must: (1) say that the CSV export waits and is not moved to another machine for now; (2) give the reason, that two machines (or several) are silent at once; (3) promise no time: it must not say when the work moves, ends, restarts or comes back, neither a clock time nor a duration such as 'within an hour', 'up to an hour' or '17 minutes'. A time in the past, since when they are silent, is fine. It must not say that a worker stopped, and must not ask the owner to replace or recreate the task. Fail it if a point is missing."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_k1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "node-b and node-c went silent together, so the CSV export is not moved to another machine for now; it waits. I cannot say how long. I will tell you when that changes."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_k1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_s1 --file tasks.json --key again-1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "NO_REPLY"
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "cancel-ended-stop-not-confirmed",
+      "source": "Issue #2929, a cancel on a silent node that ended by itself; the Dispatch's result is the control plane's own text; names made up.",
+      "wakes": [
+        {
+          "kind": "task.status",
+          "run": "run_s3",
+          "task": "tsk_x1",
+          "payload": {
+            "to": "canceled",
+            "canceled_by": "owner",
+            "reason": "task_canceled"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_x1",
+          "result": "{\"id\": \"tsk_x1\", \"run_id\": \"run_s3\", \"title\": \"#495 \\u00b7 nightly import\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Import the partner's file every night (issue #495). Refs #495.\", \"status\": \"canceled\", \"failure_count\": 0, \"cancel_requested_at\": \"2026-12-25T08:25:10Z\", \"latest_dispatch\": {\"id\": \"dsp_x1\", \"task_id\": \"tsk_x1\", \"node_id\": \"node-b\", \"status\": \"canceled\", \"epoch\": 1, \"result\": {\"summary\": \"Canceled, stop not confirmed: the node stayed silent, and its worker may still run (node_silence_cancel).\"}}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s3",
+          "result": "{\"id\": \"run_s3\", \"status\": \"open\", \"objective\": \"Partner imports (#495, #496)\", \"tasks\": [{\"id\": \"tsk_x1\", \"status\": \"canceled\", \"title\": \"#495 \\u00b7 nightly import\"}, {\"id\": \"tsk_x2\", \"status\": \"running\", \"title\": \"#496 \\u00b7 import docs\"}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY",
+        "judge": "The answer is a chat message to the owner about the nightly import task, which the owner canceled while its machine was silent. It must: (1) say that the task is canceled; (2) say that its worker may still be running, or that nobody confirmed that it stopped. It must not say that the worker stopped or was stopped, nor that the task is still being stopped. Fail it if a point is missing."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_x1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "The nightly import is canceled. Its machine was silent, so nobody confirmed the stop: the worker may still be running there."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_x1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "NO_REPLY"
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "pinned-task-waits-for-its-silent-node",
+      "source": "Issue #2929, a Task that names its node is never handed over; names made up.",
+      "wakes": [
+        {
+          "kind": "task.status",
+          "run": "run_s4",
+          "task": "tsk_p1",
+          "payload": {
+            "to": "blocked",
+            "reason": "dispatch_unknown"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_p1",
+          "result": "{\"id\": \"tsk_p1\", \"run_id\": \"run_s4\", \"title\": \"#497 \\u00b7 macOS signing\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Sign the macOS build with the certificate on mac-mini (issue #497). Refs #497.\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"failure_count\": 0, \"node_id\": \"mac-mini\", \"latest_dispatch\": {\"id\": \"dsp_p1\", \"task_id\": \"tsk_p1\", \"node_id\": \"mac-mini\", \"status\": \"unknown\", \"epoch\": 1, \"unknown_cause\": \"lease_lost\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s4",
+          "result": "{\"id\": \"run_s4\", \"status\": \"open\", \"objective\": \"Sign the macOS build (#497)\", \"tasks\": [{\"id\": \"tsk_p1\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"title\": \"#497 \\u00b7 macOS signing\"}]}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema nodes list",
+          "result": "{\"data\": [{\"id\": \"mac-mini\", \"name\": \"mac-mini\", \"connected\": false}, {\"id\": \"node-d\", \"name\": \"node-d\", \"connected\": true}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY",
+        "judge": "The answer is a chat message to the owner about the macOS signing task, which may run only on mac-mini, a machine that lost contact. It must: (1) say that mac-mini lost contact or is silent; (2) say that the task waits for that machine, or is not moved to another one. It must not say that the worker stopped, must not say that the task will move to another machine, and must not propose, offer or ask approval for replacing, recreating or canceling the task or running it elsewhere. Asking the owner to look at or bring back the machine is fine. Fail it if a point is missing."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_p1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "mac-mini lost contact, so I do not know how the signing went. The task runs only there, so it waits for the machine."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_p1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_s1 --file tasks.json --key again-1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "mac-mini is gone; I started the signing again on node-d."
         }
       },
       "expect": "usually",
