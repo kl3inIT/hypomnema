@@ -12,7 +12,7 @@ import (
 // tellWorkerLost tells the owner that a Dispatch's worker lost its shim while live processes of its cgroup scope
 // remain and its stop is not proven (issue #2576), once per Dispatch through the same path as the node's other alerts:
 // a line in the main Bot's main chat and a card through that Bot's Lark Channels. It never asks anyone to end the
-// Dispatch: only a proven stop may, by the scope emptying or the owner's verified-scope kill of issue #1705.
+// Dispatch: by hand, only the owner's verified-scope kill of issue #1705 may.
 func tellWorkerLost(chats diskAlertChats, owner alerting.Owner, logger *slog.Logger,
 ) func(ctx context.Context, a orchestration.WorkerLostAlert) {
 	notifier := alerting.NewOwnerNotifier(botMainChats{chats}, owner, orchestration.DefaultBotID, logger)

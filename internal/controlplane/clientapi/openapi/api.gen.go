@@ -6443,7 +6443,7 @@ type Dispatch struct {
 	// WaitingSince Set while the worker waits for an answer.
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
 
-	// WorkerLost The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status until a proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705), or, with a cancel pending, 17 minutes of its node's silence do, the stop not confirmed (issue #2929).
+	// WorkerLost The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status until a proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705), or its node reconnects without it (a `stopping` one only with a cancel pending), or, with a cancel pending, its node was silent for 17 minutes. The last two confirm no stop (issue #2929).
 	WorkerLost *bool `json:"worker_lost,omitempty"`
 
 	// WorkerLostProcesses The live process count of the worker's verified cgroup scope, from the node's last heartbeat; present with `worker_lost`.

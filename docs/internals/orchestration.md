@@ -62,7 +62,8 @@ worker itself.
   does not resend; it is sent off the heartbeat that found it, queued per node as a node's marks are (#2621), and the
   notice names the verified-scope kill of #1705, the only thing that ends such a worker by hand. Nothing ends, fails
   or retries on it: the reaper's no-progress sweeps leave it out, and the state ends only with the Dispatch's settle
-  (a proven stop, a confirmed end, or a cancel that ended on a silent node with its stop not confirmed,
+  (a proven stop, a confirmed end, a hello of its node that leaves it out, which ends a `stopping` one only under a
+  pending cancel, or a cancel on a node silent for 17 minutes; the last two confirm no stop, `connect.go`,
   `silentcancel.go`, #2929) or its outcome becoming `unknown` (issue #2576, owner 2026-12-11; Kubernetes
   marks the node and keeps the pod's phase, Buildkite names the agent `lost`:
   [research](../research/2026-12-11-lost-worker-state.md)).

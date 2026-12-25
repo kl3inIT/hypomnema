@@ -44,7 +44,8 @@ func (s *Service) dueSilentCancels(ctx context.Context, q *store.Queries) ([]str
 	return due, nil
 }
 
-// reapSilentCancels ends them with the writer, where each node's silence is tested again.
+// reapSilentCancels ends them with the writer. A node may be heard at any time, as hear does not wait for the writer, so
+// its silence is tested again right before each settle.
 func (s *Service) reapSilentCancels(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {
 	due, err := s.dueSilentCancels(ctx, q)
 	if err != nil {
@@ -55,6 +56,10 @@ func (s *Service) reapSilentCancels(ctx context.Context, q *store.Queries, now i
 		d, err := q.GetDispatch(ctx, id)
 		if err != nil {
 			return notFound(err, "dispatch", id)
+		}
+
+		if !s.cancelDeadlinePassed(d.NodeID) {
+			continue
 		}
 
 		if err := s.settleUnconfirmed(ctx, q, now, d, summarySilentCancel); err != nil {

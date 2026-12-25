@@ -57,7 +57,7 @@ const run = {
   updated_at: now,
 }
 
-async function open(page: Page, more: object, latest: object) {
+async function open(page: Page, more: object, latest: object, search = "?task=tsk_1") {
   const shown = { ...task, ...more, latest_dispatch: { ...dispatch, ...latest } }
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
@@ -79,7 +79,7 @@ async function open(page: Page, more: object, latest: object) {
 
     return json({ data: [] })
   })
-  await page.goto("/chats/cht_1?task=tsk_1")
+  await page.goto(`/chats/cht_1${search}`)
 }
 
 test("a cancel that ended on a silent node says its stop was not confirmed", async ({ page }) => {
@@ -94,6 +94,21 @@ test("a cancel that ended on a silent node says its stop was not confirmed", asy
   await shot(page, "canceled-stop-not-confirmed")
 })
 
+test("the row of a canceled Task says its stop was not confirmed", async ({ page }) => {
+  await open(
+    page,
+    { status: "canceled", cancel_requested_at: now },
+    { status: "canceled", settled_at: now, result: { summary, evidence: [] } },
+    "",
+  )
+  const row = page.getByRole("main").getByRole("button", {
+    name: `Open Task ${task.spec}: Canceled. Stop not confirmed`,
+  })
+  await expect(row).toBeVisible()
+  await expect(row.getByText("Stop not confirmed", { exact: true })).toBeVisible()
+  await shot(page, "canceled-row")
+})
+
 test("a lost worker's text says what ends its Dispatch", async ({ page }) => {
   await open(
     page,
@@ -101,6 +116,8 @@ test("a lost worker's text says what ends its Dispatch", async ({ page }) => {
     { status: "stop_unknown", worker_lost: true, worker_lost_processes: 3 },
   )
   const panel = page.getByRole("dialog")
-  await expect(panel.getByText(/once its node has been silent for 17 minutes/)).toBeVisible()
+  await expect(
+    panel.getByText(/once its node has been silent for 17 minutes or reconnects without it/),
+  ).toBeVisible()
   await shot(page, "worker-lost")
 })

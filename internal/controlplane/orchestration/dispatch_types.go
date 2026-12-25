@@ -152,8 +152,8 @@ type Dispatch struct {
 	Activity string
 	// WorkerLost says the node reported that the worker's shim is gone while live processes of its verified scope
 	// remain and its stop is not proven (issue #2576); WorkerLostProcesses is the last heartbeat's live count. It is
-	// a display state beside Status, which stays running, stopping or stop_unknown: nothing ends on it, and only a
-	// proven stop ends the Dispatch (#1705).
+	// a display state beside Status, which stays running, stopping or stop_unknown: nothing ends on it. What ends
+	// the Dispatch: docs/internals/orchestration.md, "A lost worker is shown, never ended".
 	WorkerLost          bool
 	WorkerLostProcesses int
 	// StalledReason says why the control plane stopped the worker, which
