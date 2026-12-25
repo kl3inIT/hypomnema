@@ -73,6 +73,16 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			return err
 		}
 
+		ids := make([]string, len(ready))
+		for i, row := range ready {
+			ids[i] = row.TaskID
+		}
+
+		left, err := nodesHandedOverFrom(ctx, q, ids...)
+		if err != nil {
+			return err
+		}
+
 		queues, err := groupQueues(ctx, q, ready)
 		if err != nil {
 			return err
@@ -82,7 +92,8 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			task := g.tasks[0]
 			g.tasks = g.tasks[1:]
 
-			if err := s.scheduleTask(ctx, q, now, p, task.id, task.run, avoided[task.id], &out); err != nil {
+			if err := s.scheduleTask(ctx, q, now, p, task.id, task.run, avoided[task.id], left[task.id],
+				&out); err != nil {
 				return err
 			}
 		}
@@ -189,6 +200,33 @@ func nodesToAvoid(ctx context.Context, q *store.Queries, now int64, ready []stor
 	return out, nil
 }
 
+// nodesHandedOverFrom is, for each of the Tasks, the nodes its Dispatches were ended early on for their silence, until
+// one of its Dispatches started on another node (issue #2929).
+func nodesHandedOverFrom(ctx context.Context, q *store.Queries, taskIDs ...string,
+) (map[string]map[string]bool, error) {
+	out := map[string]map[string]bool{}
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+
+	rows, err := q.NodesHandedOverFrom(ctx, store.NodesHandedOverFromParams{
+		HandedOver: summarySilentHandover, TaskIds: taskIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the nodes the tasks were handed over from: %w", err)
+	}
+
+	for _, row := range rows {
+		if out[row.TaskID] == nil {
+			out[row.TaskID] = map[string]bool{}
+		}
+
+		out[row.TaskID][row.NodeID] = true
+	}
+
+	return out, nil
+}
+
 // nextQueue is the group whose next Task is tried: of the groups with a Task
 // not yet tried this pass, the one with the lowest used / guarantee, where
 // used counts its unsettled Dispatches with those placed in this pass; equal
@@ -236,10 +274,10 @@ func before(a, b *queue, used map[string]int) bool {
 }
 
 // scheduleTask gives a ready Task a Dispatch, or records why it waits. run is
-// the Task's Run and avoided the nodes it expired or failed to start on lately, as the
-// pass read them.
+// the Task's Run, avoided the nodes it expired or failed to start on lately and left the ones it was handed over from,
+// as the pass read them.
 func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64, p *placement, taskID string,
-	run store.Run, avoided map[string]avoid, out *Scheduled,
+	run store.Run, avoided map[string]avoid, left map[string]bool, out *Scheduled,
 ) error {
 	task, err := q.GetTask(ctx, taskID)
 	if err != nil {
@@ -251,13 +289,14 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		// A Task whose own model or profile cannot be resolved (a model named without its provider, issue #1002, or
 		// one no provider offers now) waits with the reason, and the owner is told; the other Tasks of the pass go
 		// on, as a role entry that is unavailable does.
-		if errors.Is(err, profilestore.ErrRoleEntry) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
+		if unresolvable(err) {
 			return s.wait(ctx, q, now, task, err.Error(), out)
 		}
 		return err
 	}
 
 	host := hostOf(run, task)
+	host.left = left
 	r = p.sized(r, host)
 
 	if len(r.chain) > 0 && !strictRuntime(task) {
@@ -456,7 +495,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	}
 
 	id := s.newID("dsp")
-	if err := s.createDispatch(ctx, q, now, id, task, *spec, p, r); err != nil {
+	if err := s.createDispatch(ctx, q, now, id, task, run, host, *spec, p, r); err != nil {
 		return err
 	}
 
@@ -759,6 +798,11 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 			return nil, down
 		}
 
+		// Only nodes it was handed over from are left: it has no node, whatever those reach (issue #2929).
+		if len(host.left) > 0 && !p.anyTakes(host) {
+			return nil, ReasonNoNode
+		}
+
 		// A Run without a repository has no host to reach: with no node connected, it has no node.
 		if host.host != "" && !p.anyReaches(host) {
 			return nil, ReasonNoNodeReaches + host.host
@@ -824,19 +868,9 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 	}, ""
 }
 
-// runHost is what a Run's work needs of a node: the git host of its
+// hostOf is what a Task's work needs of a node: the git host of its Run's
 // repository, "" for a Run without one, and the tools its Connections are
 // called with.
-func taskHost(ctx context.Context, q *store.Queries, task store.Task) (where, error) {
-	run, err := q.GetRun(ctx, task.RunID)
-	if err != nil {
-		return where{}, notFound(err, "run", task.RunID)
-	}
-
-	return hostOf(run, task), nil
-}
-
-// hostOf is taskHost of a Run already read.
 func hostOf(run store.Run, task store.Task) where {
 	return where{
 		host: run.RepoHost.String, repo: or(task.PushRepo.String, run.Repo.String),

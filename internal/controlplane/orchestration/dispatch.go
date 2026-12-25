@@ -51,7 +51,20 @@ func (s *Service) CreateDispatch(ctx context.Context, taskID string, spec Dispat
 			return err
 		}
 
-		return s.createDispatch(ctx, q, now, id, task, spec, p, r)
+		run, err := q.GetRun(ctx, task.RunID)
+		if err != nil {
+			return notFound(err, "run", task.RunID)
+		}
+
+		left, err := nodesHandedOverFrom(ctx, q, task.ID)
+		if err != nil {
+			return err
+		}
+
+		host := hostOf(run, task)
+		host.left = left[task.ID]
+
+		return s.createDispatch(ctx, q, now, id, task, run, host, spec, p, r)
 	})
 	if err != nil {
 		return Dispatch{}, fmt.Errorf("creating a dispatch: %w", err)
@@ -61,15 +74,11 @@ func (s *Service) CreateDispatch(ctx context.Context, taskID string, spec Dispat
 }
 
 // createDispatch is CreateDispatch inside its transaction, shared with the
-// scheduler. The node and the account must be able to take it now.
+// scheduler. The node and the account must be able to take it now. host is what the Task's work needs of its node.
 func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int64, id string, task store.Task,
-	spec DispatchSpec, p *placement, r resolved,
+	run store.Run, host where, spec DispatchSpec, p *placement, r resolved,
 ) error {
-	run, err := q.GetRun(ctx, task.RunID)
-	if err != nil {
-		return notFound(err, "run", task.RunID)
-	}
-	r = p.sized(r, hostOf(run, task))
+	r = p.sized(r, host)
 	until := p.gatewayCoolingUntil(r)
 
 	switch {
@@ -97,7 +106,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return err
 	}
 
-	conv, node, recovery, req, err := s.conversationFor(ctx, q, now, task.ID, spec, p, r.req, r.model)
+	conv, node, recovery, req, err := s.conversationFor(ctx, q, now, task, spec, p, host.asking(r), r.model)
 	if err != nil {
 		return err
 	}
@@ -208,31 +217,19 @@ func openConversation(ctx context.Context, q *store.Queries, taskID string) (sto
 // conversationFor returns the Conversation a new Dispatch runs in, its node,
 // and whether the worker must be told the previous attempt was interrupted.
 // The node and the account are checked against the placement snapshot.
-func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int64, taskID string,
-	spec DispatchSpec, p *placement, req request, model string,
+func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int64, task store.Task,
+	spec DispatchSpec, p *placement, host where, model string,
 ) (string, string, bool, request, error) {
-	latest, open, err := openConversation(ctx, q, taskID)
+	latest, open, err := openConversation(ctx, q, task.ID)
 	if err != nil {
 		return "", "", false, request{}, err
 	}
 
 	hasLatest := latest.ID != ""
 
-	task, err := q.GetTask(ctx, taskID)
-	if err != nil {
-		return "", "", false, request{}, notFound(err, "task", taskID)
-	}
-
-	host, err := taskHost(ctx, q, task)
-	if err != nil {
-		return "", "", false, request{}, err
-	}
-
-	host.req = req
-
 	if spec.Continue {
 		if !open {
-			return "", "", false, request{}, fmt.Errorf("%w: task %s has no open conversation to continue", ErrConflict, taskID)
+			return "", "", false, request{}, fmt.Errorf("%w: task %s has no open conversation to continue", ErrConflict, task.ID)
 		}
 
 		if spec.NodeID != "" && spec.NodeID != latest.NodeID {
@@ -262,7 +259,11 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 	}
 
 	if host.node != "" && spec.NodeID != host.node {
-		return "", "", false, request{}, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
+		return "", "", false, request{}, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, task.ID, host.node)
+	}
+	if host.left[spec.NodeID] {
+		return "", "", false, request{}, fmt.Errorf("%w: task %s was handed over from node %s, which was silent; it "+
+			"starts on another node first", ErrInvalid, task.ID, spec.NodeID)
 	}
 	if n, ok := p.nodes[spec.NodeID]; ok && !n.chooses(host) {
 		return "", "", false, request{}, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
@@ -293,7 +294,7 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 
 	id := s.newID("cnv")
 	if err := q.InsertConversation(ctx, store.InsertConversationParams{
-		ID: id, TaskID: taskID, NodeID: spec.NodeID, Worktree: spec.Worktree, Runtime: spec.Runtime,
+		ID: id, TaskID: task.ID, NodeID: spec.NodeID, Worktree: spec.Worktree, Runtime: spec.Runtime,
 		AccountRef: spec.AccountRef, Now: now,
 	}); err != nil {
 		return "", "", false, request{}, fmt.Errorf("inserting conversation: %w", err)
@@ -438,6 +439,11 @@ func answeredGateBefore(ctx context.Context, q *store.Queries, taskID string) (s
 // the node when a stop was requested; that first reply acknowledges the stop.
 func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 	var alert WorkerLostAlert
+	// What the beat is told of a silent node is true only now, so it stays out of the receipt (issue #2929).
+	var release string
+	if !s.silent.on {
+		release = s.silent.answer(call.DispatchID, call.Epoch)
+	}
 
 	beat, err := nodeCall(ctx, s, call, "heartbeat", nil,
 		func(q *store.Queries, now int64, d store.Dispatch) (Beat, error) {
@@ -501,6 +507,8 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 				}
 			}
 
+			release = s.silent.answer(d.ID, int(d.Epoch))
+
 			return Beat{
 				LeaseExpiresAt: millis(lease), Answers: answers, Messages: messages,
 				// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
@@ -510,6 +518,8 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 		})
 	if err == nil {
 		s.tellWorkerLost(ctx, alert)
+		s.silent.state(call, release)
+		beat.SilentRelease = release
 	}
 
 	return beat, err
@@ -1248,6 +1258,12 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
 	neverStarted bool,
 ) error {
+	if class == FailureLost && result != nil && result.Summary == summarySilentHandover {
+		if failed, err := silencesUsed(ctx, q, now, d.TaskID); err != nil || failed {
+			return err
+		}
+	}
+
 	if ended, err := s.attemptsUsed(ctx, q, now, d, conv, to, class, result, resetsAt); err != nil || ended {
 		return err
 	}
@@ -1402,6 +1418,30 @@ func restLimitedAccount(ctx context.Context, q *store.Queries, now int64, d stor
 	}
 
 	return until, refused, nil
+}
+
+// silencesUsed counts an early ending for a silent node toward the Task's NodeSilences and fails the Task at the last,
+// so that a Task that takes its nodes down is handed over once (issue #2929). The hour and a hello count nothing here.
+func silencesUsed(ctx context.Context, q *store.Queries, now int64, taskID string) (failed bool, err error) {
+	n, err := q.RecordTaskNodeSilence(ctx, taskID)
+	if err != nil {
+		return false, fmt.Errorf("counting a node silence of %s: %w", taskID, err)
+	}
+
+	if n < NodeSilences {
+		return false, nil
+	}
+
+	// The Task ends here, before attemptsUsed and countFailure count this ending as they do any other.
+	if _, err := q.RecordTaskAttempt(ctx, taskID); err != nil {
+		return false, fmt.Errorf("counting an attempt of %s: %w", taskID, err)
+	}
+
+	if _, err := q.RecordTaskFailure(ctx, store.RecordTaskFailureParams{Now: now, ID: taskID}); err != nil {
+		return false, fmt.Errorf("counting a failure of %s: %w", taskID, err)
+	}
+
+	return true, failTask(ctx, q, now, taskID, "two attempts ended after node silence")
 }
 
 // attemptsUsed counts a Dispatch that ended failed or abandoned toward its Task's MaxTaskAttempts (issue #2766) and
@@ -1651,7 +1691,8 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 // outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown or
 // no-progress zombie Dispatches are settled as lost, and stalled or overlong
 // Dispatches and unavailable nodes are escalated. It also drops ended
-// cooldowns. One transaction, skipped when ReadDB shows no work due. What is
+// cooldowns, and with the switch silent_handover on it hands over the work of silent nodes (silenthandover.go). One
+// transaction, skipped when ReadDB shows no work due. What is
 // only kept for a time is Housekeep's.
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{
@@ -1664,7 +1705,12 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return Reaped{}, fmt.Errorf("reaping: checking work: %w", err)
 	}
 
-	if !work {
+	silent, err := s.silentWork(ctx, s.clock.Now().UnixMilli())
+	if err != nil {
+		return Reaped{}, fmt.Errorf("reaping: checking the silent nodes: %w", err)
+	}
+
+	if !work && !silent.work() {
 		return out, nil
 	}
 
@@ -1678,6 +1724,11 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		}
 
 		if err := s.reapZombies(ctx, q, now, &out); err != nil {
+			return err
+		}
+
+		// After the hours that ran out, which end as they always did.
+		if err := s.reapSilent(ctx, q, now, &silent, &out); err != nil {
 			return err
 		}
 
@@ -1703,6 +1754,10 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
+	}
+
+	if silent.told {
+		s.silent.holdTold()
 	}
 
 	return out, nil
@@ -1951,7 +2006,7 @@ func endedByNodeSilence(d store.Dispatch) (bool, error) {
 		return false, fmt.Errorf("decoding the result of %s: %w", d.ID, err)
 	}
 
-	return r.Summary == summaryNodeSilent, nil
+	return r.Summary == summaryNodeSilent || r.Summary == summarySilentHandover, nil
 }
 
 func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {
@@ -2082,6 +2137,8 @@ func nodeCallReplay[T any](ctx context.Context, s *Service, call NodeCall, metho
 	if err != nil {
 		return out, err
 	}
+
+	s.silent.hear(call.NodeID)
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		r, err := q.GetReceipt(ctx, store.GetReceiptParams{Caller: call.NodeID, RequestID: call.RequestID})

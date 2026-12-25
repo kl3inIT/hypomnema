@@ -32,6 +32,12 @@ func (t instant) since(earlier instant) time.Duration {
 	return max(t.mono-earlier.mono, t.wall.Sub(earlier.wall))
 }
 
+// SilenceClocks are the clocks silence is measured with and the ticks it is measured at.
+type SilenceClocks struct {
+	Now   func() (mono time.Duration, wall time.Time)
+	Ticks func() (ticks <-chan time.Time, stop func())
+}
+
 func systemClock() func() instant {
 	start := time.Now()
 

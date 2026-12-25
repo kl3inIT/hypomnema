@@ -861,6 +861,11 @@ func (p *placement) eligible(n *nodeLoad, runtime string, w where) bool {
 	return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.could(n, runtime, w)
 }
 
+// couldEmpty reports whether placement may choose the node for the work once it has room.
+func (p *placement) couldEmpty(n *nodeLoad, runtime string, w where) bool {
+	return p.eligible(n, runtime, w) && n.fitsEmpty(w.req)
+}
+
 // atLimit reports whether a node could take a Dispatch of the runtime, on the
 // git host, but is full now: the request would fit it empty, but not with what
 // it runs, or it runs as many as its cap (issues #660, #731).
@@ -911,14 +916,21 @@ type where struct {
 	taskBranches bool
 	// node is the node the Task names, "" for none (issue #2297).
 	node string
+	// left are the nodes the Task was handed over from for their silence, until it started on another (issue #2929).
+	left map[string]bool
 }
 
 // chooses reports whether placement may choose the node for a new Conversation of the work: the node the Task names,
 // and only it, or for a Task that names none, any node that is not named-only (issue #2297). pickNode, placeHandoff
 // and conversationFor ask it before a new Conversation, so a retry, a hand-off and a recovery after a node is lost
 // keep to it too. As a cordon in Kubernetes keeps new pods off a node and lets those on it run, a Conversation that
-// goes on stays on its node.
+// goes on stays on its node. A node the Task was handed over from is no choice even when no other is: its old worker
+// may still run there (issue #2929).
 func (n *nodeLoad) chooses(w where) bool {
+	if w.left[n.row.ID] {
+		return false
+	}
+
 	if w.node != "" {
 		return n.row.ID == w.node
 	}
@@ -969,6 +981,11 @@ func (p *placement) anyHas(w where) (missing string) {
 	}
 
 	return missing
+}
+
+// anyTakes reports whether a node placement may choose takes work now.
+func (p *placement) anyTakes(w where) bool {
+	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool { return n.chooses(w) && p.takesWork(n) })
 }
 
 // anyReaches reports whether a node that takes the work reaches its git host.
@@ -1044,7 +1061,7 @@ func (p *placement) anyOtherCould(runtime string, host where, avoided map[string
 	}
 
 	return failed && slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return !avoided[n.row.ID].startFailed && p.eligible(n, runtime, host) && n.fitsEmpty(host.req)
+		return !avoided[n.row.ID].startFailed && p.couldEmpty(n, runtime, host)
 	})
 }
 

@@ -264,6 +264,9 @@ type NodeCall struct {
 	// state and tells the owner once. Like BackgroundWork, they are excluded from receipt payload hashing.
 	WorkerLost          bool
 	WorkerLostProcesses int
+	// ReleasePermitted is set on a ReportHeartbeat whose node keeps the permission of Beat.SilentRelease for the
+	// Dispatch at the call's epoch (issue #2929). Like BackgroundWork, it is excluded from receipt payload hashing.
+	ReleasePermitted bool
 	// Used is what the worker used, reported with its end (issue #2287). Like Checkpoint, it is excluded from
 	// receipt payload hashing, so a control plane and a node on either side of it agree on a repeat.
 	Used *WorkerUsage
@@ -306,6 +309,9 @@ type Beat struct {
 	Answers []Question `json:"answers"`
 	// Messages are live steer messages the node has not acknowledged yet (issue #688).
 	Messages []DispatchMessage `json:"messages,omitempty"`
+	// SilentRelease is what nodeproto.Beat's says (issue #2929). It is true only as the beat is answered, so it is
+	// never in the stored receipt, and a repeated beat permits nothing.
+	SilentRelease string `json:"silent_release,omitempty"`
 }
 
 // EffectPhase is whether an outside effect is about to happen or has happened.
@@ -377,6 +383,12 @@ const (
 	// EscalationReviewStatus: a correct review's deferred coordinator wake emitted once its hypomnema/review status
 	// was posted, recorded as unpostable, or failed to post (issue #2837).
 	EscalationReviewStatus EscalationKind = "review_status"
+	// EscalationSilentHandover: Dispatches of a silent node ended before UnknownTimeout and their Tasks go to another
+	// node; once per node, chat and pass (issue #2929).
+	EscalationSilentHandover EscalationKind = "silent_handover"
+	// EscalationSilentHold: SilentNodesHold nodes with work are silent, so nothing is handed over early; once per hold
+	// and chat (issue #2929).
+	EscalationSilentHold EscalationKind = "silent_hold"
 )
 
 // Reasons a Task is unplaceable.
@@ -451,6 +463,8 @@ type Escalation struct {
 	// repeated failure counts, and which, newest first.
 	Count      int
 	Dispatches []string
+	// Silence says what a silent_handover or a silent_hold is about (issue #2929).
+	Silence *SilenceNotice
 }
 
 // Reaped is what one Reap did.
