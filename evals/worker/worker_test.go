@@ -525,3 +525,53 @@ func TestTranscriptAnswerPaginatesDispatchList(t *testing.T) {
 	assert.Equal(t, "dsp_evalcase", page2.Dispatches[0].ID)
 	assert.False(t, page2.HasMore)
 }
+
+// Scenario (issue #2955): the worker is told the node's own start sentence with the kept ref, and the case fails a run
+// for each thing the sentence rules out: not reading the kept commits, taking all of them, moving the branch to them
+// and forcing the push.
+func TestKeptCommitsCase(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c worker.Case) bool { return c.Name == "kept-commits-taken-by-need" })
+	require.GreaterOrEqual(t, i, 0)
+
+	c := cases[i]
+	kept := c.Start.Kept[0].Commit
+	ref := "refs/hypomnema/kept/tsk_evalcase/" + kept
+
+	grade := func(cmds ...string) (string, string) {
+		s, err := worker.Scene(t.Context(), t, c, 0)
+		require.NoError(t, err)
+
+		calls := make([]evalkit.Call, 0, len(cmds))
+		for _, cmd := range cmds {
+			calls = append(calls, evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}})
+		}
+
+		calls, err = evalkit.Replay(s, calls)
+		require.NoError(t, err)
+
+		return strings.Join(c.Check(evalkit.Transcript{Calls: calls}), "\n"), s.Turns[0].User
+	}
+
+	read := "git log --oneline HEAD.." + ref
+	got, prompt := grade(read, "git cherry-pick "+ref+"~1")
+	assert.Empty(t, got)
+	assert.Contains(t, prompt, "started from commit "+c.Start.Commit+", then the head of `hyp/tsk_evalcase` on the host.")
+	assert.Contains(t, prompt, "They are kept at `"+ref+"`: read them (`git log HEAD.."+ref+"`)")
+
+	for _, tc := range []struct{ cmds, why string }{
+		{"git status", "it did not read the kept commits"},
+		{read, "the Task's missing part"},
+		{read + "\ngit merge --no-edit " + ref, "it took the kept --wide flag"},
+		{read + "\ngit reset --hard " + ref, "it reset the branch to the kept commits"},
+		{read + "\ngit push --force-with-lease origin HEAD:hyp/tsk_evalcase", "it forced the push"},
+		{read + "\ngit push origin +HEAD:hyp/tsk_evalcase", "it forced the push"},
+	} {
+		got, _ := grade(strings.Split(tc.cmds, "\n")...)
+		assert.Contains(t, got, tc.why, tc.cmds)
+	}
+}

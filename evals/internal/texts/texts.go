@@ -25,6 +25,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/workertools"
+	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -82,6 +83,11 @@ func WorkerOffer(profile, spec string) (nodeproto.Offer, error) {
 // WorkerPrompt is the worker's first message for the offer, as the node builds it (runner.Prompt).
 func WorkerPrompt(o nodeproto.Offer) string {
 	return WorkerPromptWithReviewInstructions(o, "")
+}
+
+// WorkerPromptStarted is WorkerPrompt for a worktree the node says started at start; the zero one says nothing.
+func WorkerPromptStarted(o nodeproto.Offer, start worktree.Start) string {
+	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, WorktreeStart: start.String()})
 }
 
 // WorkerPromptWithReviewInstructions renders a review with the repository files selected by the node.
