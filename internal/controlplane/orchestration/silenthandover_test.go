@@ -237,6 +237,7 @@ func TestTheHandoverNoticeSaysWhatIsLeftWaiting(t *testing.T) {
 	text := strings.Join(w.wakes(), "\n")
 	assert.Contains(t, text, "node_a")
 	assert.Contains(t, text, "not confirmed")
+	assert.Contains(t, text, "waits for a place on another node: "+free.ID, "no replacement is placed yet")
 	assert.Contains(t, text, stayRequest)
 }
 
@@ -638,6 +639,11 @@ func TestTheSecondNodeSilenceFailsTheTask(t *testing.T) {
 	assert.Equal(t, TaskFailed, w.task(task.ID).Status)
 	assert.Equal(t, "two attempts ended after node silence", w.task(task.ID).Result)
 	assert.Equal(t, 2, w.nodeSilences(task.ID))
+	assert.Equal(t, 2, w.task(task.ID).FailureCount, "each ending is one ordinary failure too")
+	var attempts int
+	require.NoError(t, w.db.QueryRowContext(t.Context(), "SELECT attempts FROM tasks WHERE id = ?", task.ID).
+		Scan(&attempts))
+	assert.Equal(t, 2, attempts)
 	assert.Empty(t, w.schedule().Created)
 	assert.Contains(t, strings.Join(w.wakes(), "\n"), "Task "+task.ID+" of run "+w.run.ID+" is failed")
 	assert.Len(t, w.notices(EscalationSilentHandover), 1, "a Task that failed was not handed over")
@@ -731,6 +737,87 @@ func TestAPendingRequestWithdrawsThePermissionAtOnce(t *testing.T) {
 	w.answer(a, false, "")
 	w.permit()
 	assert.Equal(t, nodeproto.SilentReleasePermitted, w.heartbeat(c).SilentRelease)
+}
+
+// Scenario (row 4, acceptance 7): two Tasks of a Run ask for the same request, so the second waits on the first's
+// Approval, or runs on it once the owner approved it. The Approval names the first Task only, yet the second's worker is
+// permitted nothing from the moment it asks, by a computation under way either, and stays until its hour. A third Task
+// of the Run, which never asked, is permitted all along.
+func TestASharedRequestKeepsEachWorkerThatAskedIt(t *testing.T) {
+	t.Parallel()
+
+	for name, approved := range map[string]bool{"it is pending": false, "it was approved once": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newSilentWorld(t)
+			first, _ := w.start(w.implement("first").ID)
+			second, c := w.start(w.implement("second").ID)
+			_, never := w.start(w.implement("never").ID)
+			asked, _, err := w.s.AskApproval(t.Context(), share(first.ID, "digest"))
+			require.NoError(t, err)
+			if approved {
+				w.answer(asked, true, ScopeOnce)
+			}
+			w.arm(&c)
+			w.arm(&never)
+
+			at := w.s.silent.begin()
+			answers, unsettled, err := w.s.releaseAnswers(t.Context(), at)
+			require.NoError(t, err)
+			require.Contains(t, answers, second.ID)
+
+			got, granted, err := w.s.AskApproval(t.Context(), share(second.ID, "digest"))
+			require.NoError(t, err)
+			require.Equal(t, asked.ID, got.ID)
+			require.Equal(t, approved, granted)
+			assert.Empty(t, w.heartbeat(c).SilentRelease, "from the moment it asked")
+
+			w.s.silent.keep(answers, unsettled)
+			assert.Empty(t, w.heartbeat(c).SilentRelease, "what the computation read is old")
+			w.permit()
+			assert.Empty(t, w.heartbeat(c).SilentRelease, "nor does the next one permit it")
+			assert.Equal(t, nodeproto.SilentReleasePermitted, w.heartbeat(never).SilentRelease)
+
+			w.restart()
+			w.alive(w.other)
+			w.permit()
+			assert.Empty(t, w.heartbeat(c).SilentRelease, "nor does a new process")
+			assert.Equal(t, nodeproto.SilentReleasePermitted, w.heartbeat(never).SilentRelease)
+
+			lost := w.pass(SilentHandoverAfter, w.other)
+			assert.Equal(t, []string{never.DispatchID}, lost)
+			assert.Equal(t, DispatchUnknown, w.dispatchOf(second.ID).Status)
+			assert.Zero(t, w.nodeSilences(second.TaskID))
+		})
+	}
+}
+
+// Scenario (row 4): the owner refuses a request two Tasks asked for. Both are permitted again.
+func TestARefusedSharedRequestPermitsBothAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newSilentWorld(t)
+	first, c1 := w.start(w.implement("first").ID)
+	second, c2 := w.start(w.implement("second").ID)
+	w.alive(w.other)
+
+	var asked Approval
+	for range 2 {
+		for _, d := range []Dispatch{first, second} {
+			var err error
+			asked, _, err = w.s.AskApproval(t.Context(), share(d.ID, "digest"))
+			require.NoError(t, err, "asking again is no error")
+		}
+	}
+
+	w.permit()
+	require.Empty(t, w.heartbeat(c1).SilentRelease)
+	require.Empty(t, w.heartbeat(c2).SilentRelease)
+	w.answer(asked, false, "")
+	w.permit()
+	assert.Equal(t, nodeproto.SilentReleasePermitted, w.heartbeat(c1).SilentRelease)
+	assert.Equal(t, nodeproto.SilentReleasePermitted, w.heartbeat(c2).SilentRelease)
 }
 
 // Scenario (row 4): the owner approves one worker's action for the rest of the Run. From then on no Dispatch of the
@@ -969,6 +1056,34 @@ func TestAStepOfTheWallClockIsNoSilence(t *testing.T) {
 	assert.Equal(t, []string{d.ID}, step(0, time.Second))
 }
 
+// Scenario (row 7): a Task ran on node_b, then on node_a, and the wall clock is set back two hours before node_a falls
+// silent. The Dispatch on node_b started later by that clock than the hand-over, but it is no replacement: the Task
+// does not go back to node_a.
+func TestAStepBackOfTheWallClockBringsNoNodeBack(t *testing.T) {
+	t.Parallel()
+
+	w := newSilentWorld(t)
+	start, stepped := w.clock.now, time.Duration(0)
+	w.s.silent.mono = func() time.Duration { return w.clock.now.Sub(start) + stepped }
+	task := w.implement("a")
+	_, c := w.startOn(w.other, task.ID)
+	require.NoError(t, w.finish(c, Outcome{Class: FailureWorkerError, Result: Result{Summary: "tests failed"}}))
+	w.advance(BackoffMax)
+	d, c := w.startOn(w.node, task.ID)
+
+	stepped = 2 * time.Hour
+	w.advance(-stepped)
+	w.arm(&c)
+	require.Equal(t, []string{d.ID}, w.pass(SilentHandoverAfter, w.other))
+
+	w.pass(BackoffMax, w.node)
+	require.Empty(t, w.schedule().Created, "the node it left is no choice")
+	w.alive(w.other)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, w.other.ID, w.dispatchOf(created[0]).NodeID)
+}
+
 // Scenario (row 4): the computation runs every 30 s beside years of history. Each of its reads, and those the reaper and
 // the scheduler gained, finds its rows by an index.
 func TestTheHandoversReadsUseTheirIndexes(t *testing.T) {
@@ -985,7 +1100,8 @@ func TestTheHandoversReadsUseTheirIndexes(t *testing.T) {
 			_, err := q.UnsettledWork(ctx, store.UnsettledWorkParams{Statuses: activeDispatchStatuses()})
 
 			return err
-		}, uses: []string{"SEARCH d USING INDEX dispatches_status", "SEARCH a USING INDEX approvals_run (run_id=?)"}},
+		}, uses: []string{"SEARCH d USING INDEX dispatches_status", "SEARCH a USING INDEX approvals_run (run_id=?)",
+			"SEARCH t USING PRIMARY KEY (approval_id=? AND task_id=?)"}},
 		"NodesWithWork": {read: func(q *store.Queries) error {
 			_, err := q.NodesWithWork(ctx, activeDispatchStatuses())
 
