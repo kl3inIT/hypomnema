@@ -793,9 +793,16 @@ func (a *App) outdated(ctx context.Context, ev Event, r githost.Request, said gi
 		return false, nil
 	}
 
-	read, err := time.Parse(time.RFC3339, st.UpdatedAt)
+	if st.UpdatedAt == "" {
+		return true, nil
+	}
 
-	return err != nil || !read.Before(ev.PullRequest.Updated), nil
+	read, err := time.Parse(time.RFC3339, st.UpdatedAt)
+	if err != nil {
+		return false, fmt.Errorf("reading when %s#%d last changed: %w", r.Repo.Path, r.Number, err)
+	}
+
+	return !read.Before(ev.PullRequest.Updated), nil
 }
 
 // closed marks the CI of a pull request that merged or closed, and settles it when it is followed (#1053). A merge is
