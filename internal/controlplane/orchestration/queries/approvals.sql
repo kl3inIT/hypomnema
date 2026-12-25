@@ -4,6 +4,11 @@ INSERT INTO approvals (id, integration, label, action, action_name, dispatch_id,
 VALUES (@id, @integration, @label, @action, @action_name, @dispatch_id, @task_id, @run_id, @chat_id, @asked_by,
         @title, @payload, @match_hash, @routine_id, @routine_run_id, @attempt_id, @now);
 
+-- name: ShareApproval :exec
+-- Another Task of the Run asked for the request of an Approval (issue #2929).
+INSERT INTO approval_tasks (task_id, approval_id) VALUES (@task_id, @approval_id)
+ON CONFLICT (task_id, approval_id) DO NOTHING;
+
 -- name: GetApproval :one
 SELECT * FROM approvals WHERE id = @id;
 

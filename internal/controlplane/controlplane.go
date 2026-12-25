@@ -200,6 +200,10 @@ type Config struct {
 	// profilestore.RoleChainMaxMin to RoleChainMaxLimit; unset: profilestore.DefaultRoleChainMax. It bounds what routing-apply takes;
 	// a routing already stored keeps running.
 	RoleChainMax int
+	// SilentHandover hands over the work of a node silent for 17 minutes (issue #2929), from
+	// HYPOMNEMA_SILENT_HANDOVER: off by default, or on. It stays off until parts 2 and 5 of that issue are in: a cancel
+	// on a silent node, and the docs that say what a hand-over does not prove.
+	SilentHandover bool
 	// PprofAddr serves Go's profiles (net/http/pprof) on a listener of its
 	// own (issue #586), from HYPOMNEMA_PPROF_ADDR, such as 127.0.0.1:6060, as
 	// Coder's --pprof-address; only a loopback address is taken. Empty: no
@@ -307,6 +311,15 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	var chainErr error
 	cfg.RoleChainMax, chainErr = roleChainMax(env.String(envPrefix+"_ROLE_CHAIN_MAX", ""))
 
+	var handoverErr error
+	switch raw := env.String(envPrefix+"_SILENT_HANDOVER", "off"); raw {
+	case "off":
+	case "on":
+		cfg.SilentHandover = true
+	default:
+		handoverErr = fmt.Errorf("%s_SILENT_HANDOVER: %q is neither on nor off", envPrefix, raw)
+	}
+
 	var pprofErr error
 	if cfg.PprofAddr != "" {
 		if err := loopbackAddr(cfg.PprofAddr); err != nil {
@@ -314,7 +327,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 	}
 
-	if err := errors.Join(env.Err(), cmdErr, keysErr, allowErr, chainErr, pprofErr); err != nil {
+	if err := errors.Join(env.Err(), cmdErr, keysErr, allowErr, chainErr, handoverErr, pprofErr); err != nil {
 		return Config{}, fmt.Errorf("configuration: %w", err)
 	}
 
@@ -387,7 +400,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
 		orchestration.WithReadDB(readDB), orchestration.WithRoleChainMax(cfg.RoleChainMax),
-		orchestration.WithOwnerZone(ownerZone),
+		orchestration.WithOwnerZone(ownerZone), orchestration.WithSilentHandover(cfg.SilentHandover),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)

@@ -8,7 +8,15 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 
 import { ChatItemView } from "./chat-items"
-import { chatItems, type ChatItem, type ChatView, type Local, type Setup } from "./chat-state"
+import {
+  chatItems,
+  keepKeys,
+  noKeys,
+  type ChatItem,
+  type ChatView,
+  type Local,
+  type Setup,
+} from "./chat-state"
 import { chooseFor, GroupChoicesContext } from "./group-choice"
 import { QuoteSelectionButton } from "./quote-selection-button"
 import { formatQuotedSelection } from "./use-composer-triggers"
@@ -36,11 +44,12 @@ const observeConversationRect: typeof observeElementRect = (instance, cb) =>
 // (use-stick-to-bottom's initial); later growth, late layout of the history included, follows at once too, and only
 // what the stream brings while the chat is open is followed smoothly.
 //
-// It keeps the owner's choice to open or close each group of pi's work above the rows, which mount anew when a
-// group's key changes (issue #2453).
+// It keeps the owner's choice to open or close each group of pi's work above the rows, which mount anew when a long
+// chat unmounts them or a group moves into a quiet line (issue #2453).
 export function Conversation(props: React.ComponentProps<typeof ConversationView>) {
   const [choices, setChoices] = useState<Record<string, boolean>>({})
-  const choose = (calls: string[], open: boolean) => setChoices((c) => chooseFor(c, calls, open))
+  const choose = (members: string[], open: boolean) =>
+    setChoices((c) => chooseFor(c, members, open))
 
   return (
     <GroupChoicesContext value={{ choices, choose }}>
@@ -74,9 +83,13 @@ function ConversationView({
   botName: string
   empty: React.ReactNode
 }) {
-  const items = chatItems(view, local, setups)
+  // The keys drawn last are state set while rendering (react.dev, "Storing information from previous renders"), so a
+  // render thrown away leaves none behind. keepKeys returns the same keys the second time, which ends it.
+  const [drawn, setDrawn] = useState(noKeys)
+  const { items, keys } = keepKeys(chatItems(view, local, setups), drawn)
+  if (keys !== drawn) setDrawn(keys)
   const virtualized = items.length > conversationVirtualizeThreshold
-  const anchorKey = view.messages[0] ? String(view.messages[0].seq) : undefined
+  const anchorKey = items[0]?.key
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollToItemKeyRef = useRef<((key: string) => boolean) | null>(null)
   const pendingAnchorKeyRef = useRef<string | null>(null)
@@ -195,7 +208,10 @@ function VirtualizedMessages({
 
   useLayoutEffect(() => {
     const scrollToKey = (key: string) => {
-      const idx = items.findIndex((item) => item.key === key)
+      const idx = items.findIndex(
+        (item) =>
+          item.key === key || (item.kind === "quiet" && item.items.some((i) => i.key === key)),
+      )
       if (idx < 0) return false
       virtualizer.scrollToIndex(idx, { align: "start" })
 
@@ -285,8 +301,9 @@ function HistorySkeleton() {
 // reader is not following the bottom, and a button does the same where the sentinel cannot (Orca's "Load earlier").
 // The row the reader was on is put back where it was once the page is drawn, and held there while late layout
 // (markdown, code colouring) settles, until it holds for two frames, 60 frames pass or the reader scrolls
-// (OpenMausBot's settleScroll, transcript-follow.ts). A row that went, as a group the page joined, falls back to
-// the growth of the scroll height.
+// (OpenMausBot's settleScroll, transcript-follow.ts). The page may add to the first item, between the
+// header of an open group and its rows, so what is held is the element after the first, by its end. A row that went
+// falls back to the growth of the scroll height.
 function History({
   more,
   loading,
@@ -311,7 +328,7 @@ function History({
   const hold = useRef<{
     row: Element | null
     anchorKey?: string
-    top: number
+    bottom: number
     height: number
   } | null>(null)
 
@@ -320,11 +337,11 @@ function History({
     if (loading || !onLoad || !el) return
     const next = sentinel.current?.nextElementSibling ?? null
     // A virtualized container stays at the top while its height grows, so anchor by key via the virtualizer.
-    const row = next?.hasAttribute("data-virtualized") ? null : next
+    const row = next?.hasAttribute("data-virtualized") ? null : (next?.nextElementSibling ?? next)
     hold.current = {
       row,
       anchorKey,
-      top: row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : 0,
+      bottom: row ? row.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0,
       height: el.scrollHeight,
     }
     onLoad()
@@ -350,7 +367,7 @@ function History({
     }
 
     const target = () =>
-      el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - h.top
+      el.scrollTop + row.getBoundingClientRect().bottom - el.getBoundingClientRect().top - h.bottom
     let moved = false
     let frames = 0
     let stable = 0
