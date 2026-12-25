@@ -366,8 +366,8 @@ function PanelBody({
 }
 
 // WorkerLost says a Dispatch whose shim died while processes of its cgroup scope remain and whose stop is not proven
-// (issue #2576): the owner's verified-scope kill of issue #1705 ends it, or a cancel once its node was silent or
-// came back without it (#2929).
+// (issue #2576): the owner's verified-scope kill of issue #1705 proves it. The Dispatch can also end without that proof
+// (#2929).
 function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
   const n = Math.max(dispatch.worker_lost_processes ?? 0, 0)
   const command = `hypomnema-node cleanup kill-scope --yes ${dispatch.id}`
@@ -376,8 +376,9 @@ function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
     <Section title="Worker lost, stop not proven">
       <p className="text-sm leading-relaxed text-foreground/88">
         The worker's shim died while {n === 1 ? "1 process is" : `${n} processes are`} still alive
-        in its cgroup scope. This Dispatch ends once a stop is proven, or, when its Task is being
-        canceled, once its node has been silent for 17 minutes or reconnects without it.
+        in its cgroup scope. This Dispatch ends once a stop is proven. It can also end without that
+        proof: when its node reconnects without it, or, when its Task is being canceled, once its
+        node has been silent for 17 minutes, counted again after a control-plane restart.
       </p>
       <p className="mt-1 text-sm leading-relaxed text-foreground/88">
         On {node ? `node ${node}` : "its node"}, kill the verified scope:
