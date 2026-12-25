@@ -85,6 +85,17 @@ func (p *plane) send(b nodeproto.Items) bool {
 	return true
 }
 
+func (p *plane) items() []nodeproto.Item {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	var out []nodeproto.Item
+	for _, b := range p.batches {
+		out = append(out, b.Items...)
+	}
+
+	return out
+}
 func (p *plane) sent() []nodeproto.Items {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -351,6 +362,98 @@ func TestABatchThatFillsKeepsAnOpenRun(t *testing.T) {
 	require.Len(t, g.p.sent(), 2)
 	assert.Equal(t, []string{"one two", "last"}, textsOf(g.p.sent()[1]))
 	assert.Equal(t, []int64{32, 33}, seqsOf(g.p.sent()[1]))
+}
+
+// holdDecoder is a journal format whose `open` line starts a call with no input yet, `close` gives it, and every
+// other line is a message; an item emitted while the call is open must wait for it.
+type holdDecoder struct {
+	lines int
+	since int
+}
+
+func newHoldDecoder() Decoder { return &holdDecoder{since: -1} }
+
+func (h *holdDecoder) Line(raw []byte) []nodeproto.Item {
+	index := h.lines
+	h.lines++
+
+	switch strings.TrimSpace(string(raw)) {
+	case "open":
+		h.since = index
+
+		return nil
+	case "close":
+		if h.since >= 0 {
+			h.since = -1
+
+			return []nodeproto.Item{{Kind: nodeproto.ItemToolCall, CallID: "held"}}
+		}
+
+		return nil
+	default:
+		return []nodeproto.Item{{Kind: nodeproto.ItemMessage, Text: strings.TrimSpace(string(raw))}}
+	}
+}
+
+func (h *holdDecoder) OpenSince() int { return h.since }
+
+func (h *holdDecoder) Flush() []nodeproto.Item {
+	if h.since < 0 {
+		return nil
+	}
+	h.since = -1
+
+	return []nodeproto.Item{{Kind: nodeproto.ItemToolCall, CallID: "held"}}
+}
+
+// Scenario: a line after a call whose input is not known arrives while the call is open. The line's item waits with
+// the call; it is sent once after the call closes, never re-sent on every acknowledgement, and survives a restart.
+func TestAnItemAfterAnOpenCallWaitsAndIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	dir := filepath.Join(home, "run", "dsp_1")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, SetFormat(dir, "hold"))
+
+	write := func(lines ...string) {
+		//nolint:gosec // the test's own directory
+		f, err := os.OpenFile(filepath.Join(dir, shim.JournalFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = f.WriteString(strings.Join(lines, ""))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	p := &plane{}
+	forwarder := func() *Forwarder {
+		return &Forwarder{
+			Home: home, Send: p.send, Logger: slog.New(slog.DiscardHandler),
+			Decoders: map[string]func() Decoder{"hold": newHoldDecoder},
+		}
+	}
+
+	f := forwarder()
+	write(strings.Repeat("step\n", 31), "open\n", "after\n")
+	f.Step(t.Context())
+
+	require.Len(t, p.items(), 31, "items after the open call wait; the 31 before it are sent")
+	f.ItemsAcked(nodeproto.ItemsAck{DispatchID: "dsp_1", Seq: 31, Status: nodeproto.AckCommitted})
+	f.Step(t.Context())
+	assert.Len(t, p.items(), 31, "the line after the open call is not sent while the call is open")
+
+	f = forwarder()
+	f.Step(t.Context())
+	assert.Len(t, p.items(), 31, "a restart neither sends it nor loses the open call")
+
+	write("close\n")
+	f.Step(t.Context())
+
+	got := p.items()
+	require.Len(t, got, 33)
+	assert.Equal(t, []int64{32, 33}, []int64{got[31].Seq, got[32].Seq})
+	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemMessage, Seq: 32, Text: "after"}, got[31])
+	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemToolCall, Seq: 33, CallID: "held"}, got[32])
 }
 
 // Scenario: a Dispatch's journal names its format; one that names none, or

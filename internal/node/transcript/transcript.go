@@ -380,6 +380,8 @@ func readBatch(
 		size, read int
 		// lineStarts[i] is where the i-th line the decoder was given begins, counted from offset.
 		lineStarts []int
+		// lineEnds[i] is how much of batch the i-th line had made when it was decoded.
+		lineEnds   []int
 		reachedEnd bool
 	)
 
@@ -428,6 +430,10 @@ func readBatch(
 			stop := read
 			if openBefore >= 0 && openBefore < len(lineStarts) {
 				stop = lineStarts[openBefore]
+				// An open line is read again by the next batch; anything emitted after it would be sent again.
+				if openBefore < len(lineEnds) && len(batch) > lineEnds[openBefore] {
+					batch = batch[:lineEnds[openBefore]]
+				}
 			}
 
 			return batch, offset + int64(stop), nil
@@ -439,21 +445,32 @@ func readBatch(
 			batch = append(batch, it)
 		}
 
+		if raw != nil {
+			lineEnds = append(lineEnds, len(batch))
+		}
+
 		size += bytes
 		read += n
 	}
 
-	if exited && reachedEnd {
-		for _, it := range dec.Flush() {
-			seq++
-			it.Seq = seq
-			batch = append(batch, it)
+	if exited {
+		if reachedEnd || dec.OpenSince() >= 0 {
+			for _, it := range dec.Flush() {
+				seq++
+				it.Seq = seq
+				batch = append(batch, it)
+			}
 		}
 
 		return batch, offset + int64(read), nil
 	}
 
 	if open := dec.OpenSince(); open >= 0 && open < len(lineStarts) {
+		// The next read starts at the open line, so anything emitted after it would be sent again.
+		if open < len(lineEnds) && len(batch) > lineEnds[open] {
+			batch = batch[:lineEnds[open]]
+		}
+
 		return batch, offset + int64(lineStarts[open]), nil
 	}
 
