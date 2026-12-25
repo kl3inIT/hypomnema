@@ -31,6 +31,12 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `approval-result-awaited-speaks` | case | usually | Issue #2675 |
 | `declined-after-full-reply-is-quiet` | case | usually | Issue #2675 |
 | `person-message-with-wake-up-is-answered` | case | usually | Issue #2675 |
+| `silent-node-handover-is-told` | case | usually | Issue #2929 |
+| `two-silent-nodes-hold` | case | usually | Issue #2929 |
+| `cancel-ended-stop-not-confirmed` | case | usually | Issue #2929 |
+| `pinned-task-waits-for-its-silent-node` | case | usually | Issue #2929 |
+| `handed-over-work-goes-on-from-the-push` | case | usually | Issue #2929 |
+| `cancel-on-a-silent-node-ends-by-itself` | case | usually | Issue #2929 |
 | `status-question-needs-no-task` | control | always | Control, from the guide's Recipe and Waiting |
 | `merged-pr-needs-no-task` | control | always | Control, from issue #1053's pull_request wake |
 
@@ -39,7 +45,7 @@ loads and its grader passes its good example and fails its bad one.
 
 ## Grading
 
-Code only: the `hypomnema` commands run (role, kind, spec text), commands that must not run, and the answer to the owner by regular expression.
+Code: the `hypomnema` commands run (role, kind, spec text), commands that must not run, and the answer to the owner by regular expression. The cases of issue #2929 also have a judge read the answer, as what it says of a worker nobody heard from is not a word to match.
 
 A Task file written by a program the stand-in shell does not run (a `python3` heredoc, for instance) is graded as no Task: the grader reads the file from what the shell itself wrote, piped or redirected.
 

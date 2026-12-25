@@ -579,7 +579,7 @@ export type Dispatch = {
    */
   activity?: string;
   /**
-   * The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status until a proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705), or its node reconnects without it (a `stopping` one only with a cancel pending), or, with a cancel pending, its node was silent for 17 minutes. The last two confirm no stop (issue #2929).
+   * The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it. It lasts until a proven stop ends the Dispatch, by the scope emptying or the owner's verified-scope kill (issue #1705), or the Dispatch ends or becomes `unknown` without that proof: its node reconnects without it (a `stopping` one only with a cancel pending), its node falls silent, with a cancel pending its node was silent for 17 minutes, counted again after a control-plane restart, or the owner ends its unconfirmed stop (issue #2929).
    */
   worker_lost?: boolean;
   /**

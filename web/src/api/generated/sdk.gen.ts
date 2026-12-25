@@ -172,7 +172,9 @@ export const getTask = <ThrowOnError extends boolean = true>(options: Options<Ge
 });
 
 /**
- * Cancel a Task; a running worker is stopped first
+ * Cancel a Task; a running worker is asked to stop first
+ *
+ * The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
  */
 export const cancelTask = <ThrowOnError extends boolean = true>(options: Options<CancelTaskData, ThrowOnError>): RequestResult<CancelTaskResponses, CancelTaskErrors, ThrowOnError> => (options.client ?? client).post<CancelTaskResponses, CancelTaskErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

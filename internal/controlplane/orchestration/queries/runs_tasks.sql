@@ -72,8 +72,9 @@ VALUES (@id, @run_id, @position, @profile, @spec, @runtime, @model, @effort, @st
 
 -- name: UnfinishedTaskPushingTo :one
 -- An unfinished Task, other than the one named, whose publish_branch pushes to branch on (repo_host, repo): its own
--- hyp/<id>, or the branch it continues (issues #690, #2376).
-SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+-- hyp/<id>, or the branch it continues (issues #690, #2376). CROSS JOIN and INDEXED BY keep the runs outer and
+-- check status in the index: a scan of tasks read every Task's spec and result (issue #2972).
+SELECT t.id FROM runs r CROSS JOIN tasks t INDEXED BY tasks_run_status ON t.run_id = r.id
 WHERE t.id <> @except
   AND t.status NOT IN ('succeeded', 'failed', 'canceled')
   AND lower(COALESCE(r.repo_host, '')) = lower(CAST(@repo_host AS TEXT))
