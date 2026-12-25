@@ -329,7 +329,7 @@ describe("wake-ups and quiet turns", () => {
   // Kept while the Bot answers the owner, the second wake-up is given to it after that answer (review of #2952).
   test("a wake-up whose turn ended past the owner's message is a card where it stands", () => {
     const first = wake()
-    const second = wake({}, 3)
+    const second = wake({}, 4)
     const view = history([
       first,
       second,
