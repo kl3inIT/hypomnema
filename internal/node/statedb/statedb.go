@@ -53,6 +53,9 @@ type Dispatch struct {
 	// StartQueued says the start report was queued with ProcessRef, in one transaction; an older node wrote the
 	// reference alone first (issue #1444).
 	StartQueued bool
+	// ReleasePermitted says the control plane permitted, for Epoch, that the node releases the worker once it has had
+	// no answer for its limit (issue #2929).
+	ReleasePermitted bool
 }
 
 // DB is the node's state.

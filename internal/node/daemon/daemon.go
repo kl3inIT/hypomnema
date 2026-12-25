@@ -43,6 +43,11 @@ const (
 	LeaseEvery = 30 * time.Second
 	// retryTransient: a report answered transient_error is sent again after this.
 	retryTransient = 5 * time.Second
+	// SilenceLimit is how long the control plane may leave the node without an answer before the node releases the
+	// workers it was permitted to (issue #2929). The control plane's own limit is 2 minutes longer.
+	SilenceLimit = 15 * time.Minute
+	// silenceEvery is how often the node compares its silence with SilenceLimit.
+	silenceEvery = time.Second
 )
 
 // ErrUnauthorized is returned when the control plane refuses the node's token; the daemon stops.
@@ -243,6 +248,9 @@ type Daemon struct {
 	newID          func(prefix string) string
 	// instance identifies this process to the control plane.
 	instance string
+	// clock reads the time that silence is measured with, and silenceTicks says when to measure it.
+	clock        func() instant
+	silenceTicks func() (ticks <-chan time.Time, stop func())
 
 	mu        sync.Mutex
 	out       chan nodeproto.Message // the current session's send queue; nil while disconnected
@@ -296,7 +304,7 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 	return &Daemon{
 		hosts: hosts, tools: tools, runtimes: cfg.Runtimes,
 		cfg: cfg, db: db, runner: runner, logger: logger, http: &http.Client{Timeout: 30 * time.Second},
-		newID: platform.NewID, instance: platform.NewID("ins"),
+		newID: platform.NewID, instance: platform.NewID("ins"), clock: systemClock(), silenceTicks: tickSilence,
 		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
 		starts: map[string]context.CancelCauseFunc{}, stops: map[string]bool{}, released: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
