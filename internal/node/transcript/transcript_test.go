@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -85,6 +86,17 @@ func (p *plane) send(b nodeproto.Items) bool {
 	return true
 }
 
+func (p *plane) items() []nodeproto.Item {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	var out []nodeproto.Item
+	for _, b := range p.batches {
+		out = append(out, b.Items...)
+	}
+
+	return out
+}
 func (p *plane) sent() []nodeproto.Items {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -351,6 +363,155 @@ func TestABatchThatFillsKeepsAnOpenRun(t *testing.T) {
 	require.Len(t, g.p.sent(), 2)
 	assert.Equal(t, []string{"one two", "last"}, textsOf(g.p.sent()[1]))
 	assert.Equal(t, []int64{32, 33}, seqsOf(g.p.sent()[1]))
+}
+
+// holdDecoder is a journal format whose `open` line starts a call with no input yet, `close` gives it, and every
+// other line is a message.
+type holdDecoder struct {
+	lines int
+	since int
+}
+
+func newHoldDecoder() Decoder { return &holdDecoder{since: -1} }
+
+func (h *holdDecoder) Line(raw []byte) []nodeproto.Item {
+	index := h.lines
+	h.lines++
+
+	switch strings.TrimSpace(string(raw)) {
+	case "open":
+		h.since = index
+
+		return nil
+	case "close":
+		if h.since >= 0 {
+			h.since = -1
+
+			return []nodeproto.Item{{Kind: nodeproto.ItemToolCall, CallID: "held"}}
+		}
+
+		return nil
+	default:
+		return []nodeproto.Item{{Kind: nodeproto.ItemMessage, Text: strings.TrimSpace(string(raw))}}
+	}
+}
+
+func (h *holdDecoder) OpenSince() int { return h.since }
+
+func (h *holdDecoder) Flush() []nodeproto.Item {
+	if h.since < 0 {
+		return nil
+	}
+	h.since = -1
+
+	return []nodeproto.Item{{Kind: nodeproto.ItemToolCall, CallID: "held"}}
+}
+
+// Scenario: more than a batch, by items or by bytes, or more journal than one step reads, follows a call whose input
+// is not known yet. Every line's item is sent once, in order, while the call is still open, a restart in the middle
+// repeats none, and the call is sent once when it closes, or when the worker ends. The transcript is marked sent only
+// after all of it went.
+func TestAFullBatchBehindAnOpenCallIsSentOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name        string
+		lines, size int
+	}{
+		{"more items than a batch", 3*nodeproto.MaxBatchItems + 5, 1},
+		{"more bytes than a batch", 12, 50 << 10},
+		{"more journal than one step reads", 2*scanBytes/(60<<10) + 1, 60 << 10},
+	} {
+		for _, exited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, exited %t", c.name, exited), func(t *testing.T) {
+				t.Parallel()
+
+				g := newRig(t)
+				g.hold()
+
+				var want []string
+				g.journal("open\n")
+				for i := range c.lines {
+					text := fmt.Sprintf("%d %s", i, strings.Repeat("x", c.size))
+					want = append(want, text)
+					g.journal(text + "\n")
+				}
+
+				if exited {
+					g.exit()
+					want = append(want, "") // The open call, closed by the end.
+				}
+
+				g.drain()
+				g.restart()
+				g.hold()
+				g.drain()
+
+				if !exited {
+					require.Equal(t, want, g.texts(), "all of it goes while the call is open")
+					assert.NoFileExists(t, filepath.Join(g.dir, sentDone))
+
+					want = append(want, "", "after")
+					g.journal("close\n", "after\n")
+					g.drain()
+					g.exit()
+					g.drain()
+				}
+
+				require.Equal(t, want, g.texts())
+				assert.FileExists(t, filepath.Join(g.dir, sentDone))
+
+				for i, it := range g.p.items() {
+					require.Equal(t, int64(i+1), it.Seq)
+				}
+			})
+		}
+	}
+}
+
+// hold makes the rig's journal one of holdDecoder's.
+func (g *rig) hold() {
+	g.t.Helper()
+	g.f.Decoders["fake"] = newHoldDecoder
+}
+
+// drain steps and acknowledges until no batch is on its way and a step sends none.
+func (g *rig) drain() {
+	g.t.Helper()
+
+	acked := len(g.p.sent())
+
+	for range 200 {
+		g.tick()
+
+		sent := g.p.sent()
+		if len(sent) == acked {
+			// A step that only moved the cursor or closed the transcript may leave more to do.
+			if g.tick(); len(g.p.sent()) == acked {
+				return
+			}
+
+			continue
+		}
+
+		for len(sent) > acked {
+			acked = len(sent)
+			last := sent[acked-1].Items
+			g.ack(last[len(last)-1].Seq)
+			sent = g.p.sent()
+		}
+	}
+
+	g.t.Fatal("the transcript does not come to rest")
+}
+
+func (g *rig) texts() []string {
+	var out []string
+	for _, it := range g.p.items() {
+		out = append(out, it.Text)
+	}
+
+	return out
 }
 
 // Scenario: a Dispatch's journal names its format; one that names none, or

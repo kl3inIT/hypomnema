@@ -37,6 +37,23 @@ func failing(command, text string) Item {
 	return Item{Tool: "Bash", Input: json.RawMessage(`{"command":"` + command + `"}`), Text: text, Failed: true}
 }
 
+// raw appends items to a Dispatch's transcript after the items already sent, numbering them in order.
+func (w *world) raw(d Dispatch, items ...Item) {
+	w.t.Helper()
+
+	page, err := w.s.ListItems(w.t.Context(), d.ID, 0, 0, ItemPageMax)
+	require.NoError(w.t, err)
+
+	seq := int64(len(page.Items))
+
+	for i := range items {
+		seq++
+		items[i].Seq = seq
+	}
+
+	_, err = w.s.AddItems(w.t.Context(), w.node.ID, d.ID, items)
+	require.NoError(w.t, err)
+}
 func working(command string) Item {
 	return Item{Tool: "Bash", Input: json.RawMessage(`{"command":"` + command + `"}`), Text: "ok"}
 }
@@ -70,6 +87,121 @@ func TestAWorkerThatRepeatsTheSameErrorIsStopped(t *testing.T) {
 	assert.Equal(t, stopped.StalledReason, ended.Result.Summary)
 	assert.Equal(t, TaskReady, w.task(task.ID).Status)
 	assert.Equal(t, 1, w.task(task.ID).FailureCount)
+}
+
+// Scenario: one call reports the same failed result more than once. It is one
+// error, not a loop; three calls that fail the same way still stop the worker,
+// even with repeats of those calls mixed in.
+func TestRepeatedResultsOfOneCallAreOneError(t *testing.T) {
+	t.Parallel()
+
+	call := func(id, command string) Item {
+		return Item{Kind: ItemToolCall, CallID: id, Tool: "Bash", Input: json.RawMessage(`{"command":"` + command + `"}`)}
+	}
+
+	result := func(id, text string, failed bool) Item {
+		return Item{Kind: ItemToolResult, CallID: id, Text: text, Failed: failed}
+	}
+
+	t.Run("five results of one call do not stop", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+		d, _ := w.start(task.ID)
+
+		w.raw(d,
+			call("call_1", "sleep 30"),
+			result("call_1", "timed out", true),
+			result("call_1", "timed out", true),
+			result("call_1", "timed out", true),
+			result("call_1", "timed out", true),
+			result("call_1", "timed out", true),
+		)
+
+		assert.Equal(t, DispatchRunning, w.dispatchOf(d.ID).Status)
+		assert.Empty(t, w.dispatchOf(d.ID).StalledReason)
+	})
+
+	t.Run("three calls that fail the same way stop", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+		d, _ := w.start(task.ID)
+
+		w.raw(d,
+			call("call_1", "make test"), result("call_1", "no rule", true),
+			call("call_2", "make test"), result("call_2", "no rule", true),
+			call("call_3", "make test"), result("call_3", "no rule", true),
+		)
+
+		stopped := w.dispatchOf(d.ID)
+		assert.Equal(t, DispatchStopping, stopped.Status)
+		assert.Equal(t, "Stopped after 3 identical errors: Bash: no rule", stopped.StalledReason)
+	})
+
+	t.Run("repeats mixed into a real streak count each call once", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+		d, _ := w.start(task.ID)
+
+		w.raw(d,
+			call("call_1", "make test"),
+			result("call_1", "no rule", true),
+			result("call_1", "no rule", true),
+			call("call_2", "make test"),
+			result("call_2", "no rule", true),
+			result("call_2", "no rule", true),
+			call("call_3", "make test"),
+			result("call_3", "no rule", true),
+		)
+
+		stopped := w.dispatchOf(d.ID)
+		assert.Equal(t, DispatchStopping, stopped.Status)
+		assert.Equal(t, "Stopped after 3 identical errors: Bash: no rule", stopped.StalledReason)
+	})
+
+	t.Run("an earlier success of the same call does not break its later failure", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+		d, _ := w.start(task.ID)
+
+		// call_1 was backgrounded at once (a completed result) and failed later; call_2 and call_3 then fail the same way.
+		w.raw(d,
+			call("call_1", "make test"), result("call_1", "backgrounded", false),
+			call("call_2", "make test"), result("call_2", "no rule", true),
+			call("call_3", "make test"), result("call_3", "no rule", true),
+			result("call_1", "no rule", true),
+		)
+
+		stopped := w.dispatchOf(d.ID)
+		assert.Equal(t, DispatchStopping, stopped.Status)
+		assert.Equal(t, "Stopped after 3 identical errors: Bash: no rule", stopped.StalledReason)
+	})
+}
+
+// Scenario: a successful call between failing ones breaks the streak.
+func TestASuccessfulCallBetweenFailuresBreaksTheStreak(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	d, _ := w.start(task.ID)
+
+	w.tools(d,
+		failing("make test", "no rule"),
+		working("ls"),
+		failing("make test", "no rule"),
+		failing("make test", "no rule"),
+	)
+
+	assert.Equal(t, DispatchRunning, w.dispatchOf(d.ID).Status)
+	assert.Empty(t, w.dispatchOf(d.ID).StalledReason)
 }
 
 // Scenario: errors that differ, or a success between them, are a worker

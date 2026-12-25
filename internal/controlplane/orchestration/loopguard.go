@@ -106,11 +106,12 @@ func identicalErrors(recent []Item) (string, bool) {
 
 	var (
 		first Item
+		seen  = map[string]bool{}
 		count int
 	)
 
 	for _, it := range recent {
-		if it.Kind != ItemToolResult {
+		if it.Kind != ItemToolResult || seen[it.CallID] {
 			continue
 		}
 
@@ -118,6 +119,8 @@ func identicalErrors(recent []Item) (string, bool) {
 		if !it.Failed || !ok {
 			break
 		}
+
+		seen[it.CallID] = true
 
 		if count == 0 {
 			first = it

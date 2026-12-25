@@ -339,6 +339,111 @@ func TestAJournalIsForwardedAcrossARestart(t *testing.T) {
 	assert.Equal(t, "package a", got[2].Text)
 }
 
+// Scenario: a real omp 18.18.6 turn (testdata/omp-18.18.6-wait-timeout.jsonl, 2026-12-25) where `sleep 30` is
+// auto-backgrounded and the model then calls `wait` with no input ({}). The wait call is open while the backgrounded
+// bash call times out and reports its failed result: that result is sent once,
+// at once, and is not repeated on every acknowledgement or after a restart while the wait call is open. The bash call's two results (the backgrounded
+// completed result and the later timed out failed result) both stay.
+func TestAnOmpWaitCallDoesNotRepeatTheResultsBehindIt(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join("testdata", "omp-18.18.6-wait-timeout.jsonl"))
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	split := -1
+
+	for i, l := range lines {
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				Update struct {
+					Kind       string `json:"sessionUpdate"`
+					ToolCallID string `json:"toolCallId"`
+					Status     string `json:"status"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(l), &m))
+
+		if m.Method == "session/update" && m.Params.Update.Kind == "tool_call_update" &&
+			m.Params.Update.ToolCallID == "call_repro_bash" && m.Params.Update.Status == "failed" {
+			split = i
+
+			break
+		}
+	}
+	require.Positive(t, split, "the fixture has the bash call's failed result")
+
+	home := t.TempDir()
+	dir := filepath.Join(home, "run", "dsp_1")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, transcript.SetFormat(dir, Format))
+
+	write := func(lines ...string) {
+		//nolint:gosec // the test's own directory
+		f, err := os.OpenFile(filepath.Join(dir, shim.JournalFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = f.WriteString(strings.Join(lines, "\n") + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	p := &plane{}
+	forwarder := func() *transcript.Forwarder {
+		return &transcript.Forwarder{
+			Home: home, Send: p.send, Logger: slog.New(slog.DiscardHandler),
+			Decoders: map[string]func() transcript.Decoder{Format: NewDecoder},
+		}
+	}
+
+	f := forwarder()
+	write(lines[:split+1]...)
+	f.Step(t.Context())
+
+	got := p.items()
+	require.Len(t, got, 3, "the bash call and both its results; the wait call's input may still come")
+	assert.Equal(t, nodeproto.Item{
+		Kind: nodeproto.ItemToolCall, Seq: 1, CallID: "call_repro_bash", Tool: "bash",
+		Input: json.RawMessage(`{"command":"sleep 30","timeout":12}`),
+	}, got[0])
+	require.Equal(t, nodeproto.ItemToolResult, got[1].Kind)
+	assert.Equal(t, "call_repro_bash", got[1].CallID)
+	assert.False(t, got[1].Failed, "the backgrounded result is not a failure")
+
+	f.ItemsAcked(nodeproto.ItemsAck{DispatchID: "dsp_1", Seq: 3, Status: nodeproto.AckCommitted})
+	f.Step(t.Context())
+	f.Step(t.Context())
+	assert.Len(t, p.items(), 3, "the failed result is not re-sent while the wait call is open")
+
+	f = forwarder()
+	f.Step(t.Context())
+	assert.Len(t, p.items(), 3, "a restart neither repeats the result nor loses the open wait call")
+
+	write(lines[split+1:]...)
+	f.Step(t.Context())
+
+	got = p.items()
+	require.Len(t, got, 6)
+
+	seqs := make([]int64, len(got))
+	for i, it := range got {
+		seqs[i] = it.Seq
+	}
+
+	assert.Equal(t, []int64{1, 2, 3, 4, 5, 6}, seqs)
+	assert.Equal(t, nodeproto.Item{
+		Kind: nodeproto.ItemToolResult, Seq: 3, CallID: "call_repro_bash", Text: got[2].Text, Failed: true,
+	}, got[2])
+	assert.Contains(t, got[2].Text, "timed out after 12 seconds")
+	assert.Equal(t, nodeproto.Item{
+		Kind: nodeproto.ItemToolCall, Seq: 4, CallID: "call_repro_wait", Tool: "wait", Input: json.RawMessage(`{}`),
+	}, got[3])
+	require.Equal(t, nodeproto.ItemToolResult, got[4].Kind)
+	assert.Equal(t, "call_repro_wait", got[4].CallID)
+	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemMessage, Seq: 6, Text: "done"}, got[5])
+}
+
 // Scenario: opencode (2.2.7) ends a shell call as completed whatever its
 // command did, and says how the command ended in the raw output's metadata. A
 // command that exited with another code than zero, was killed or ran out of
