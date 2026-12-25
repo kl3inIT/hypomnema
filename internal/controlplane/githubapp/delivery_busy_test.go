@@ -420,8 +420,8 @@ func TestDeliverySameIDTwiceActedOnOnce(t *testing.T) {
 
 		// Second delivery with the same ID while the first is still in flight is deduplicated.
 		rec2 := w.deliverWithContext(t.Context(), "issue_comment", "del-dup-1", body)
-		assert.Equal(t, http.StatusOK, rec2.Code)
-		assert.Contains(t, rec2.Body.String(), "handled before")
+		assert.Equal(t, http.StatusAccepted, rec2.Code)
+		assert.Contains(t, rec2.Body.String(), "being handled")
 
 		<-released
 		synctest.Wait()
@@ -536,5 +536,43 @@ func TestDeliveryDrainFinishesAcceptedDeliveries(t *testing.T) {
 		seen, err := w.svc.GitHub().HasDelivery(t.Context(), "del-drain")
 		require.NoError(t, err)
 		assert.True(t, seen)
+	})
+}
+
+// Scenario (issue #2973): handling a delivery panics, outside the HTTP handler's goroutine. The control plane goes on,
+// the log says which delivery without its text, and a redelivery is handled.
+func TestDeliveryThatPanicsIsHandledAgain(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	gh := githubapptest.New(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newBusyWorld(t, path, gh, nil)
+
+		panics := true
+
+		w.app.WithRoutineEvents(func(ctx context.Context, ev routinestore.IncomingEvent) error {
+			if panics {
+				panic(ev.Text)
+			}
+
+			_, err := w.svc.TriggerRoutineEvent(ctx, ev)
+
+			return err
+		})
+
+		body := w.commentPayload(9008, "@"+githubapptest.Slug+" secret-comment-text", time.Now().Add(time.Second))
+		rec := w.deliverWithContext(t.Context(), "issue_comment", "del-panic", body)
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, w.logText(), "delivery=del-panic kind=issue_comment action=created")
+		assert.NotContains(t, w.logText(), "secret-comment-text")
+
+		panics = false
+		rec = w.deliverWithContext(t.Context(), "issue_comment", "del-panic", body)
+		require.Equal(t, http.StatusAccepted, rec.Code)
+
+		assert.Len(t, w.inboxCalls(), 1, "the call taken before the panic is not taken twice")
+		assert.Len(t, w.routineRuns(), 1)
 	})
 }
