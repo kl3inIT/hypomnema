@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // lateHead is a push the worker of c made, whose evidence met a passing error: the node keeps the report and sends it
@@ -200,4 +201,96 @@ func TestAnAgentKeyIsReadByItsIndexes(t *testing.T) {
 	assert.Contains(t, plan, "SEARCH agent_sessions USING INDEX")
 	assert.Contains(t, plan, "SEARCH d USING INDEX sqlite_autoindex_dispatches_1 (id=?)")
 	assert.NotContains(t, plan, "SCAN")
+}
+
+// Scenario (issue #2929 with #1977): a Task that needs a review pushes a head; its node goes silent and the hour runs
+// out, so the push evidence that arrives late is refused. The Task fails, and a quick Task continues its branch and
+// pushes the next head. What the silent worker pushed is not known, so the quick Task waives nothing: its head waits
+// for a review, and the reviewer comes. A worker whose node was in contact and reported no push still holds up nothing.
+func TestAQuickTaskWaivesNothingOfAWorkerItsNodesSilenceEnded(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		continued bool // the silent Task itself continues another Task's branch
+		silent    bool
+	}{
+		{name: "its own branch", silent: true},
+		{name: "a branch it continued", continued: true, silent: true},
+		{name: "the node in contact, no push reported"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newReviewWorld(t)
+			w.branchHello(w.node.ID, true)
+			ctx := t.Context()
+
+			work := NewTask{Ref: "narrow", Profile: "implementer", Kind: "narrow", Spec: "fix the retry"}
+			if tt.continued {
+				first := w.tasks(NewTask{Ref: "first", Profile: "implementer", Kind: "quick", Spec: "rename it"})[0]
+				require.NoError(t, w.s.CancelTask(ctx, first.ID, AddressOwner))
+				work.Continues = first.ID
+			}
+
+			narrow := w.tasks(work)[0]
+			branch := TaskPushBranch(narrow.ID, narrow.PushBranch)
+			d, c := w.start(narrow.ID)
+
+			w.loseLease()
+			w.advance(UnknownTimeout)
+
+			if !tt.silent {
+				w.alive(w.node)
+			}
+
+			require.Equal(t, []string{d.ID}, w.world.reap().Lost)
+			w.alive(w.node)
+
+			if tt.silent {
+				require.ErrorIs(t, w.s.RecordPublishedHead(ctx, w.again(c), PublishedHead{Branch: branch, SHA: firstHead}),
+					ErrConflict)
+			}
+
+			for w.task(narrow.ID).Status != TaskFailed {
+				w.advance(BackoffMax)
+				w.failOnce(narrow.ID, FailureWorkerError)
+			}
+
+			quick := w.tasks(NewTask{Ref: "quick", Profile: "implementer", Kind: "quick", Spec: "fix CI",
+				Continues: narrow.ID})[0]
+			c = pushes(t, w.world, quick, secondHead)
+			require.NoError(t, w.finish(c, withPR(success("Fixed CI."), startedPR)))
+
+			head := secondHead
+			h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: head, Branch: branch},
+				find: pullRequestOne(&head)}
+			require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+
+			w.advance(time.Minute)
+			w.pr = green(secondHead, "")
+			w.follow()
+			w.follow()
+
+			if !tt.silent {
+				require.Len(t, h.posted, 1)
+				assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+				assert.Empty(t, w.reviews())
+
+				return
+			}
+
+			assert.Empty(t, h.posted, "the quick Task's head is not waived")
+			assert.Len(t, w.reviews(), 1, "the work the silent worker may have pushed gets its reviewer")
+
+			pr := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1}
+			require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, ReviewHead{Branch: branch, SHA: secondHead}))
+			require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+			require.NotEmpty(t, h.posted)
+
+			for _, posted := range h.posted {
+				assert.Equal(t, githost.StatusPending, posted.State, posted.Description)
+			}
+		})
+	}
 }
