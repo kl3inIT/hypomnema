@@ -24,7 +24,9 @@ func recoveryWorld(t *testing.T) (*world, Node, Task) {
 	require.NoError(t, err)
 	w.run = run
 
-	return w, w.addNode("node_b", 4, "claude"), w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "write the parser"})[0]
+	other := w.addNode("node_b", 4, "claude")
+
+	return w, other, w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "write the parser"})[0]
 }
 
 func (w *world) wrote(d Dispatch) {
