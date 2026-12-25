@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils"
 
 import { ApprovalRow } from "./approval-row"
 import { BotAskRow } from "./bot-ask-row"
-import { cardOf, failed, type ChatItem, type Step } from "./chat-state"
+import { cardOf, failed, membersOf, type ChatItem, type Step } from "./chat-state"
 import { useGroupChoice } from "./group-choice"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
@@ -103,10 +103,14 @@ export function ChatItemView({
         />
       )
     case "activity":
-      return <Activity steps={item.steps} live={item.open && working} />
+      return <Activity steps={item.steps} members={membersOf(item)} live={item.open && working} />
     case "quiet":
       return (
-        <QuietStretch updates={item.updates} items={item.items}>
+        <QuietStretch
+          updates={item.updates}
+          members={membersOf(item)}
+          empty={item.items.length === 0}
+        >
           {item.items.map((held) => (
             <ChatItemView
               key={held.key}
@@ -136,18 +140,20 @@ export function ChatItemView({
 }
 
 // QuietStretch is wake-ups and the turns the Bot stayed quiet on, as one line that opens to their cards and work
-// (issue #2675; Orca's "Nothing to report"). Its choice is kept by what it holds, so it outlives a new update and an
-// older page joining it (issue #2453).
+// (issue #2675; Orca's "Nothing to report"). Its choice is kept by its quiet replies, so it outlives a new update and
+// an older page joining it (issue #2453).
 function QuietStretch({
   updates,
-  items,
+  members,
+  empty,
   children,
 }: {
   updates: number
-  items: ChatItem[]
+  members: string[]
+  empty: boolean
   children: React.ReactNode
 }) {
-  const [open, setOpen] = useGroupChoice(items.map((i) => `quiet:${i.key}`))
+  const [open, setOpen] = useGroupChoice(members)
   const expanded = open ?? false
   const icon = <ListChecks className="size-4 stroke-2 text-icon-muted" />
   const label = (
@@ -158,7 +164,7 @@ function QuietStretch({
     </span>
   )
 
-  if (items.length === 0) {
+  if (empty) {
     return (
       <WorkLogBlock>
         <WorkLogRow icon={icon} label={label} />
@@ -374,12 +380,17 @@ function splitNotice(text: string): [string, string] {
 // Activity is pi's work between replies. One step is one row; several are a group whose header counts them, open
 // while pi works in it until the owner opens or closes it; their choice then stays, as t3code's work group opens
 // and closes only on the owner's toggle while the turn runs (MessagesTimeline.logic.ts; issue #2453). The choice is
-// kept by the group's tool calls outside Activity, which mounts anew when the group's key turns from `live` into a
-// kept message's seq as its first tool finishes.
-function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
-  const [open, setOpen] = useGroupChoice(
-    all.flatMap((s) => (s.kind === "tool" && s.call ? [s.call] : [])),
-  )
+// kept by the group's members outside Activity, which mounts anew when the group moves into a quiet line.
+function Activity({
+  steps: all,
+  members,
+  live,
+}: {
+  steps: Step[]
+  members: string[]
+  live: boolean
+}) {
+  const [open, setOpen] = useGroupChoice(members)
   const expanded = open ?? live
   // The app of an MCP server's tool shows under the work, open, as a page the Bot opened does (issue #1772).
   const steps = all.filter((s) => s.kind !== "app")

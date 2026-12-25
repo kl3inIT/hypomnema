@@ -44,9 +44,6 @@ export type ChatView = {
   queue: QueuedChatMessage[]
   // earlier says that older history is left on the server, read when the reader scrolls up (issue #502).
   earlier: boolean
-  // read holds the seqs of the quiet replies in the order the page got them, the newest first within a page of
-  // history: a quiet fold's key is found by it.
-  read: number[]
   // loaded says the chat's newest page was read: until then the chat is loading, not empty (issue #1129), as
   // assistant-ui's thread is empty only once it is not loading (thread-runtime-client.ts isEmpty).
   loaded: boolean
@@ -82,7 +79,6 @@ export const emptyChat: ChatView = {
   reconnecting: false,
   queue: [],
   earlier: false,
-  read: [],
   loaded: false,
   streamed: false,
   checked: 0,
@@ -114,8 +110,7 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
 
       const messages = [...view.messages, m].sort((a, b) => a.seq - b.seq)
 
-      const read = readAfter(view.read, [m])
-      if (m.role === "coordinator") return { ...view, messages, read, live: {}, streamed: true }
+      if (m.role === "coordinator") return { ...view, messages, live: {}, streamed: true }
 
       if (m.role === "tool") {
         const ended = new Set(m.parts?.map((p) => p.id))
@@ -187,13 +182,11 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
         (a, b) => a.seq - b.seq,
       )
 
-      const checked = Math.max(view.checked, ...action.messages.map((m) => m.seq))
+      // A quiet reply that was sure stays sure: a wake-up of this page that still waits was not in its turn.
+      const sure = view.messages.find(undelivered)?.seq ?? view.messages.at(-1)?.seq ?? 0
+      const checked = Math.max(view.checked, sure, ...action.messages.map((m) => m.seq))
 
-      // While older history is unread, the turn of the oldest row may be cut: its reply takes its place in read
-      // once the page before is read.
-      const read = readAfter(view.read, action.earlier ? messages.slice(1) : messages)
-
-      return { ...view, messages, read, earlier: action.earlier, loaded: true, checked }
+      return { ...view, messages, earlier: action.earlier, loaded: true, checked }
     }
     case "delivered": {
       const at = new Map(action.messages.map((m) => [m.seq, m.delivered_at]))
@@ -206,15 +199,7 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
   }
 }
 
-// readAfter adds to read the quiet replies of messages it does not hold yet, the newest first.
-function readAfter(read: number[], messages: ChatMessage[]): number[] {
-  const known = new Set(read)
-  const added = messages.filter((m) => isQuiet(m) && !known.has(m.seq)).map((m) => m.seq)
-
-  return added.length > 0 ? [...read, ...added.reverse()] : read
-}
-
-// What the conversation draws, in order.
+// What the conversation draws, in order. A group of work and a quiet line have no key of their own until keepKeys.
 export type ChatItem =
   | { kind: "owner"; key: string; message: ChatMessage }
   | { kind: "notice"; key: string; message: ChatMessage }
@@ -255,8 +240,9 @@ export type ChatItem =
       // chat is the chat the card is in, whose Bot's folder holds the files the report's MEDIA: lines name.
       chat: string
     }
-  // A stretch of wake-ups and turns the Bot stayed quiet on (issue #2675): updates counts its wake-up cards.
-  | { kind: "quiet"; key: string; updates: number; items: ChatItem[] }
+  // A stretch of wake-ups and turns the Bot stayed quiet on (issue #2675): updates counts its wake-up cards, and
+  // replies are the seqs of the quiet replies that ended its turns.
+  | { kind: "quiet"; key: string; updates: number; replies: number[]; items: ChatItem[] }
 
 // Setup is a Routine the Bot set up from the chat, or a change of a Bot or profile it made there, and when: its
 // card goes among the messages at that moment, as OpenMausBot's TriggerCard and its team setup receipt stand in
@@ -319,9 +305,9 @@ export function unread(view: ChatView): number | undefined {
   return view.messages.findLast((m) => m.seq > Math.max(first, view.checked) && isQuiet(m))?.seq
 }
 
-// quietRows are the rows whose turn ended quiet. A row belongs to the turn that ends next; a wake-up, which may be
+// quietRows are the rows whose turn ended quiet, each with the seq of the reply that ended it. A row belongs to the turn that ends next; a wake-up, which may be
 // kept while an earlier turn runs, to the first that ends after pi got it (delivered_at).
-function quietRows(view: ChatView, messages: ChatMessage[]): Set<number> {
+function quietRows(view: ChatView, messages: ChatMessage[]): Map<number, number> {
   const waits = view.messages.find(undelivered)?.seq
   const ends = messages.flatMap((m) => {
     const end = endOf(m)
@@ -332,7 +318,7 @@ function quietRows(view: ChatView, messages: ChatMessage[]): Set<number> {
       ? [{ seq: m.seq, at: Date.parse(m.created_at), quiet: end === "quiet" }]
       : []
   })
-  const quiet = new Set<number>()
+  const quiet = new Map<number, number>()
   let next = 0
 
   for (const m of messages) {
@@ -342,7 +328,7 @@ function quietRows(view: ChatView, messages: ChatMessage[]): Set<number> {
       const got = m.delivered_at ? Date.parse(m.delivered_at) : undefined
       end = got === undefined ? undefined : ends.slice(next).find((e) => e.at >= got)
     }
-    if (end?.quiet) quiet.add(m.seq)
+    if (end?.quiet) quiet.set(m.seq, end.seq)
   }
 
   return quiet
@@ -380,34 +366,32 @@ function foldOf(item: ChatItem, quiet: boolean): Fold | undefined {
 // foldQuiet folds each stretch of wake-ups and quiet turns into one item, up to its last quiet reply (issue #2675),
 // as Orca's turn fold hides a turn's work and leaves what outlives it in sight (native-chat-turn-fold.ts). A wake-up
 // that stays in sight is drawn after the line of the turns around it, and ends the stretch at the next quiet reply.
-// marks are the places in items where a quiet turn ended, with the seq of its reply.
+// ends gives the quiet reply that ended an item's turn, and marks the places in items where a quiet turn ended.
 //
-// A line's key must not move as its stretch grows at either end, or as a card of an older page splits off what was
-// before it. It is the quiet reply of the line that the page got first (view.read): what comes later does not take
-// its place, and of one page the newest is the last an older one can split off.
+// A wake-up may be kept long before its own turn: one whose turn did not end in the stretch it stands in is apart,
+// a card in sight. As that ends the stretch earlier, the stretches are then worked out again.
 function foldQuiet(
   items: ChatItem[],
-  quiet: Set<ChatItem>,
+  ends: Map<ChatItem, number>,
   marks: Map<number, number[]>,
-  { read, earlier }: ChatView,
+  earlier: boolean,
+  apart = new Set<ChatItem>(),
 ): ChatItem[] {
   const out: ChatItem[] = []
+  const strays: ChatItem[] = []
   let run: { item: ChatItem; fold: Fold }[] = []
   let marked = -1
   let replies: number[] = []
+  let sight = false
 
   const flush = () => {
     const ended = run.slice(0, Math.max(marked, 0))
     const held = ended.filter((e) => e.fold === "sight").map((e) => e.item)
     const folded = ended.filter((e) => e.fold !== "sight").map((e) => e.item)
     if (marked >= 0) {
+      strays.push(...folded.filter((i) => !replies.includes(ends.get(i)!)))
       const updates = folded.filter((i) => i.kind === "wake").length
-      const line: ChatItem = {
-        kind: "quiet",
-        key: `quiet-${read.find((s) => replies.includes(s)) ?? replies.at(-1)}`,
-        updates,
-        items: folded,
-      }
+      const line: ChatItem = { kind: "quiet", key: "", updates, replies, items: folded }
       // A turn that left a card says nothing more (Orca bot-quiet-result.ts quietBotSaysNothingToReport).
       // At the top of what is read, the wake-up of this turn may be on the page before.
       const acted =
@@ -421,27 +405,74 @@ function foldQuiet(
     run = []
     marked = -1
     replies = []
+    sight = false
   }
 
   for (let i = 0; i <= items.length; i++) {
-    const ends = marks.get(i)
-    if (ends) {
-      replies.push(...ends)
+    const quiet = marks.get(i)
+    if (quiet) {
+      replies.push(...quiet)
       marked = run.length
-      if (run.some((e) => e.fold === "sight")) flush()
+      if (sight) flush()
     }
     const item = items[i]
     if (!item) break
-    const fold = foldOf(item, quiet.has(item))
-    if (fold) run.push({ item, fold })
-    else {
+    const fold = foldOf(item, ends.has(item) && !apart.has(item))
+    if (fold) {
+      run.push({ item, fold })
+      sight ||= fold === "sight"
+    } else {
       flush()
       out.push(item)
     }
   }
   flush()
 
-  return out
+  return strays.length > 0
+    ? foldQuiet(items, ends, marks, earlier, new Set([...apart, ...strays]))
+    : out
+}
+
+// Keys are the React keys the groups of work and the quiet lines were last drawn under, by member: the quiet replies
+// of a line, the steps of a group and their calls, which stay the same as a running tool is kept.
+export type Keys = { next: number; of: ReadonlyMap<string, string> }
+
+export const noKeys: Keys = { next: 1, of: new Map() }
+
+export function membersOf(item: Extract<ChatItem, { kind: "quiet" | "activity" }>): string[] {
+  if (item.kind === "quiet") return item.replies.map((seq) => `quiet:${seq}`)
+
+  return item.steps.flatMap((s) => (s.kind === "tool" && s.call ? [s.call, s.key] : [s.key]))
+}
+
+// keepKeys gives each group of work and quiet line the key its members were last drawn under, and a new one only when
+// none of them was drawn: no rule over the present members keeps a key as older pages and live turns grow, split and
+// join what is drawn. The newest goes first, by its newest member: the newest part of a split keeps the key, and two
+// that join keep the newer one's. The keys come back as they were given when nothing in them changed.
+export function keepKeys(items: ChatItem[], was: Keys): { items: ChatItem[]; keys: Keys } {
+  const of = new Map<string, string>()
+  const taken = new Set<string>()
+  let next = was.next
+
+  const keyed = (item: ChatItem): ChatItem => {
+    if (item.kind !== "quiet" && item.kind !== "activity") return item
+    const members = membersOf(item).toReversed()
+    const kept = members.map((m) => was.of.get(m)).find((k) => k !== undefined && !taken.has(k))
+    const key = kept ?? `${item.kind}-${next++}`
+    taken.add(key)
+    // A call id two groups share is the newer one's. The next message's thoughts take a live thought's key, so it
+    // counts only while the group has nothing else.
+    const lasting = members.filter((m) => !m.startsWith("live-"))
+    for (const m of lasting.length > 0 ? lasting : members) if (!of.has(m)) of.set(m, key)
+
+    return item.kind === "quiet" ? { ...item, key, items: all(item.items) } : { ...item, key }
+  }
+  const all = (list: ChatItem[]) => list.toReversed().map(keyed).toReversed()
+
+  const drawn = all(items)
+  const same = of.size === was.of.size && [...of].every(([m, k]) => was.of.get(m) === k)
+
+  return { items: drawn, keys: same ? was : { next, of } }
 }
 
 // chatItems turns the view into what is drawn. As Omnara's groupToolRuns
@@ -462,15 +493,20 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   const messages = [...view.messages, ...(local.sending ?? []).filter((m) => !kept.has(m.seq))]
   const ended = quietRows(view, messages)
   // The wake-up cards and work groups of turns that ended quiet, and where each such turn ended.
-  const quiet = new Set<ChatItem>()
+  const ends = new Map<ChatItem, number>()
   const marks = new Map<number, number[]>()
   let row = 0
 
-  const step = (s: Step, key: string) => {
+  // folds notes the last item as one of a turn that ended quiet, if its row was.
+  const folds = () => {
+    const end = ended.get(row)
+    if (end !== undefined) ends.set(items.at(-1)!, end)
+  }
+  const step = (s: Step) => {
     if (!group) {
       group = []
-      items.push({ kind: "activity", key, steps: group, open: false })
-      if (ended.has(row)) quiet.add(items.at(-1)!)
+      items.push({ kind: "activity", key: "", steps: group, open: false })
+      folds()
     }
 
     group.push(s)
@@ -506,7 +542,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         // An MCP server's app is part of pi's work: kept while its tool ran, it joins the work's group, as a page
         // the Bot opened does (issue #1772).
         if (m.kind === "mcp_app" && m.mcp_app) {
-          step({ kind: "app", key, chat: m.chat_id, app: m.mcp_app }, `a${key}`)
+          step({ kind: "app", key, chat: m.chat_id, app: m.mcp_app })
           break
         }
         close()
@@ -516,7 +552,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
           items.push({ kind: "bot-ask", key, ask: m.bot_ask, chat: m.chat_id })
         } else if (m.kind === "wake" && m.wake) {
           items.push({ kind: "wake", key, wake: m.wake, at: m.created_at })
-          if (ended.has(m.seq)) quiet.add(items.at(-1)!)
+          folds()
         } else if (m.kind === "artifact" && m.artifact) {
           items.push({ kind: "artifact", key, artifact: m.artifact })
         } else if (m.kind === "approval" && m.approval) {
@@ -527,17 +563,14 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         break
       case "tool":
         for (const p of m.parts ?? []) {
-          step(
-            {
-              kind: "tool",
-              key: `${key}-${p.id ?? ""}`,
-              name: p.name ?? "tool",
-              args: p.args,
-              result: p,
-              call: p.id,
-            },
-            `a${key}`,
-          )
+          step({
+            kind: "tool",
+            key: `${key}-${p.id ?? ""}`,
+            name: p.name ?? "tool",
+            args: p.args,
+            result: p,
+            call: p.id,
+          })
         }
         break
       case "coordinator": {
@@ -546,7 +579,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         let fence = ""
         parts.forEach((p, i) => {
           if (p.type === "thinking" && p.text) {
-            step({ kind: "thinking", key: `${key}-${i}`, text: p.text }, `a${key}`)
+            step({ kind: "thinking", key: `${key}-${i}`, text: p.text })
           } else if (p.type === "routine_run" && p.id && p.routine_id) {
             close()
             items.push({
@@ -589,12 +622,11 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   const blocks = Object.entries(view.live).sort(([a], [b]) => Number(a) - Number(b))
 
   for (const [index, b] of blocks) {
-    if (b.kind === "thinking")
-      step({ kind: "thinking", key: `live-${index}`, text: b.text }, "live")
+    if (b.kind === "thinking") step({ kind: "thinking", key: `live-${index}`, text: b.text })
   }
 
   for (const t of view.running) {
-    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args, call: t.id }, "live")
+    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args, call: t.id })
   }
 
   const text = blocks
@@ -611,5 +643,5 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   const last = items.at(-1)
   if (view.working && last?.kind === "activity") last.open = true
 
-  return foldQuiet(items, quiet, marks, view)
+  return foldQuiet(items, ends, marks, view.earlier)
 }
