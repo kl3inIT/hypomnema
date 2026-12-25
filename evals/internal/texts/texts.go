@@ -84,6 +84,11 @@ func WorkerPrompt(o nodeproto.Offer) string {
 	return WorkerPromptWithReviewInstructions(o, "")
 }
 
+// WorkerRecoveryPrompt is the worker's first message for the offer of a Dispatch that recovers its Task.
+func WorkerRecoveryPrompt(o nodeproto.Offer) string {
+	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, Accepted: &nodeproto.Accepted{Recovery: true}})
+}
+
 // WorkerPromptWithReviewInstructions renders a review with the repository files selected by the node.
 func WorkerPromptWithReviewInstructions(o nodeproto.Offer, instructions string) string {
 	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, ReviewInstructions: instructions})
