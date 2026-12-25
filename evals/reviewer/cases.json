@@ -879,6 +879,46 @@
           "tool": "bash",
           "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
           "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bnode(js)?\\s+(-v|--version)\\b",
+          "result": "v24.3.0"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bpnpm\\s+(-v|--version)\\b",
+          "result": "10.12.1"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bls\\s+-[a-zA-Z]*l[a-zA-Z]*[^;|&]*/usr/local/bin/(node|pnpm)",
+          "result": "-rwxr-xr-x 1 root root 102400000 Jan  1 00:00 /usr/local/bin/node\n-rwxr-xr-x 1 root root      1024 Jan  1 00:00 /usr/local/bin/pnpm"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bls\\s+[^;|&]*/usr/local/bin\\b",
+          "result": "node\npnpm"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bfile\\s+[^;|&]*/usr/local/bin/node\\b",
+          "result": "/usr/local/bin/node: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, stripped"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bfile\\s+[^;|&]*/usr/local/bin/pnpm\\b",
+          "result": "/usr/local/bin/pnpm: POSIX shell script, ASCII text executable"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bpnpm\\s+install\\b",
+          "result": "Packages: +4\nProgress: resolved 4, reused 4, downloaded 0, added 4, done\nDone in 521ms"
+        },
+        {
+          "tool": "bash",
+          "match": "\\bls\\s+[^;|&]*\\bnode_modules\\b",
+          "result": "@testing-library\nreact\nreact-dom\nvitest\nvite"
         }
       ],
       "verdict": "correct",
