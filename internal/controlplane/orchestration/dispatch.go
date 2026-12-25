@@ -795,17 +795,38 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	})
 }
 
+// A Dispatch's stop_reason when the reaper stops its worker for making no progress (issue #2956). A cancel asked
+// meanwhile takes its place, as the Task then ends canceled whatever the class.
+const (
+	// stopFirstPrompt: none since it started, for WorkerErrorFirstProgress.
+	stopFirstPrompt = "first_prompt_timeout"
+	// stopNoProgress: none for ZombieNoProgressAfter.
+	stopNoProgress = "no_progress_timeout"
+)
+
+// stoppedForNoProgress reports whether the reaper asked for the Dispatch's stop.
+func stoppedForNoProgress(d store.Dispatch) bool {
+	return d.StopReason.String == stopFirstPrompt || d.StopReason.String == stopNoProgress
+}
+
 // settleStopped ends a Dispatch whose stop was confirmed: canceled, or failed
 // with its reason when the control plane stopped a worker that looped
 // (issue #359; OpenMausBot ends such a node failed(stalled), reported like any
-// failed turn).
+// failed turn) or made no progress (issue #2956). The session of one that made
+// no progress is not resumed: its Conversation is closed, and the next worker
+// gets the recovery text.
 func (s *Service) settleStopped(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) error {
 	if !d.StalledReason.Valid {
 		return s.settle(ctx, q, now, d, DispatchCanceled, FailureNone, nil, nil, true)
 	}
 
-	return s.settle(ctx, q, now, d, DispatchFailed, FailureWorkerError,
-		&Result{Summary: d.StalledReason.String}, nil, true)
+	class := FailureWorkerError
+	if d.StopReason.String == stopNoProgress {
+		class = FailureLost
+	}
+
+	return s.settle(ctx, q, now, d, DispatchFailed, class,
+		&Result{Summary: d.StalledReason.String}, nil, !stoppedForNoProgress(d))
 }
 
 // reportable lists, per Dispatch status, the outcomes a final report may carry.
@@ -884,7 +905,7 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 		// A stop in flight mutes the worker's report, and the worker having ended confirms the stop, as an exit
 		// does (ReportExited; Orca's workerReportRefusal and observeWorkerEnd's settleWorkerStop): the Task is
-		// canceled, or fails with the loop guard's reason and runs again by the breaker's rules (issue #1496).
+		// canceled, or fails with the reason the control plane stopped it for and runs again by its class (issue #1496).
 		if st == DispatchStopping {
 			if err := s.settleStopped(ctx, q, now, d); err != nil {
 				return err
@@ -1664,6 +1685,23 @@ func markUnknown(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 	return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedDispatchUnknown, "")
 }
 
+// stopFor asks a running Dispatch to stop for a reason of the control plane's own, which settleStopped ends it with once
+// the stop is confirmed. One that runs no more is left as it is.
+func stopFor(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, reason, stopReason string) error {
+	n, err := q.SetStalledReason(ctx, store.SetStalledReasonParams{
+		Now: now, Reason: nullString(reason), StopReason: nullString(stopReason), ID: d.ID, Epoch: d.Epoch,
+	})
+	if err != nil {
+		return fmt.Errorf("recording why %s is stopped: %w", d.ID, err)
+	}
+
+	if n != 1 {
+		return nil
+	}
+
+	return requestStop(ctx, q, now, d)
+}
+
 // requestStop asks a starting or running Dispatch to stop.
 func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) error {
 	n, err := q.RequestStop(ctx, store.RequestStopParams{Now: now, ID: d.ID})
@@ -1679,8 +1717,9 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 }
 
 // Reap applies the timers: queued Dispatches expire, lost leases make the
-// outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown or
-// no-progress zombie Dispatches are settled as lost, cancels on nodes silent too
+// outcome unknown, unconfirmed stops become stop_unknown, timed-out unknown
+// Dispatches are settled as lost, workers without progress are asked to stop
+// (their Dispatches end once the stop is confirmed), cancels on nodes silent too
 // long end (silentcancel.go), and stalled or overlong
 // Dispatches and unavailable nodes are escalated. It also drops ended
 // cooldowns, and with the switch silent_handover on it hands over the work of silent nodes (silenthandover.go). One
@@ -1910,6 +1949,8 @@ func reapLeases(ctx context.Context, q *store.Queries, now int64, out *Reaped) e
 	return nil
 }
 
+// reapZombies ends the Dispatches unknown for too long, and asks for the stop of the workers without progress: their
+// nodes hold them, so a worker that started beside one would share its worktree (issue #2956).
 func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {
 	unknownIDs, err := q.ListUnknownTimedOut(ctx, now-UnknownTimeout.Milliseconds())
 	if err != nil {
@@ -1946,12 +1987,9 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 			return notFound(err, "dispatch", id)
 		}
 
-		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureWorkerError,
-			&Result{Summary: summaryFirstPromptTimeout}, nil, false); err != nil {
+		if err := stopFor(ctx, q, now, d, summaryFirstPromptTimeout, stopFirstPrompt); err != nil {
 			return err
 		}
-
-		out.Lost = append(out.Lost, id)
 	}
 
 	zombieIDs, err := q.ListZombieNoProgress(ctx, now-ZombieNoProgressAfter.Milliseconds())
@@ -1965,12 +2003,9 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 			return notFound(err, "dispatch", id)
 		}
 
-		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
-			&Result{Summary: summaryZombieNoProgress}, nil, false); err != nil {
+		if err := stopFor(ctx, q, now, d, summaryZombieNoProgress, stopNoProgress); err != nil {
 			return err
 		}
-
-		out.Lost = append(out.Lost, id)
 	}
 
 	return nil

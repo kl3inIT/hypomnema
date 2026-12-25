@@ -66,8 +66,9 @@ const (
 	MaxReattaches = 3
 	// ZombieNoProgressAfter: a running or reattaching Dispatch that is not
 	// waiting on a question and has made no semantic tool progress for this
-	// long is reaped as lost (issue #1941; OpenClaw's watchdog separates
-	// transport liveness from semantic progress, session-controller.watchdog.ts:67-68).
+	// long is stopped, and ends as lost once its stop is confirmed (issues
+	// #1941, #2956; OpenClaw's watchdog separates transport liveness from
+	// semantic progress, session-controller.watchdog.ts:67-68).
 	ZombieNoProgressAfter = MaxDuration
 	// BreakerFailures: the counted failure that fails the Task (Orca
 	// DISPATCH_CIRCUIT_BREAK_FAILURES).
@@ -119,8 +120,9 @@ const (
 	// fallbacks (open-sse/services/comboConfig.ts:140, combo/executeTargetAttempt.ts:187-190), and omp's
 	// retry.maxRetries, whose count a success resets. Reopening or following up the Task resets it, as failure_count.
 	MaxTaskAttempts = 30
-	// WorkerErrorFirstProgress: a role-routed Dispatch that made no progress at all this long after it started ends
-	// worker_error (issue #1997). From: oh-my-opencode runtime_fallback first_prompt_timeout_seconds: 300.
+	// WorkerErrorFirstProgress: a role-routed Dispatch that made no progress at all this long after it started is
+	// stopped, and ends worker_error once its stop is confirmed (issues #1997, #2956). From: oh-my-opencode
+	// runtime_fallback first_prompt_timeout_seconds: 300.
 	WorkerErrorFirstProgress = 5 * time.Minute
 	// WorkerErrorEntryCooldown: how long a chain entry whose Dispatch ended worker_error is skipped by the other
 	// Tasks of its role and kind (issue #1997). From: oh-my-opencode runtime_fallback cooldown_seconds: 60.
