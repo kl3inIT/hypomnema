@@ -58,6 +58,14 @@ type Dispatch struct {
 	ReleasePermitted bool
 }
 
+// storedAccept is the accept as the row keeps it, with the release permission of its epoch beside it: Accept writes
+// it anew, so a permission never passes to another epoch (issue #2929).
+type storedAccept struct {
+	nodeproto.Accepted
+
+	ReleasePermitted bool `json:"release_permitted,omitempty"`
+}
+
 // DB is the node's state.
 type DB struct {
 	db  *sql.DB
@@ -344,6 +352,47 @@ func (s *DB) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
+// RemoveUnlessEnded forgets a Dispatch whose worker has not ended, and says whether it did: one that ended stays for
+// its queued final report.
+func (s *DB) RemoveUnlessEnded(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM dispatches WHERE id = ? AND state <> 'ended'`, id)
+	if err != nil {
+		return false, fmt.Errorf("removing %s: %w", id, err)
+	}
+
+	n, err := res.RowsAffected()
+
+	return n > 0, err
+}
+
+// PermitRelease keeps whether the node may release a Dispatch's worker once the control plane was silent for the
+// node's limit (issue #2929). A Dispatch not held at epoch is left as it is.
+func (s *DB) PermitRelease(ctx context.Context, id string, epoch int, permitted bool) error {
+	query := `UPDATE dispatches SET accepted = json_remove(accepted, '$.release_permitted')
+		WHERE id = ? AND epoch = ? AND json_extract(accepted, '$.release_permitted') = 1`
+	if permitted {
+		query = `UPDATE dispatches SET accepted = json_set(accepted, '$.release_permitted', json('true'))
+			WHERE id = ? AND epoch = ? AND json_extract(accepted, '$.release_permitted') IS NULL`
+	}
+
+	if _, err := s.db.ExecContext(ctx, query, id, epoch); err != nil {
+		return fmt.Errorf("recording the release permission of %s: %w", id, err)
+	}
+
+	return nil
+}
+
+// WithdrawReleases withdraws the release permission of every Dispatch, when the Dispatch id is held at epoch.
+func (s *DB) WithdrawReleases(ctx context.Context, id string, epoch int) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE dispatches SET accepted = json_remove(accepted, '$.release_permitted')
+		WHERE json_extract(accepted, '$.release_permitted') = 1
+		  AND EXISTS (SELECT 1 FROM dispatches WHERE id = ? AND epoch = ?)`, id, epoch); err != nil {
+		return fmt.Errorf("withdrawing the release permissions: %w", err)
+	}
+
+	return nil
+}
+
 // Get returns one Dispatch.
 func (s *DB) Get(ctx context.Context, id string) (Dispatch, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref, start_queued FROM dispatches
@@ -399,12 +448,12 @@ func scanDispatch(scan func(...any) error) (Dispatch, error) {
 	}
 
 	if accepted.Valid {
-		var a nodeproto.Accepted
+		var a storedAccept
 		if err := json.Unmarshal([]byte(accepted.String), &a); err != nil {
 			return Dispatch{}, fmt.Errorf("decoding the accept of %s: %w", d.ID, err)
 		}
 
-		d.Accepted = &a
+		d.Accepted, d.ReleasePermitted = &a.Accepted, a.ReleasePermitted
 	}
 
 	return d, nil
