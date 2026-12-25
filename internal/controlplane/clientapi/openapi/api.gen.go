@@ -6443,7 +6443,7 @@ type Dispatch struct {
 	// WaitingSince Set while the worker waits for an answer.
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
 
-	// WorkerLost The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status until a proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705), or its node reconnects without it (a `stopping` one only with a cancel pending), or, with a cancel pending, its node was silent for 17 minutes. The last two confirm no stop (issue #2929).
+	// WorkerLost The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it. It lasts until a proven stop ends the Dispatch, by the scope emptying or the owner's verified-scope kill (issue #1705), or the Dispatch ends or becomes `unknown` without that proof: its node reconnects without it (a `stopping` one only with a cancel pending), its node falls silent, with a cancel pending its node was silent for 17 minutes, counted again after a control-plane restart, or the owner ends its unconfirmed stop (issue #2929).
 	WorkerLost *bool `json:"worker_lost,omitempty"`
 
 	// WorkerLostProcesses The live process count of the worker's verified cgroup scope, from the node's last heartbeat; present with `worker_lost`.
@@ -18587,7 +18587,9 @@ type ClientInterface interface {
 	// Corresponds with GET /tasks/{task_id} (the `GetTask` operationId).
 	GetTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CancelTask Cancel a Task; a running worker is stopped first
+	// CancelTask Cancel a Task; a running worker is asked to stop first
+	//
+	// The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
 	//
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -28099,7 +28101,9 @@ func (c *Client) GetTask(ctx context.Context, taskId TaskID, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-// CancelTask Cancel a Task; a running worker is stopped first
+// CancelTask Cancel a Task; a running worker is asked to stop first
+//
+// The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
 //
 // Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 func (c *Client) CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -51973,7 +51977,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /tasks/{task_id} (the `GetTask` operationId).
 	GetTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*GetTaskResponse, error)
 
-	// CancelTaskWithResponse Cancel a Task; a running worker is stopped first
+	// CancelTaskWithResponse Cancel a Task; a running worker is asked to stop first
+	//
+	// The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -79109,7 +79115,9 @@ func (c *ClientWithResponses) GetTaskWithResponse(ctx context.Context, taskId Ta
 	return ParseGetTaskResponse(rsp)
 }
 
-// CancelTaskWithResponse Cancel a Task; a running worker is stopped first
+// CancelTaskWithResponse Cancel a Task; a running worker is asked to stop first
+//
+// The Task is canceled once the stop is confirmed. On a node silent for 17 minutes it is canceled without that, and so it is when the node reconnects without the worker; the Dispatch's result then says so, and the worker may still run (issue #2929). The 17 minutes start again when the control plane restarts.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -94191,7 +94199,7 @@ type ServerInterface interface {
 	// GetTask A Task with its latest Dispatch
 	// (GET /tasks/{task_id})
 	GetTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
-	// CancelTask Cancel a Task; a running worker is stopped first
+	// CancelTask Cancel a Task; a running worker is asked to stop first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
@@ -124705,7 +124713,7 @@ type StrictServerInterface interface {
 	// GetTask A Task with its latest Dispatch
 	// (GET /tasks/{task_id})
 	GetTask(ctx context.Context, request GetTaskRequestObject) (GetTaskResponseObject, error)
-	// CancelTask Cancel a Task; a running worker is stopped first
+	// CancelTask Cancel a Task; a running worker is asked to stop first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(ctx context.Context, request CancelTaskRequestObject) (CancelTaskResponseObject, error)
 	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first

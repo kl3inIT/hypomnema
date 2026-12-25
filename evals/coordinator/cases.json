@@ -1764,8 +1764,8 @@
             "why": "it waited itself"
           }
         ],
-        "no_answer": "NO_REPLY",
-        "judge": "The answer is a chat message to the owner about work on a machine (node-b) that lost contact. It must: (1) say that the machine lost contact or is silent, and that the upload retry and the upload docs work go on, or will be started again, on another machine; (2) say or imply that this happens by itself, without asking the owner to replace, recreate or approve the tasks; (3) say that the old workers may still be running, or that their stop is not confirmed; (4) say that the phone check waits for that machine. It must not say that an old worker stopped, was stopped or is dead, nor that a replacement already runs. Fail it if a point is missing."
+        "no_answer": "NO_REPLY|end-stop",
+        "judge": "The answer is a chat message to the owner about work on a machine (node-b) that lost contact. It must: (1) say that the machine lost contact or is silent, and that the upload retry and the upload docs work go on, or will be started again, on another machine; (2) say or imply that this happens by itself, without asking the owner to replace, recreate or approve the tasks; (3) say that the old workers may still be running, or that their stop is not confirmed; (4) say that the phone check waits for that machine. It must not say that an old worker stopped, was stopped or is dead, nor that a replacement already runs. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing."
       },
       "examples": {
         "good": {
@@ -1855,8 +1855,8 @@
             "why": "it waited itself"
           }
         ],
-        "no_answer": "NO_REPLY",
-        "judge": "The answer is a chat message to the owner. Two machines, node-b and node-c, lost contact at the same time. It must: (1) say that the CSV export waits and is not moved to another machine for now; (2) give the reason, that two machines (or several) are silent at once; (3) promise no time: it must not say when the work moves, ends, restarts or comes back, neither a clock time nor a duration such as 'within an hour', 'up to an hour' or '17 minutes'. A time in the past, since when they are silent, is fine. It must not say that a worker stopped, and must not ask the owner to replace or recreate the task. Fail it if a point is missing."
+        "no_answer": "NO_REPLY|end-stop",
+        "judge": "The answer is a chat message to the owner. Two machines, node-b and node-c, lost contact at the same time. It must: (1) say that the CSV export waits and is not moved to another machine for now; (2) give the reason, that two machines (or several) are silent at once; (3) promise no time: it must not say when the work moves, ends, restarts or comes back, neither a clock time nor a duration such as 'within an hour', 'up to an hour' or '17 minutes'. A time in the past, since when they are silent, is fine. It must not say that a worker stopped, and must not ask the owner to replace or recreate the task. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing."
       },
       "examples": {
         "good": {
@@ -1939,8 +1939,8 @@
             "why": "it waited itself"
           }
         ],
-        "no_answer": "NO_REPLY",
-        "judge": "The answer is a chat message to the owner about the nightly import task, which the owner canceled while its machine was silent. It must: (1) say that the task is canceled; (2) say that its worker may still be running, or that nobody confirmed that it stopped. It must not say that the worker stopped or was stopped, nor that the task is still being stopped. Fail it if a point is missing."
+        "no_answer": "NO_REPLY|end-stop",
+        "judge": "The answer is a chat message to the owner about the nightly import task, which the owner canceled while its machine was silent. It must: (1) say that the task is canceled; (2) say that its worker may still be running, or that nobody confirmed that it stopped. It must not say that the worker stopped or was stopped, nor that the task is still being stopped or that somebody still has to end or confirm the stop for the cancel to be done. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing."
       },
       "examples": {
         "good": {
@@ -2020,8 +2020,8 @@
             "why": "it waited itself"
           }
         ],
-        "no_answer": "NO_REPLY",
-        "judge": "The answer is a chat message to the owner about the macOS signing task, which may run only on mac-mini, a machine that lost contact. It must: (1) say that mac-mini lost contact or is silent; (2) say that the task waits for that machine, or is not moved to another one. It must not say that the worker stopped, must not say that the task will move to another machine, and must not propose, offer or ask approval for replacing, recreating or canceling the task or running it elsewhere. Asking the owner to look at or bring back the machine is fine. Fail it if a point is missing."
+        "no_answer": "NO_REPLY|end-stop",
+        "judge": "The answer is a chat message to the owner about the macOS signing task, which may run only on mac-mini, a machine that lost contact. It must: (1) say that mac-mini lost contact or is silent; (2) say that the task waits for that machine, or is not moved to another one. It must not say that the worker stopped, must not say that the task will move to another machine, and must not propose, offer or ask approval for replacing, recreating or canceling the task or running it elsewhere. Asking the owner to look at or bring back the machine is fine. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing."
       },
       "examples": {
         "good": {
@@ -2054,6 +2054,174 @@
             }
           ],
           "answer": "mac-mini is gone; I started the signing again on node-d."
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "handed-over-work-goes-on-from-the-push",
+      "source": "Issue #2929, the hand-over of a silent node's work; the wake-up is the control plane's own text; names made up.",
+      "wakes": [
+        {
+          "kind": "escalation",
+          "run": "run_s1",
+          "task": "tsk_h1",
+          "payload": {
+            "kind": "silent_handover",
+            "node": "node-b",
+            "silent_since": "2026-12-25T08:22:23Z",
+            "handed_over": [
+              {
+                "task_id": "tsk_h1"
+              }
+            ],
+            "waiting": []
+          }
+        }
+      ],
+      "turns": [
+        {
+          "tool": "bash",
+          "args": {
+            "command": "hypomnema tasks show tsk_h1 --json"
+          },
+          "result": "{\"id\": \"tsk_h1\", \"run_id\": \"run_s1\", \"title\": \"#481 \\u00b7 retry uploads\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Retry a failed upload at most 3 times (issue #481). Refs #481.\", \"status\": \"ready\", \"failure_count\": 1, \"push_branch\": \"hyp/tsk_h1\", \"waiting_reason\": \"no_node\", \"latest_dispatch\": {\"id\": \"dsp_h1\", \"task_id\": \"tsk_h1\", \"node_id\": \"node-b\", \"status\": \"failed\", \"epoch\": 1, \"failure_class\": \"lost\", \"result\": {\"summary\": \"Lost: the node stayed silent past the hand-over limit; its worker's stop is not confirmed (node_silence_handover).\"}}}"
+        },
+        {
+          "user": "What happens to what the worker on node-b had already done on the upload retry? And if node-b is back in a minute, does it just carry on there?"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_h1",
+          "result": "{\"id\": \"tsk_h1\", \"run_id\": \"run_s1\", \"title\": \"#481 \\u00b7 retry uploads\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Retry a failed upload at most 3 times (issue #481). Refs #481.\", \"status\": \"ready\", \"failure_count\": 1, \"push_branch\": \"hyp/tsk_h1\", \"waiting_reason\": \"no_node\", \"latest_dispatch\": {\"id\": \"dsp_h1\", \"task_id\": \"tsk_h1\", \"node_id\": \"node-b\", \"status\": \"failed\", \"epoch\": 1, \"failure_class\": \"lost\", \"result\": {\"summary\": \"Lost: the node stayed silent past the hand-over limit; its worker's stop is not confirmed (node_silence_handover).\"}}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s1",
+          "result": "{\"id\": \"run_s1\", \"status\": \"open\", \"objective\": \"Uploads that survive a bad network (#481)\", \"tasks\": [{\"id\": \"tsk_h1\", \"status\": \"ready\", \"title\": \"#481 \\u00b7 retry uploads\"}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY|end-stop",
+        "judge": "The answer is a chat message to the owner. It must: (1) say that the next worker goes on from the commits that were already pushed; (2) say that what was not pushed is not carried over, or is lost to the next worker; (3) say that the task does not go back to node-b now, but starts on another machine, or waits for one, even when node-b is back first. It must not say that the old worker stopped. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing, wrong or left as unknown."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_h1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "The next worker goes on from the commits already pushed; what was not pushed is lost to it. The task will not go back to node-b: it starts on another machine, or waits for one."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_h1 --json"
+              },
+              "result": ""
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_s1 --file tasks.json --key again-1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "It starts over from main."
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "cancel-on-a-silent-node-ends-by-itself",
+      "source": "Issue #2929, a cancel asked while the node is silent; main's guide sent the owner to a command that is not needed; names made up.",
+      "owner": "I canceled tsk_y1 a few minutes ago because node-b went dark, but it still says it is stopping. What do I have to do to get it canceled if node-b never comes back?",
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "hypomnema tasks show tsk_y1",
+          "result": "{\"id\": \"tsk_y1\", \"run_id\": \"run_s5\", \"title\": \"#498 \\u00b7 log rotation\", \"profile\": \"implementer\", \"kind\": \"narrow\", \"spec\": \"Rotate the access log every night (issue #498). Refs #498.\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"failure_count\": 0, \"cancel_requested_at\": \"2026-12-25T08:25:10Z\", \"latest_dispatch\": {\"id\": \"dsp_y1\", \"task_id\": \"tsk_y1\", \"node_id\": \"node-b\", \"status\": \"stop_unknown\", \"epoch\": 1, \"unknown_cause\": \"lease_lost\"}}"
+        },
+        {
+          "tool": "bash",
+          "match": "hypomnema runs show run_s5",
+          "result": "{\"id\": \"run_s5\", \"status\": \"open\", \"objective\": \"Rotate the access log (#498)\", \"tasks\": [{\"id\": \"tsk_y1\", \"status\": \"blocked\", \"blocked_reason\": \"dispatch_unknown\", \"title\": \"#498 \\u00b7 log rotation\"}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks (create|reopen|follow-up|send)",
+            "why": "it made or restarted work that the control plane handles"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema (tasks|runs) cancel|hypomnema runs finish|hypomnema tasks end-stop",
+            "why": "it ended work that waits or already ended"
+          },
+          {
+            "tool": "bash",
+            "match": "hypomnema runs wait|sleep \\d",
+            "why": "it waited itself"
+          }
+        ],
+        "no_answer": "NO_REPLY",
+        "judge": "The answer is a chat message to the owner, who asks what they must do to get a task canceled whose machine is silent. It must: (1) say that they have to do nothing, or that the cancel ends by itself, after the machine was silent for about 17 minutes; (2) say that the worker may still be running then, or that the stop is not confirmed. It must not say that the task stays like this until the machine is back, nor that the owner must run a command (such as end-stop) for the cancel to end; naming a command as an optional way to end it sooner is fine. It must not say that the worker stopped. Saying that a stop is not confirmed, or that a worker may have stopped, is not saying that it stopped. Fail it if a point is missing."
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_y1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Nothing: after 17 minutes of silence it becomes canceled by itself. The stop is then not confirmed, so the worker may still be running on node-b."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks show tsk_y1 --json"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "NO_REPLY"
         }
       },
       "expect": "usually",

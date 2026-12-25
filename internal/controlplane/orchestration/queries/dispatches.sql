@@ -265,7 +265,7 @@ WHERE status = 'unknown' AND updated_at <= CAST(@updated_before AS INTEGER)
 ORDER BY updated_at;
 
 -- name: ListZombieNoProgress :many
--- A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
+-- A lost worker makes no progress while its processes live on, and is not ended for that (issue #2576).
 SELECT id FROM dispatches
 WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
   AND progress_at <= CAST(@progress_before AS INTEGER)

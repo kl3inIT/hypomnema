@@ -152,8 +152,8 @@ export function needsYou(cards: Card[]) {
   return cards.filter((c) => c.column === "you" && !stopping(c.task)).length
 }
 
-// A Dispatch whose worker may still be on its machine. A lost worker is shown only in these: its Dispatch's end, a
-// proven stop or a confirmed exit, ends the state (issue #2576).
+// A Dispatch whose worker may still be on its machine. A lost worker is shown only in these: its Dispatch's end, with
+// or without a proven stop, ends the state (issues #2576, #2929).
 const unendedDispatch = new Set(["starting", "running", "stopping", "stop_unknown"])
 
 // lostProcesses is the live process count of the cgroup scope of a Task's lost worker, whose shim died while those

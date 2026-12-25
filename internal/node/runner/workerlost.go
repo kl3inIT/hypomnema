@@ -10,8 +10,8 @@ import (
 // WorkerLost says the Dispatch's worker lost its shim while live processes remain in its verified scope and its stop
 // is not proven (issue #2576): the board's "worker lost, stop not proven" state, named after Buildkite's agent
 // StateLost and kept apart from Kubernetes' deprecated pod phase Unknown, which no controller sets any more. It ends
-// nothing, kills nothing and writes nothing; only a proven stop ends such a worker, by the scope emptying or the
-// owner's verified-scope kill (issue #1705). processes is the live count of the verified scope, the adopted worker's
+// nothing, kills nothing and writes nothing; on the node only a proven stop ends the state, by the scope emptying or
+// the owner's verified-scope kill (issue #1705). processes is the live count of the verified scope, the adopted worker's
 // holder left out; ok is false when the Dispatch is not followed by this node, its shim still lives, its stop is
 // proven, or nothing is left in its scope.
 func (s *Supervisor) WorkerLost(id string) (lost bool, processes int, ok bool) {
