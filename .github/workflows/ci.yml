@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # A git HTTP transfer under 1 B/s for 30 s stops, so actions/checkout retries its fetch (3 attempts) instead of
+  # waiting for the job's limit (issue #2982). Git reads both variables for every HTTP fetch in the job.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 # A pull request's newer push cancels its older run; each commit pushed to main has a run of its own, since a release
 # is built only from a commit whose run passed (issue #334). One group for main kept one pending run and cancelled the
 # others.
