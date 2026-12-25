@@ -226,7 +226,7 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 		quick := pusher.Branch == branch && pusher.Kind == "quick" && !reviewerProfile(pusher.Profile)
 		if quick {
 			// A quick Task waives nothing it continues: work an earlier Task pushed to the branch needs its review.
-			reviewable, err := q.BranchHasReviewableWork(ctx, branch)
+			reviewable, err := branchHasReviewableWork(ctx, q, branch)
 			if err != nil {
 				return "", false, err
 			}
@@ -239,19 +239,31 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 		return "", false, err
 	}
 
-	defaultTask, ownBranch := strings.CutPrefix(branch, "hyp/")
-	if !ownBranch {
-		defaultTask = ""
-	}
-
 	id, err := q.ReviewTaskOfBranch(ctx, store.ReviewTaskOfBranchParams{
-		Repo: repo, Branch: branch, DefaultTask: defaultTask,
+		Repo: repo, Branch: branch, DefaultTask: defaultTaskOf(branch),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
 
 	return id, false, err
+}
+
+// defaultTaskOf is the id of the Task whose own branch this is by its name (TaskPushBranch), or "".
+func defaultTaskOf(branch string) string {
+	id, own := strings.CutPrefix(branch, "hyp/")
+	if !own {
+		return ""
+	}
+
+	return id
+}
+
+// branchHasReviewableWork reports whether branch has, or after a node's silence may have, work that needs a review.
+func branchHasReviewableWork(ctx context.Context, q *store.Queries, branch string) (bool, error) {
+	return q.BranchHasReviewableWork(ctx, store.BranchHasReviewableWorkParams{
+		Branch: branch, DefaultTask: defaultTaskOf(branch), NodeSilent: summaryNodeSilent,
+	})
 }
 
 // queueFollowedGitHubHead covers worker PRs whose webhook was missed or arrived before publish_branch finished.

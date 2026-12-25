@@ -136,7 +136,7 @@ func TestReapSettlesUnknownDispatchAfterUnknownTimeout(t *testing.T) {
 	assert.Equal(t, DispatchFailed, got.Status)
 	assert.Equal(t, FailureLost, got.FailureClass)
 	require.NotNil(t, got.Result)
-	assert.Equal(t, summaryUnknownTimeout, got.Result.Summary)
+	assert.Equal(t, summaryNodeSilent, got.Result.Summary, "its node was silent all along")
 	assert.Equal(t, CloseInterrupted, w.conversation(d.ConversationID).CloseReason)
 	assert.Equal(t, TaskReady, w.task(task.ID).Status)
 	assert.Equal(t, 1, w.task(task.ID).FailureCount)
