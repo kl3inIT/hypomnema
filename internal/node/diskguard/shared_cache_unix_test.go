@@ -35,14 +35,15 @@ func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) 
 		return full
 	}
 
-	// Populate old files across multiple regenerable caches, a fresh (<1h) file, and protected go-mod.
-	oldest := writeAged("uv", filepath.Join("archive-v0", "oldest.whl"), 10*time.Hour)
-	second := writeAged("ms-playwright", filepath.Join("chromium-1", "blob.bin"), 6*time.Hour)
-	third := writeAged("cargo", filepath.Join("registry", "crate.tar"), 3*time.Hour)
+	// Populate old entries across multiple regenerable caches (both single-file and whole-unit), a fresh (<1h) file,
+	// and protected go-mod.
+	oldest := writeAged("uv", filepath.Join("wheels-v8", "pypi", "oldest.whl"), 10*time.Hour)
+	second := writeAged("ms-playwright", filepath.Join("chromium-1", "INSTALLATION_COMPLETE"), 6*time.Hour)
+	third := writeAged("cargo", filepath.Join("registry", "cache", "index", "crate.crate"), 3*time.Hour)
 	recent := writeAged("pip", filepath.Join("http", "fresh.whl"), 20*time.Minute)
 	goMod := writeAged("go-mod", filepath.Join("cache", "mod.zip"), 24*time.Hour)
 
-	// Simulate disk pressure where deleting 2 files satisfies the shortfall (leaving the 3rd old file).
+	// Simulate disk pressure where deleting 2 entries satisfies the shortfall (leaving the 3rd old entry).
 	const (
 		floor     int64 = 5 << 30
 		threshold int64 = 15 << 30
@@ -52,6 +53,7 @@ func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) 
 		NodeHome:     nodeHome,
 		WorktreeRoot: wtRoot,
 		Logger:       slog.New(slog.DiscardHandler),
+		InUse:        func([]string) (map[string]bool, bool) { return nil, true },
 		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
 			var existing int
 			for _, f := range []string{oldest, second, third} {
@@ -59,7 +61,7 @@ func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) 
 					existing++
 				}
 			}
-			// Start below threshold (3 files -> 10 GiB); after 2 deletions (1 file -> 25 GiB >= target).
+			// Start below threshold (3 entries -> 10 GiB); after 2 deletions (1 entry -> 25 GiB >= target).
 			free := int64(25<<30) - int64(existing)*(5<<30)
 			return nodeproto.DiskSpace{FreeBytes: &free, FloorBytes: floor, TrimBytes: threshold}, target
 		},
@@ -68,7 +70,7 @@ func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) 
 	blocked := caches.Trim(t.Context(), func(fn func()) { fn() })
 	assert.False(t, blocked)
 	assert.NoFileExists(t, oldest, "oldest shared cache file must be evicted first")
-	assert.NoFileExists(t, second, "second oldest shared cache file must be evicted next")
+	assert.NoDirExists(t, filepath.Dir(second), "second oldest shared cache unit must be evicted whole next")
 	assert.FileExists(t, third, "eviction must stop once free space reaches target")
 	assert.FileExists(t, recent, "files modified within 1h must never be evicted")
 	assert.FileExists(t, goMod, "go-mod must remain protected")
@@ -120,6 +122,7 @@ func TestTrimSharedCachesKeepsFreshCorepackWith1985TarballMtimes(t *testing.T) {
 		NodeHome:     nodeHome,
 		WorktreeRoot: wtRoot,
 		Logger:       slog.New(slog.DiscardHandler),
+		InUse:        func([]string) (map[string]bool, bool) { return nil, true },
 		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
 			free := int64(1 << 30)
 			return nodeproto.DiskSpace{FreeBytes: &free, FloorBytes: floor, TrimBytes: threshold}, target

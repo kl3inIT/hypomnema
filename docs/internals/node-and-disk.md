@@ -205,7 +205,13 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   cache `README` headers and hex entry layout, respects Go's 1-hour `mtimeInterval` above `FloorBytes`, falls back to
   an emergency 15-minute oldest-first eviction pass only when the volume remains below `FloorBytes` (issue #2410), runs
   `pnpm store prune` only when idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations
-  protected.
+  protected. In `regenerableSharedCaches`, install trees (`corepack`, `uv-python`, `ms-playwright`, `rustup/toolchains`,
+  `cargo` unpacked crates/git checkouts, `uv` archives/environments/builds/git/binaries, `npm/_npx`, `xdg/pnpm/dlx`)
+  are evicted whole via same-volume rename-aside (`.hypomnema-trash-*`), aged by install/use metadata rather than inner
+  tarball mtimes, and skipped when in use by a running process; single-file-safe caches (`pip`, `ccache`, `npm/_cacache`,
+  `cargo/registry/{cache,index}`, `rustup/downloads`, flat `uv` and `xdg` caches) keep per-file LRU. At node start and
+  before trimming, `Caches.RepairSharedCaches` sweeps leftover `.hypomnema-trash-*` directories and removes provably
+  incomplete `corepack` and `uv-python` installs whole (issue #2961).
 - **Build-cache byte ceiling (not only low-disk).** Go itself trims only entries unused for 5 days, and the low-disk
   passes start only below the free-space threshold, so on a big volume `<nodeHome>/cache/go-build` grew to 116 GB
   (issue #2578). Every cleanup pass (at most once per 15 minutes per cache) now also holds `cache/go-build` and

@@ -57,7 +57,7 @@ func ProcessesUsingAny(dirs []string) (inUse map[string]bool, known bool) {
 // processUses marks in inUse each of dirs the process at proc uses.
 func processUses(proc string, dirs []string, inUse map[string]bool) {
 	var records [][]byte
-	for _, name := range []string{"cmdline", "environ"} {
+	for _, name := range []string{"cmdline", "environ", "maps"} {
 		if raw, err := os.ReadFile(filepath.Join(proc, name)); err == nil { //nolint:gosec // a process's own record
 			records = append(records, raw)
 		}
