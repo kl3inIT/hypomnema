@@ -71,7 +71,7 @@ func TestTheOfferNamesTheTasksBranches(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "nhuxuanviet/hypomnema", src.Repo.Path)
 	assert.Equal(t, "https://github.com/nhuxuanviet/hypomnema.git", src.URL)
-	brief := repoBrief(fork, false, "/srv/wt/tsk_4")
+	brief := repoBrief(fork, false, "/srv/wt/tsk_4", "")
 	assert.Contains(t, brief, "a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_4, started from hyp/tsk_5h23")
 }
 

@@ -262,18 +262,18 @@ func (m Maker) DeleteTaskCheckpointRefs(ctx context.Context, gitDir, taskID stri
 	}
 	defer unlock()
 
-	return deleteTaskCheckpointRefsInRepo(ctx, "git", gitDir, taskID)
+	return deleteTaskRefs(ctx, "git", gitDir, taskID, TaskCheckpointPrefix(taskID))
 }
 
-func deleteTaskCheckpointRefsInRepo(ctx context.Context, gitPath, repoDir, taskID string) error {
+// deleteTaskRefs deletes the refs under prefix, a hidden namespace of taskID.
+func deleteTaskRefs(ctx context.Context, gitPath, repoDir, taskID, prefix string) error {
 	if err := validateRefSegment(taskID); err != nil {
 		return nil
 	}
-	prefix := TaskCheckpointPrefix(taskID)
 	out, err := runCheckpointGitBin(ctx, gitPath, repoDir, nil,
 		"for-each-ref", "--format=%(refname)", prefix)
 	if err != nil {
-		return fmt.Errorf("listing checkpoint refs for %s: %w", taskID, err)
+		return fmt.Errorf("listing the refs under %s: %w", prefix, err)
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		ref := strings.TrimSpace(line)
@@ -281,7 +281,7 @@ func deleteTaskCheckpointRefsInRepo(ctx context.Context, gitPath, repoDir, taskI
 			continue
 		}
 		if _, err := runCheckpointGitBin(ctx, gitPath, repoDir, nil, "update-ref", "-d", ref); err != nil {
-			return fmt.Errorf("deleting checkpoint ref %s: %w", ref, err)
+			return fmt.Errorf("deleting ref %s: %w", ref, err)
 		}
 	}
 	return nil

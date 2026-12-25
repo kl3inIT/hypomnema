@@ -273,7 +273,7 @@ func Prompt(d statedb.Dispatch) string {
 	b.WriteString(memoryBrief(o.Memory, o.OwnerMemory, o.MemoryNotes, o.AgentKey != ""))
 
 	if o.Repo != "" {
-		b.WriteString(repoBrief(o, readOnly, here))
+		b.WriteString(repoBrief(o, readOnly, here, d.WorktreeStart))
 	} else {
 		b.WriteString("\nWork only in " + here + ".\n")
 	}
@@ -624,8 +624,9 @@ func memoryBrief(agent, owner string, notes []string, hasTool bool) string {
 // it, so that branch's pull request takes the commits and keeps its number and reviews, as Orca's worktree for a pull
 // request pushes to its head (pr-start-point.ts:226-245); one that starts from another branch opens its pull request
 // against the base it was given, as t3code's stacked work on a parent branch (orchestrator-mcp-server.md:354-355)
-// (issue #690).
-func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
+// (issue #690). start says where the worktree started (worktree.Start); empty, it is the start branch, as for a Task
+// that only reads.
+func repoBrief(o nodeproto.Offer, readOnly bool, here, start string) string {
 	var b strings.Builder
 
 	// Issue #1259 follows GitHub's REST API rate limit guidance for all repository roles.
@@ -645,8 +646,10 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 	} else {
 		b.WriteString(",")
 	}
-	fmt.Fprintf(&b, " a git worktree of %s on branch %s, started from %s. ",
-		targetRepo(o), own, startBranch(o))
+	if start == "" {
+		start = "started from " + startBranch(o) + "."
+	}
+	fmt.Fprintf(&b, " a git worktree of %s on branch %s, %s ", targetRepo(o), own, start)
 
 	// The command is the host's (internal/shared/githost): gh on GitHub, glab on GitLab.
 	switch {

@@ -50,6 +50,9 @@ type Dispatch struct {
 	ProcessRef string
 	// ReviewInstructions is populated by the node after it prepares the review worktree.
 	ReviewInstructions string
+	// WorktreeStart is populated by the node once it has the worktree of a Task that writes: where it started
+	// (worktree.Start), as the prompt says it.
+	WorktreeStart string
 	// StartQueued says the start report was queued with ProcessRef, in one transaction; an older node wrote the
 	// reference alone first (issue #1444).
 	StartQueued bool

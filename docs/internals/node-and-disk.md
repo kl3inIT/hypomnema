@@ -159,6 +159,15 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Admission floors (`Bavail` and free inodes).** The node measures user-available bytes (`Bavail`, not total minus
   used) and free inodes on the worktree volume. Dropping below either floor refuses new offers and triggers cache
   trimming; stale or missing disk samples on policy-enabled nodes block placement on the control plane.
+- **Where a new worktree starts (issue #2955).** `worktree.Maker.EnsureWriter`, for a Task that writes, starts it after
+  the mirror's fetch from the head of the Task's push branch on the host, or from the start branch when the host has no
+  such branch (`git worktree add --no-track -B hyp/<task>`). A local `hyp/<task>` left in the mirror is never the start:
+  `git clone --bare` copies every branch of the host, so it may be an old copy or unpushed commits, and the node cannot
+  tell. When it has commits the start lacks, its head is first kept at `refs/hypomnema/kept/<task>/<sha>`, which the
+  worktree's cleanup deletes with the Task's checkpoint refs. If another registered worktree holds the branch, Git
+  refuses and the launch fails. An existing worktree is reused with no fetch and never moved. The prompt says which of
+  these happened (`worktree.Start`), so the runtime prepares its launch after the worktree. The Tasks
+  `preservesReadOnlyWorktree` names take `Ensure`: the mirror's local branch when it has one, else the start branch.
 - **Worktree cleanup invariants.** Bare mirrors and per-Task worktrees live under `internal/node/worktree`. Cleanup
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a
   protected set, never follows symlinks or crosses mounts, makes read-only cache directories writable on open handles

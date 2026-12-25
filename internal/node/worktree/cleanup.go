@@ -168,10 +168,12 @@ func (m Maker) clean(
 	if output, err := remove.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove: %w: %s", err, output)
 	}
-	// Prune hidden turn checkpoints for this Task now that its worktree is gone (issue #1980).
+	// Prune this Task's hidden turn checkpoints (issue #1980) and kept heads (issue #2955) now that its worktree is gone.
 	// From t3code (apps/server/src/vcs/GitVcsDriver.ts:2840-2856).
-	if err := deleteTaskCheckpointRefsInRepo(ctx, gitPath, mirror, taskID); err != nil {
-		return err
+	for _, prefix := range []string{TaskCheckpointPrefix(taskID), TaskKeptPrefix(taskID)} {
+		if err := deleteTaskRefs(ctx, gitPath, mirror, taskID, prefix); err != nil {
+			return err
+		}
 	}
 	return nil
 }
