@@ -15,7 +15,8 @@ import (
 )
 
 // tail reads the journal from the saved offset until the worker exits, or
-// until it is released: a canceled reader reports nothing more. An exit
+// until it is released: a canceled reader reports nothing more, unless it
+// had read the worker's confirmed exit, whose report is then finished. An exit
 // record that is not confirmed ends nothing: the reader keeps the worker and
 // watches the record until a confirmed one replaces it (N1 of the joint
 // design for issues #1546 and #1548).
@@ -44,6 +45,19 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 
 		if n == 0 && ctx.Err() == nil {
 			exit, done, _ := shim.ReadExit(w.dir)
+			if done && !exit.Unconfirmed {
+				if s.readRest(context.WithoutCancel(ctx), w, offset, polls) {
+					s.relayPublish(ctx, w)
+					s.relayPublishPRBody(ctx, w)
+				}
+
+				// A question asked just before the exit is still relayed.
+				s.relay(ctx, w)
+				s.ended(ctx, w, exit)
+
+				return
+			}
+
 			if done {
 				// Read once more: the last lines may have landed with the exit.
 				if more, _ := readFrom(ctx, w, offset, polls); more > 0 {
@@ -53,15 +67,7 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 					continue
 				}
 
-				if exit.Unconfirmed {
-					w.confirm()
-				} else {
-					// A question asked just before the exit is still relayed.
-					s.relay(ctx, w)
-					s.ended(ctx, w, exit)
-
-					return
-				}
+				w.confirm()
 			}
 		}
 		s.watchScope(ctx, w)
@@ -98,6 +104,29 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 		case <-ctx.Done():
 			return
 		case <-time.After(pollEvery):
+		}
+	}
+}
+
+// readRest reads the journal of an exited worker to its end, as its last lines may have landed with the exit, and says
+// whether there were any.
+func (s *Supervisor) readRest(ctx context.Context, w *Worker, offset int64, batch bool) bool {
+	read := false
+
+	for {
+		n, err := readFrom(ctx, w, offset, batch)
+		if n > 0 {
+			read = true
+			offset += n
+			writeCheckpoint(w.dir, offset, w.turn.State())
+		}
+
+		if err != nil {
+			w.Report(ctx, err)
+		}
+
+		if n == 0 {
+			return read
 		}
 	}
 }

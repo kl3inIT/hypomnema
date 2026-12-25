@@ -150,15 +150,19 @@ func (d *Daemon) offered(ctx context.Context, o nodeproto.Offer) error {
 // acked handles the control plane's answer to a report.
 func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 	d.mu.Lock()
-	r, ephemeral := d.ephemeral[ack.ReportID]
+	beat, ephemeral := d.ephemeral[ack.ReportID]
 	delete(d.ephemeral, ack.ReportID)
 	d.mu.Unlock()
 
 	if ephemeral {
+		r := beat.report
+
 		switch {
 		case r.Kind != nodeproto.ReportHeartbeat:
 		case ack.Status == nodeproto.AckCommitted:
-			d.beat(r.DispatchID, ack.Response)
+			d.answered(beat.sent)
+
+			return d.beat(ctx, r, ack.Response)
 		case ack.Status == nodeproto.AckRejected:
 			d.logger.WarnContext(ctx, "a lease heartbeat was refused; saying hello again",
 				slog.String("event", "node.lease_refused"), slog.String("dispatch_id", r.DispatchID),
@@ -311,7 +315,7 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 var (
 	// ErrStopAsked cancels a start the control plane asked to stop (a stop message, or a heartbeat's StopRequested).
 	ErrStopAsked = errors.New("the control plane asked the Dispatch to stop")
-	// ErrReleased cancels a start whose Dispatch the control plane took back.
+	// ErrReleased cancels a start whose Dispatch the control plane took back, or permitted the node to release.
 	ErrReleased = errors.New("the control plane took the Dispatch back")
 	// ErrStartReturned cancels a start that returned: it spares and stops nothing, as no one canceled it.
 	ErrStartReturned = errors.New("the start returned")
@@ -346,7 +350,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	for !d.diskWorkers.TryRLock() {
 		select {
 		case <-ctx.Done():
-			_ = d.worker(h.ID).stoppedBare(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+			d.startCanceled(h.ID)
 			return nil
 		case <-time.After(50 * time.Millisecond):
 		}
@@ -359,7 +363,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 		}
 	}
 	if ctx.Err() != nil {
-		_ = d.worker(h.ID).stoppedBare(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+		d.startCanceled(h.ID)
 		return nil
 	}
 	err := d.runner.Start(ctx, h, d.worker(h.ID))
@@ -372,7 +376,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	}
 	if ctx.Err() != nil && d.base.Err() == nil {
 		if err != nil {
-			_ = d.worker(h.ID).stoppedBare(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+			d.startCanceled(h.ID)
 		} else {
 			d.runner.Stop(h.ID)
 		}
@@ -390,13 +394,21 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	return nil
 }
 
+// startCanceled confirms the stop that canceled a start. A release asked no stop and reports nothing.
+// The report is queued under Run's context, as the start's own is canceled.
+func (d *Daemon) startCanceled(id string) {
+	if !d.wasReleased(id) {
+		_ = d.worker(id).stoppedBare(d.base)
+	}
+}
+
 func (d *Daemon) stop(id string) {
 	d.cancelStart(id, false)
 	d.runner.Stop(id)
 }
 
-// cancelStart cancels the start of id if it runs, and keeps any later one from starting. released says the control
-// plane took the Dispatch back: the start that returns then releases its worker rather than stop it.
+// cancelStart cancels the start of id if it runs, and keeps any later one from starting. released says the Dispatch is
+// no longer the node's: the start that returns then releases its worker rather than stop it.
 func (d *Daemon) cancelStart(id string, released bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -420,12 +432,16 @@ func (d *Daemon) wasReleased(id string) bool {
 	return d.released[id]
 }
 
-// beat acts on a lease renewal's answer: a stop requested, answers waiting.
-func (d *Daemon) beat(id string, raw json.RawMessage) {
+// beat acts on the committed answer to the lease beat r: a permission given or withdrawn, a stop requested, answers
+// waiting. A permission that cannot be kept holds back none of the rest.
+func (d *Daemon) beat(ctx context.Context, r nodeproto.Report, raw json.RawMessage) error {
 	var b nodeproto.Beat
 	if json.Unmarshal(raw, &b) != nil {
-		return
+		return nil //nolint:nilerr // an answer that cannot be read changes nothing
 	}
+
+	id := r.DispatchID
+	err := d.permission(ctx, r, b.SilentRelease)
 
 	if b.StopRequested {
 		d.stop(id)
@@ -438,6 +454,8 @@ func (d *Daemon) beat(id string, raw json.RawMessage) {
 	for _, m := range b.Messages {
 		d.runner.Steer(id, m)
 	}
+
+	return err
 }
 
 // Worker is how a Runner reports what one worker does.

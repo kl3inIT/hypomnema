@@ -68,11 +68,16 @@ export function useRoutine(id: string | undefined) {
 // (src/gateway/server-methods/cron-history.ts: offset, limit, hasMore and nextOffset). The generated infinite
 // options ask each page with its offset beside the limit in the key.
 export function useRoutineRuns(id: string | undefined) {
+  // Only the key and the fetch are passed on: the type of the generated options' select does not resolve under
+  // react-query 5.108.9 and would take the data's type with it (TanStack/query #12843).
+  const { queryKey, queryFn } = listRoutineRunsInfiniteOptions({
+    path: { routine_id: id ?? "" },
+    query: { limit: runsPage },
+  })
+
   return useInfiniteQuery({
-    ...listRoutineRunsInfiniteOptions({
-      path: { routine_id: id ?? "" },
-      query: { limit: runsPage },
-    }),
+    queryKey,
+    queryFn,
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_offset,
     enabled: Boolean(id),

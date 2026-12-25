@@ -1577,6 +1577,68 @@ func TestReleaseWaitsForTheJournalReader(t *testing.T) {
 	assert.DirExists(t, dir, "releasing a worker leaves its journal in place")
 }
 
+// lastWords is a reporter whose worker says its last lines and exits while a question of it is asked.
+type lastWords struct {
+	*reporter
+
+	exit   func()
+	reader chan context.Context
+}
+
+func (r *lastWords) Ask(ctx context.Context, _ int, _ nodeproto.Ask) (string, error) {
+	r.exit()
+	r.reader <- ctx
+
+	return "rep_1", nil
+}
+
+// releasedTurn is a turn whose worker is released as its first line is read.
+type releasedTurn struct {
+	fakeTurn
+
+	release func()
+	once    sync.Once
+}
+
+func (t *releasedTurn) Line(ctx context.Context, w *Worker, raw []byte) {
+	t.once.Do(t.release)
+	t.fakeTurn.Line(ctx, w, raw)
+}
+
+// Scenario: a worker exited, and is released while the last lines of its journal are read. They are read to the end,
+// so its final report rests on its result and not on a part of its journal (issue #2929).
+func TestAReleaseLetsTheLastLinesOfAnExitedWorkerBeRead(t *testing.T) {
+	t.Parallel()
+
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
+	dir := sup.dir("dsp_1")
+	_, err := bridge.Ask(bridge.Dir(dir), nodeproto.Ask{Text: "goth?", To: "owner"})
+	require.NoError(t, err)
+
+	r := &lastWords{reporter: newReporter(), reader: make(chan context.Context, 1), exit: func() {
+		assert.NoError(t, os.WriteFile(filepath.Join(dir, shim.JournalFile),
+			[]byte(`{"type":"note"}`+"\n"+`{"type":"result"}`+"\n"), 0o600))
+		assert.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+	}}
+
+	released := make(chan struct{})
+	turn := &releasedTurn{release: func() {
+		go func() {
+			sup.Release("dsp_1")
+			close(released)
+		}()
+		waitFor(t, (<-r.reader).Done())
+	}}
+	turn.outcome = &nodeproto.Finished{Summary: "the result"}
+
+	sup.watch(t.Context(), &Worker{id: "dsp_1", dir: dir, socketDir: dir, r: r, turn: turn, started: true})
+	waitFor(t, released)
+
+	require.Len(t, r.finished, 1)
+	assert.Equal(t, "the result", r.finished[0].Summary)
+	assert.Zero(t, r.exited)
+}
+
 // checkpointOffset is how far the checkpoint in dir says the journal was read.
 func checkpointOffset(dir string) int64 {
 	n, _ := readCheckpoint(dir)

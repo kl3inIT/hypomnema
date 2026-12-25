@@ -1258,6 +1258,11 @@ type DispatchHeartbeat struct {
 	BackgroundWork      bool `json:"background_work,omitempty"`
 	WorkerLost          bool `json:"worker_lost,omitempty"`
 	WorkerLostProcesses int  `json:"worker_lost_processes,omitempty"`
+	// ReleasePermitted says the node keeps the permission of Beat.SilentRelease for this Dispatch at the report's
+	// epoch (issue #2929), read from its state as it makes the beat. Left out, the node states nothing: it keeps none,
+	// or is of an earlier release. Only the beat itself says it, never the answer that gave the permission, which may
+	// be lost.
+	ReleasePermitted bool `json:"release_permitted,omitempty"`
 }
 
 // Started is the payload of a started report.
@@ -1526,12 +1531,25 @@ type Accepted struct {
 	FollowUp string `json:"follow_up,omitempty"`
 }
 
+// What a Beat says in SilentRelease (issue #2929).
+const (
+	// SilentReleasePermitted: the node may release this Dispatch's worker once the control plane has not answered it
+	// for the node's limit.
+	SilentReleasePermitted = "permitted"
+	// SilentReleaseOff: the control plane's switch is off; the node drops the permission of every Dispatch it holds.
+	SilentReleaseOff = "off"
+)
+
 // Beat is the response to a heartbeat report.
 type Beat struct {
 	LeaseExpiresAt time.Time      `json:"lease_expires_at"`
 	StopRequested  bool           `json:"stop_requested"`
 	Answers        []Question     `json:"answers"`
 	Messages       []SteerMessage `json:"messages,omitempty"`
+	// SilentRelease is SilentReleasePermitted, SilentReleaseOff or empty (issue #2929). It is for the epoch of the
+	// report it answers, and each committed answer replaces what the node kept for that epoch: empty, or a value the
+	// node does not know, permits nothing. A control plane of an earlier release leaves it out.
+	SilentRelease string `json:"silent_release,omitempty"`
 }
 
 // Asked is the response to a question report.
