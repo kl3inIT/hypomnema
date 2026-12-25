@@ -541,10 +541,20 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 	// A worker that takes over another's work is told so with the Task.
 	spec := task.Spec
 
-	if d.Handoff == 1 {
-		if spec, err = handoffSpec(ctx, q, d, task.Spec); err != nil {
-			return Offer{}, err
+	switch {
+	case d.Recovery == 1:
+		push := ""
+		if taskPushes(run, task, role) {
+			push = pushBranchOf(task)
 		}
+
+		spec, err = recoverySpec(ctx, q, d, task.Spec, push)
+	case d.Handoff == 1:
+		spec, err = handoffSpec(ctx, q, d, task.Spec)
+	}
+
+	if err != nil {
+		return Offer{}, err
 	}
 
 	skills, err := dispatchSkills(ctx, q, d.ID)
