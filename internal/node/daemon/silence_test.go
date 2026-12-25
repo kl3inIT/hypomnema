@@ -318,7 +318,9 @@ func (r *silenceRunner) Adopt(ctx context.Context, d statedb.Dispatch, _ Reporte
 
 	return nil
 }
-func (r *silenceRunner) Stop(id string) { r.note("stop " + id) }
+func (r *silenceRunner) Stop(id string)                            { r.note("stop " + id) }
+func (r *silenceRunner) Answer(id string, _ nodeproto.Question)    { r.note("answer " + id) }
+func (r *silenceRunner) Steer(id string, _ nodeproto.SteerMessage) { r.note("steer " + id) }
 func (r *silenceRunner) Release(id string) {
 	if r.releasing != nil {
 		r.releasing(id)
@@ -380,11 +382,13 @@ type silentNode struct {
 	db     *statedb.DB
 	clock  *twoClocks
 	runner *silenceRunner
-	phone  silencePhone
-	ticks  chan time.Time
-	logs   *syncBuffer
-	d      *Daemon
-	stop   func()
+	// workers, when set, runs the workers in place of runner.
+	workers Runner
+	phone   silencePhone
+	ticks   chan time.Time
+	logs    *syncBuffer
+	d       *Daemon
+	stop    func()
 }
 
 func newSilentNode(t *testing.T, held ...string) *silentNode {
@@ -419,8 +423,12 @@ func (n *silentNode) prepare() {
 	n.runner = &silenceRunner{callRunner: callRunner{starting: make(chan struct{})}}
 	n.phone = silencePhone{changed: make(chan struct{})}
 	n.ticks, n.logs = make(chan time.Time), &syncBuffer{}
+	workers := n.workers
+	if workers == nil {
+		workers = n.runner
+	}
 	n.d = New(Config{URL: n.plane.srv.URL, Token: "t", LeaseEvery: 5 * time.Millisecond, Phone: n.phone},
-		n.db, n.runner, slog.New(slog.NewTextHandler(n.logs, nil)))
+		n.db, workers, slog.New(slog.NewTextHandler(n.logs, nil)))
 	n.d.clock = n.clock.read
 	ticks := n.ticks
 	n.d.silenceTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
@@ -926,4 +934,52 @@ func TestAWorkerBeingStartedIsReleased(t *testing.T) {
 	pending, err := n.db.Pending(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, pending)
+}
+
+// ReleaseWhileEndingForTest runs a daemon that holds id over workers, and has its limit pass once ending is closed. It
+// returns the hello after the release and what the outbox holds then, for the external tests that run a real Supervisor.
+func ReleaseWhileEndingForTest(t *testing.T, id string, workers Runner, ending <-chan struct{}) (
+	nodeproto.HelloRequest, []nodeproto.Report,
+) {
+	t.Helper()
+
+	n := newSilentNode(t, id)
+	n.workers = workers
+	n.run()
+	n.plane.saysKept(id, true)
+
+	select {
+	case <-ending:
+	case <-time.After(silenceWait):
+		t.Fatal("the worker does not end")
+	}
+
+	hellos, _, _ := n.plane.count()
+	n.plane.silent()
+	n.jumps(SilenceLimit, SilenceLimit)
+	hello, _ := n.plane.nextHello(hellos)
+
+	pending, err := n.db.Pending(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, n.logs.lines("node.silence_released"))
+
+	return hello, pending
+}
+
+// Scenario: a beat's answer brings a stop, an answer and a message, and the node's state cannot be written. What the
+// answer brought is still acted on, as the control plane may not say it again before the worker goes on.
+func TestABeatIsActedOnThoughItsPermissionCannotBeKept(t *testing.T) {
+	t.Parallel()
+
+	n := newSilentNode(t, "dsp_1")
+	n.prepare()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := n.d.beat(ctx, nodeproto.Report{DispatchID: "dsp_1", Epoch: 1}, mustJSON(nodeproto.Beat{
+		StopRequested: true, SilentRelease: nodeproto.SilentReleasePermitted,
+		Answers: []nodeproto.Question{{}}, Messages: []nodeproto.SteerMessage{{}},
+	}))
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []string{"stop dsp_1", "answer dsp_1", "steer dsp_1"}, n.runner.seen())
 }
