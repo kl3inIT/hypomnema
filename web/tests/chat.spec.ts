@@ -680,14 +680,7 @@ test("a wake-up kept while the Bot works is not drawn below later work", async (
   )
   const second = (n: number) => `2026-11-09T10:00:${String(n).padStart(2, "0")}Z`
   const stored: { seq: number }[] = []
-  await fakeServer(
-    page,
-    () => ({ status: 201, body: {} }),
-    noWork(),
-    botFolder(),
-    chat,
-    stored,
-  )
+  await fakeServer(page, () => ({ status: 201, body: {} }), noWork(), botFolder(), chat, stored)
   await open(page)
 
   // pi has not got the second wake-up, so what the server reads back has no time for it.
