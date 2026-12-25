@@ -85,14 +85,14 @@ func WorkerPrompt(o nodeproto.Offer) string {
 	return WorkerPromptWithReviewInstructions(o, "")
 }
 
-// WorkerPromptStarted is WorkerPrompt for a worktree the node says started at start; the zero one says nothing.
-func WorkerPromptStarted(o nodeproto.Offer, start worktree.Start) string {
-	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, WorktreeStart: start.String()})
-}
-
 // WorkerPromptWithReviewInstructions renders a review with the repository files selected by the node.
 func WorkerPromptWithReviewInstructions(o nodeproto.Offer, instructions string) string {
 	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, ReviewInstructions: instructions})
+}
+
+// WorkerPromptStarted is WorkerPrompt for a worktree the node says started at start.
+func WorkerPromptStarted(o nodeproto.Offer, start worktree.Start) string {
+	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, WorktreeStart: start.String()})
 }
 
 // WorkerTools are the tools the worker's own MCP server lists (ask, finish, publish_branch), read from it over its

@@ -20,7 +20,6 @@ import (
 	"github.com/kl3inIT/hypomnema/evals/internal/texts"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
-	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -39,6 +38,9 @@ type Case struct {
 	Want      evalkit.Want      `json:"want"`
 	TestFirst bool              `json:"test_first,omitempty"`
 	Examples  evalkit.Examples  `json:"examples"`
+
+	// Start is where the node says the worktree started; without it, the start branch.
+	Start *StartedAt `json:"start,omitempty"`
 
 	// Kind is the Task kind the case stands for ("broad", issue #2603); empty for a case of one rule.
 	Kind string `json:"kind,omitempty"`
@@ -60,38 +62,6 @@ type Case struct {
 	// Handoff are the earlier Dispatches of the Task, newest first: the case is a hand-off (issue #689), whose
 	// worker is told the spec as orchestration.HandoffSpec writes it from them.
 	Handoff []HandoffDispatch `json:"handoff,omitempty"`
-	// Start is where the node says the worktree started; without it, the start branch.
-	Start *StartedAt `json:"start,omitempty"`
-}
-
-// StartedAt is a new worktree the node started from the head of the Task's branch on the host (issue #2955), and the
-// local commits it kept beside it.
-type StartedAt struct {
-	Commit string       `json:"commit"`
-	Kept   []KeptCommit `json:"kept,omitempty"`
-}
-
-// KeptCommit is a kept head and how many of its commits the worktree lacks.
-type KeptCommit struct {
-	Commit  string `json:"commit"`
-	Commits int    `json:"commits"`
-}
-
-// worktreeStart is the start as the node hands it to its prompt; the zero one without Start.
-func (c Case) worktreeStart() worktree.Start {
-	if c.Start == nil {
-		return worktree.Start{}
-	}
-
-	branch := worktree.Branch(texts.TaskID)
-	s := worktree.Start{Commit: c.Start.Commit, Base: "main", Push: branch, OnHost: true, Branch: branch}
-	for _, k := range c.Start.Kept {
-		s.Kept = append(s.Kept, worktree.Kept{
-			Ref: worktree.TaskKeptPrefix(texts.TaskID) + k.Commit, Commit: k.Commit, Commits: k.Commits,
-		})
-	}
-
-	return s
 }
 
 // HandoffDispatch is an earlier Dispatch of the Task: its id and its transcript's items, oldest first.
@@ -343,13 +313,17 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 	}
 
 	s := evalkit.Scene{
-		Turns:    append([]evalkit.Turn{{User: texts.WorkerPromptStarted(o, c.worktreeStart())}}, c.Turns...),
+		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),
 		Tools:    slices.Concat(texts.WorkerShellTools(), own),
 		Rules:    other,
 		Default:  c.Defaults,
 		World:    sh.Handle,
 		Ends:     []string{"finish"},
 		MaxSteps: steps,
+	}
+
+	if c.Start != nil {
+		s.Turns[0].User = texts.WorkerPromptStarted(o, c.Start.worktreeStart())
 	}
 
 	if c.Until != "" {
