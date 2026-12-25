@@ -164,7 +164,8 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   such branch (`git worktree add --no-track -B hyp/<task>`). A local `hyp/<task>` left in the mirror is never the start:
   `git clone --bare` copies every branch of the host, so it may be an old copy or unpushed commits, and the node cannot
   tell. When it has commits the start lacks, its head is first kept at `refs/hypomnema/kept/<task>/<sha>`, which the
-  worktree's cleanup deletes with the Task's checkpoint refs. If another registered worktree holds the branch, Git
+  worktree's cleanup deletes with the Task's checkpoint refs (the Task the worktree's path names, whatever branch is
+  checked out there, issue #2971). If another registered worktree holds the branch, Git
   refuses and the launch fails. The prompt says which of these happened (`worktree.Start`), so the runtime prepares its
   launch after the worktree. The Tasks `preservesReadOnlyWorktree` names take `Ensure`: the mirror's local branch when
   it has one, else the start branch.
@@ -174,6 +175,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   or that the node could not read it, and that the directory may hold uncommitted changes; the launch goes on in each
   case. A resumed session and a read-only Task get no fetch and no such line. Each Git command of both, the reads of
   refs included, ends by `mirror_git_timeout` when the node's configuration sets one; there is no limit by default.
+- **A launch that fails keeps the kept commits to be told (issue #2971).** A worktree made with kept heads holds the
+  per-worktree ref `refs/worktree/hypomnema/untold` until a worker was sent its prompt (`worktree.Maker.KeptTold`). While it
+  is there, the prompt of a Dispatch in that existing worktree, resumed or not, also names the kept heads HEAD lacks.
 - **Worktree cleanup invariants.** Bare mirrors and per-Task worktrees live under `internal/node/worktree`. Cleanup
   confirms settled Runs with the control plane in batches, compares real paths and filesystem identities against a
   protected set, never follows symlinks or crosses mounts, makes read-only cache directories writable on open handles

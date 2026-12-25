@@ -16,6 +16,11 @@ const KeptRefPrefix = "refs/hypomnema/kept/"
 // TaskKeptPrefix returns the hidden ref prefix for every kept head of taskID.
 func TaskKeptPrefix(taskID string) string { return KeptRefPrefix + taskID + "/" }
 
+// untoldRef marks a worktree made with kept heads that no worker has been told of yet: a launch may fail between the
+// two, and then the refs and HEAD look as after a worker that chose not to merge them (issue #2971). Git keeps a
+// refs/worktree/ ref per worktree and removes it with the worktree.
+const untoldRef = "refs/worktree/hypomnema/untold"
+
 // Start is where the worktree of a Task that writes is: where a new one started, or that it was already there.
 type Start struct {
 	// Existing says the worktree was already there; it was left as it is.
@@ -25,7 +30,7 @@ type Start struct {
 	// Base is the start branch and Push the branch the Task pushes to; OnHost says the host has Push.
 	Base, Push string
 	OnHost     bool
-	// Branch is the Task's local branch, and Kept its earlier heads.
+	// Branch is the Task's local branch, and Kept its earlier heads, which the worker is still to be told of.
 	Branch string
 	Kept   []Kept
 	// Host is what the host has that an existing worktree lacks; nil when the Dispatch goes on in its session.
@@ -52,9 +57,9 @@ func (s Start) String() string {
 
 	switch {
 	case s.Existing && s.Commit == "":
-		return "already here." + s.Host.sentences(s.Push)
+		b.WriteString("already here." + s.Host.sentences(s.Push))
 	case s.Existing:
-		return "already here, now at commit " + s.Commit + "." + s.Host.sentences(s.Push)
+		b.WriteString("already here, now at commit " + s.Commit + "." + s.Host.sentences(s.Push))
 	case s.Commit == "":
 		return ""
 	case s.OnHost:
@@ -166,14 +171,34 @@ func (m Maker) hostState(ctx context.Context, src Source, push, path, head strin
 	return HostState{OnHost: true, Lacking: lacking}, err
 }
 
-// existingStart describes a worktree that is already there. One whose HEAD cannot be read still launches.
-func (m Maker) existingStart(ctx context.Context, path string) Start {
-	head, err := m.git(nil).resolve(ctx, path, "HEAD")
-	if err != nil {
-		head = ""
+// existingStart describes a worktree that is already there. One whose HEAD or kept heads cannot be read still
+// launches.
+func (m Maker) existingStart(ctx context.Context, taskID, path string) Start {
+	git := m.git(nil)
+	start := Start{Existing: true, Branch: Branch(taskID)}
+
+	head, err := git.resolve(ctx, path, "HEAD")
+	if err != nil || head == "" {
+		return start
+	}
+	start.Commit = head
+
+	untold, err := git.resolve(ctx, path, untoldRef)
+	if err == nil && untold != "" {
+		start.Kept, err = git.keptHeads(ctx, path, taskID, head)
+	}
+	if err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "could not read the kept commits of an existing worktree",
+			slog.String("event", "node.worktree_kept_unread"), slog.String("worktree", path),
+			slog.String("error", err.Error()))
 	}
 
-	return Start{Existing: true, Commit: head}
+	return start
+}
+
+// KeptTold records that a worker of the worktree at path was given the sentences on its kept heads.
+func (m Maker) KeptTold(ctx context.Context, path string) error {
+	return m.git(nil).run(ctx, path, nil, "update-ref", "-d", untoldRef)
 }
 
 func addFromHost(ctx context.Context, git mirrorGit, mirror, base, push, taskID, path string) (Start, error) {
@@ -201,7 +226,12 @@ func addFromHost(ctx context.Context, git mirrorGit, mirror, base, push, taskID,
 		return Start{}, err
 	}
 
-	return start, git.run(ctx, mirror, nil, "worktree", "add", "--no-track", "-B", start.Branch, path, start.Commit)
+	err = git.run(ctx, mirror, nil, "worktree", "add", "--no-track", "-B", start.Branch, path, start.Commit)
+	if err == nil && len(start.Kept) > 0 {
+		err = git.run(ctx, path, nil, "update-ref", untoldRef, start.Commit)
+	}
+
+	return start, err
 }
 
 func errNoBranch(name string) error {

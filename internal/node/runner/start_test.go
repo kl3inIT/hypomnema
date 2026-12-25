@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -175,6 +178,80 @@ func TestThePromptSaysWhatTheHostHasThatAnExistingWorktreeLacks(t *testing.T) {
 			assert.Equal(t, head, gitRun(t, wt, "rev-parse", "HEAD"))
 			assert.Equal(t, "?? half.txt", gitRun(t, wt, "status", "--porcelain"))
 			assert.Equal(t, tc.fetches, gitRun(t, wt, "for-each-ref", "refs/remotes/origin/hyp/tsk_1") != "", "a fetch ran")
+		})
+	}
+}
+
+// promptKeeper is a runtime that keeps the prompt it was given and starts the worker as the one it wraps does.
+type promptKeeper struct {
+	Runtime
+	prompt string
+}
+
+func (p *promptKeeper) Prepare(ctx context.Context, d statedb.Dispatch) (Launch, error) {
+	p.prompt = Prompt(d)
+
+	launch, err := p.Runtime.Prepare(ctx, d)
+	launch.First = append(launch.First, []byte(shim.CloseLine)) // the fake CLI ends at the end of its input
+
+	return launch, err
+}
+
+// Scenario (issue #2971): the launch fails after the worktree was made with kept commits beside it. The next Dispatch,
+// in that existing worktree, is told of them, and the one after a worker was told is not.
+func TestKeptCommitsAreToldOnceAfterAFailedLaunch(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		session string
+	}{
+		{name: "new session"},
+		{name: "resumed session", session: "ses_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			origin := t.TempDir()
+			repo := filepath.Join(origin, "acme", "widgets")
+			require.NoError(t, os.MkdirAll(repo, 0o700))
+			gitRun(t, repo, "init", "-q", "-b", "main")
+			gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+
+			g := newRig(t, "success")
+			g.sup.Worktrees = worktree.Maker{Root: t.TempDir(), URL: filepath.ToSlash(origin) + "/%s"}
+			dispatch := func(id string) statedb.Dispatch {
+				d := g.dispatch()
+				d.ID = id
+				d.Offer.Repo, d.Offer.RepoHost, d.Offer.RepoKind = "acme/widgets", "github.com", "github"
+				d.Offer.Base, d.Offer.CLISessionRef = "main", tc.session
+
+				return d
+			}
+			src, err := g.sup.repoSource(dispatch("dsp_0").Offer)
+			require.NoError(t, err)
+			seed := filepath.Join(t.TempDir(), "seed")
+			require.NoError(t, g.sup.Worktrees.Ensure(t.Context(), src, "main", "seed", seed))
+			local := gitRun(t, seed, "commit-tree", "-p", "HEAD", "-m", "only on this node", "HEAD^{tree}")
+			gitRun(t, seed, "update-ref", "refs/heads/hyp/tsk_1", local)
+			kept := "kept at `refs/hypomnema/kept/tsk_1/" + local + "`"
+
+			failed := &reviewPromptCapture{}
+			require.ErrorIs(t, g.sup.Start(t.Context(), failed, dispatch("dsp_0"), newReporter()), errReviewPromptCaptured)
+			require.Contains(t, failed.prompt, kept)
+
+			told := &promptKeeper{Runtime: g.rt}
+			r := newReporter()
+			require.NoError(t, g.sup.Start(t.Context(), told, dispatch("dsp_1"), r))
+			assert.Contains(t, told.prompt, "already here, now at commit ")
+			assert.Contains(t, told.prompt, "This node's copy of the repository had a local `hyp/tsk_1` at `"+local+
+				"`, with 1 commit this worktree lacks, copied from the host earlier or made on this node. It is "+kept)
+			r.wait(t)
+
+			third := &reviewPromptCapture{}
+			require.ErrorIs(t, g.sup.Start(t.Context(), third, dispatch("dsp_2"), newReporter()), errReviewPromptCaptured)
+			assert.Contains(t, third.prompt, "already here, now at commit ")
+			assert.NotContains(t, third.prompt, "This node's copy of the repository")
 		})
 	}
 }
