@@ -1029,7 +1029,7 @@ func (q *Queries) ListFirstPromptTimedOut(ctx context.Context, startedBefore int
 
 const listGatewayTasksHeld = `-- name: ListGatewayTasksHeld :many
 SELECT t.id AS task_id, d.model
-FROM tasks t
+FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id
@@ -1050,7 +1050,8 @@ type ListGatewayTasksHeldRow struct {
 }
 
 // Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit settled before @before that still
-// holds them after @now (resolve's gatewayUntil, afterSettle's not_before).
+// holds them after @now (resolve's gatewayUntil, afterSettle's not_before). INDEXED BY: without statistics SQLite
+// walks every Task in id order instead (issue #2972).
 func (q *Queries) ListGatewayTasksHeld(ctx context.Context, arg ListGatewayTasksHeldParams) ([]ListGatewayTasksHeldRow, error) {
 	rows, err := q.db.QueryContext(ctx, listGatewayTasksHeld, arg.AccountRef, arg.Before, arg.Now)
 	if err != nil {
@@ -1076,7 +1077,7 @@ func (q *Queries) ListGatewayTasksHeld(ctx context.Context, arg ListGatewayTasks
 
 const listGatewayTasksWaitingUntil = `-- name: ListGatewayTasksWaitingUntil :many
 SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
-FROM tasks t
+FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id
@@ -1098,7 +1099,8 @@ type ListGatewayTasksWaitingUntilRow struct {
 }
 
 // Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
-// wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+// wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before). INDEXED BY: as in
+// ListGatewayTasksHeld (issue #2972).
 func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGatewayTasksWaitingUntilParams) ([]ListGatewayTasksWaitingUntilRow, error) {
 	rows, err := q.db.QueryContext(ctx, listGatewayTasksWaitingUntil, arg.AccountRef, arg.ResetsAt)
 	if err != nil {

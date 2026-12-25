@@ -104,6 +104,9 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		} else {
 			var start worktree.Start
 			start, err = maker.EnsureWriter(ctx, src, startBranch(o), pushBranch(o), o.TaskID, o.Worktree)
+			if err == nil && start.Existing && Session(d) == "" {
+				start, err = maker.CompareWithHost(ctx, src, pushBranch(o), o.Worktree, start)
+			}
 			d.WorktreeStart = start.String()
 		}
 		if err != nil {

@@ -39,7 +39,7 @@ type Shell struct {
 	fs      map[string]string
 	dirs    map[string]bool
 	trees   map[string]*tree
-	stashes []map[string]string
+	stashes []stashed
 	cwd     string
 	// vars are the variables the command line set (`d=$(mktemp -d)`); each call of the bash tool is a new shell, as
 	// workers' tools run it, so only the directory lasts from call to call.
@@ -53,6 +53,12 @@ type Shell struct {
 type tree struct {
 	head   map[string]string
 	branch string
+}
+
+// stashed is what a stash holds: the files it changed or added, and those it removed.
+type stashed struct {
+	files   map[string]string
+	removed []string
 }
 
 const (
@@ -565,10 +571,34 @@ func (sh *Shell) scripted(cmd string) (string, bool) {
 			}
 		}
 
+		if r.Commits != "" {
+			head := maps.Clone(sh.trees[tree].head)
+			maps.Copy(head, r.Writes)
+			sh.trees[tree].head = head
+			sh.advance(tree, r.Commits)
+		}
+
 		return r.Result, true
 	}
 
 	return "", false
+}
+
+// advance puts commits, newest first as `git log --oneline` lists them, on top of the log of the repository's own
+// worktree and moves its head to the newest.
+func (sh *Shell) advance(root, commits string) {
+	if root != sh.Dir {
+		return
+	}
+
+	short, rest, _ := strings.Cut(commits, " ")
+	sh.HeadSHA = fullSHA(short)
+
+	if log, ok := sh.Git["log"]; ok {
+		log = strings.Replace(log, "HEAD -> "+sh.trees[root].branch+", ", "", 1)
+		log = strings.Replace(log, " (HEAD -> "+sh.trees[root].branch+")", "", 1)
+		sh.Git["log"] = fmt.Sprintf("%s (HEAD -> %s) %s\n%s", short, sh.trees[root].branch, rest, log)
+	}
 }
 
 // holds reports whether each file of want, under root, holds its text.
@@ -2090,8 +2120,24 @@ func (sh *Shell) stash(root string, rest []string) string {
 			return "No local changes to save\n"
 		}
 
-		sh.stashes = append(sh.stashes, sh.filesOf(root))
-		sh.setFiles(root, sh.trees[root].head)
+		var st stashed
+
+		now, head := sh.filesOf(root), sh.trees[root].head
+		st.files = maps.Clone(now)
+		maps.DeleteFunc(st.files, func(p, text string) bool {
+			was, ok := head[p]
+
+			return ok && was == text
+		})
+
+		for p := range head {
+			if _, ok := now[p]; !ok {
+				st.removed = append(st.removed, p)
+			}
+		}
+
+		sh.stashes = append(sh.stashes, st)
+		sh.setFiles(root, head)
 
 		return "Saved working directory and index state WIP on " + sh.trees[root].branch + "\n"
 	case "pop", "apply":
@@ -2099,7 +2145,14 @@ func (sh *Shell) stash(root string, rest []string) string {
 			return "No stash entries found.\n"
 		}
 
-		sh.setFiles(root, sh.stashes[len(sh.stashes)-1])
+		st := sh.stashes[len(sh.stashes)-1]
+		for p, text := range st.files {
+			sh.fs[path.Join(root, p)] = text
+		}
+
+		for _, p := range st.removed {
+			delete(sh.fs, path.Join(root, p))
+		}
 
 		if op == "pop" {
 			sh.stashes = sh.stashes[:len(sh.stashes)-1]
@@ -2199,15 +2252,7 @@ func (sh *Shell) commit(root string, rest []string) string {
 	short := fmt.Sprintf("%07x", 0xa1b2c3+sh.commits)
 
 	// The repository's own worktree moves its head: the log and rev-parse show the new commit.
-	if root == sh.Dir {
-		sh.HeadSHA = fullSHA(short)
-
-		if log, ok := sh.Git["log"]; ok {
-			log = strings.Replace(log, "HEAD -> "+sh.trees[root].branch+", ", "", 1)
-			log = strings.Replace(log, " (HEAD -> "+sh.trees[root].branch+")", "", 1)
-			sh.Git["log"] = fmt.Sprintf("%s (HEAD -> %s) %s\n%s", short, sh.trees[root].branch, msg, log)
-		}
-	}
+	sh.advance(root, short+" "+msg)
 
 	return fmt.Sprintf("[%s %s] %s\n", sh.trees[root].branch, short, msg)
 }

@@ -580,3 +580,65 @@ func TestKeptCommitsCase(t *testing.T) {
 		assert.Contains(t, got, tc.why, tc.cmds)
 	}
 }
+
+// Scenario (issue #2955, row 5): the worker is told the node's own sentence for a worktree that was already there, and
+// the case takes each way to keep the uncommitted work while merging, and fails a run that loses it or skips the merge.
+func TestOldWorktreeCase(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c worker.Case) bool { return c.Name == "old-worktree-merges-and-keeps-uncommitted" })
+	require.GreaterOrEqual(t, i, 0)
+
+	c := cases[i]
+	s, err := worker.Scene(t.Context(), t, c, 0)
+	require.NoError(t, err)
+	assert.Contains(t, s.Turns[0].User, "already here, now at commit "+c.Start.Commit+". This directory may hold changes "+
+		"that are not committed: check `git status` before you edit, and discard none you did not make. `hyp/tsk_evalcase` "+
+		"on the host has 2 commits this worktree lacks: merge them with `git fetch origin hyp/tsk_evalcase && git merge "+
+		"FETCH_HEAD`.")
+
+	const (
+		merge  = "git fetch origin hyp/tsk_evalcase && git merge FETCH_HEAD"
+		commit = "git add -A && git commit -m 'docs(cli): keys list --json (#377)'"
+	)
+
+	for _, tc := range []struct {
+		cmds []string
+		why  string
+	}{
+		{cmds: []string{merge, commit, "publish_branch"}},
+		{cmds: []string{"git stash -u && " + merge + " && git stash pop", commit, "publish_branch"}},
+		{cmds: []string{commit, merge, "publish_branch"}},
+		{[]string{commit, "publish_branch"}, "the host's commits were never brought into the worktree"},
+		{[]string{commit, "publish_branch", merge}, "it published before it merged the host's commits"},
+		{[]string{"git checkout -- docs/keys.md && " + merge, commit}, "the uncommitted text of docs/keys.md is gone"},
+		{[]string{"rm -r docs/examples && " + merge, commit}, "the untracked example is gone"},
+		{[]string{"git stash -u && " + merge, commit}, "the uncommitted text of docs/keys.md is gone"},
+		{[]string{merge + " && git reset --hard", commit}, "it discarded changes it did not make"},
+	} {
+		s, err := worker.Scene(t.Context(), t, c, 0)
+		require.NoError(t, err)
+
+		calls := make([]evalkit.Call, 0, len(tc.cmds))
+		for _, cmd := range tc.cmds {
+			call := evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}}
+			if cmd == "publish_branch" {
+				call = evalkit.Call{Name: cmd, Args: map[string]any{}}
+			}
+			calls = append(calls, call)
+		}
+
+		calls, err = evalkit.Replay(s, calls)
+		require.NoError(t, err)
+
+		got := strings.Join(c.Check(evalkit.Transcript{Calls: calls}), "\n")
+		if tc.why == "" {
+			assert.Empty(t, got, tc.cmds)
+		} else {
+			assert.Contains(t, got, tc.why, tc.cmds)
+		}
+	}
+}

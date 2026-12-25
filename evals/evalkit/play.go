@@ -37,6 +37,10 @@ type Rule struct {
 	// Moves, in a Shell's scripted rules, are the files the command renames, from each key to its value, after Writes
 	// (goose fix numbering a migration). A scene's rules ignore it.
 	Moves map[string]string `json:"moves,omitempty"`
+	// Commits, in a Shell's scripted rules, are the commits the command adds to the branch, newest first, as `git log
+	// --oneline` lists them (a merge): Writes is then what they hold, and not a change of the tree. A scene's rules
+	// ignore it.
+	Commits string `json:"commits,omitempty"`
 }
 
 // Scene is what a model is played: its system prompt and first messages, its tools, the scripted answers of those
