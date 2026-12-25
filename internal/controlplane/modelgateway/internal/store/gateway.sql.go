@@ -482,11 +482,13 @@ LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = ?1
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL)
 `
 
-// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
-// revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+// Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+// coordinator token that created its Run is revoked, or its node removed or being removed; read in the transaction
+// that would make a key. A Dispatch not found is not refused.
 func (q *Queries) DispatchKeysEnded(ctx context.Context, dispatchID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, dispatchKeysEnded, dispatchID)
 	var count int64
@@ -734,37 +736,47 @@ func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, err
 }
 
 const getGatewayKeyByHash = `-- name: GetGatewayKeyByHash :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE key_hash = ?1
+SELECT gateway_keys.id, gateway_keys.name, gateway_keys.key_hash, gateway_keys.models, gateway_keys.created_at, gateway_keys.revoked_at, gateway_keys.dispatch_id, gateway_keys.chat_id, gateway_keys.key_prefix, gateway_keys.bot_id, gateway_keys.endpoints, gateway_keys.secret_version_id, gateway_keys.masked_value, gateway_keys.revoke_reason, gateway_keys.last_used_at, gateway_keys.coordinator_token_id, gateway_keys.own_accounts, gateway_keys.expires_at, gateway_keys.rpm_limit, gateway_keys.tpm_limit, gateway_keys.token_quota, gateway_keys.quota_reset_at, gateway_keys.deleted_chat_id, gateway_keys.omit_error_text, CAST(EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.id = gateway_keys.dispatch_id AND d.settled_at IS NOT NULL
+) AS INTEGER) AS dispatch_settled
+FROM gateway_keys WHERE key_hash = ?1
 `
 
-func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GatewayKey, error) {
+type GetGatewayKeyByHashRow struct {
+	GatewayKey      GatewayKey
+	DispatchSettled int64
+}
+
+// dispatch_settled says the key's Dispatch settled, which ends the key before the sweep revokes it (issue #2929).
+func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GetGatewayKeyByHashRow, error) {
 	row := q.db.QueryRowContext(ctx, getGatewayKeyByHash, keyHash)
-	var i GatewayKey
+	var i GetGatewayKeyByHashRow
 	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.KeyHash,
-		&i.Models,
-		&i.CreatedAt,
-		&i.RevokedAt,
-		&i.DispatchID,
-		&i.ChatID,
-		&i.KeyPrefix,
-		&i.BotID,
-		&i.Endpoints,
-		&i.SecretVersionID,
-		&i.MaskedValue,
-		&i.RevokeReason,
-		&i.LastUsedAt,
-		&i.CoordinatorTokenID,
-		&i.OwnAccounts,
-		&i.ExpiresAt,
-		&i.RpmLimit,
-		&i.TpmLimit,
-		&i.TokenQuota,
-		&i.QuotaResetAt,
-		&i.DeletedChatID,
-		&i.OmitErrorText,
+		&i.GatewayKey.ID,
+		&i.GatewayKey.Name,
+		&i.GatewayKey.KeyHash,
+		&i.GatewayKey.Models,
+		&i.GatewayKey.CreatedAt,
+		&i.GatewayKey.RevokedAt,
+		&i.GatewayKey.DispatchID,
+		&i.GatewayKey.ChatID,
+		&i.GatewayKey.KeyPrefix,
+		&i.GatewayKey.BotID,
+		&i.GatewayKey.Endpoints,
+		&i.GatewayKey.SecretVersionID,
+		&i.GatewayKey.MaskedValue,
+		&i.GatewayKey.RevokeReason,
+		&i.GatewayKey.LastUsedAt,
+		&i.GatewayKey.CoordinatorTokenID,
+		&i.GatewayKey.OwnAccounts,
+		&i.GatewayKey.ExpiresAt,
+		&i.GatewayKey.RpmLimit,
+		&i.GatewayKey.TpmLimit,
+		&i.GatewayKey.TokenQuota,
+		&i.GatewayKey.QuotaResetAt,
+		&i.GatewayKey.DeletedChatID,
+		&i.GatewayKey.OmitErrorText,
+		&i.DispatchSettled,
 	)
 	return i, err
 }

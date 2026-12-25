@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -120,6 +121,21 @@ func TestHotOrchestrationQueryPlansUseIndexes(t *testing.T) {
 		assert.Contains(t, plan, "SEARCH e USING COVERING INDEX dispatch_effects_git_push_done", plan)
 		assert.NotContains(t, plan, "SCAN e", plan)
 		assert.NotContains(t, plan, "TEMP B-TREE", plan)
+	})
+
+	t.Run("BranchHasReviewableWork", func(t *testing.T) {
+		t.Parallel()
+
+		rec := &queryRecorder{DB: db}
+		reviewable, err := branchHasReviewableWork(ctx, store.New(rec), "hyp/tsk_1")
+		require.NoError(t, err)
+		assert.False(t, reviewable)
+
+		plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+		assert.Contains(t, plan, "INDEX dispatch_effects_git_push_done", plan)
+		assert.Contains(t, plan, "INDEX tasks_push_branch", plan)
+		assert.Contains(t, plan, "SEARCH d USING INDEX dispatches_task_created", plan)
+		assert.NotContains(t, strings.ReplaceAll(plan, "SCAN CONSTANT ROW", ""), "SCAN", plan)
 	})
 
 	t.Run("ListBoardTasks", func(t *testing.T) {

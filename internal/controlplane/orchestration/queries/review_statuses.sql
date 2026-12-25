@@ -145,11 +145,21 @@ LIMIT 1;
 
 -- name: BranchHasReviewableWork :one
 -- Whether a Task that is not quick, and not a reviewer, reported publishing a head to branch: its work needs a
--- review, which a quick Task that continued it does not waive (issue #1977).
+-- review, which a quick Task that continued it does not waive (issue #1977). A Dispatch its node's silence ended
+-- (@node_silent is that result's summary) counts too: its late push evidence is refused, so what it pushed is not
+-- known (issue #2929). @default_task is the Task whose own branch this is, or ''.
 SELECT EXISTS (
     SELECT 1 FROM dispatch_effects e
     JOIN dispatches d ON d.id = e.dispatch_id
     JOIN tasks t ON t.id = d.task_id
     WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(@branch AS TEXT)
       AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+    UNION ALL
+    SELECT 1 FROM tasks t
+    JOIN dispatches d ON d.task_id = t.id
+    WHERE (t.id IN (SELECT id FROM tasks WHERE push_branch = CAST(@branch AS TEXT))
+           OR (t.id = CAST(@default_task AS TEXT) AND t.push_branch IS NULL))
+      AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+      AND d.started_at IS NOT NULL AND d.failure_class = 'lost'
+      AND json_extract(d.result, '$.summary') = CAST(@node_silent AS TEXT)
 ) AS reviewable;

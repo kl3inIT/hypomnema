@@ -260,7 +260,7 @@ func (s *Service) AddAgentSession(ctx context.Context, dispatchID string, uses [
 		}
 
 		if ended > 0 {
-			return fmt.Errorf("%w: the coordinator token of dispatch %s's run is revoked or its node removed",
+			return fmt.Errorf("%w: dispatch %s settled, its run's coordinator token is revoked or its node removed",
 				ErrConflict, dispatchID)
 		}
 
@@ -277,7 +277,7 @@ func (s *Service) AddAgentSession(ctx context.Context, dispatchID string, uses [
 }
 
 // AgentSessionOf returns the session a key belongs to; ErrNotFound when the
-// key is not one, or was revoked.
+// key is not one, was revoked, or its Dispatch settled.
 func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSession, error) {
 	if kind, err := bearertoken.Parse(secret); err != nil || kind != bearertoken.Session {
 		return AgentSession{}, fmt.Errorf("%w: not an agent session's key", ErrNotFound)

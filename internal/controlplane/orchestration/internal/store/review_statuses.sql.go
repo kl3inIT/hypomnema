@@ -17,13 +17,29 @@ SELECT EXISTS (
     JOIN tasks t ON t.id = d.task_id
     WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(?1 AS TEXT)
       AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+    UNION ALL
+    SELECT 1 FROM tasks t
+    JOIN dispatches d ON d.task_id = t.id
+    WHERE (t.id IN (SELECT id FROM tasks WHERE push_branch = CAST(?1 AS TEXT))
+           OR (t.id = CAST(?2 AS TEXT) AND t.push_branch IS NULL))
+      AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+      AND d.started_at IS NOT NULL AND d.failure_class = 'lost'
+      AND json_extract(d.result, '$.summary') = CAST(?3 AS TEXT)
 ) AS reviewable
 `
 
+type BranchHasReviewableWorkParams struct {
+	Branch      string
+	DefaultTask string
+	NodeSilent  string
+}
+
 // Whether a Task that is not quick, and not a reviewer, reported publishing a head to branch: its work needs a
-// review, which a quick Task that continued it does not waive (issue #1977).
-func (q *Queries) BranchHasReviewableWork(ctx context.Context, branch string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, branchHasReviewableWork, branch)
+// review, which a quick Task that continued it does not waive (issue #1977). A Dispatch its node's silence ended
+// (@node_silent is that result's summary) counts too: its late push evidence is refused, so what it pushed is not
+// known (issue #2929). @default_task is the Task whose own branch this is, or ”.
+func (q *Queries) BranchHasReviewableWork(ctx context.Context, arg BranchHasReviewableWorkParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, branchHasReviewableWork, arg.Branch, arg.DefaultTask, arg.NodeSilent)
 	var reviewable bool
 	err := row.Scan(&reviewable)
 	return reviewable, err

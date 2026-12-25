@@ -114,12 +114,14 @@ LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = ?1
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL)
 `
 
-// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
-// revoked, or its node removed or being removed (a provider's machine deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read
-// before the revocation and sent after it carries none. A Dispatch not found is not refused here.
+// Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+// coordinator token that created its Run is revoked, or its node removed or being removed (a provider's machine
+// deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read before
+// the end and sent after it carries none. A Dispatch not found is not refused here.
 func (q *Queries) DispatchCredentialsEnded(ctx context.Context, dispatchID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, dispatchCredentialsEnded, dispatchID)
 	var count int64
@@ -129,8 +131,11 @@ func (q *Queries) DispatchCredentialsEnded(ctx context.Context, dispatchID strin
 
 const getAgentSessionByHash = `-- name: GetAgentSessionByHash :one
 SELECT id, key_hash, dispatch_id, uses, created_at, revoked_at, revoke_reason, last_used_at FROM agent_sessions WHERE key_hash = ?1 AND revoked_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.id = agent_sessions.dispatch_id AND d.settled_at IS NOT NULL)
 `
 
+// A key of a settled Dispatch is refused before the sweep revokes it (issue #2929). A Dispatch not found is not
+// refused here.
 func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (AgentSession, error) {
 	row := q.db.QueryRowContext(ctx, getAgentSessionByHash, keyHash)
 	var i AgentSession
