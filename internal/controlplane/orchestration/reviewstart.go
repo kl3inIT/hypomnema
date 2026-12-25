@@ -185,7 +185,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 			return plan, nil
 		}
 
-		reviewable, err := q.BranchHasReviewableWork(ctx, pushBranchOf(plan.author))
+		reviewable, err := branchHasReviewableWork(ctx, q, pushBranchOf(plan.author))
 		if err != nil || !reviewable {
 			return plan, err
 		}

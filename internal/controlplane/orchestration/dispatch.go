@@ -1940,6 +1940,7 @@ func unknownTimeoutSummary(ctx context.Context, q *store.Queries, now int64, d s
 
 // endedByNodeSilence reports whether the control plane ended the Dispatch because its node was silent (issue #2929),
 // read from its result. Only the control plane settles a Dispatch as lost, so no worker's summary passes for one.
+// BranchHasReviewableWork reads the same reason: a push refused for it must not lose its review.
 func endedByNodeSilence(d store.Dispatch) (bool, error) {
 	if FailureClass(d.FailureClass.String) != FailureLost || !d.Result.Valid {
 		return false, nil

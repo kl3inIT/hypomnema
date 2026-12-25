@@ -240,7 +240,7 @@ func quickHead(ctx context.Context, q *store.Queries, taskID, branch, head strin
 		return false, nil
 	}
 
-	reviewable, err := q.BranchHasReviewableWork(ctx, branch)
+	reviewable, err := branchHasReviewableWork(ctx, q, branch)
 	if err != nil {
 		return false, fmt.Errorf("reading whether branch %s has work to review: %w", branch, err)
 	}
