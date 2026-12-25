@@ -289,7 +289,7 @@ func TestCleanDeletesTheTasksKeptRefs(t *testing.T) {
 }
 
 // Scenario (issue #2955, acceptance 1 and 2): node A pushes and goes silent; node B, which has a mirror, goes on from
-// A's commit, on a GitHub and on a GitLab host. A pushes once more after B started: B's publish is refused with the
+// A's commit, on a GitHub host and on a GitLab one, where A's first push is a plain `git push`. A pushes once more after B started: B's publish is refused with the
 // merge instruction, goes through after the merge, and A's next publish is refused.
 func TestTwoNodesGoOnWithOneBranch(t *testing.T) {
 	t.Parallel()
@@ -319,7 +319,11 @@ func TestTwoNodesGoOnWithOneBranch(t *testing.T) {
 			_, err := nodeA.EnsureWriter(t.Context(), g.src, "main", "hyp/tsk_1", "tsk_1", a)
 			require.NoError(t, err)
 			x := work(a, "X")
-			require.NoError(t, publish(a))
+			if repo.Host == githost.GitHubHost {
+				require.NoError(t, publish(a))
+			} else {
+				run(t, a, "push", "-q", "origin", "HEAD:refs/heads/hyp/tsk_1")
+			}
 
 			start, err := g.maker.EnsureWriter(t.Context(), g.src, "main", "hyp/tsk_1", "tsk_1", b)
 			require.NoError(t, err)
