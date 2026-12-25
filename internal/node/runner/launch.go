@@ -67,6 +67,8 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		// appCLI says the GitHub App's scripts, `hypomnema` among them, were written.
 		appCLI        bool
 		preCheckpoint *nodeproto.Checkpoint
+		// tellsKept says the worker's prompt names commits the node kept beside its worktree.
+		tellsKept bool
 	)
 
 	if o.Repo != "" {
@@ -107,7 +109,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			if err == nil && start.Existing && Session(d) == "" {
 				start, err = maker.CompareWithHost(ctx, src, pushBranch(o), o.Worktree, start)
 			}
-			d.WorktreeStart = start.String()
+			d.WorktreeStart, tellsKept = start.String(), len(start.Kept) > 0
 		}
 		if err != nil {
 			return err
@@ -226,8 +228,15 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		err = shim.Send(ctx, socketDir, launch.First...)
 	}
 
-	if err != nil {
+	switch {
+	case err != nil:
 		s.startFailed(ctx, w, err)
+	case tellsKept:
+		if err := s.Worktrees.KeptTold(ctx, o.Worktree); err != nil {
+			s.Logger.WarnContext(ctx, "could not record that a worker was told of its kept commits",
+				slog.String("event", "node.kept_told_failed"), slog.String("dispatch_id", d.ID),
+				slog.String("error", err.Error()))
+		}
 	}
 
 	s.watch(ctx, w)

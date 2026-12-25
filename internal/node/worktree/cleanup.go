@@ -147,7 +147,9 @@ func (m Maker) clean(
 	if err := diskguard.MakeTreeWritable(ctx, path, m.Root, allowed); err != nil {
 		return err
 	}
-	taskID := worktreeTaskID(ctx, gitPath, path)
+	// The Task whose path was approved for cleanup, not the branch checked out there, which may be another Task's
+	// (issue #2971).
+	taskID := filepath.Base(path)
 	lock, err := m.lockMirror(ctx, mirror)
 	if err != nil {
 		return err
@@ -176,16 +178,6 @@ func (m Maker) clean(
 		}
 	}
 	return nil
-}
-
-func worktreeTaskID(ctx context.Context, gitPath, path string) string {
-	out, err := runCheckpointGitBin(ctx, gitPath, path, nil, "symbolic-ref", "--short", "-q", "HEAD")
-	if err == nil {
-		if id, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "hyp/"); ok && id != "" {
-			return id
-		}
-	}
-	return filepath.Base(path)
 }
 
 type worktreeStatus struct {
