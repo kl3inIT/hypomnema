@@ -86,3 +86,48 @@ func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) 
 	assert.FileExists(t, recent, "files modified within 1h must still be kept under sustained pressure")
 	assert.FileExists(t, goMod, "go-mod must still be protected under sustained pressure")
 }
+
+// Issue #2961: an npm/pnpm tarball carries 1985-10-26 mtimes on its extracted files while .corepack is written at
+// install time. Trimming must treat corepack/v1/<tool>/<version> as one unit aged by .corepack, never deleting inner
+// files while leaving the marker behind.
+func TestTrimSharedCachesKeepsFreshCorepackWith1985TarballMtimes(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	isolateCacheEnv(t, root)
+	nodeHome := filepath.Join(root, "node")
+	wtRoot := filepath.Join(nodeHome, "worktrees")
+	require.NoError(t, os.MkdirAll(wtRoot, 0o700))
+
+	npmEpoch := time.Date(1985, time.October, 26, 8, 15, 0, 0, time.UTC)
+	verDir := filepath.Join(SharedCacheDir(nodeHome, "corepack"), "v1", "pnpm", "12.30.1")
+	require.NoError(t, os.MkdirAll(filepath.Join(verDir, "bin"), 0o700))
+
+	pkgJSON := filepath.Join(verDir, "package.json")
+	pnpmBin := filepath.Join(verDir, "bin", "pnpm.mjs")
+	for _, f := range []string{pkgJSON, pnpmBin} {
+		require.NoError(t, os.WriteFile(f, []byte("tarball-entry"), 0o600))
+		require.NoError(t, os.Chtimes(f, npmEpoch, npmEpoch))
+	}
+	marker := filepath.Join(verDir, ".corepack")
+	require.NoError(t, os.WriteFile(marker, []byte(`{"bin":{"pnpm":"./bin/pnpm.mjs"}}`), 0o600))
+
+	const (
+		floor     int64 = 5 << 30
+		threshold int64 = 15 << 30
+		target    int64 = 20 << 30
+	)
+	caches := Caches{
+		NodeHome:     nodeHome,
+		WorktreeRoot: wtRoot,
+		Logger:       slog.New(slog.DiscardHandler),
+		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
+			free := int64(1 << 30)
+			return nodeproto.DiskSpace{FreeBytes: &free, FloorBytes: floor, TrimBytes: threshold}, target
+		},
+	}
+
+	_ = caches.Trim(t.Context(), func(fn func()) { fn() })
+	assert.FileExists(t, marker, "fresh .corepack marker must survive")
+	assert.FileExists(t, pkgJSON, "1985-mtime package.json inside fresh corepack install must survive")
+	assert.FileExists(t, pnpmBin, "1985-mtime bin/pnpm.mjs inside fresh corepack install must survive")
+}
