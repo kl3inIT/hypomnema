@@ -248,7 +248,7 @@ func (r *silentRig) startDaemon(token string) {
 
 	r.t.Cleanup(func() {
 		cancel()
-		<-done
+		assert.NoError(r.t, <-done)
 		_ = r.state.Close()
 	})
 }
