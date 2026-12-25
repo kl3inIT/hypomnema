@@ -1613,8 +1613,8 @@ func silentHoldWakeText(e store.Event) string {
 	}
 	_ = json.Unmarshal([]byte(e.Payload), &p)
 
-	return fmt.Sprintf("The nodes %s are silent together, so nothing is handed over early; their work waits for them, "+
-		"for up to an hour, as task %s of run %s does: hypomnema tasks show %s --json",
+	return fmt.Sprintf("The nodes %s are silent together, so nothing is handed over early. Their work waits, as task "+
+		"%s of run %s does. Read it: hypomnema tasks show %s --json",
 		strings.Join(p.Nodes, ", "), e.TaskID.String, e.RunID.String, e.TaskID.String)
 }
 

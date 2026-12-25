@@ -161,8 +161,10 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
   taken from the Dispatch's node at any epoch and in any state, because the last items arrive after the Dispatch
   settled, and they change no state. An item is the journal's line under its number, the same at every epoch, and a
   number already held is ignored.
-- **Unknown is a state**: `start_unknown`, `stop_unknown` and similar states exist wherever an outcome cannot be
-  proven. Silence or a timeout never proves that a process exited.
+- **Unknown is a state**: `unknown`, `stop_unknown` and similar states exist wherever an outcome cannot be proven.
+  Silence or a timeout never proves that a process exited. A Dispatch may still be settled at a silence deadline without
+  proof of the stop ([orchestration](internals/orchestration.md)); from then its worker's gateway key and agent key no
+  longer authenticate. The node may still send its last transcript items and repeat a report that was already answered.
 - **Replay policy**: every effect with consequences outside the control plane (push, opening a PR, a merge request, a
   message) is declared `safe` or `never`. Intent is recorded before the effect and the outcome after. A `never`
   effect interrupted by a crash is never repeated; the Coordinator receives a recovery note saying what finished and what

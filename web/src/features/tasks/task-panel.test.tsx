@@ -150,7 +150,7 @@ test("a lost worker's Task says its stop is not proven and how to kill its scope
   expect(screen.getByText("Worker lost, stop not proven", { selector: "span" })).toBeVisible()
   expect(screen.getByText(/9324 processes are still alive/)).toBeVisible()
   expect(
-    screen.getByText(/once its node has been silent for 17 minutes or reconnects without it/),
+    screen.getByText(/its node reconnects without it, or, when its Task is being canceled/),
   ).toBeVisible()
   expect(screen.getByText("hypomnema-node cleanup kill-scope --yes dsp_1")).toBeVisible()
   expect(screen.queryByText("Working")).toBeNull()
