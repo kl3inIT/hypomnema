@@ -458,9 +458,10 @@ WHERE runtime = @runtime AND account_ref = @account_ref AND code = @code;
 
 -- name: ListGatewayTasksWaitingUntil :many
 -- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
--- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+-- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before). INDEXED BY: as in
+-- ListGatewayTasksHeld (issue #2972).
 SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
-FROM tasks t
+FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id
