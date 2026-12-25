@@ -377,6 +377,12 @@ func getJSON(ctx context.Context, client *http.Client, endpoint, token string, o
 // call sends one request with token and answers its status and body; as PostStatus, no redirect is followed, so the
 // token goes nowhere else, and an error says only what failed, never what the host answered.
 func call(ctx context.Context, client *http.Client, method, endpoint, token string, body any) (int, []byte, error) {
+	return callUpTo(ctx, client, method, endpoint, token, body, maxRequestBytes)
+}
+
+// callUpTo is call for an answer of at most limit bytes; what is longer is cut.
+func callUpTo(ctx context.Context, client *http.Client, method, endpoint, token string, body any, limit int64,
+) (int, []byte, error) {
 	var reader io.Reader
 
 	if body != nil {
@@ -409,7 +415,7 @@ func call(ctx context.Context, client *http.Client, method, endpoint, token stri
 	}
 	defer resp.Body.Close() //nolint:errcheck // the answer is read below
 
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxRequestBytes))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return 0, nil, fmt.Errorf("reading %s's answer: %w", req.URL.Host, transportError(err))
 	}

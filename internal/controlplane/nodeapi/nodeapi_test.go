@@ -312,12 +312,15 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 		return []string{"web_fetch", "tools of " + dispatchID}
 	})
 
+	p.api.WithListedTools(func(context.Context, string, string) *int { return new(7) })
+
 	conn := p.connect()
 	task := p.task()
 
 	var offer nodeproto.Offer
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, task.ID, offer.TaskID)
+	assert.Nil(t, offer.ListedTools, "only an omp worker's prompt reads it")
 	assert.Equal(t, []string{"web_fetch", "tools of " + offer.DispatchID}, offer.Tools)
 	assert.Equal(t, offer.AgentKey, <-keyed, "the tools are read with the key the offer carries")
 
@@ -633,6 +636,12 @@ func TestAReadOnlyReviewGoesOnlyToANodeThatKeepsIt(t *testing.T) {
 		return HostCredential{Token: "ghp_the_owners"}, true //nolint:gosec // a test's made-up token
 	})
 
+	// Registered with its SSH address, whose key writes: the review is not told of it (issue #2930).
+	_, err = p.svc.AddRepo(t.Context(), "second-bite", "https://github.com/kl3inIT/second-bite", "", "",
+		"ssh://git@github.com/kl3inIT/second-bite.git",
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8TL1wZn5vEveB+nHTVCX490uF9kH8g6jcBT6BgFep8", nil, nil, nil)
+	require.NoError(t, err)
+
 	old := p.connect()
 
 	require.NoError(t, p.svc.ObserveGitHubReviewHead(t.Context(), githost.Request{
@@ -666,6 +675,7 @@ func TestAReadOnlyReviewGoesOnlyToANodeThatKeepsIt(t *testing.T) {
 	assert.True(t, offer.ReadOnly)
 	assert.Equal(t, "reviewer", offer.Profile)
 	assert.Empty(t, offer.RepoToken, "a fork's review gets no token that writes")
+	assert.Empty(t, offer.RepoSSHURL, "it is refused the SSH key, so it clones over HTTPS")
 }
 
 // Scenario: the owner gave github.com a token. The offer of a Task on GitHub

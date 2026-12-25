@@ -24,6 +24,9 @@ type PublishedPRBody struct {
 	UpdatedAt   string
 }
 
+// methodPublishedPRBody names the call in its receipt, which answers it at a later epoch too (receiptMatches).
+const methodPublishedPRBody = "published_pr_body"
+
 type publishedPRBodyPayload struct {
 	SHA256    string `json:"sha256"`
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -45,9 +48,13 @@ func (s *Service) RecordPublishedPRBody(ctx context.Context, call NodeCall, body
 		return err
 	}
 
-	return nodeVoid(ctx, s, call, "published_pr_body", body, func(q *store.Queries, now int64, d store.Dispatch) error {
+	return nodeVoid(ctx, s, call, methodPublishedPRBody, body, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
+		}
+
+		if DispatchStatus(d.Status).settled() {
+			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
 		}
 
 		task, err := q.GetTask(ctx, d.TaskID)
@@ -77,7 +84,8 @@ func (s *Service) RecordPublishedPRBody(ctx context.Context, call NodeCall, body
 	})
 }
 
-// RecordPublishedHead binds first-hand Git push evidence to its Dispatch's Run.
+// RecordPublishedHead binds first-hand Git push evidence to its Dispatch's Run. The node sends it again after a
+// passing error, so it is taken after the Dispatch settled too, except when its node's silence ended it (issue #2929).
 func (s *Service) RecordPublishedHead(ctx context.Context, call NodeCall, head PublishedHead) error {
 	if _, err := hex.DecodeString(head.SHA); err != nil || len(head.SHA) != 40 || head.SHA != strings.ToLower(head.SHA) {
 		return fmt.Errorf("%w: expected a GitHub commit SHA", ErrInvalid)
@@ -85,6 +93,13 @@ func (s *Service) RecordPublishedHead(ctx context.Context, call NodeCall, head P
 	return nodeVoid(ctx, s, call, "published_head", head, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
+		}
+		silent, err := endedByNodeSilence(d)
+		if err != nil {
+			return err
+		}
+		if silent {
+			return fmt.Errorf("%w: dispatch %s ended as its node was silent", ErrConflict, d.ID)
 		}
 		task, err := q.GetTask(ctx, d.TaskID)
 		if err != nil {

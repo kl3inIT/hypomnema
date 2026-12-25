@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -139,4 +140,122 @@ func TestReviewStatusHostUsesReviewContextOnGitLab(t *testing.T) {
 	wantJSON := `{"state":"success","name":"review","description":"looks good",` +
 		`"target_url":"https://hyp.example/team?task=tsk_9"}`
 	assert.JSONEq(t, wantJSON, gotBody)
+}
+
+// Scenario (issue #2930): a review's note goes to the merge request with the repository's Connection token, which
+// neither the note nor an error shows.
+func TestReviewNoteGoesWithTheConnectionsTokenAndHidesIt(t *testing.T) {
+	t.Parallel()
+
+	var posted string
+
+	status := http.StatusCreated
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			assert.Equal(t, "Bearer glpat_tok", r.Header.Get("Authorization"))
+
+			answer, code := "[]", http.StatusOK
+
+			const thread = `{"id":"d1","notes":[{"id":1,"body":"<closed>","author":{"id":7}}]}`
+
+			switch {
+			case r.URL.Path == "/api/v4/user":
+				answer = `{"id":7}`
+			case r.Method == http.MethodPost:
+				body, _ := io.ReadAll(r.Body)
+				posted += string(body)
+				answer, code = `{"message":"glpat_tok"}`, status
+			case strings.HasSuffix(r.URL.Path, "/discussions"):
+				answer = "[" + thread + "]"
+			case strings.HasSuffix(r.URL.Path, "/discussions/d1"):
+				answer = thread
+			case strings.HasSuffix(r.URL.Path, "/versions"):
+				answer = `[{"id":1,"head_commit_sha":"h"}]`
+			case strings.HasSuffix(r.URL.Path, "/versions/1"):
+				answer = `{"head_commit_sha":"h","base_commit_sha":"b","start_commit_sha":"s",` +
+					`"diffs":[{"old_path":"a.go","new_path":"a.go","diff":"@@ -0,0 +1 @@\n+x"}]}`
+			}
+
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(answer)),
+				Header: http.Header{}}, nil
+		}),
+	}
+	host := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return client, "glpat_tok", nil
+	}, "", nil).ReviewStatusHost()
+	note := githost.ReviewNote{
+		Request: githost.Request{Repo: githost.Repo{Host: "gitlab.example", Path: "team/app"}, Number: 7},
+		Marker:  orchestration.ReviewSummaryMarker,
+		Open: []githost.ReviewThread{{
+			Marker: "<open>", Body: "<open> thread glpat_tok", Head: "h", Path: "a.go", Line: 1,
+		}},
+		Closed: []githost.ClosedThread{{Marker: "<closed>", ReplyMarker: "<said>", Reply: "<said> reply glpat_tok"}},
+		Text: func(map[string]githost.ThreadNote) (string, error) {
+			return orchestration.ReviewSummaryMarker + "\nprints glpat_tok", nil
+		},
+		Due: func(context.Context) error { return nil },
+	}
+
+	require.NoError(t, host.Note(t.Context(), note))
+	assert.Contains(t, posted, "prints ***")
+	assert.Contains(t, posted, "thread ***")
+	assert.Contains(t, posted, "reply ***")
+	assert.NotContains(t, posted, "glpat_tok")
+
+	status = http.StatusForbidden
+	err := host.Note(t.Context(), note)
+	require.ErrorIs(t, err, githost.ErrNoteRefused)
+	assert.NotContains(t, err.Error(), "glpat_tok")
+}
+
+// Scenario (issue #2930): the merge requests of a repository are listed, read and their diff taken with its Connection's
+// token. What GitLab answers stays readable to who decides how long to wait, and a repository without a Connection is
+// one that cannot be followed.
+func TestOutsideHostReadsWithTheConnectionsToken(t *testing.T) {
+	t.Parallel()
+
+	status := http.StatusOK
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "Bearer glpat_tok", r.Header.Get("Authorization"))
+
+		body := `{"iid":7,"state":"opened"}`
+		if strings.HasSuffix(r.URL.Path, "/merge_requests") || strings.HasSuffix(r.URL.Path, "/diffs") {
+			body = "[" + body + "]"
+		}
+
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)),
+			Header: http.Header{"Retry-After": {"90"}}}, nil
+	})}
+
+	repo := githost.Repo{Host: "gitlab.example", Path: "team/app"}
+	host := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return client, "glpat_tok", nil
+	}, "", nil).OutsideHost()
+
+	page, err := host.List(t.Context(), repo, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Requests, 1)
+
+	one, err := host.Read(t.Context(), githost.Request{Repo: repo, Number: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 7, one.Number)
+
+	diff, _, err := host.Diff(t.Context(), githost.Request{Repo: repo, Number: 7})
+	require.NoError(t, err)
+	assert.NotEmpty(t, diff)
+
+	status = http.StatusTooManyRequests
+	_, err = host.List(t.Context(), repo, 1)
+
+	var refused *githost.AnswerError
+
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, 90*time.Second, refused.Wait)
+
+	none := New(nil, nil, func(context.Context, githost.Repo) (*http.Client, string, error) {
+		return nil, "", orchestration.ErrCannotFollow
+	}, "", nil).OutsideHost()
+	_, err = none.List(t.Context(), repo, 1)
+	require.ErrorIs(t, err, orchestration.ErrCannotFollow)
 }

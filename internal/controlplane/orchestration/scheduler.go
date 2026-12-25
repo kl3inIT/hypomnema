@@ -34,12 +34,14 @@ type Scheduled struct {
 	Escalations []Escalation
 }
 
-// Schedule makes one pass in one transaction. When ReadDB shows no schedulable
+// Schedule makes one pass in one transaction, with the VPA samples read ahead of it. When ReadDB shows no schedulable
 // tasks, it returns without acquiring a BEGIN IMMEDIATE write transaction.
 func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 	out := Scheduled{Created: []string{}, Escalations: []Escalation{}}
 
-	ready, err := s.read().ListSchedulableTasks(ctx, s.clock.Now().UnixMilli())
+	at := s.clock.Now().UnixMilli()
+
+	ready, err := s.read().ListSchedulableTasks(ctx, at)
 	if err != nil {
 		return Scheduled{}, fmt.Errorf("scheduling: listing ready tasks: %w", err)
 	}
@@ -48,8 +50,13 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 		return out, nil
 	}
 
+	samples, err := readVPASamples(ctx, s.read(), at)
+	if err != nil {
+		return Scheduled{}, fmt.Errorf("scheduling: %w", err)
+	}
+
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		p, err := loadPlacement(ctx, q, now)
+		p, err := loadPlacement(ctx, q, now, samples)
 		if err != nil {
 			return err
 		}
@@ -253,6 +260,17 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	host := hostOf(run, task)
 	r = p.sized(r, host)
 
+	if len(r.chain) > 0 && !strictRuntime(task) {
+		entry := r.chain[r.chainIndex]
+		logins, err := refusedLoginsOfTask(ctx, q, task)
+		if err != nil {
+			return err
+		}
+		if p.loginStillRefused(r, logins[entry]) {
+			r.loginRefused, r.handoffFrom, r.handoffReason = true, entryName(entry), ChainHandoffNeedsAuth
+		}
+	}
+
 	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
 		return err
@@ -293,7 +311,12 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			if first == "" || (first == ReasonUsageLimit && !heldUsageLimit) {
 				first = heldReason
 			}
-			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
+			cause, err := p.causeOfWait(ctx, q, task, r)
+			if err != nil {
+				return err
+			}
+			lines := append(cause, p.withOwnLine(task, r, true, first, tried, earlier)...)
+			shown, err := chainWait(ctx, q, task, first, lines)
 			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
 			}
@@ -312,21 +335,24 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			!(r.gateway && p.freedSince(r.freedBy(), r.gatewayObserved)) &&
 			!(!r.gateway && p.hasUntriedFreeAccount(r.runtime, r.model, r.rateLimitTriedAccounts))
 		// An entry whose Dispatch ended worker_error lately is skipped by the Tasks of its role and kind (issue #1997).
-		exhausted = exhausted || p.failedEntryUntil(r) != 0
+		exhausted = exhausted || p.failedEntryUntil(r) != 0 || r.loginRefused
 		triedBackup := false
 		if exhausted && len(r.chain) > 0 {
 			triedBackup = true
-			spec, r, _, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
+			var why string
+			spec, r, why, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
 			if err != nil {
 				return err
+			}
+			if r.loginRefused {
+				reason = why // it is not placed on its own entry, so this is why it waits
 			}
 		}
 
 		if spec == nil {
 			// An entry whose Dispatch failed lately is not placed again by a Task no backup took: it waits there, as it
 			// does for a cooling account (issue #1997).
-			pinned := task.Runtime.Valid || task.Model.Valid
-			if pinned || p.failedEntryUntil(r) == 0 {
+			if !r.loginRefused && (strictRuntime(task) || p.failedEntryUntil(r) == 0) {
 				spec, reason, err = placeTask(ctx, q, p, task, &r, host.asking(r), avoided)
 				if err != nil {
 					return err
@@ -370,7 +396,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			}
 
 			if spec == nil {
-				cooling := p.gatewayCoolingUntil(r) != 0
+				cooling := p.gatewayCoolingUntil(r) != 0 && !r.loginRefused
 				if full {
 					// Its own entry frees when one of its workers ends, whatever its chain found.
 					reason = p.fullReason(r)
@@ -385,8 +411,19 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 						shown = gatewayCoolingReason(r.model, wait.until)
 					}
 				}
-				if triedChain || triedBackup || len(tried) > 0 {
-					lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
+				if r.loginRefused {
+					shown = ReasonLoginRequired
+					tried = append(tried, entryName(r.chain[r.chainIndex])+loginSkipped)
+				}
+				var cause []string
+				if cooling || shown == ReasonAccountsCooling || shown == ReasonUsageLimit ||
+					shown == ReasonLoginRequired || shown == ReasonNoAccount {
+					if cause, err = p.causeOfWait(ctx, q, task, r); err != nil {
+						return err
+					}
+				}
+				if triedChain || triedBackup || len(tried) > 0 || len(cause) > 0 {
+					lines := append(cause, p.withOwnLine(task, r, held && !stale, shown, tried, earlier)...)
 					if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
 						return err
 					}
@@ -530,7 +567,7 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 // mayHandOff reports whether a Task whose worker met a limit under way may
 // be taken over by a backup of its profile:
 //
-//   - it names no runtime or model of its own, and its profile lists backups;
+//   - it does not name only its runtime, and its profile lists backups;
 //   - its chain has an entry after its own, or, with back, any other entry: one that rests is skipped when it is
 //     placed, and one that recovered may take the Task again (issue #2749). A Task on the last entry is held on its
 //     rest by its not_before (back false: the settle of a rate limit); the scheduler's pass looks back up the chain;
@@ -543,7 +580,7 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 // A Task that waits on a question or a gate is not ready, so the scheduler
 // never asks about it (OpenMausBot sends nothing again while a question waits).
 func mayHandOff(ctx context.Context, q *store.Queries, task store.Task, back bool) (bool, error) {
-	if task.Runtime.String != "" || task.Model.String != "" {
+	if strictRuntime(task) {
 		return false, nil
 	}
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
@@ -1029,8 +1066,8 @@ func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, 
 }
 
 // placeEarlierEntry places a Task that waits on an entry of its chain past the first on the first earlier entry that
-// is free now (issue #1424). The rules of going down the chain hold going back up: a Task the owner gave a runtime or
-// a model of its own stays on them, the chain was made without its author's vendor (chosenRoleChain), and a
+// is free now (issue #1424). The rules of going down the chain hold going back up: a Task that names only its
+// runtime stays on it, the chain was made without its author's vendor (chosenRoleChain), and a
 // Conversation a model answered in stays on its model, the Task's work there in its CLI's session, so only one whose
 // requests the gateway refused itself before any model answered (outcome no_account) is left, as a Conversation whose
 // worker never began is closed (CloseNeverStarted). Its worktree is kept, as a handoff keeps it, and a request to a
@@ -1039,7 +1076,7 @@ func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, 
 func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
 	avoided map[string]avoid, tried *[]string,
 ) (*DispatchSpec, resolved, error) {
-	if r.chainIndex == 0 || task.Runtime.Valid || task.Model.Valid {
+	if r.chainIndex == 0 || strictRuntime(task) {
 		return nil, r, nil
 	}
 	conv, open, err := openConversation(ctx, q, task.ID)
@@ -1079,6 +1116,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	if err != nil {
 		return nil, r, err
 	}
+	logins, err := refusedLogins(ctx, q, task, last)
+	if err != nil {
+		return nil, r, err
+	}
 	exhausted, err := exhaustedRateLimitEntries(ctx, q, last, len(r.chain))
 	if err != nil {
 		return nil, r, err
@@ -1100,6 +1141,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		}
 		if err != nil {
 			return nil, r, err
+		}
+		if p.loginStillRefused(earlier, logins[r.chain[index]]) {
+			*tried = append(*tried, name+loginSkipped)
+			continue
 		}
 		earlier = p.sized(earlier, host)
 		// The Task's last rate limit came after the entry's: a rest of the entry that ended since is news to it, as an

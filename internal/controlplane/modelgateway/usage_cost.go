@@ -68,7 +68,7 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 		}
 	}
 
-	own, table := s.ownPrice(ctx, u.Model)
+	own, table := s.ownPrice(ctx, u)
 
 	p, _, ok := priceOf(own, free, s.catalogFree(ctx, kind, u.UpstreamModel), kind, u.Model, u.UpstreamModel, table)
 	if !ok {
@@ -90,9 +90,14 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 }
 
 // ownPrice is the price a model of the gateway's table sets for itself (issue #2405), nil when it sets none or the
-// name is not in the table; table reports whether it is.
-func (s *Service) ownPrice(ctx context.Context, name string) (own *ModelPrice, table bool) {
-	row, err := s.read().GetGatewayModel(ctx, name)
+// name is not in the table; table reports whether it is. The model is the one the request was served from, as LiteLLM
+// prices a request at the deployment it chose (issue #2872), else the table's now.
+func (s *Service) ownPrice(ctx context.Context, u *Usage) (own *ModelPrice, table bool) {
+	if u.serving != nil {
+		return u.serving.Attributes.Price, u.serving.InTable()
+	}
+
+	row, err := s.read().GetGatewayModel(ctx, u.Model)
 	if err != nil {
 		return nil, false
 	}

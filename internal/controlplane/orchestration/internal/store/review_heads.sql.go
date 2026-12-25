@@ -7,12 +7,14 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const observeReviewHead = `-- name: ObserveReviewHead :exec
-INSERT INTO review_heads (pull_request, head, observed_at)
-VALUES (?1, ?2, ?3)
-ON CONFLICT (pull_request) DO UPDATE SET head = excluded.head, observed_at = excluded.observed_at
+INSERT INTO review_heads (pull_request, head, observed_at, body_sha256)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (pull_request) DO UPDATE SET head = excluded.head, observed_at = excluded.observed_at,
+                                         body_sha256 = excluded.body_sha256
 WHERE excluded.observed_at >= review_heads.observed_at
 `
 
@@ -20,17 +22,23 @@ type ObserveReviewHeadParams struct {
 	PullRequest string
 	Head        string
 	ObservedAt  int64
+	BodySha256  sql.NullString
 }
 
-// A read of the host saw head of a pull request at observed_at: a read made at or after the recorded one replaces it,
-// an older one changes nothing (issue #1801, review round 2).
+// A read of the host saw head and body of a pull request at observed_at: a read made at or after the recorded one
+// replaces it, an older one changes nothing (issue #1801, review round 2).
 func (q *Queries) ObserveReviewHead(ctx context.Context, arg ObserveReviewHeadParams) error {
-	_, err := q.db.ExecContext(ctx, observeReviewHead, arg.PullRequest, arg.Head, arg.ObservedAt)
+	_, err := q.db.ExecContext(ctx, observeReviewHead,
+		arg.PullRequest,
+		arg.Head,
+		arg.ObservedAt,
+		arg.BodySha256,
+	)
 	return err
 }
 
 const observedHeadOfRequest = `-- name: ObservedHeadOfRequest :one
-SELECT pull_request, head, observed_at FROM review_heads WHERE pull_request = ?1 COLLATE NOCASE
+SELECT pull_request, head, observed_at, body_sha256 FROM review_heads WHERE pull_request = ?1 COLLATE NOCASE
 `
 
 // The newest head of a pull request that a read of the host saw, and when that read was made (issue #1801, review
@@ -38,6 +46,11 @@ SELECT pull_request, head, observed_at FROM review_heads WHERE pull_request = ?1
 func (q *Queries) ObservedHeadOfRequest(ctx context.Context, pullRequest string) (ReviewHead, error) {
 	row := q.db.QueryRowContext(ctx, observedHeadOfRequest, pullRequest)
 	var i ReviewHead
-	err := row.Scan(&i.PullRequest, &i.Head, &i.ObservedAt)
+	err := row.Scan(
+		&i.PullRequest,
+		&i.Head,
+		&i.ObservedAt,
+		&i.BodySha256,
+	)
 	return i, err
 }

@@ -229,7 +229,8 @@ func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {
 	require.Len(t, created, 1)
 	dispatch := w.dispatchOf(created[0])
 	assert.Equal(t, tasks[1].ID, dispatch.TaskID)
-	wantReason := "no account free for claude-subscription/claude-opus-5-5 until " + t0.Add(time.Hour).Format(time.RFC3339)
+	wantReason := "no account free for claude-subscription/claude-opus-5-5 until " +
+		t0.Add(time.Hour).Format(time.RFC3339) + "\nclaude-subscription/claude-opus-5-5: " + pinnedRuntimeWait
 	assert.Equal(t, wantReason, w.task(tasks[0].ID).WaitingReason)
 	assert.Equal(t, "codex", dispatch.Runtime)
 	assert.False(t, dispatch.Handoff)
@@ -643,7 +644,7 @@ func TestOutsideReviewStartsAndSchedulesWithoutReviewOfWhileHandMadeReviewNeedsI
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorContains(t, err, "needs review_of")
 
-	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, nil)
+	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, nil, nil)
 	require.NoError(t, err)
 
 	req := githost.Request{

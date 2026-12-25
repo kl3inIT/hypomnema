@@ -125,7 +125,11 @@ SELECT * FROM gateway_keys WHERE chat_id = @chat_id ORDER BY created_at DESC, ro
 SELECT * FROM gateway_keys WHERE dispatch_id = @dispatch_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
 -- name: GetGatewayKeyByHash :one
-SELECT * FROM gateway_keys WHERE key_hash = @key_hash;
+-- dispatch_settled says the key's Dispatch settled, which ends the key before the sweep revokes it (issue #2929).
+SELECT sqlc.embed(gateway_keys), CAST(EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.id = gateway_keys.dispatch_id AND d.settled_at IS NOT NULL
+) AS INTEGER) AS dispatch_settled
+FROM gateway_keys WHERE key_hash = @key_hash;
 
 -- name: ListGatewayKeys :many
 SELECT * FROM gateway_keys ORDER BY name;
@@ -738,28 +742,41 @@ INSERT INTO antigravity_prompt_rewrites (position, find, replacement, updated_at
 VALUES (@position, @find, @replacement, @now);
 
 -- name: DeleteGatewayUsageBefore :execrows
-DELETE FROM gateway_usage WHERE created_at < @before;
+DELETE FROM gateway_usage WHERE rowid IN (
+  SELECT u.rowid FROM gateway_usage u WHERE u.created_at < @before ORDER BY u.created_at LIMIT @batch);
 
--- name: DeleteUnusedRevokedGatewayKeys :execrows
+-- name: ListUnusedRevokedGatewayKeys :many
 -- A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
 -- coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
--- once the token is revoked (issue #996).
-DELETE FROM gateway_keys
+-- once the token is revoked (issue #996). Oldest first, so deleting them a batch at a time never makes an older
+-- one the newest of its chat before it is deleted.
+SELECT id FROM gateway_keys
 WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
+ORDER BY created_at, rowid;
+
+-- name: DeleteUnusedRevokedGatewayKeys :execrows
+-- ListUnusedRevokedGatewayKeys's rule again, for what changed since it was read.
+DELETE FROM gateway_keys
+WHERE gateway_keys.id IN (sqlc.slice('ids')) AND revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
   AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
       SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
       ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1));
 
 -- name: DispatchKeysEnded :one
--- Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
--- revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+-- Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+-- coordinator token that created its Run is revoked, or its node removed or being removed; read in the transaction
+-- that would make a key. A Dispatch not found is not refused.
 SELECT count(*) FROM dispatches d
 LEFT JOIN nodes n ON n.id = d.node_id
 LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = @dispatch_id
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL);
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL);
 
 -- name: CountLiveClientToken :one
 SELECT count(*) FROM client_tokens WHERE id = @id AND revoked_at IS NULL;

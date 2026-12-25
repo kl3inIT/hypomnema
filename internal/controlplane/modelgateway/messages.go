@@ -141,7 +141,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 	}
 
 	record := Usage{
-		KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started,
+		KeyID: key.ID, Model: model.Name, serving: &model, Stream: call.req.Stream, started: started,
 		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: messagesEffort(call.raw),
 		Kind: clientRequestKind(call.raw),
 	}
@@ -535,15 +535,31 @@ func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstrea
 		ctx = withConversationPrefix(ctx, call.raw)
 	}
 
-	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
+	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil,
+		s.modelReset(upstreamModel),
 		func(token AccountToken) (*http.Response, error) {
+			if resting := s.claudeModelResting(ctx, token, upstreamModel); resting != nil {
+				return resting, nil
+			}
+
 			resp, stood, err := s.messagesCall(ctx, "", &token, call, upstreamModel)
 			if err != nil {
 				return nil, err
 			}
 
+			if raw, refused := withoutRefusedStrictTools(resp, call.raw); refused {
+				drain(resp)
+
+				call.raw = raw
+
+				resp, stood, err = s.messagesCall(ctx, "", &token, call, upstreamModel)
+				if err != nil {
+					return nil, err
+				}
+			}
+
 			if resp.StatusCode != http.StatusOK {
-				return s.claudeRefused(ctx, token, resp, stood), nil
+				return s.claudeRefused(ctx, token, upstreamModel, resp, stood), nil
 			}
 
 			// The account's failures in a row are forgotten once the answer is over, unless its client left first

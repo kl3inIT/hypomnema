@@ -1425,11 +1425,25 @@ func (s *Service) WakeChats(ctx context.Context) (int, error) {
 	return added, nil
 }
 
+// wakeChat takes the writer only when the read pool shows an event to write (issue #2921), and decides from what it
+// reads again with the writer: another caller may have added the wake-up meanwhile. An event committed after the first
+// read signals after its commit, so the next pass reads it.
 func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
+	params := store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan}
+
+	seen, err := s.read().ChatRunEvents(ctx, params)
+	if err != nil {
+		return 0, fmt.Errorf("reading the events of chat %s: %w", chatID, err)
+	}
+
+	if !slices.ContainsFunc(seen, func(e store.Event) bool { return wakeText(e) != "" }) {
+		return 0, nil
+	}
+
 	added := 0
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan})
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		rows, err := q.ChatRunEvents(ctx, params)
 		if err != nil {
 			return fmt.Errorf("reading the events of chat %s: %w", chatID, err)
 		}
@@ -1500,6 +1514,10 @@ func wakeText(e store.Event) string {
 				return refusalWakeText(e, str)
 			}
 
+			if to == "blocked" && str("reason") == string(BlockedNeedsAuth) {
+				return loginWakeText(e, str)
+			}
+
 			if to == "blocked" && str("reason") != "" {
 				to += " (" + str("reason") + ")"
 			}
@@ -1524,6 +1542,8 @@ func wakeText(e store.Event) string {
 			return reviewRoundWakeText(e, p)
 		case EscalationReviewStatus:
 			return reviewStatusWakeText(e, p)
+		case EscalationNeedsLogin:
+			return needsLoginWakeText(e, str)
 		case EscalationQuestionReminder:
 			if str("reason") == questionUnanswered {
 				return unansweredQuestionWakeText(e)
@@ -1589,6 +1609,35 @@ func refusalWakeText(e store.Event, str func(string) string) string {
 		"only the owner can let it continue. Read it: hypomnema tasks show %s --json", e.TaskID.String)
 
 	return b.String()
+}
+
+// loginWakeText says a Task is blocked on a login with nothing left to run on, and what the provider said.
+func loginWakeText(e store.Event, str func(string) string) string {
+	text := fmt.Sprintf("Task %s of run %s is blocked (needs_auth).", e.TaskID.String, e.RunID.String)
+	for _, part := range []struct{ label, key string }{
+		{"Its message", "message"}, {"Model", "model"}, {"Account", "account"},
+	} {
+		if v := str(part.key); v != "" {
+			text += fmt.Sprintf(" %s: %q.", part.label, v)
+		}
+	}
+
+	return text + fmt.Sprintf(" Read it: hypomnema tasks show %s --json", e.TaskID.String)
+}
+
+// needsLoginWakeText says an account needs a login while its Task goes on without it.
+func needsLoginWakeText(e store.Event, str func(string) string) string {
+	text := fmt.Sprintf("Task %s of run %s goes on under another account or model: the provider refused the sign-in of "+
+		"the account it ran under", e.TaskID.String, e.RunID.String)
+	if a := str("account_ref"); a != "" && a != profilestore.GatewayAccountRef {
+		text += " (" + a + ")"
+	}
+	if m := str("reason"); m != "" {
+		text += fmt.Sprintf(", saying %q", m)
+	}
+
+	return text + fmt.Sprintf(". Tell the owner that the account needs a login; the Task needs nothing: hypomnema tasks "+
+		"show %s --json", e.TaskID.String)
 }
 
 func reviewWakeText(e store.Event, review map[string]any, item string) string {

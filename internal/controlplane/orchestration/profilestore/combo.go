@@ -29,31 +29,54 @@ func comboTargetsTx(ctx context.Context, q *store.Queries, provider, model strin
 	if err != nil || len(targets) == 0 {
 		return nil, err
 	}
-	offers, err := q.ModelsNamed(ctx, model)
-	if err != nil {
-		return nil, fmt.Errorf("reading the providers of model %s: %w", model, err)
-	}
-	if slices.ContainsFunc(offers, func(m store.ModelsNamedRow) bool { return m.Provider == provider }) {
-		return nil, nil
+	declared, err := declaredTx(ctx, q, provider, model)
+	if err != nil || declared {
+		return nil, err
 	}
 	return targets, nil
+}
+
+// declaredTx reports whether the provider declares the model under its models:.
+func declaredTx(ctx context.Context, q *store.Queries, provider, model string) (bool, error) {
+	offers, err := q.ModelsNamed(ctx, model)
+	if err != nil {
+		return false, fmt.Errorf("reading the providers of model %s: %w", model, err)
+	}
+	return slices.ContainsFunc(offers, func(m store.ModelsNamedRow) bool { return m.Provider == provider }), nil
+}
+
+// GatewayRoutedTx reports whether an entry's model is routed by the gateway's table: its provider is of kind
+// model_gateway and does not declare it under its models:. It holds for a combo deleted since, too.
+func GatewayRoutedTx(ctx context.Context, q *store.Queries, entry RoleEntry) (bool, error) {
+	ok, err := gatewayProviderTx(ctx, q, entry.Provider)
+	if err != nil || !ok || entry.Model == "" {
+		return false, err
+	}
+	declared, err := declaredTx(ctx, q, entry.Provider, entry.Model)
+	return !declared, err
+}
+
+// gatewayProviderTx reports whether a provider is of kind model_gateway.
+func gatewayProviderTx(ctx context.Context, q *store.Queries, provider string) (bool, error) {
+	if provider == "" {
+		return false, nil
+	}
+	row, err := q.GetProvider(ctx, provider)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading provider %s: %w", provider, err)
+	}
+	return row.Kind == ProviderModelGateway, nil
 }
 
 // gatewayTargetsTx are the targets of the model of the gateway's table a provider of kind model_gateway serves under
 // the name, declared under its models: or not; nil for a provider of another kind or a name not in the table.
 func gatewayTargetsTx(ctx context.Context, q *store.Queries, provider, model string,
 ) ([]store.ListGatewayModelTargetKindsRow, error) {
-	if provider == "" || model == "" {
-		return nil, nil
-	}
-	row, err := q.GetProvider(ctx, provider)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
-		return nil, fmt.Errorf("reading provider %s: %w", provider, err)
-	case row.Kind != ProviderModelGateway:
-		return nil, nil
+	if ok, err := gatewayProviderTx(ctx, q, provider); err != nil || !ok || model == "" {
+		return nil, err
 	}
 	targets, err := q.ListGatewayModelTargetKinds(ctx, model)
 	if err != nil {
@@ -93,13 +116,15 @@ func targetVendor(runtime string, t store.ListGatewayModelTargetKindsRow) string
 	return ModelVendor(runtime, t.Provider+"/"+t.UpstreamModel)
 }
 
-// checkComboVendor refuses, in a reviewer's chain, a combo whose targets are of more than one vendor: its first
-// target's stands for the whole entry when a review is kept from its author's vendor, which a later target would
-// break. No reference keeps a fallback list to one vendor; this is the design's limit (owner, 2026-12-19, #2868).
-func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) error {
+// VendorMixed is the vendor of work whose models are of several vendors, which no reviewer's entry stands for.
+const VendorMixed = "mixed"
+
+// ComboVendorsTx are the vendors of the targets of the combo an entry names, each once; nil for an entry that names no
+// combo, whose vendor is its name's (EntryVendor).
+func ComboVendorsTx(ctx context.Context, q *store.Queries, entry RoleEntry) ([]string, error) {
 	targets, err := comboTargetsTx(ctx, q, entry.Provider, entry.Model)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var vendors []string
 	for _, t := range targets {
@@ -107,9 +132,82 @@ func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) er
 			vendors = append(vendors, v)
 		}
 	}
+	return vendors, nil
+}
+
+// ReviewerEntryVendorTx is EntryVendorTx for an entry a reviewer runs, refusing a combo of several vendors.
+func ReviewerEntryVendorTx(ctx context.Context, q *store.Queries, entry RoleEntry) (string, error) {
+	if err := checkComboVendor(ctx, q, entry); err != nil {
+		return "", err
+	}
+	return EntryVendorTx(ctx, q, entry)
+}
+
+// checkComboVendor refuses, in a reviewer's chain, a combo whose targets are of more than one vendor: its first
+// target's stands for the whole entry when a review is kept from its author's vendor, which a later target would
+// break. No reference keeps a fallback list to one vendor; this is the design's limit (owner, 2026-12-19, #2868).
+func checkComboVendor(ctx context.Context, q *store.Queries, entry RoleEntry) error {
+	vendors, err := ComboVendorsTx(ctx, q, entry)
+	if err != nil {
+		return err
+	}
 	if len(vendors) > 1 {
 		return fmt.Errorf("%w: combo %s falls across vendors (%s); a reviewer's entry stands for one vendor",
 			storeerr.ErrInvalid, entry.Model, strings.Join(vendors, ", "))
+	}
+	return nil
+}
+
+// CheckReviewerComboTx refuses a model of the gateway's table, as tx has it, that breaks a reviewer's chain naming it
+// as a combo: its targets are of one vendor, and the chain's entries of two (validateRouting, issue #2872). The gateway
+// calls it in the transaction that writes the model.
+func CheckReviewerComboTx(ctx context.Context, tx *sql.Tx, model string) error {
+	q := store.New(tx)
+	routing, err := decodeRouting(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, kind := range TaskKinds {
+		chain := routing[reviewerRole][kind]
+		named := false
+		for _, entry := range chain {
+			if entry.Model != model {
+				continue
+			}
+			targets, err := comboTargetsTx(ctx, q, entry.Provider, entry.Model)
+			if err != nil {
+				return err
+			}
+			if len(targets) == 0 {
+				continue
+			}
+			named = true
+			if err := checkComboVendor(ctx, q, entry.RoleEntry); err != nil {
+				return fmt.Errorf("%s/%s names it: %w", reviewerRole, kind, err)
+			}
+		}
+		if !named {
+			continue
+		}
+		if err := checkReviewerVendors(ctx, q, kind, chain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkReviewerVendors refuses a reviewer's chain whose entries are of fewer than two vendors, or of one not known.
+func checkReviewerVendors(ctx context.Context, q *store.Queries, kind string, chain []ChainEntry) error {
+	vendors := map[string]bool{}
+	for _, entry := range chain {
+		vendor, err := EntryVendorTx(ctx, q, entry.RoleEntry)
+		if err != nil {
+			return err
+		}
+		vendors[vendor] = true
+	}
+	if vendors[""] || len(vendors) < 2 {
+		return fmt.Errorf("%w: %s/%s needs at least two identified vendors", storeerr.ErrInvalid, reviewerRole, kind)
 	}
 	return nil
 }

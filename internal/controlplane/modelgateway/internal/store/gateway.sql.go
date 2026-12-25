@@ -431,11 +431,17 @@ func (q *Queries) DeleteGatewayModelTargets(ctx context.Context, model string) e
 }
 
 const deleteGatewayUsageBefore = `-- name: DeleteGatewayUsageBefore :execrows
-DELETE FROM gateway_usage WHERE created_at < ?1
+DELETE FROM gateway_usage WHERE rowid IN (
+  SELECT u.rowid FROM gateway_usage u WHERE u.created_at < ?1 ORDER BY u.created_at LIMIT ?2)
 `
 
-func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, before int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteGatewayUsageBefore, before)
+type DeleteGatewayUsageBeforeParams struct {
+	Before int64
+	Batch  int64
+}
+
+func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, arg DeleteGatewayUsageBeforeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGatewayUsageBefore, arg.Before, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
@@ -444,17 +450,25 @@ func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, before int64) (i
 
 const deleteUnusedRevokedGatewayKeys = `-- name: DeleteUnusedRevokedGatewayKeys :execrows
 DELETE FROM gateway_keys
-WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+WHERE gateway_keys.id IN (/*SLICE:ids*/?) AND revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
   AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
       SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
       ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
 `
 
-// A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
-// coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
-// once the token is revoked (issue #996).
-func (q *Queries) DeleteUnusedRevokedGatewayKeys(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteUnusedRevokedGatewayKeys)
+// ListUnusedRevokedGatewayKeys's rule again, for what changed since it was read.
+func (q *Queries) DeleteUnusedRevokedGatewayKeys(ctx context.Context, ids []string) (int64, error) {
+	query := deleteUnusedRevokedGatewayKeys
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
 	if err != nil {
 		return 0, err
 	}
@@ -468,11 +482,13 @@ LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = ?1
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL)
 `
 
-// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
-// revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+// Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+// coordinator token that created its Run is revoked, or its node removed or being removed; read in the transaction
+// that would make a key. A Dispatch not found is not refused.
 func (q *Queries) DispatchKeysEnded(ctx context.Context, dispatchID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, dispatchKeysEnded, dispatchID)
 	var count int64
@@ -720,37 +736,47 @@ func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, err
 }
 
 const getGatewayKeyByHash = `-- name: GetGatewayKeyByHash :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE key_hash = ?1
+SELECT gateway_keys.id, gateway_keys.name, gateway_keys.key_hash, gateway_keys.models, gateway_keys.created_at, gateway_keys.revoked_at, gateway_keys.dispatch_id, gateway_keys.chat_id, gateway_keys.key_prefix, gateway_keys.bot_id, gateway_keys.endpoints, gateway_keys.secret_version_id, gateway_keys.masked_value, gateway_keys.revoke_reason, gateway_keys.last_used_at, gateway_keys.coordinator_token_id, gateway_keys.own_accounts, gateway_keys.expires_at, gateway_keys.rpm_limit, gateway_keys.tpm_limit, gateway_keys.token_quota, gateway_keys.quota_reset_at, gateway_keys.deleted_chat_id, gateway_keys.omit_error_text, CAST(EXISTS (
+    SELECT 1 FROM dispatches d WHERE d.id = gateway_keys.dispatch_id AND d.settled_at IS NOT NULL
+) AS INTEGER) AS dispatch_settled
+FROM gateway_keys WHERE key_hash = ?1
 `
 
-func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GatewayKey, error) {
+type GetGatewayKeyByHashRow struct {
+	GatewayKey      GatewayKey
+	DispatchSettled int64
+}
+
+// dispatch_settled says the key's Dispatch settled, which ends the key before the sweep revokes it (issue #2929).
+func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GetGatewayKeyByHashRow, error) {
 	row := q.db.QueryRowContext(ctx, getGatewayKeyByHash, keyHash)
-	var i GatewayKey
+	var i GetGatewayKeyByHashRow
 	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.KeyHash,
-		&i.Models,
-		&i.CreatedAt,
-		&i.RevokedAt,
-		&i.DispatchID,
-		&i.ChatID,
-		&i.KeyPrefix,
-		&i.BotID,
-		&i.Endpoints,
-		&i.SecretVersionID,
-		&i.MaskedValue,
-		&i.RevokeReason,
-		&i.LastUsedAt,
-		&i.CoordinatorTokenID,
-		&i.OwnAccounts,
-		&i.ExpiresAt,
-		&i.RpmLimit,
-		&i.TpmLimit,
-		&i.TokenQuota,
-		&i.QuotaResetAt,
-		&i.DeletedChatID,
-		&i.OmitErrorText,
+		&i.GatewayKey.ID,
+		&i.GatewayKey.Name,
+		&i.GatewayKey.KeyHash,
+		&i.GatewayKey.Models,
+		&i.GatewayKey.CreatedAt,
+		&i.GatewayKey.RevokedAt,
+		&i.GatewayKey.DispatchID,
+		&i.GatewayKey.ChatID,
+		&i.GatewayKey.KeyPrefix,
+		&i.GatewayKey.BotID,
+		&i.GatewayKey.Endpoints,
+		&i.GatewayKey.SecretVersionID,
+		&i.GatewayKey.MaskedValue,
+		&i.GatewayKey.RevokeReason,
+		&i.GatewayKey.LastUsedAt,
+		&i.GatewayKey.CoordinatorTokenID,
+		&i.GatewayKey.OwnAccounts,
+		&i.GatewayKey.ExpiresAt,
+		&i.GatewayKey.RpmLimit,
+		&i.GatewayKey.TpmLimit,
+		&i.GatewayKey.TokenQuota,
+		&i.GatewayKey.QuotaResetAt,
+		&i.GatewayKey.DeletedChatID,
+		&i.GatewayKey.OmitErrorText,
+		&i.DispatchSettled,
 	)
 	return i, err
 }
@@ -1939,6 +1965,42 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnusedRevokedGatewayKeys = `-- name: ListUnusedRevokedGatewayKeys :many
+SELECT id FROM gateway_keys
+WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
+ORDER BY created_at, rowid
+`
+
+// A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
+// coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
+// once the token is revoked (issue #996). Oldest first, so deleting them a batch at a time never makes an older
+// one the newest of its chat before it is deleted.
+func (q *Queries) ListUnusedRevokedGatewayKeys(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnusedRevokedGatewayKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

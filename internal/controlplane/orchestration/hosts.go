@@ -58,6 +58,12 @@ type Repo struct {
 	// MergeOutsideOnCorrect reports whether the control plane turns the host's auto-merge on for a pull request no
 	// worker made once its current head is reviewed correct (issue #2510).
 	MergeOutsideOnCorrect bool
+	// GitLabReviewComments reports whether the control plane writes a review's comments on merge requests of this
+	// repository (issue #2930). It has no effect on GitHub.
+	GitLabReviewComments bool
+	// OutsideReviews is where the automatic review of its merge requests is while GitLabReviewComments is on (issue
+	// #2930), nil otherwise. Filled by ListRepos.
+	OutsideReviews *OutsideReviews
 	// Bot is the id of the Bot that owns its work (issue #1334; botrepos.go), empty for none: a Run on it goes to that
 	// Bot's chat. Filled by ListRepos.
 	Bot       string
@@ -79,7 +85,11 @@ func (s *Service) AddGitHost(ctx context.Context, host string, kind githost.Kind
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.UpsertGitHost(ctx, store.UpsertGitHostParams{Host: host, Kind: string(kind), Now: now})
+		if err := q.UpsertGitHost(ctx, store.UpsertGitHostParams{Host: host, Kind: string(kind), Now: now}); err != nil {
+			return err
+		}
+
+		return s.syncOutsideReviews(ctx, q, now)
 	})
 	if err != nil {
 		return GitHost{}, fmt.Errorf("declaring host %s: %w", host, err)
@@ -228,10 +238,10 @@ func (s *Service) KindOfHost(ctx context.Context, host string) (githost.Kind, bo
 // work on it uses; sshURL, when given, is where the node clones it from over
 // SSH instead of HTTPS (issue #625), and sshHostKey the host's public keys,
 // as ssh-keyscan prints them, which it must then be given: the node trusts
-// the host under them alone, never on first use. reviewStatus and
-// mergeOutside, when nil, keep what a name registered on the same host had.
+// the host under them alone, never on first use. reviewStatus,
+// mergeOutside and gitLabComments, when nil, keep what a name registered on the same host had.
 func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, sshURL, sshHostKey string,
-	reviewStatus, mergeOutside *bool,
+	reviewStatus, mergeOutside, gitLabComments *bool,
 ) (Repo, error) {
 	if !repoNamePattern.MatchString(name) {
 		return Repo{}, fmt.Errorf("%w: a repository's name is lower-case letters, digits, dots and dashes", ErrInvalid)
@@ -277,9 +287,10 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 			}
 		}
 
-		enabled, merge := host.Kind != githost.GitLab, false
+		enabled, merge, comments := host.Kind != githost.GitLab, false, false
 		if existing, err := q.GetRepo(ctx, name); err == nil && existing.Host == parsed.Host {
 			enabled, merge = existing.ReviewStatus != 0, existing.MergeOutsideOnCorrect != 0
+			comments = existing.GitlabReviewComments != 0
 		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("reading repository %s: %w", name, err)
 		}
@@ -292,11 +303,24 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 			merge = *mergeOutside
 		}
 
-		return q.UpsertRepo(ctx, store.UpsertRepoParams{
+		if gitLabComments != nil {
+			comments = *gitLabComments
+		}
+
+		if err := q.UpsertRepo(ctx, store.UpsertRepoParams{
 			Name: name, Host: parsed.Host, Path: parsed.Path, Base: nullString(base),
 			Connection: nullString(connection), SshUrl: nullString(sshURL), SshHostKey: nullString(sshHostKey),
-			ReviewStatus: boolInt(enabled), MergeOutsideOnCorrect: boolInt(merge), Now: now,
-		})
+			ReviewStatus: boolInt(enabled), MergeOutsideOnCorrect: boolInt(merge),
+			GitlabReviewComments: boolInt(comments), Now: now,
+		}); err != nil {
+			return err
+		}
+
+		if err := s.syncOutsideReviews(ctx, q, now); err != nil {
+			return err
+		}
+
+		return endSwitchedOffReviewNotes(ctx, q, now)
 	})
 	if err != nil {
 		return Repo{}, fmt.Errorf("registering repository %s: %w", name, err)
@@ -313,7 +337,7 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 // RemoveRepo forgets a registered repository. Runs that named it keep their
 // host and path.
 func (s *Service) RemoveRepo(ctx context.Context, name string) error {
-	return s.write(ctx, func(q *store.Queries, _ int64) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.DeleteRepo(ctx, name)
 		if err != nil {
 			return fmt.Errorf("removing repository %s: %w", name, err)
@@ -323,7 +347,11 @@ func (s *Service) RemoveRepo(ctx context.Context, name string) error {
 			return fmt.Errorf("%w: repository %s is not registered", ErrNotFound, name)
 		}
 
-		return nil
+		if err := s.syncOutsideReviews(ctx, q, now); err != nil {
+			return err
+		}
+
+		return endSwitchedOffReviewNotes(ctx, q, now)
 	})
 }
 
@@ -347,9 +375,15 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 		ownerOf[githost.Repo{Host: o.Host, Path: strings.ToLower(o.Path)}] = o.BotID
 	}
 
+	outside, err := s.outsideReviewsOf(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]Repo, 0, len(rows))
 	for _, r := range rows {
 		repo := repoFromRow(r)
+		repo.OutsideReviews = outside[outsideKey(r.Host, r.Path)]
 		repo.Bot = ownerOf[githost.Repo{Host: r.Host, Path: strings.ToLower(r.Path)}]
 		out = append(out, repo)
 	}
@@ -361,7 +395,8 @@ func repoFromRow(r store.Repo) Repo {
 	return Repo{
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: r.Base.String, Connection: r.Connection.String,
 		SSHURL: r.SshUrl.String, SSHHostKey: r.SshHostKey.String, ReviewStatus: r.ReviewStatus != 0,
-		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect != 0, CreatedAt: millis(r.CreatedAt),
+		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect != 0, GitLabReviewComments: r.GitlabReviewComments != 0,
+		CreatedAt: millis(r.CreatedAt),
 	}
 }
 

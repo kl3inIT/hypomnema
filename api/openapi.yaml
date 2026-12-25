@@ -3100,6 +3100,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModelList" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: CreateGatewayModel
+      summary: Make a gateway combo under a name the table does not hold (issue #2923); only the owner
+      description: >-
+        The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already
+        holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does
+        not offer is 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayModelCreate" }
+      responses:
+        "201":
+          description: The new model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayModel" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models/{model}:
     parameters:
       - name: model
@@ -8295,7 +8314,9 @@ components:
             named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
             after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
-            skipped because its vendor refused the Task, or no node or account fits;
+            skipped because its vendor refused the Task or its login was refused, or no node or account fits;
+            before those, the provider's words for the wait of its own entry, and that a Task naming only its
+            runtime runs on no other (issue #2895);
             under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
         continues:
           type: string
@@ -8727,6 +8748,14 @@ components:
             With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It
             ran in the same worktree with a session of its own, and its worker was given the Task again, a note
             and the end of the previous worker's transcript.
+        left_model:
+          type: string
+          description: >-
+            The model the Task names, when this Dispatch runs on another entry of its chain because that model could
+            not be used (issue #2895); `model` is the one it runs on.
+        left_reason:
+          type: string
+          description: With `left_model`, why that model could not be used, in the provider's words.
         result: { $ref: "#/components/schemas/DispatchResult" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -12240,7 +12269,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, review_status, merge_outside_on_correct, created_at]
+      required: [name, host, path, review_status, merge_outside_on_correct, gitlab_review_comments, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -12273,12 +12302,59 @@ components:
             Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
             of its current head is correct (issue #2510), when the repository requires checks and the pull request is
             not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
+        gitlab_review_comments:
+          type: boolean
+          description: >-
+            Whether the control plane writes the result of each review on the merge request, as one note it edits in
+            place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on.
+            If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no
+            effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is
+            on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
+        outside_reviews: { $ref: "#/components/schemas/OutsideReviews" }
         bot:
           type: string
           description: >-
             The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its
             Runs go to the main Bot.
         created_at: { type: string, format: date-time }
+    OutsideReviews:
+      type: object
+      description: >-
+        Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent
+        while gitlab_review_comments is off.
+      required: [initializing, waiting_quiet, waiting_capacity, stopped]
+      properties:
+        initializing:
+          type: boolean
+          description: Nothing starts yet, as the first complete listing of its merge requests has not come.
+        waiting_quiet:
+          type: integer
+          description: How many wait until no new version came for a while.
+        waiting_capacity:
+          type: integer
+          description: How many wait for a free place, or for a worker that may have made them.
+        stopped:
+          type: integer
+          description: How many open ones had their last automatic review.
+        last_note:
+          type: string
+          enum: [waiting, posted, closed, moved, switched_off, unfollowed, refused, expired]
+          description: >-
+            What became of the newest such review's note: waiting to be posted, or posted; else why it was not:
+            closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch
+            was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too
+            long. Absent before the first.
+        last_note_at: { type: string, format: date-time }
+        last_note_error:
+          type: string
+          description: Why the last try to post it failed.
+        error:
+          type: string
+          description: Why its merge requests cannot be listed now; absent when they can.
+        error_at:
+          type: string
+          format: date-time
+          description: Since when.
     PushSubscription:
       type: object
       required: [id, endpoint, label, created_at, updated_at]
@@ -12376,6 +12452,13 @@ components:
           description: >-
             Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
             of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing
+            repository on the same host keeps its setting.
+        gitlab_review_comments:
+          type: boolean
+          description: >-
+            Whether the control plane writes the result of each review on the merge request, with a thread for each P0
+            or P1 finding on the diff, which holds the merge if the project requires all threads to be resolved (issue
+            #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing
             repository on the same host keeps its setting.
     NodeList:
       type: object
@@ -14169,6 +14252,16 @@ components:
       type: object
       required: [targets]
       properties:
+        targets:
+          type: array
+          minItems: 1
+          description: Where the model is served from, tried in order.
+          items: { $ref: "#/components/schemas/GatewayModelTarget" }
+    GatewayModelCreate:
+      type: object
+      required: [name, targets]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: What a client calls the model. }
         targets:
           type: array
           minItems: 1

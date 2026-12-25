@@ -58,6 +58,8 @@ func PassThrough(raw []byte, opt PassOptions) (PassResult, error) {
 	}
 
 	body["model"] = opt.Model
+	downgradeForcedChoice(body, opt.Model)
+	stopNoThinking(body, opt.Model)
 
 	extraBetas := ExtractAndRemoveBetas(body)
 	requested := RequestedBetas(opt.Incoming.Get("Anthropic-Beta"), extraBetas)
@@ -106,6 +108,8 @@ func passCountTokens(body item, opt PassOptions, entrypoint string, requested ma
 }
 
 func passDisguised(body item, opt PassOptions, entrypoint string, requested map[string]bool) (PassResult, error) {
+	defaultBlockBinding(body, opt.Model)
+
 	plan := PlanBilling(opt.AccountID, opt.Session, body, true, entrypoint, opt.Incoming, false)
 
 	caller := cloak(body, opt.Token, opt.Session, plan.Text)

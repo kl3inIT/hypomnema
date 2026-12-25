@@ -173,7 +173,7 @@ func openFindings(ctx context.Context, q *store.Queries, pr string) (findingLedg
 // reviewLedger is the ledger of pull request pr's reviews as review task's latest verdict left it, or as it is now
 // when the Task has none.
 func reviewLedger(ctx context.Context, q *store.Queries, pr, task string) (findingLedger, error) {
-	verdicts, err := q.ListReviewVerdicts(ctx, pr)
+	verdicts, err := q.ListAllReviewVerdicts(ctx, pr)
 	if err != nil {
 		return findingLedger{}, fmt.Errorf("reading the review verdicts of %s: %w", pr, err)
 	}
@@ -201,6 +201,17 @@ func recordFindings(ctx context.Context, q *store.Queries, now int64, task, pr, 
 
 	l.at = now
 	closed, found := l.apply(task, head, result)
+
+	if len(closed) > 0 {
+		may, err := mayCloseFindings(ctx, q, task, pr)
+		if err != nil {
+			return err
+		}
+
+		if !may {
+			closed = nil
+		}
+	}
 
 	for _, f := range closed {
 		if err := q.CloseReviewFinding(ctx, store.CloseReviewFindingParams{

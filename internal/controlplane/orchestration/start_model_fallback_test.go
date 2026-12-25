@@ -221,7 +221,8 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 		// Another Gemini Task waits because the gemini quota group is cooling on account 0 for 30s.
 		gemNext := w.schedule()
 		assert.Empty(t, gemNext.Created, "gemini task must wait while gemini group cools")
-		assert.Equal(t, ReasonAccountsCooling, w.task(gemTask.ID).WaitingReason)
+		assert.Equal(t, ReasonAccountsCooling+"\ngemini-4-neon-high: "+summary,
+			w.task(gemTask.ID).WaitingReason)
 
 		// A 3P (Claude Opus) Task on agy runs immediately on account 0 because only gemini cooled.
 		opusTask := w.tasks(NewTask{Ref: "opus", Profile: "agy-worker", Model: "ag/claude-opus-4-6", Spec: "opus"})[0]
@@ -326,7 +327,7 @@ func TestStartModelOrProviderFailureCoolsAndMovesOn(t *testing.T) {
 }
 
 // Guard tests (issue #2866): an ordinary start_failed keeps today's breaker behavior without cooling any account,
-// and a needs_auth start keeps blocking the Task without counting a failure or cooling the account.
+// and a needs_auth start rests the account and moves the Task on without counting a failure.
 func TestStartFailureGuards(t *testing.T) {
 	t.Parallel()
 
@@ -351,7 +352,7 @@ func TestStartFailureGuards(t *testing.T) {
 		assert.False(t, cooling, "ordinary start_failed must not cool the account")
 	})
 
-	t.Run("needs_auth start blocks task without counting failure or cooling account", func(t *testing.T) {
+	t.Run("needs_auth start rests the account and moves on without counting a failure", func(t *testing.T) {
 		t.Parallel()
 
 		w, accounts, _ := newAgyOpusWorld(t, 2)
@@ -367,11 +368,13 @@ func TestStartFailureGuards(t *testing.T) {
 		}))
 
 		got := w.task(task.ID)
-		assert.Equal(t, TaskBlocked, got.Status)
-		assert.Equal(t, BlockedNeedsAuth, got.BlockedReason)
+		assert.Equal(t, TaskReady, got.Status)
 		assert.Equal(t, 0, got.FailureCount)
-		_, cooling, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[0].ID)
+		cooldown, cooling, err := w.s.AccountCooldown(t.Context(), "antigravity", accounts[0].ID)
 		require.NoError(t, err)
-		assert.False(t, cooling, "needs_auth must not cool the account")
+		require.True(t, cooling, "no other Task is sent to it meanwhile")
+		assert.Equal(t, CoolingAuth, cooldown.Code)
+		assert.Equal(t, t0.Add(NeedsAuthCooldown).UnixMilli(), cooldown.Until.UnixMilli())
+		assert.Equal(t, AccountActive, w.account(accounts[0].ID).Status, "it is not taken out of use")
 	})
 }

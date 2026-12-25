@@ -532,7 +532,7 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 		}
 
 		if err := q.InsertChatApproval(ctx, store.InsertChatApprovalParams{
-			ChatID: out.ChatID, Text: approvalNotice(out), ApprovalID: nullString(id), Now: now,
+			ChatID: out.ChatID, Text: ApprovalNotice(out), ApprovalID: nullString(id), Now: now,
 		}); err != nil {
 			return fmt.Errorf("keeping the answer to approval %s in chat %s: %w", id, out.ChatID, err)
 		}
@@ -546,11 +546,17 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 	return out, nil
 }
 
-// approvalNotice says what the owner answered and what the agent that asked
+// ApprovalNotice says what the owner answered and what the agent that asked
 // does now: a chat's row, which pi reads when it is told, or the answer to
-// the question a worker waits on.
-func approvalNotice(a Approval) string {
+// the question a worker waits on. The coordinator eval (evals/coordinator) plays it.
+func ApprovalNotice(a Approval) string {
 	if a.Status != ApprovalApproved {
+		// A chat's Bot speaks of a refusal only where someone still waits for the result (issue #2675), which its
+		// rules say; a worker reports it.
+		if a.ChatID != "" {
+			return fmt.Sprintf("Denied: %q (%s). Do not run it.", a.Title, a.ID)
+		}
+
 		return fmt.Sprintf("Denied: %q (%s). Do not run it; say so in your report.", a.Title, a.ID)
 	}
 
@@ -652,7 +658,7 @@ func (s *Service) TellAgentOfApproval(ctx context.Context, a Approval) (told boo
 		return false, fmt.Errorf("reading the question dispatch %s waits on: %w", a.DispatchID, err)
 	}
 
-	if _, err := s.AnswerQuestion(ctx, question, AddressOwner, Answer{Text: approvalNotice(a)}); err != nil {
+	if _, err := s.AnswerQuestion(ctx, question, AddressOwner, Answer{Text: ApprovalNotice(a)}); err != nil {
 		return false, fmt.Errorf("answering the question dispatch %s waits on: %w", a.DispatchID, err)
 	}
 

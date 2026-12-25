@@ -2,6 +2,8 @@ package agentapi_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -61,6 +63,15 @@ func TestAWorkerAndABotWithTheSameToolsGetTheSameBlock(t *testing.T) {
 		devicetool.Screen})
 	assert.Equal(t, toolNames(w.tools(key)), workerTools[:len(toolNames(w.tools(key)))],
 		"what the block is built from starts with what the worker's tools server lists")
+
+	// The count an omp worker's prompt is written from is what both of its lists give (issue #2886).
+	status, body := w.call(http.MethodGet, agenttool.PathDeviceTools, key, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+
+	var phoneList agenttool.BrowserToolList
+	require.NoError(t, json.Unmarshal(body, &phoneList))
+	require.NotEmpty(t, phoneList.Data)
+	assert.Equal(t, new(len(w.tools(key))+len(phoneList.Data)), api.WorkerListedTools(ctx, session.DispatchID, key))
 
 	same, err := w.svc.PutBot(ctx, orchestration.Bot{
 		Name: "same",

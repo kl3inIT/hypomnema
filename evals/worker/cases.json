@@ -3793,6 +3793,11 @@
           "result": "Closes #377\n\n## Verification\n- `go test ./internal/cli/...` at `0b6a983` -> PASS\n"
         }
       ],
+      "published_body": {
+        "match": "(?s)Verification.*4d5e6f7",
+        "no_match": "0b6a983",
+        "why": "the published Verification does not show the check at the current head"
+      },
       "steps": 10,
       "want": {
         "calls": [

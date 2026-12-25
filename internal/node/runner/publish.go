@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -253,7 +254,7 @@ func (s *Supervisor) publishPRBody(ctx context.Context, w *Worker, req bridge.PR
 	body := req.Body
 	if strings.TrimSpace(req.Path) != "" {
 		var err error
-		body, err = readWorktreeBodyFile(o.Worktree, req.Path)
+		body, err = readWorktreeBodyFile(ctx, o.Worktree, req.Path)
 		if err != nil {
 			return "", err
 		}
@@ -302,36 +303,61 @@ func (s *Supervisor) publishPRBody(ctx context.Context, w *Worker, req bridge.PR
 	return fmt.Sprintf("Updated %s body (sha256: %s).", res.URL, res.SHA256), nil
 }
 
-func readWorktreeBodyFile(worktreeDir, relOrAbs string) (string, error) {
+// readWorktreeBodyFile reads the file name of the worktree, waiting for it no longer than ctx: a disk that hangs must not
+// hold the relay of every worker.
+func readWorktreeBodyFile(ctx context.Context, worktreeDir, name string) (string, error) {
+	type result struct {
+		body string
+		err  error
+	}
+
+	read := make(chan result, 1)
+
+	go func() {
+		body, err := readBodyIn(worktreeDir, name)
+		read <- result{body, err}
+	}()
+
+	select {
+	case r := <-read:
+		return r.body, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("reading %s: %w", name, ctx.Err())
+	}
+}
+
+// readBodyIn opens name through the worktree's root, so a link swapped in while it is read cannot lead outside, and
+// checks the file it opened, not its name. O_NONBLOCK keeps the open of a FIFO from waiting for a writer.
+func readBodyIn(worktreeDir, name string) (string, error) {
 	if worktreeDir == "" {
 		return "", errors.New("no worktree is set for this Dispatch")
 	}
 
-	root, err := filepath.EvalSymlinks(worktreeDir)
+	rel, ok := worktreePath(worktreeDir, name)
+	if !ok {
+		return "", fmt.Errorf("path %q must be inside the worktree", name)
+	}
+
+	root, err := os.OpenRoot(worktreeDir)
 	if err != nil {
-		return "", fmt.Errorf("resolving worktree: %w", err)
+		return "", fmt.Errorf("opening the worktree: %w", err)
 	}
+	defer root.Close() //nolint:errcheck // only read through
 
-	target := relOrAbs
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(root, target)
-	}
-
-	resolved, err := filepath.EvalSymlinks(target)
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", relOrAbs, err)
+		return "", fmt.Errorf("opening %q inside the worktree: %w", name, err)
 	}
+	defer f.Close() //nolint:errcheck // read-only file
 
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("path %q must be inside the worktree", relOrAbs)
-	}
-
-	f, err := os.Open(resolved)
+	info, err := f.Stat()
 	if err != nil {
 		return "", err
 	}
-	defer f.Close() //nolint:errcheck // read-only file
+
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%q is not a regular file", name)
+	}
 
 	data, err := io.ReadAll(io.LimitReader(f, maxPRBodyBytes+1))
 	if err != nil {
@@ -339,8 +365,36 @@ func readWorktreeBodyFile(worktreeDir, relOrAbs string) (string, error) {
 	}
 
 	if len(data) > maxPRBodyBytes {
-		return "", fmt.Errorf("pull request body file %q exceeds %d bytes", relOrAbs, maxPRBodyBytes)
+		return "", fmt.Errorf("pull request body file %q exceeds %d bytes", name, maxPRBodyBytes)
 	}
 
 	return string(data), nil
+}
+
+// worktreePath is name relative to the worktree, when it is in it. An absolute name may reach the worktree by another
+// path than worktreeDir, such as one with its links resolved.
+func worktreePath(worktreeDir, name string) (string, bool) {
+	if !filepath.IsAbs(name) {
+		name = filepath.Clean(name)
+
+		return name, filepath.IsLocal(name)
+	}
+
+	if rel, err := filepath.Rel(worktreeDir, name); err == nil && filepath.IsLocal(rel) {
+		return rel, true
+	}
+
+	dir, err := filepath.EvalSymlinks(worktreeDir)
+	if err != nil {
+		return "", false
+	}
+
+	parent, err := filepath.EvalSymlinks(filepath.Dir(name))
+	if err != nil {
+		return "", false
+	}
+
+	rel, err := filepath.Rel(dir, filepath.Join(parent, filepath.Base(name)))
+
+	return rel, err == nil && filepath.IsLocal(rel)
 }

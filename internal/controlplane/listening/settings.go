@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // What the owner sets of the sources on Settings → Gateway → Social listening (issue #1290): a switch for each source
@@ -196,12 +197,12 @@ func sameSet(a, b []string) bool {
 // write runs fn in a transaction, with the time now in milliseconds, as the gateway writes its own
 // (modelgateway.Service.write).
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := sqlite.BeginWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("beginning a transaction: %w", err)
 	}
 
-	if err := fn(store.New(tx), s.now().UnixMilli()); err != nil {
+	if err := fn(store.New(tx.Tx), s.now().UnixMilli()); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 

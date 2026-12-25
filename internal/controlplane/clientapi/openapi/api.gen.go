@@ -2277,6 +2277,42 @@ func (e NodeMachineState) Valid() bool {
 	}
 }
 
+// Defines values for OutsideReviewsLastNote.
+const (
+	OutsideReviewsLastNoteClosed      OutsideReviewsLastNote = "closed"
+	OutsideReviewsLastNoteExpired     OutsideReviewsLastNote = "expired"
+	OutsideReviewsLastNoteMoved       OutsideReviewsLastNote = "moved"
+	OutsideReviewsLastNotePosted      OutsideReviewsLastNote = "posted"
+	OutsideReviewsLastNoteRefused     OutsideReviewsLastNote = "refused"
+	OutsideReviewsLastNoteSwitchedOff OutsideReviewsLastNote = "switched_off"
+	OutsideReviewsLastNoteUnfollowed  OutsideReviewsLastNote = "unfollowed"
+	OutsideReviewsLastNoteWaiting     OutsideReviewsLastNote = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the OutsideReviewsLastNote enum.
+func (e OutsideReviewsLastNote) Valid() bool {
+	switch e {
+	case OutsideReviewsLastNoteClosed:
+		return true
+	case OutsideReviewsLastNoteExpired:
+		return true
+	case OutsideReviewsLastNoteMoved:
+		return true
+	case OutsideReviewsLastNotePosted:
+		return true
+	case OutsideReviewsLastNoteRefused:
+		return true
+	case OutsideReviewsLastNoteSwitchedOff:
+		return true
+	case OutsideReviewsLastNoteUnfollowed:
+		return true
+	case OutsideReviewsLastNoteWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnerAccounts.
 const (
 	OwnerAccountsRead OwnerAccounts = "read"
@@ -6379,6 +6415,12 @@ type Dispatch struct {
 	Handoff *bool  `json:"handoff,omitempty"`
 	Id      string `json:"id"`
 
+	// LeftModel The model the Task names, when this Dispatch runs on another entry of its chain because that model could not be used (issue #2895); `model` is the one it runs on.
+	LeftModel *string `json:"left_model,omitempty"`
+
+	// LeftReason With `left_model`, why that model could not be used, in the provider's words.
+	LeftReason *string `json:"left_reason,omitempty"`
+
 	// MemoryPeakBytes Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
 	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
 	Model           *string `json:"model,omitempty"`
@@ -6766,6 +6808,15 @@ type GatewayModelAttributes struct {
 	// Price What its tokens cost at the vendor's API, in dollars per million tokens, as the gateway counts its usage; a cache price the vendor does not give is absent.
 	Price     *GatewayModelPrice    `json:"price,omitempty"`
 	Reasoning GatewayModelReasoning `json:"reasoning"`
+}
+
+// GatewayModelCreate defines model for GatewayModelCreate.
+type GatewayModelCreate struct {
+	// Name What a client calls the model.
+	Name string `json:"name"`
+
+	// Targets Where the model is served from, tried in order.
+	Targets []GatewayModelTarget `json:"targets"`
 }
 
 // GatewayModelEffort defines model for GatewayModelEffort.
@@ -9082,6 +9133,9 @@ type NewRepo struct {
 	// Connection The label of a Connection of the repository's host.
 	Connection *string `json:"connection,omitempty"`
 
+	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request, with a thread for each P0 or P1 finding on the diff, which holds the merge if the project requires all threads to be resolved (issue #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+	GitlabReviewComments *bool `json:"gitlab_review_comments,omitempty"`
+
 	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
 	MergeOutsideOnCorrect *bool `json:"merge_outside_on_correct,omitempty"`
 
@@ -9491,6 +9545,37 @@ type Option struct {
 	Label       string  `json:"label"`
 }
 
+// OutsideReviews Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+type OutsideReviews struct {
+	// Error Why its merge requests cannot be listed now; absent when they can.
+	Error *string `json:"error,omitempty"`
+
+	// ErrorAt Since when.
+	ErrorAt *time.Time `json:"error_at,omitempty"`
+
+	// Initializing Nothing starts yet, as the first complete listing of its merge requests has not come.
+	Initializing bool `json:"initializing"`
+
+	// LastNote What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+	LastNote   *OutsideReviewsLastNote `json:"last_note,omitempty"`
+	LastNoteAt *time.Time              `json:"last_note_at,omitempty"`
+
+	// LastNoteError Why the last try to post it failed.
+	LastNoteError *string `json:"last_note_error,omitempty"`
+
+	// Stopped How many open ones had their last automatic review.
+	Stopped int `json:"stopped"`
+
+	// WaitingCapacity How many wait for a free place, or for a worker that may have made them.
+	WaitingCapacity int `json:"waiting_capacity"`
+
+	// WaitingQuiet How many wait until no new version came for a while.
+	WaitingQuiet int `json:"waiting_quiet"`
+}
+
+// OutsideReviewsLastNote What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+type OutsideReviewsLastNote string
+
 // OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 type OwnerAccounts string
 
@@ -9802,12 +9887,18 @@ type Repo struct {
 	// Connection The label of the host's Connection work on it uses; absent for the host's only one.
 	Connection *string   `json:"connection,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
-	Host       string    `json:"host"`
+
+	// GitlabReviewComments Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
+	GitlabReviewComments bool   `json:"gitlab_review_comments"`
+	Host                 string `json:"host"`
 
 	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
 	MergeOutsideOnCorrect bool   `json:"merge_outside_on_correct"`
 	Name                  string `json:"name"`
-	Path                  string `json:"path"`
+
+	// OutsideReviews Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+	OutsideReviews *OutsideReviews `json:"outside_reviews,omitempty"`
+	Path           string          `json:"path"`
 
 	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
 	ReviewStatus bool `json:"review_status"`
@@ -11060,7 +11151,7 @@ type Task struct {
 	Title     *string   `json:"title,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task or its login was refused, or no node or account fits; before those, the provider's words for the wait of its own entry, and that a Task naming only its runtime runs on no other (issue #2895); under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11165,7 +11256,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task or its login was refused, or no node or account fits; before those, the provider's words for the wait of its own entry, and that a Task naming only its runtime runs on no other (issue #2895); under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -14023,6 +14114,9 @@ type SetListeningOrderJSONRequestBody = ListeningOrder
 // CheckListeningSignInJSONRequestBody defines body for CheckListeningSignIn for application/json ContentType.
 type CheckListeningSignInJSONRequestBody = ListeningSignInCheck
 
+// CreateGatewayModelJSONRequestBody defines body for CreateGatewayModel for application/json ContentType.
+type CreateGatewayModelJSONRequestBody = GatewayModelCreate
+
 // PutGatewayModelJSONRequestBody defines body for PutGatewayModel for application/json ContentType.
 type PutGatewayModelJSONRequestBody = GatewayModelPut
 
@@ -16339,6 +16433,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 	ListGatewayModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateGatewayModelWithBody Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModel(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	//
@@ -22914,6 +23026,44 @@ func (c *Client) TestListeningSource(ctx context.Context, source string, reqEdit
 // Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 func (c *Client) ListGatewayModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayModelsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateGatewayModelWithBody Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *Client) CreateGatewayModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateGatewayModelRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *Client) CreateGatewayModel(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateGatewayModelRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -36227,6 +36377,46 @@ func NewListGatewayModelsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCreateGatewayModelRequest calls the generic CreateGatewayModel builder with application/json body
+func NewCreateGatewayModelRequest(server string, body CreateGatewayModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateGatewayModelRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateGatewayModelRequestWithBody constructs an http.Request for the CreateGatewayModel method, with any body, and a specified content type
+func NewCreateGatewayModelRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/gateway/models"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteGatewayModelRequest constructs an http.Request for the DeleteGatewayModel method
 func NewDeleteGatewayModelRequest(server string, model string) (*http.Request, error) {
 	var err error
@@ -49384,6 +49574,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/models (the `ListGatewayModels` operationId).
 	ListGatewayModelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayModelsResponse, error)
 
+	// CreateGatewayModelWithBodyWithResponse Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error)
+
+	// CreateGatewayModelWithResponse Make a gateway combo under a name the table does not hold (issue
+	//
+	// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+	CreateGatewayModelWithResponse(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error)
+
 	// DeleteGatewayModelWithResponse Stop serving a model of the gateway's table (issue
 	//
 	// A subscription's own model, which has no row in the table, is 404.
@@ -59940,6 +60148,54 @@ func (r ListGatewayModelsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayModelsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateGatewayModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *GatewayModel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateGatewayModelResponse) GetJSON201() *GatewayModel {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateGatewayModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateGatewayModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateGatewayModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateGatewayModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateGatewayModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -74708,6 +74964,36 @@ func (c *ClientWithResponses) ListGatewayModelsWithResponse(ctx context.Context,
 	return ParseListGatewayModelsResponse(rsp)
 }
 
+// CreateGatewayModelWithBodyWithResponse Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *ClientWithResponses) CreateGatewayModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error) {
+	rsp, err := c.CreateGatewayModelWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateGatewayModelResponse(rsp)
+}
+
+// CreateGatewayModelWithResponse Make a gateway combo under a name the table does not hold (issue
+//
+// The targets are tried in order. The name is letters, digits and . _ - with no slash. A name the table already holds is 409 and changes nothing, unlike PUT, which replaces that model's targets. A target its provider does not offer is 400.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/models (the `CreateGatewayModel` operationId).
+func (c *ClientWithResponses) CreateGatewayModelWithResponse(ctx context.Context, body CreateGatewayModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayModelResponse, error) {
+	rsp, err := c.CreateGatewayModel(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateGatewayModelResponse(rsp)
+}
+
 // DeleteGatewayModelWithResponse Stop serving a model of the gateway's table (issue
 //
 // A subscription's own model, which has no row in the table, is 404.
@@ -84879,6 +85165,39 @@ func ParseListGatewayModelsResponse(rsp *http.Response) (*ListGatewayModelsRespo
 	return response, nil
 }
 
+// ParseCreateGatewayModelResponse parses an HTTP response from a CreateGatewayModelWithResponse call
+func ParseCreateGatewayModelResponse(rsp *http.Response) (*CreateGatewayModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateGatewayModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest GatewayModel
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteGatewayModelResponse parses an HTTP response from a DeleteGatewayModelWithResponse call
 func ParseDeleteGatewayModelResponse(rsp *http.Response) (*DeleteGatewayModelResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -93248,6 +93567,9 @@ type ServerInterface interface {
 	// ListGatewayModels The models the gateway serves, each with the targets it is served from, in order
 	// (GET /gateway/models)
 	ListGatewayModels(w http.ResponseWriter, r *http.Request)
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	// (POST /gateway/models)
+	CreateGatewayModel(w http.ResponseWriter, r *http.Request)
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	// (DELETE /gateway/models/{model})
 	DeleteGatewayModel(w http.ResponseWriter, r *http.Request, model string)
@@ -98819,6 +99141,20 @@ func (siw *ServerInterfaceWrapper) ListGatewayModels(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayModels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateGatewayModel operation middleware
+func (siw *ServerInterfaceWrapper) CreateGatewayModel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateGatewayModel(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -106764,6 +107100,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/models", wrapper.CreateGatewayModel)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/models/{model}", wrapper.DeleteGatewayModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}", wrapper.PutGatewayModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
@@ -113515,6 +113852,45 @@ type ListGatewayModelsdefaultJSONResponse struct {
 }
 
 func (response ListGatewayModelsdefaultJSONResponse) VisitListGatewayModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateGatewayModelRequestObject struct {
+	Body *CreateGatewayModelJSONRequestBody
+}
+
+type CreateGatewayModelResponseObject interface {
+	VisitCreateGatewayModelResponse(w http.ResponseWriter) error
+}
+
+type CreateGatewayModel201JSONResponse GatewayModel
+
+func (response CreateGatewayModel201JSONResponse) VisitCreateGatewayModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateGatewayModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateGatewayModeldefaultJSONResponse) VisitCreateGatewayModelResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -123705,6 +124081,9 @@ type StrictServerInterface interface {
 	// ListGatewayModels The models the gateway serves, each with the targets it is served from, in order
 	// (GET /gateway/models)
 	ListGatewayModels(ctx context.Context, request ListGatewayModelsRequestObject) (ListGatewayModelsResponseObject, error)
+	// CreateGatewayModel Make a gateway combo under a name the table does not hold (issue
+	// (POST /gateway/models)
+	CreateGatewayModel(ctx context.Context, request CreateGatewayModelRequestObject) (CreateGatewayModelResponseObject, error)
 	// DeleteGatewayModel Stop serving a model of the gateway's table (issue
 	// (DELETE /gateway/models/{model})
 	DeleteGatewayModel(ctx context.Context, request DeleteGatewayModelRequestObject) (DeleteGatewayModelResponseObject, error)
@@ -129219,6 +129598,37 @@ func (sh *strictHandler) ListGatewayModels(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayModelsResponseObject); ok {
 		if err := validResponse.VisitListGatewayModelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateGatewayModel operation middleware
+func (sh *strictHandler) CreateGatewayModel(w http.ResponseWriter, r *http.Request) {
+	var request CreateGatewayModelRequestObject
+
+	var body CreateGatewayModelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateGatewayModel(ctx, request.(CreateGatewayModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateGatewayModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateGatewayModelResponseObject); ok {
+		if err := validResponse.VisitCreateGatewayModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

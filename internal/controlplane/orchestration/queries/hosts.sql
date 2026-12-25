@@ -19,15 +19,18 @@ SELECT count(*) FROM repos WHERE host = @host;
 
 -- name: UpsertRepo :exec
 INSERT INTO repos (
-    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct,
+    gitlab_review_comments, created_at
 )
 VALUES (
-    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct, @now
+    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct,
+    @gitlab_review_comments, @now
 )
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
     ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
-    merge_outside_on_correct = excluded.merge_outside_on_correct;
+    merge_outside_on_correct = excluded.merge_outside_on_correct,
+    gitlab_review_comments = excluded.gitlab_review_comments;
 
 -- name: GetRepo :one
 SELECT * FROM repos WHERE name = @name;
@@ -101,7 +104,10 @@ INSERT INTO agent_sessions (id, key_hash, dispatch_id, uses, created_at)
 VALUES (@id, @key_hash, @dispatch_id, @uses, @now);
 
 -- name: GetAgentSessionByHash :one
-SELECT * FROM agent_sessions WHERE key_hash = @key_hash AND revoked_at IS NULL;
+-- A key of a settled Dispatch is refused before the sweep revokes it (issue #2929). A Dispatch not found is not
+-- refused here.
+SELECT * FROM agent_sessions WHERE key_hash = @key_hash AND revoked_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.id = agent_sessions.dispatch_id AND d.settled_at IS NOT NULL);
 
 -- name: RevokeAgentSessionsOfDispatch :execrows
 UPDATE agent_sessions SET revoked_at = @now, revoke_reason = @reason
@@ -201,6 +207,12 @@ WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY review_status ASC, n
 SELECT merge_outside_on_correct FROM repos
 WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY merge_outside_on_correct ASC, name ASC LIMIT 1;
 
+-- name: GitLabReviewCommentsOfRepo :one
+-- Whether the control plane writes a review's comments on merge requests of this GitLab repository (issue #2930). As
+-- ReviewStatusOfRepo, any name of the repository with it off turns it off.
+SELECT gitlab_review_comments FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY gitlab_review_comments ASC, name ASC LIMIT 1;
+
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an
 -- address (issue #625).
@@ -212,13 +224,15 @@ WHERE dispatches.id = @dispatch_id AND repos.ssh_url IS NOT NULL
 ORDER BY repos.name LIMIT 1;
 
 -- name: DispatchCredentialsEnded :one
--- Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
--- revoked, or its node removed or being removed (a provider's machine deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read
--- before the revocation and sent after it carries none. A Dispatch not found is not refused here.
+-- Whether what a Dispatch's keys hang from has ended (issue #996): the Dispatch itself settled (issue #2929), the
+-- coordinator token that created its Run is revoked, or its node removed or being removed (a provider's machine
+-- deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read before
+-- the end and sent after it carries none. A Dispatch not found is not refused here.
 SELECT count(*) FROM dispatches d
 LEFT JOIN nodes n ON n.id = d.node_id
 LEFT JOIN tasks t ON t.id = d.task_id
 LEFT JOIN runs r ON r.id = t.run_id
 LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
 WHERE d.id = @dispatch_id
-  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL);
+  AND (d.settled_at IS NOT NULL OR n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed')
+    OR c.revoked_at IS NOT NULL);

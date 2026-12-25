@@ -1074,7 +1074,7 @@ func startFailedMark(ctx context.Context, q *store.Queries, nodeID, by string) (
 
 // GetNode returns one node, with whether it is connected and its load.
 func (s *Service) GetNode(ctx context.Context, id string) (Node, error) {
-	p, err := loadPlacement(ctx, s.read(), s.clock.Now().UnixMilli())
+	p, err := loadParts(ctx, s.read(), s.clock.Now().UnixMilli(), (*placement).loadNodes)
 	if err != nil {
 		return Node{}, err
 	}
@@ -1089,7 +1089,7 @@ func (s *Service) GetNode(ctx context.Context, id string) (Node, error) {
 
 // ListNodes returns every node by name.
 func (s *Service) ListNodes(ctx context.Context) ([]Node, error) {
-	p, err := loadPlacement(ctx, s.read(), s.clock.Now().UnixMilli())
+	p, err := loadParts(ctx, s.read(), s.clock.Now().UnixMilli(), (*placement).loadNodes)
 	if err != nil {
 		return nil, err
 	}
@@ -1224,9 +1224,10 @@ func (s *Service) MoveAccount(ctx context.Context, id string, up bool) error {
 	})
 }
 
-// ListAccounts returns every account by runtime and position.
+// ListAccounts returns every account by runtime and position. The gateway asks on every pick, so it reads the accounts
+// and their rests only: an account that needs a login shows none (accountOut), and its state is the vault's to say.
 func (s *Service) ListAccounts(ctx context.Context) ([]Account, error) {
-	p, err := loadPlacement(ctx, s.read(), s.clock.Now().UnixMilli())
+	p, err := loadParts(ctx, s.read(), s.clock.Now().UnixMilli(), (*placement).loadAccounts)
 	if err != nil {
 		return nil, err
 	}

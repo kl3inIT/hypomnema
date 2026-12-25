@@ -10,13 +10,22 @@ import (
 	"database/sql"
 )
 
-const deleteDispatchItemsSettledBefore = `-- name: DeleteDispatchItemsSettledBefore :execrows
+const deleteOldDispatchItems = `-- name: DeleteOldDispatchItems :execrows
 DELETE FROM dispatch_items
-WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?1)
+WHERE dispatch_items.dispatch_id = ?1 AND dispatch_items.seq IN (
+    SELECT i.seq FROM dispatch_items i JOIN dispatches d ON d.id = i.dispatch_id
+    WHERE i.dispatch_id = ?1 AND d.settled_at < CAST(?2 AS INTEGER)
+    ORDER BY i.seq LIMIT ?3)
 `
 
-func (q *Queries) DeleteDispatchItemsSettledBefore(ctx context.Context, settledBefore sql.NullInt64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteDispatchItemsSettledBefore, settledBefore)
+type DeleteOldDispatchItemsParams struct {
+	DispatchID    string
+	SettledBefore int64
+	Lim           int64
+}
+
+func (q *Queries) DeleteOldDispatchItems(ctx context.Context, arg DeleteOldDispatchItemsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOldDispatchItems, arg.DispatchID, arg.SettledBefore, arg.Lim)
 	if err != nil {
 		return 0, err
 	}
@@ -230,6 +239,42 @@ func (q *Queries) ListDispatchItemsBefore(ctx context.Context, arg ListDispatchI
 	return items, nil
 }
 
+const listDispatchesWithOldItems = `-- name: ListDispatchesWithOldItems :many
+SELECT id FROM dispatches
+WHERE settled_at < CAST(?1 AS INTEGER) AND items_dropped_at IS NULL
+ORDER BY settled_at, id LIMIT ?2
+`
+
+type ListDispatchesWithOldItemsParams struct {
+	SettledBefore int64
+	Lim           int64
+}
+
+// The Dispatches settled before @settled_before not yet found without items: the condition is that of the partial index
+// dispatches_items_kept, so a Dispatch already cleaned is not read (issue #2921).
+func (q *Queries) ListDispatchesWithOldItems(ctx context.Context, arg ListDispatchesWithOldItemsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listDispatchesWithOldItems, arg.SettledBefore, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEarlierDispatchMessages = `-- name: ListEarlierDispatchMessages :many
 SELECT i.dispatch_id, i.seq, i.kind, i.data, i.created_at
 FROM dispatches p
@@ -353,6 +398,23 @@ func (q *Queries) ListEarlierNonMessageDispatchItems(ctx context.Context, arg Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const markDispatchItemsDropped = `-- name: MarkDispatchItemsDropped :exec
+UPDATE dispatches SET items_dropped_at = CAST(?1 AS INTEGER)
+WHERE id = ?2 AND settled_at < CAST(?3 AS INTEGER) AND items_dropped_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dispatch_items i WHERE i.dispatch_id = dispatches.id)
+`
+
+type MarkDispatchItemsDroppedParams struct {
+	Now           int64
+	ID            string
+	SettledBefore int64
+}
+
+func (q *Queries) MarkDispatchItemsDropped(ctx context.Context, arg MarkDispatchItemsDroppedParams) error {
+	_, err := q.db.ExecContext(ctx, markDispatchItemsDropped, arg.Now, arg.ID, arg.SettledBefore)
+	return err
 }
 
 const setDispatchActivity = `-- name: SetDispatchActivity :exec

@@ -37,13 +37,13 @@ func workerErrorFallbacksUsed(ctx context.Context, q *store.Queries, d store.Dis
 // resolveWorkerErrorFallback resolves the next entry of the chain for a Task whose Dispatch ended worker_error (issue
 // #1997): the process ended without finish, or the model's run failed. From oh-my-opencode's runtime_fallback
 // (docs/reference/configuration.md:1130-1166): the next backup model, at most WorkerErrorFallbacks times. ok is false
-// when the Task is pinned, its Dispatch resumed from a Gate, its entry is no longer in the routing or it has no entry
+// when the Task names only its runtime, its Dispatch resumed from a Gate, its entry is no longer in the routing or it has no entry
 // after its own; exhausted when the Task used its fallbacks, whether or not an entry was left, which fails the Task.
 func resolveWorkerErrorFallback(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch,
 	stored, current []profilestore.RoleEntry, version store.ProfileVersion, at int, open bool,
 ) (r resolved, ok, exhausted bool, err error) {
 	// A Dispatch that resumed from an answered Gate carries the owner's answer, which the next entry would not get.
-	if task.Runtime.Valid || task.Model.Valid || last.ResumeFailed == 1 || last.RoleChain == "" || at < 0 ||
+	if strictRuntime(task) || last.ResumeFailed == 1 || last.RoleChain == "" || at < 0 ||
 		last.GateQuestionID.Valid {
 		return resolved{}, false, false, nil
 	}

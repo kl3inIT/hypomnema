@@ -11,6 +11,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -62,6 +63,8 @@ const (
 	summaryNotStarted = "The worker never started before its outcome became unknown (execution_not_started)."
 	// summaryUnknownTimeout: an unknown Dispatch was not recovered within UnknownTimeout (issue #1941).
 	summaryUnknownTimeout = "Lost: the Dispatch remained unknown past the recovery timeout (unknown_timeout)."
+	// summaryNodeSilent: UnknownTimeout ran out after a lost lease on a node still silent (issue #2929).
+	summaryNodeSilent = "Lost: the node stayed silent past the recovery timeout (node_silence_timeout)."
 	// summaryReattachLimit: the Dispatch exceeded MaxReattaches across node reconnects (issue #1941).
 	summaryReattachLimit = "Lost: the Dispatch exceeded the reconnect reattach limit (reattach_limit_exceeded)."
 	// summaryFirstPromptTimeout: the Dispatch made no progress at all within WorkerErrorFirstProgress (issue #1997).
@@ -349,6 +352,8 @@ type Offer struct {
 	// tools the worker gets, from which its node writes the "Tools" block
 	// (issue #723).
 	Tools []string `json:"tools,omitempty"`
+	// ListedTools is set by the node API as the offer is sent (nodeproto.Offer.ListedTools).
+	ListedTools *int `json:"listed_tools,omitempty"`
 	// QuestionParts is set by the node API as the offer is sent: this control
 	// plane keeps a question's several decisions (issue #1219).
 	QuestionParts bool `json:"question_parts,omitempty"`
@@ -378,10 +383,13 @@ type StopRequest struct {
 
 // Pending is what a connected node is to be told now.
 type Pending struct {
-	Offers   []Offer
-	Stops    []StopRequest
-	Answers  []Question
-	Messages []DispatchMessage
+	Offers []Offer
+	// HostTokens are the Dispatches, by id, whose read-only offer keeps its repository's Connection token: the
+	// automatic reviews of GitLab merge requests no worker made (issue #2930; the owner's decision of 2026-12-24).
+	HostTokens map[string]bool
+	Stops      []StopRequest
+	Answers    []Question
+	Messages   []DispatchMessage
 }
 
 // NodePending returns the node's queued Dispatches, the stops asked of it and
@@ -395,7 +403,10 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		return Pending{}, fmt.Errorf("listing queued dispatches of %s: %w", nodeID, err)
 	}
 
-	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}, Messages: []DispatchMessage{}}
+	out := Pending{
+		HostTokens: map[string]bool{}, Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{},
+		Messages: []DispatchMessage{},
+	}
 
 	for _, d := range queued {
 		o, err := offerOf(ctx, q, d)
@@ -404,6 +415,17 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		}
 
 		out.Offers = append(out.Offers, o)
+
+		if o.ReadOnly && o.RepoKind == string(githost.GitLab) {
+			outside, err := isOutsideReview(ctx, q, o.TaskID)
+			if err != nil {
+				return Pending{}, err
+			}
+
+			if outside {
+				out.HostTokens[o.DispatchID] = true
+			}
+		}
 	}
 
 	stops, err := q.ListStoppingDispatchesOfNode(ctx, nodeID)
@@ -520,8 +542,11 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 
 		kind = string(h.Kind)
 
-		if sshURL, err = sshURLOf(ctx, q, host, run.Repo.String); err != nil {
-			return Offer{}, err
+		// A read-only review is refused the control plane's SSH key, which writes: it clones over HTTPS (issue #2930).
+		if task.ReadOnly == 0 {
+			if sshURL, err = sshURLOf(ctx, q, host, run.Repo.String); err != nil {
+				return Offer{}, err
+			}
 		}
 	}
 

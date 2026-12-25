@@ -10,6 +10,27 @@ worker itself.
   through `internal/shared/sqlite`. Every write transaction takes the write lock at `BEGIN IMMEDIATE`, so concurrent
   claimers cannot both win without row locks. Read-only queries may use the read pool (`read_pool_test.go`), never
   mutating state.
+- **Look before taking the writer.** A pass that usually finds nothing to write (`Reap`, `Schedule`, the sweep that
+  finishes settled Runs) looks on the read pool first and judges again inside its transaction. A long read inside a
+  write transaction makes the pins and limit readings, which wait one second for the writer, fail (issue #2892).
+- **A reader of the placement loads only the parts it uses** (issue #2921). `loadPlacement` reads every fact, for
+  `Schedule` and `CreateDispatch`, in their one write transaction, so that a Dispatch is placed on one view.
+  The VPA samples alone are read on the read pool before it; the transaction reads `resource_sample_version` and reads
+  them again when it moved. Triggers move it for every column `ListRecentDispatchResourceSamples` reads, so a column
+  added to that query needs one, and a migration that rebuilds one of its tables makes the triggers again
+  (`vpa_samples_test.go`).
+  `ListAccounts`, which the gateway asks on every pick, `ListNodes`, profile availability and a refused login name
+  their parts to `loadParts`. A part not named reads as empty, not as an error: a reader that starts to use another
+  part names it, and `placement_parts_test.go` pins the statements of each.
+- **The retention clean-up is not the reaper's (`Service.HousekeepLoop`, issue #2921).** `Reap` runs on every wake, so it
+  looks only for what is urgent, ended cooldowns included: its delete is what makes ending a rest by hand answer
+  `ErrCooldownChanged`. Old and surplus receipts, the transcript items of Dispatches settled 30 days ago and unused mask
+  versions go in a loop of their own, a minute after the start and ten minutes after each pass, in short transactions
+  with a random pause between two (`limits.go`, `Housekeep*`). Between passes the receipts may exceed `ReceiptKeep`.
+- **`dispatches.items_dropped_at` marks a cleaned Dispatch.** The clean-up sets it in the transaction that finds no item
+  left, and reads only the Dispatches without it (partial index `dispatches_items_kept`), so a pass does not grow with
+  the history. The trigger `dispatch_items_undo_dropped` clears it for any item written later. A migration that rebuilds
+  `dispatches` or `dispatch_items` makes the index and the trigger again.
 - **Facade over domain stores.** A domain whose writes do not span other tables lives in its own `*store` package under
   `internal/controlplane/orchestration/` (`alertingstore`, `channelstore`, `githubstore`, `inboxstore`, `meetingstore`,
   `memorystore`, `profilestore`, `routinestore`, `userstore`) and is reached through accessors on
@@ -58,7 +79,7 @@ worker itself.
   `(dispatch_id, epoch, state)` so a stale node or reconnected old lease cannot overwrite newer state.
 - **Transcript exception.** Transcript items are accepted from the Dispatch's node at any epoch and in any state because
   trailing journal lines arrive after settlement. Items are keyed by journal line number and mutate no orchestration
-  state; duplicate line numbers are ignored.
+  state; duplicate line numbers are ignored. One that comes after the clean-up is kept until the next pass.
 - **Leases and reaping.** Claiming a Dispatch takes a lease renewed by heartbeats. A reaper expires stale leases and
   transitions lost Dispatches to unknown states rather than assuming exit.
 - **Idempotency receipts.** Mutations from clients, channels, or nodes carry a request key stored with a payload hash.
@@ -97,8 +118,15 @@ worker itself.
   where the combo is a model of the gateway's table (`gateway_models`), read there with no `models:` line under the
   gateway's provider (`CheckModelTx`, `profilestore/combo.go`). Its vendor (`EntryVendorTx`, which every vendor check
   of the scheduler uses) and its effort (`EntryEffortTx`) are its first target's, where every request starts. A combo
-  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry. An
-  alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
+  whose targets are of more than one vendor is refused in a reviewer's chain, where one vendor stands for the entry,
+  when the routing is applied and when the combo is written (`CheckReviewerComboTx`, issue #2872). A Dispatch records
+  its entry's vendor in `role_chain`, so a refusal stays that vendor's after the combo is edited (`dispatchVendor`).
+  Where no chain records it, the vendor of a combo is never read from its name (issue #2917). `review_of` takes the
+  vendors of the targets that answered the author's last Dispatch (its usage rows, read even after the combo is
+  deleted), else of the combo's targets, and `mixed` for
+  several (`authorVendor`). No chain entry is `mixed`, so such a review may still go to a vendor that wrote part of the
+  work. A reviewer Task that names a combo of several vendors is refused (`ReviewerEntryVendorTx`).
+  An alias the provider still declares under `models:` keeps what its name says, as before. The gateway moves between
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
   (`gateway_model_cooling`, a rate-limited Task's `not_before`, an exhausted entry) ends early when an account of any
@@ -115,8 +143,8 @@ worker itself.
   on `usage_limit` (`accountOnUsageLimit`) also hands its Task off in its worktree with `handoffSpec` to another free
   account of the same entry (`placeHandoff`, when no service write was approved for the Task) or down its chain
   (`placeRoleBackup`) when the entry has none, while keeping its own-account `usage_limit` wait reason when nothing can
-  take it (issue #2859). This holds for a Task that names its runtime and model, or is on its chain's last entry: settle
-  holds no `not_before` for it, and a pinned Task never leaves its model. A usage_limit account does not keep its Task
+  take it (issue #2859). This holds for a Task that names its model, or is on its chain's last entry: settle
+  holds no `not_before` for it. A usage_limit account does not keep its Task
   on a full entry: it goes down its chain after `EntryFullWait`. A short `rate_limit` still waits on its account unless every account of its entry rests, which sends it down its chain as before.
 - **A hand-off tells the next worker what every earlier worker of the Task did** (issue #689). `handoffSpec`
   (`handoff.go`) reads each earlier Dispatch, newest first, and keeps, within 36,000 characters and no count of items,
@@ -126,7 +154,7 @@ worker itself.
   its Dispatch key, a worker reads only its own Task's Dispatches. `handoff.go` is on `prompt-eval-check`'s surface,
   and the worker eval's hand-off cases build their spec with `HandoffSpec`.
 - **A login the vendor refused rests its account until the owner signs in again** (issue #2724). The vault's
-  login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes `loadPlacement` treat the account as
+  login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes placement treat the account as
   cooling with code `auth` and `checkAccount` refuse it; a new sign-in writes a new secret version and clears the mark.
   When every worker account is marked, profile availability and the waiting Task report `login_required` (with no
   cooling-until time). An agy offer whose account gives no token
@@ -163,8 +191,33 @@ worker itself.
   does not refuse Claude. A retry after a refusal picks a free account not yet tried in the streak before one that was. A never-started first Conversation closes
   `never_started`, while a follow-up refused at startup on a live Conversation hands off in the same worktree to
   preserve prior work; `not_before` is skipped for non-gateway accounts, untried free accounts on the same entry are
-  preferred before advancing down the chain, and `failure_count` does not rise. Existing `needs_auth` reports keep
-  `blocked:needs_auth`, and ordinary startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+  preferred before advancing down the chain, and `failure_count` does not rise. Ordinary
+  startup failures (including non-`agy` startup RPC errors) keep `start_failed`.
+- **A refused login moves the Task on; it blocks only when nothing is left** (issue #2895, `login_fallback.go`). A
+  Dispatch that ends `needs_auth` under an account of its own (`agy`) rests that account for `auth`
+  (`NeedsAuthCooldown`, 1h, still in use), and the Task goes to another account of the same entry,
+  else down its chain. An account that may serve again from a moment after the Dispatch started (`freed_at`: signed in
+  again) is not rested for that old refusal (issue #2924). Through the gateway the notice names the account of the
+  newest request refused with 401 or 403, or with Anthropic's 400 for a disabled organization. Through the gateway,
+  which had already tried every account of the entry, the entry is
+  skipped by placement (`refusedLogins`, "skipped, its login was refused") until an account of it is signed in, added
+  or turned on (`freedSince`) or the owner reopens the Task, which starts its attempts again. Any other entry counts as
+  left, an earlier or a resting one too. The Task blocks with `needs_auth`, its event naming the message, the model and
+  the account, when no account or entry is left (`leftAfterLogin`), at `MaxTaskAttempts`, or once a request to a
+  service was approved for it. When it moves on, the escalation `needs_login` still tells the owner which account needs
+  a login; it is never a `repeated_failure`.
+- **A waiting Task says the cause in words** (issue #2895). `gateway_model_cooling.reason` keeps the provider's words
+  (or `egress node unreachable`, `model circuit breaker open`); the waiting reason puts them on the line after its
+  first (`waitCause`), and for a Task that names only its runtime a line saying that nothing else runs it.
+- **A Task that names its model goes down its role's chain too** (issue #2895; owner, 2026-12-23). The model is the
+  chain's first entry, once, and the role's entries follow it in their order, on their own runtimes
+  (`chosenRoleChain`, `pinFirst`); a profile with fallbacks is the same (`profileChain`), and one without has nothing
+  to go to, so its Task waits. Every rule of the chain holds: a limit, a refused login, a worker error, a policy
+  refusal and an approved write do what they do for a Task that names none, and a review still never runs on its
+  author's vendor. Creating the Task refuses a model that is not served; one served no more later is passed over
+  (`taskRoleChain`, `resolveRoleStart`). A Dispatch on another entry records the model the Task names and why it could
+  not be used, in the provider's words (`dispatches.left_model`, `left_reason`, `left_model.go`), and the Task panel
+  shows both with the model it runs on. A Task that names only its runtime stays on it (`strictRuntime`).
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
   that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as
@@ -192,6 +245,61 @@ worker itself.
   When a `correct` verdict queues a status, its coordinator wake waits until `PostReviewStatuses` posts `success` at
   that head or records why it could not (`review_statuses.woken_at`, `EscalationReviewStatus`), and an ended author's
   `ready_to_merge` wake waits until that queued status finishes (issue #2837).
+- **A review's note and threads on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
+  apart from `review_status`; on GitHub it does nothing. While it is on, each verdict on a full head SHA queues a row
+  in `gitlab_review_notes` (`gitlabnotes.go`), so a verdict from before it was on is never posted, and turning it off
+  ends the waiting rows. A review's result may name another pull request than its Task was given, and its verdict is
+  recorded there; the note is queued only for the one in the Task's spec, and leaves out the findings of reviews given
+  another (`assignedRequest`). While the switch is on, such a review closes none of that merge request's findings
+  either (`mayCloseFindings`). Last before each write others can see, after the notes, drafts or thread it depends on
+  are read, the merge request is read again: it must still be open at that head, and then the row must still wait as it
+  was read (`ReviewNote.Due`). Only a change made during that check or the write itself can come too late; so can a
+  person's answer in a thread that is being closed.
+  `PostGitLabNotes` tries each row every minute for up to a day and records how it ended:
+  `posted`, `closed`, `moved`, `switched_off`, `unfollowed`, `refused` or `expired`. The note is built from
+  `review_findings` as that verdict left them; the findings that name no line are kept in the row only, and nothing
+  tracks whether they were fixed. `githost.KeepNote` finds our note by the token's own user and the
+  `<!-- hypomnema-review -->` marker, which makes a retry after a lost answer safe. Every text a model wrote goes
+  through `noteText` or `noteLine` (`gitlabnotetext.go`): masked, cut, then neutralized, in that order.
+  The threads (`githost/reviewthreads.go`) keep no state of ours: each pass lists GitLab's threads and drafts and does
+  what is missing, first the threads, then the note that links them, then the replies and resolving. A thread is ours
+  by the token's own user and the finding's `<!-- hypomnema-finding <id> -->` marker at its start. One a person
+  resolved is neither reopened nor opened again; one a person deleted leaves no trace and is opened again by the next
+  review. A finding is placed on the diff version of the head it was found at; what has no place, or is refused, stays
+  in the note with its text. New threads are draft notes published in one batch where that cannot take a draft that is
+  not ours: GitLab 19.7 and later takes the ids to publish, and before it the account must be a bot's (`bot` of
+  `GET /user`) that holds no other draft. Otherwise they are published one by one, each with its own mail. A thread is
+  closed only while it holds nothing but our opener, our marked reply and system notes: the account may be a person's,
+  who answers with it too. Drafts of ours that a stop left are deleted by the next pass, also when it
+  finds the merge request moved or closed; when the row ended meanwhile (the switch went off, or a day passed), by the
+  next review.
+- **The automatic review of a GitLab merge request no worker made** (`outsidereviews.go`, `outsidereview.go`, issue
+  #2930, [ADR](../decisions/2026-12-24-review-outside-merge-requests-on-gitlab.md)). The same switch, on a ticker of its
+  own (`pullrequests.FollowOutside`, every 2 minutes). `outside_review_repos` has a row per time the switch is on, made
+  and deleted in the switch's transaction (`syncOutsideReviews`); a pass applies what it read only to the row that
+  started it. `outside_requests` holds each merge request as last seen. A new head, leaving draft or entering the base
+  branch starts 10 minutes of quiet, then a review; a pass that sees no change writes nothing, so next-try times are in
+  memory. Only a read of the merge request alone ends a row, never its absence from a list. The first complete listing
+  makes what was opened before the switch, on GitLab's clock, a baseline: only its next change is reviewed.
+    A pass in which a call to GitLab fails keeps what it read but starts nothing on that repository. Another base branch
+    releases the rows into the old one in the settings transaction (`dropOutsideReviewsOffBase`); those into the new one
+    are a baseline.
+  - *Limits*: 5 reviews a merge request, 5 starts an hour a repository, 2 at once; 200 KiB of diff (`EnoughDiff`).
+  - *Ownership* (`outsideOwnerOf`): a worker's by its branch or its lookup row, whatever became of the Run; a Task of an
+    open Run that pushes to its branch takes it over, which cancels a live review; the author only makes it wait.
+  - *The Run* has `created_by` `gitlab`, a name `CreateRun` refuses to anyone else, and is what every reader asks to
+    leave these reviews out. `ListReviewVerdicts` does not give their verdicts: fix rounds, statuses, auto-merge, stalls,
+    the Inbox and a worker's own review of the same head never see one. Only the findings ledger reads them
+    (`ListAllReviewVerdicts`). A new reader of verdicts uses the first, unless it writes nothing but the note.
+  - *The result* goes to the merge request and head its row assigned (`recordOutsideReview`), whatever its text names;
+    one no row waits for stays on the Run. `ask` is refused. A gate at `finish` and a policy or login refusal fail the
+    Task, so that it does not hold one of the two places.
+- **The body a verdict judged.** Each read of the host keeps the pull request body's SHA-256 in `review_heads`; the first
+  Dispatch of a reviewer Task since its last verdict copies it to `review_body_snapshots` as it starts, and the verdict
+  takes it (`snapshotReviewBody`, issue #2848). It is never filled in later, from the read that delivers the status or
+  makes the fix round: an edit made after the reviewer read would then pass for the body it judged. Unknown means a fix
+  round without a push is reviewed again. `fixRoundBodyChanged` compares it with the newer of the last
+  `publish_pr_body` record and the body the host holds.
 - **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
   is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
   turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the

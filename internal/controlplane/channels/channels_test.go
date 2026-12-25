@@ -841,6 +841,8 @@ type world struct {
 	lark     *lark
 	larkMaps *lark
 	pi       *pi
+	// coord, when set, is the coordinator the Channels watch instead of pi.
+	coord    channels.Coordinator
 	hearing  *hearing
 	channels *channels.Channels
 	// running says the Channels of this start are being run, which runAll does until stop ends them: the
@@ -946,7 +948,12 @@ func (w *world) start() {
 	registry, err := channels.NewRegistry(kinds...)
 	require.NoError(w.t, err)
 
-	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
+	coord := w.coord
+	if coord == nil {
+		coord = w.pi
+	}
+
+	w.channels = channels.New(w.asks, coord, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
 		WithFiles(w.bots).WithHearer(w.hearing).WithInbox(ownerInbox{Store: w.orch.Inbox(), w: w})
 	w.running = false
 	ctx, stop := context.WithCancel(w.t.Context())
@@ -2484,10 +2491,10 @@ func TestAPostAnImageAndAFileReachTheBotAsAttachments(t *testing.T) {
 	dir := orchestration.AttachmentsDir(mine)
 	assert.Equal(t, []string{"owner: của mình có theo đơn vị kiểu này chưa"}, w.texts(mine))
 	assert.Equal(t, [][]orchestration.ChatAttachment{{
-		{Name: "image-1.png", Path: dir + "/om_1-image-1.png", Size: int64(len(png)), Type: "image/png"},
+		{Name: "image-1.png", Path: dir + "/om_1-1-image-1.png", Size: int64(len(png)), Type: "image/png"},
 	}}, w.attachments(mine), "a key twice in one message is kept once, in pieces larger than one")
 
-	kept, err := os.ReadFile(filepath.Join(w.bots.Root(chat.Bot), filepath.FromSlash(dir), "om_1-image-1.png"))
+	kept, err := os.ReadFile(filepath.Join(w.bots.Root(chat.Bot), filepath.FromSlash(dir), "om_1-1-image-1.png"))
 	require.NoError(t, err)
 	assert.Equal(t, png, kept)
 
@@ -2517,10 +2524,10 @@ func TestAPostAnImageAndAFileReachTheBotAsAttachments(t *testing.T) {
 
 	got := w.attachments(mine)
 	assert.Equal(t, []orchestration.ChatAttachment{
-		{Name: "image-1.png", Path: dir + "/om_2-image-1.png", Size: int64(len(png)), Type: "image/png"},
+		{Name: "image-1.png", Path: dir + "/om_2-1-image-1.png", Size: int64(len(png)), Type: "image/png"},
 	}, got[1])
 	assert.Equal(t, []orchestration.ChatAttachment{
-		{Name: "Báo cáo.pdf", Path: dir + "/om_3-Báo cáo.pdf", Size: int64(len(pdf)), Type: "application/pdf"},
+		{Name: "Báo cáo.pdf", Path: dir + "/om_3-1-Báo cáo.pdf", Size: int64(len(pdf)), Type: "application/pdf"},
 	}, got[2])
 	assert.Empty(t, got[3], "a file that could not be read is named in the text instead")
 
@@ -2535,7 +2542,7 @@ func TestAPostAnImageAndAFileReachTheBotAsAttachments(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.texts(ours)) == 1 }, eventual, tick)
 	assert.Equal(t, []string{"owner: [Đạt]: đây là gì?"}, w.texts(ours))
 	assert.Equal(t, []orchestration.ChatAttachment{{
-		Name: "image-1.png", Path: orchestration.AttachmentsDir(ours) + "/om_5-image-1.png", Size: int64(len(png)),
+		Name: "image-1.png", Path: orchestration.AttachmentsDir(ours) + "/om_5-1-image-1.png", Size: int64(len(png)),
 		Type: "image/png",
 	}}, w.attachments(ours)[0])
 

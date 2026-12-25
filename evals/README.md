@@ -8,7 +8,7 @@ one folder per eval, a runner, cases as data, a README with what it costs, and g
 | Eval | Text under test | Played by | README |
 |---|---|---|---|
 | `worker` | the worker prompt (`internal/node/runner/prompt.go`, `deploy/profiles/implementer.yaml`) | the `implementer` role's routed models | [worker](worker/README.md) |
-| `reviewer` | the reviewer profile (`deploy/profiles/reviewer.yaml`), the review spec `orchestration.ReviewSpec` writes, and the coordinator's `references/review.md` after it | the `reviewer` role's routed models | [reviewer](reviewer/README.md) |
+| `reviewer` | the reviewer profile (`deploy/profiles/reviewer.yaml`), the review specs `orchestration.ReviewSpec` and `orchestration.OutsideReviewSpec` (a GitLab merge request no worker made) write, and the coordinator's `references/review.md` after it | the `reviewer` role's routed models | [reviewer](reviewer/README.md) |
 | `reviewertruth` | the same reviewer text, on real merged pull requests of this repository labeled by their history (issue #2586) | the `reviewer` role's routed models | [reviewertruth](reviewertruth/README.md) |
 | `coordinator` | the coordinator guide (the `hypomnema-coordinator` skill and its references) | the main Bot's model and fallbacks | [coordinator](coordinator/README.md) |
 | `bot` | the Bot prompt: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), the main Bot's own part (its instructions and memory as `hypomnema bots prompt --json` gives them, read at run time and rendered by the checkout's `clientcli.FormatBotPrompt`; a stand-in persona in CI), and the tool descriptions the control plane lists | the main Bot's model and fallbacks | [bot](bot/README.md) |

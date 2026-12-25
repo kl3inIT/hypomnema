@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ func (c *countedAccounts) ListAccounts(ctx context.Context) ([]orchestration.Acc
 }
 
 type listWorld struct {
+	path     string
 	accounts *countedAccounts
 	vault    *vault.Service
 	subs     *Service
@@ -48,7 +51,8 @@ func newListWorld(t *testing.T) listWorld {
 	t.Helper()
 
 	ctx := t.Context()
-	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -60,7 +64,7 @@ func newListWorld(t *testing.T) listWorld {
 	clock := platform.SystemClock{}
 	orch := orchestration.New(db, clock, platform.NewID)
 	v := vault.New(db, clock, platform.NewID, keys, orch.AccountsUsingSecretRef)
-	w := listWorld{accounts: &countedAccounts{Service: orch}, vault: v}
+	w := listWorld{path: path, accounts: &countedAccounts{Service: orch}, vault: v}
 	w.subs = New(w.accounts, v, clock, slog.New(slog.DiscardHandler))
 
 	add := func(runtime, name string, secret bool) orchestration.Account {
@@ -221,4 +225,42 @@ func TestARequestThatReadsTheAccountsOnceReadsThemOnce(t *testing.T) {
 	_, err = w.subs.List(failing)
 	require.NoError(t, err)
 	assert.EqualValues(t, 6, w.accounts.lists.Load(), "a failed read is read again")
+}
+
+// Scenario (issue #2921): a request that reads the accounts once costs the orchestration's database one read of the
+// accounts and of their two kinds of rests, however often it asks.
+func TestARequestsAccountsAreReadInThreeStatements(t *testing.T) {
+	t.Parallel()
+
+	w := newListWorld(t)
+	ctx := t.Context()
+
+	var (
+		mu    sync.Mutex
+		names []string
+	)
+
+	read, err := sqlitetest.OpenObserved(ctx, sqlite.Config{Path: w.path}, func(query string) {
+		if rest, ok := strings.CutPrefix(query, "-- name: "); ok {
+			name, _, _ := strings.Cut(rest, " ")
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			names = append(names, name)
+		}
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = read.Close() })
+
+	clock := platform.SystemClock{}
+	subs := New(orchestration.New(read, clock, platform.NewID), w.vault, clock, slog.New(slog.DiscardHandler))
+
+	ctx = WithAccountsRead(ctx)
+	for range 5 {
+		_, err := subs.List(ctx)
+		require.NoError(t, err)
+	}
+
+	assert.ElementsMatch(t, []string{"ListAccounts", "ListActiveCooldowns", "ListActiveGroupCooldowns"}, names)
 }

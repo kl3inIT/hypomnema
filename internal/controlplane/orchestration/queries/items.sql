@@ -99,9 +99,24 @@ LIMIT @lim;
 -- name: SetDispatchActivity :exec
 UPDATE dispatches SET activity = @activity WHERE id = @id;
 
--- name: DeleteDispatchItemsSettledBefore :execrows
+-- name: ListDispatchesWithOldItems :many
+-- The Dispatches settled before @settled_before not yet found without items: the condition is that of the partial index
+-- dispatches_items_kept, so a Dispatch already cleaned is not read (issue #2921).
+SELECT id FROM dispatches
+WHERE settled_at < CAST(@settled_before AS INTEGER) AND items_dropped_at IS NULL
+ORDER BY settled_at, id LIMIT @lim;
+
+-- name: DeleteOldDispatchItems :execrows
 DELETE FROM dispatch_items
-WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < @settled_before);
+WHERE dispatch_items.dispatch_id = @dispatch_id AND dispatch_items.seq IN (
+    SELECT i.seq FROM dispatch_items i JOIN dispatches d ON d.id = i.dispatch_id
+    WHERE i.dispatch_id = @dispatch_id AND d.settled_at < CAST(@settled_before AS INTEGER)
+    ORDER BY i.seq LIMIT @lim);
+
+-- name: MarkDispatchItemsDropped :exec
+UPDATE dispatches SET items_dropped_at = CAST(@now AS INTEGER)
+WHERE id = @id AND settled_at < CAST(@settled_before AS INTEGER) AND items_dropped_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM dispatch_items i WHERE i.dispatch_id = dispatches.id);
 
 -- name: DispatchHasToolCalls :one
 SELECT CAST(EXISTS (

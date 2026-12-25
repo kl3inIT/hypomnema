@@ -51,6 +51,8 @@ import {
   bodyOf,
   fingerprints,
   formOf,
+  hostOf,
+  outsideReviewLines,
   repoSchema,
   sshHostOf,
   sshKeysPage,
@@ -235,6 +237,7 @@ function kindOf(host: string, hosts?: GitHost[]) {
 // host's token is), the branch work starts from, and what the owner can do with it.
 function RepoRow({ repo }: { repo: Repo }) {
   const refresh = useRefreshRepos()
+  const hosts = useHosts()
 
   return (
     <Item variant="outline">
@@ -249,6 +252,9 @@ function RepoRow({ repo }: { repo: Repo }) {
           {repo.merge_outside_on_correct && (
             <Badge variant="secondary">Auto-merge when reviewed correct</Badge>
           )}
+          {repo.gitlab_review_comments && kindOf(repo.host, hosts.data) === "gitlab" && (
+            <Badge variant="secondary">Review comments on</Badge>
+          )}
         </ItemTitle>
         <ItemDescription>
           <Link to="/settings/integrations" className="text-link hover:underline">
@@ -258,6 +264,12 @@ function RepoRow({ repo }: { repo: Repo }) {
           {repo.base ? ` · starts from ${repo.base}` : ""}
           {repo.ssh_url ? ` · cloned over SSH from ${sshHostOf(repo.ssh_url)}` : ""}
         </ItemDescription>
+        {repo.outside_reviews &&
+          outsideReviewLines(repo.outside_reviews).map(({ text, failed }) => (
+            <ItemDescription key={text}>
+              {failed ? <span className="text-destructive">{text}</span> : text}
+            </ItemDescription>
+          ))}
       </ItemContent>
       <ItemActions>
         <RepoDialog repo={repo} />
@@ -286,11 +298,22 @@ function RepoRow({ repo }: { repo: Repo }) {
 function RepoDialog({ repo }: { repo?: Repo }) {
   const formId = useId()
   const refresh = useRefreshRepos()
+  const hosts = useHosts()
   const [open, setOpen] = useState(false)
+
+  // GitHub's review comments follow the review commit status, so only a GitLab repository has a switch for them.
+  const onGitLab = (typed: string) => {
+    const host = repo?.host ?? hostOf(typed)
+
+    return host !== undefined && kindOf(host, hosts.data) === "gitlab"
+  }
 
   const save = useMutation({
     mutationFn: (value: RepoForm) =>
-      putRepo({ path: { name: value.name.trim() }, body: bodyOf(value, repo?.connection) }),
+      putRepo({
+        path: { name: value.name.trim() },
+        body: bodyOf(value, repo?.connection, onGitLab(value.repo)),
+      }),
   })
 
   const form = useForm({
@@ -460,6 +483,43 @@ function RepoDialog({ repo }: { repo?: Repo }) {
                   </Field>
                 )}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.repo}>
+                {(typed) =>
+                  onGitLab(typed) && (
+                    <form.Field name="gitlabComments">
+                      {(field) => (
+                        <Field>
+                          <FieldLabel>Review comments on merge requests</FieldLabel>
+                          <ToggleGroup
+                            aria-label="Review comments on merge requests"
+                            value={[field.state.value]}
+                            onValueChange={(next: string[]) =>
+                              next[0] && field.handleChange(next[0] as RepoForm["gitlabComments"])
+                            }
+                            variant="choice"
+                            size="sm"
+                            spacing={1}
+                          >
+                            <ToggleGroupItem value="on">On</ToggleGroupItem>
+                            <ToggleGroupItem value="off">Off</ToggleGroupItem>
+                          </ToggleGroup>
+                          <FieldDescription>
+                            Writes each review's result in one note on the merge request, updated
+                            after every review, and opens a thread at the line of each serious
+                            finding (P0 or P1), as the account of this repository's connection. If
+                            the project requires all threads to be resolved, an open thread holds
+                            the merge. Works with the review commit status off. Reviews finished
+                            before you turn it on are not posted. Merge requests opened or changed
+                            by anyone from then on are reviewed too, against the base branch, up to
+                            five times each; that reviewer reads with the connection's token, which
+                            can also write.
+                          </FieldDescription>
+                        </Field>
+                      )}
+                    </form.Field>
+                  )
+                }
+              </form.Subscribe>
               <form.Field name="mergeOutside">
                 {(field) => (
                   <Field>

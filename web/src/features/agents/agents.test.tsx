@@ -87,6 +87,11 @@ function server(
     apply?: (name: string, source: string) => Response
     skills?: Skill[]
     roleRouting?: RoleRoutingRole[]
+    // gateway answers GET /gateway/models, the combos' table.
+    gateway?: () => Response | Promise<Response>
+    // routing is the role routing's YAML; a PUT of it is kept in put, and refused with refuse's words.
+    // hold, while set, keeps a PUT unanswered.
+    routing?: { source: string; put: string[]; refuse?: string; hold?: Promise<void> }
   } = {},
 ) {
   const applied: { name: string; source: string }[] = []
@@ -98,8 +103,26 @@ function server(
 
     if (request.method === "GET" && path === "/profiles") return json({ data: profiles })
     if (request.method === "GET" && path === "/models") return json({ data: models })
+    if (request.method === "GET" && path === "/gateway/models") {
+      return opts.gateway?.() ?? json({ data: [] })
+    }
+    if (request.method === "GET" && path === "/providers") {
+      return json({ data: [{ name: "gateway", kind: "model_gateway" }] })
+    }
     if (request.method === "GET" && path === "/role-routing/chains") {
       return json({ roles: opts.roleRouting ?? [] })
+    }
+
+    if (path === "/role-routing" && opts.routing) {
+      if (request.method === "GET") return json({ source: opts.routing.source })
+
+      const { source } = (await request.clone().json()) as { source: string }
+      opts.routing.put.push(source)
+      await opts.routing.hold
+      if (opts.routing.refuse) return json({ code: "invalid", message: opts.routing.refuse }, 400)
+      opts.routing.source = source
+
+      return new Response(null, { status: 204 })
     }
 
     // An agent's memory (issue #21): the writer's, read and replaced by the owner.
@@ -196,6 +219,145 @@ const agent = (name: string) => screen.findByRole("article", { name })
 
 // Scenario: three workers' profiles. Each card says its model and whether a worker can start now, in words; the
 // View menu's Status group counts them.
+// A combo is offered only once the gateway's table is read: before that, saving would send it with no provider,
+// which the server refuses.
+const combo = () => profile("writer", { provider: "gateway", model: "team-fast" })
+const table = () => json({ data: [{ name: "team-fast", in_table: true, targets: [] }] })
+
+test("an agent is not edited while the gateway's catalog is pending, then offers its combo", async () => {
+  const user = userEvent.setup()
+  let answer: (response: Response) => void = () => {}
+  const pending = new Promise<Response>((resolve) => (answer = resolve))
+  const applied = server([combo()], { gateway: () => pending })
+  open("/settings/agents/writer")
+
+  await screen.findByRole("heading", { name: "writer" })
+  await screen.findByText("Loading models")
+  expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument()
+
+  answer(table())
+  const picker = await screen.findByLabelText("Model")
+  expect(picker).not.toHaveTextContent("not offered")
+  await user.type(screen.getByLabelText("Description"), " More.")
+  await user.click(screen.getByRole("button", { name: "Save revision" }))
+  await vi.waitFor(() =>
+    expect(applied[0]?.source).toContain("model:\n  provider: gateway\n  name: team-fast\n"),
+  )
+})
+
+test("a gateway catalog that fails is said and read again, with nothing to save", async () => {
+  const user = userEvent.setup()
+  let fail = true
+  server([combo()], {
+    gateway: () =>
+      fail ? json({ code: "internal", message: "catalog unavailable" }, 500) : table(),
+  })
+  open("/settings/agents/writer")
+
+  expect(await screen.findByText(/catalog unavailable/)).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument()
+
+  fail = false
+  await user.click(screen.getByRole("button", { name: "Try again" }))
+  expect(await screen.findByLabelText("Model")).not.toHaveTextContent("not offered")
+})
+
+// A combo gets into a role's chain by editing the routing's YAML, as `hypomnema roles routing-apply` does.
+test("a role's chain is edited on the agent's page, and a refusal keeps the edit", async () => {
+  const user = userEvent.setup()
+  const routing: { source: string; put: string[]; refuse?: string } = {
+    source: "implementer: {}\n",
+    put: [],
+    refuse: "routing must contain architect",
+  }
+  server([profile("implementer", { runtime: "" })], { routing })
+  open("/settings/agents/implementer")
+
+  await user.click(await screen.findByRole("button", { name: "Edit routing" }))
+  const sheet = await screen.findByRole("dialog")
+  const yaml = await within(sheet).findByLabelText("Role routing (YAML)")
+  expect(yaml).toHaveValue("implementer: {}\n")
+  expect(within(sheet).getByRole("button", { name: "Save routing" })).toBeDisabled()
+
+  await user.type(yaml, "# team-fast")
+  await user.click(within(sheet).getByRole("button", { name: "Save routing" }))
+  expect(await within(sheet).findByText("routing must contain architect")).toBeInTheDocument()
+
+  await user.click(within(sheet).getByRole("button", { name: "Cancel" }))
+  await user.click(await screen.findByRole("button", { name: "Keep editing" }))
+  expect(yaml).toHaveValue("implementer: {}\n# team-fast")
+
+  delete routing.refuse
+  await user.click(within(sheet).getByRole("button", { name: "Save routing" }))
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(routing.put.at(-1)).toBe("implementer: {}\n# team-fast")
+
+  await user.click(screen.getByRole("button", { name: "Edit routing" }))
+  expect(await screen.findByLabelText("Role routing (YAML)")).toHaveValue(
+    "implementer: {}\n# team-fast",
+  )
+})
+
+// A save replaces the whole document, so a stale copy would undo a `routing-apply` made meanwhile.
+test("the routing is read again each time it is opened", async () => {
+  const user = userEvent.setup()
+  const routing = { source: "implementer: {}\n", put: [] as string[] }
+  server([profile("implementer", { runtime: "" })], { routing })
+  open("/settings/agents/implementer")
+
+  await user.click(await screen.findByRole("button", { name: "Edit routing" }))
+  expect(await screen.findByLabelText("Role routing (YAML)")).toHaveValue("implementer: {}\n")
+  await user.click(screen.getByRole("button", { name: "Cancel" }))
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+
+  routing.source = "architect: {}\n"
+  await user.click(screen.getByRole("button", { name: "Edit routing" }))
+  await vi.waitFor(() =>
+    expect(screen.getByLabelText("Role routing (YAML)")).toHaveValue("architect: {}\n"),
+  )
+})
+
+async function typeWhileSaving() {
+  const user = userEvent.setup()
+  let answer: () => void = () => {}
+  const routing = {
+    source: "implementer: {}\n",
+    put: [] as string[],
+    hold: new Promise<void>((resolve) => (answer = resolve)),
+  }
+  server([profile("implementer", { runtime: "" })], { routing })
+  open("/settings/agents/implementer")
+
+  await user.click(await screen.findByRole("button", { name: "Edit routing" }))
+  const yaml = await screen.findByLabelText("Role routing (YAML)")
+  await user.type(yaml, "# a")
+  await user.click(screen.getByRole("button", { name: "Save routing" }))
+  await vi.waitFor(() => expect(routing.put).toHaveLength(1))
+  await user.type(yaml, "b")
+
+  return { user, routing, yaml, answer: () => answer() }
+}
+
+test("no second save or close while the routing is being saved", async () => {
+  await typeWhileSaving()
+
+  expect(screen.getByRole("button", { name: /Save routing/ })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled()
+})
+
+test("what is typed during a save stays in the sheet, unsaved", async () => {
+  const { user, routing, yaml, answer } = await typeWhileSaving()
+
+  answer()
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Save routing" })).toBeEnabled())
+  expect(yaml).toBeInTheDocument()
+  expect(yaml).toHaveValue("implementer: {}\n# ab")
+
+  await user.click(screen.getByRole("button", { name: "Save routing" }))
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(routing.put).toEqual(["implementer: {}\n# a", "implementer: {}\n# ab"])
+})
+
 test("a card says what the agent runs on and whether it can run now", async () => {
   server([
     profile("implementer", {

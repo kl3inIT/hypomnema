@@ -538,7 +538,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	record := Usage{
-		KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started,
+		KeyID: key.ID, Model: model.Name, serving: &model, Stream: req.stream, started: started,
 		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: requestEffort(raw),
 		Kind: clientRequestKind(raw),
 	}
@@ -573,7 +573,7 @@ func (s *Server) serveChat(
 			if ctx.Err() != nil {
 				break
 			}
-			record.Model = fallback.Name
+			record.Model, record.serving = fallback.Name, &fallback
 			record.movedOn(code)
 			more := i < len(retiredFallbacks)-1
 			var exhausted bool
@@ -633,7 +633,7 @@ func (s *Server) serveChat(
 				if ctx.Err() != nil {
 					break
 				}
-				record.Model = cand.Name
+				record.Model, record.serving = cand.Name, &cand
 				if i > 0 {
 					record.movedOn(code)
 				}
@@ -665,7 +665,7 @@ func (s *Server) serveChat(
 					if ctx.Err() != nil {
 						break
 					}
-					record.Model = fallback.Name
+					record.Model, record.serving = fallback.Name, &fallback
 					record.movedOn(code)
 					more := i < len(fallbacks)-1
 					exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })

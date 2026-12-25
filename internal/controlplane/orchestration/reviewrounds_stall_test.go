@@ -358,7 +358,7 @@ func TestEndedAuthorReadyToMergeWaitsForReviewStatusPost(t *testing.T) {
 
 		ctx := t.Context()
 		w := newReviewWorld(t)
-		_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false), nil)
+		_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false), nil, nil)
 		require.NoError(t, err)
 		reviewNode := w.enableCrossVendorReviewer()
 		author := w.author("narrow", "Add the push retry guard.\n\nDo not merge and do not turn on auto-merge.")

@@ -343,12 +343,12 @@ func TestReadVersionRetentionFollowsDispatchOutput(t *testing.T) {
 			require.Len(t, before.Items, 1)
 			assert.Equal(t, "***", before.Items[0].Text)
 
-			w.reap()
+			w.housekeep()
 			_, err = restarted.OpenVersionForMask(ctx, opened.VersionID)
 			require.NoError(t, err, "the transcript is still present")
 
 			w.advance(ItemRetention + time.Second)
-			w.reap()
+			w.housekeep()
 			after, err := w.s.ListItems(ctx, d.ID, 0, 0, 0)
 			require.NoError(t, err)
 			assert.Empty(t, after.Items)

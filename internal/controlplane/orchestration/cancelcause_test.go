@@ -138,7 +138,7 @@ func TestASupersededOutsideReviewSaysTheControlPlaneCanceledIt(t *testing.T) {
 	w := roleWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, nil)
+	_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, nil, nil)
 	require.NoError(t, err)
 
 	req := githost.Request{Repo: githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 2460}

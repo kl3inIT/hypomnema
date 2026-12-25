@@ -98,7 +98,8 @@ type profilePlacement struct{ s *Service }
 func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profilestore.Profile) error {
 	q := p.s.read()
 
-	pl, err := loadPlacement(ctx, q, p.s.clock.Now().UnixMilli())
+	pl, err := loadParts(ctx, q, p.s.clock.Now().UnixMilli(), (*placement).loadNodes, (*placement).loadAccounts,
+		(*placement).loadLogins, (*placement).loadHeld)
 	if err != nil {
 		return err
 	}
@@ -258,6 +259,9 @@ type resolved struct {
 	// accounts on the same entry are still preferred (issue #2866).
 	rateLimitExhausted     bool
 	rateLimitTriedAccounts map[string]bool
+	// loginRefused says the login of this chain entry was refused in the Task's attempts in a row, and no account of
+	// it was signed in since, so the Task runs on any other entry (issue #2895).
+	loginRefused bool
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {
@@ -309,7 +313,7 @@ func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, 
 // chain from the first entry, its profile's fallbacks from its own model, or the version's values.
 func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.ProfileVersion) (resolved, error) {
 	if roleRouted(v, task) {
-		chain, err := chosenRoleChain(ctx, q, task)
+		chain, err := taskRoleChain(ctx, q, task)
 		if err != nil {
 			return resolved{}, err
 		}
@@ -317,7 +321,7 @@ func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.
 			return resolved{}, fmt.Errorf("%w: no entry for %s/%s matches the Task", profilestore.ErrRoleEntry,
 				task.Profile, task.Kind)
 		}
-		return resolveRoleEntry(ctx, q, v, task, chain, 0)
+		return resolveRoleStart(ctx, q, v, task, chain)
 	}
 
 	if chain := profileChain(v, task); len(chain) > 0 {
@@ -329,10 +333,10 @@ func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.
 
 // profileChain is the chain a Task of a profile with fallbacks runs down (issue #1336): its own model first, then
 // each fallback, on the profile's runtime, as role routing's chains are run (role_placement.go), and as OpenClaw
-// tries an agent's model fallbacks after its primary (src/config/zod-schema.agent-model.ts). A Task that names its
-// own runtime or model, a choice that is strict (OpenClaw, t3code), and a profile without fallbacks have none.
+// tries an agent's model fallbacks after its primary (src/config/zod-schema.agent-model.ts). The model a Task names
+// goes before them (issue #2895). A Task that names only its runtime, and a profile without fallbacks, have none.
 func profileChain(v store.ProfileVersion, task store.Task) []profilestore.RoleEntry {
-	if v.Fallbacks == "" || v.Runtime == profilestore.RoleRuntime || task.Runtime.Valid || task.Model.Valid {
+	if v.Fallbacks == "" || v.Runtime == profilestore.RoleRuntime || strictRuntime(task) {
 		return nil
 	}
 
@@ -340,6 +344,15 @@ func profileChain(v store.ProfileVersion, task store.Task) []profilestore.RoleEn
 	for _, ref := range splitNames(v.Fallbacks) {
 		provider, model, _ := strings.Cut(ref, "/")
 		chain = append(chain, profilestore.RoleEntry{Runtime: v.Runtime, Provider: provider, Model: model})
+	}
+
+	if task.Model.Valid {
+		provider, model, err := profilestore.ModelRef(task.Model.String)
+		if err != nil {
+			return nil // resolveVersion says why
+		}
+		pin := profilestore.RoleEntry{Runtime: or(task.Runtime.String, v.Runtime), Provider: provider, Model: model}
+		return pinFirst(pin, chain)
 	}
 
 	return chain

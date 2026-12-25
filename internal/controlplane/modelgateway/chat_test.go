@@ -593,8 +593,9 @@ func TestAnAllZeroUsageFromAProviderThatIsNotAgyIsEstimated(t *testing.T) {
 	p, _ := provider(t, stream(frame(chunkText), frame(chunkFinish), frame(zeros), frameDone))
 	g := newChatGateway(t, modelgateway.Config{}, p)
 
-	// gpt-4o is in the price book, so the alias's request is priced.
-	_, err := g.svc.ApplyModel(t.Context(), "name: gpt-4o\ntargets:\n  - {provider: p1, model: up-1}\n")
+	// The book has no row for up-1, so the model sets its own price.
+	_, err := g.svc.ApplyModel(t.Context(), "name: gpt-4o\ntargets:\n  - {provider: p1, model: up-1}\n"+
+		"price: {input: 2.5, output: 10}\n")
 	require.NoError(t, err)
 
 	_, key, err := g.svc.AddKey(t.Context(), "priced", []string{"gpt-4o"}, nil)

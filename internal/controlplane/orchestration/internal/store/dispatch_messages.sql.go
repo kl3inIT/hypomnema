@@ -278,11 +278,13 @@ func (q *Queries) ListUndeliveredMessagesOfDispatch(ctx context.Context, dispatc
 const listUndeliveredMessagesOfNode = `-- name: ListUndeliveredMessagesOfNode :many
 SELECT m.id, m.msg_id, m.task_id, m.dispatch_id, m.sender_kind, m.sender_id, m.body, m.mode, m.status, m.client_msg_id, m.follow_up_id, m.created_at, m.acked_at FROM dispatch_messages m
 JOIN dispatches d ON d.id = m.dispatch_id
-WHERE d.node_id = ?1 AND d.status = 'running' AND m.status IN ('pending', 'sent') AND m.mode IN ('auto', 'steer')
+WHERE +d.node_id = ?1 AND d.status = 'running' AND m.status IN ('pending', 'sent') AND m.mode IN ('auto', 'steer')
 ORDER BY m.id ASC
 `
 
-// Active steer messages waiting for running Dispatches on this node.
+// Active steer messages waiting for running Dispatches on this node. Every wake asks this for each node, so the +
+// keeps SQLite off dispatches_node_created, which reads every Dispatch the node ever had, and on
+// dispatches_status, which reads the running ones (issue #2921).
 func (q *Queries) ListUndeliveredMessagesOfNode(ctx context.Context, nodeID string) ([]DispatchMessage, error) {
 	rows, err := q.db.QueryContext(ctx, listUndeliveredMessagesOfNode, nodeID)
 	if err != nil {

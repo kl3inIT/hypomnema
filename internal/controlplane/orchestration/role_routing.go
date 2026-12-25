@@ -37,11 +37,99 @@ func taskAuthor(ctx context.Context, q *store.Queries, run store.Run, nt NewTask
 	if err != nil {
 		return "", notFound(err, "conversation", last.ConversationID)
 	}
-	vendor := profilestore.ModelVendor(conv.Runtime, last.Model.String)
+	vendor, err := authorVendor(ctx, q, last, conv)
+	if err != nil {
+		return "", err
+	}
 	if vendor == "" {
 		return "", fmt.Errorf("%w: cannot identify the vendor of author Task %s", ErrInvalid, author.ID)
 	}
 	return vendor, nil
+}
+
+// authorVendor is the vendor of what an author's Dispatch wrote. A combo's name says nothing of its models (issue
+// #2917): its vendor is that of the targets that answered the Dispatch, read even after the combo is deleted, else,
+// with no usage row left, of the targets it has; VendorMixed when they are of several.
+func authorVendor(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+) (string, error) {
+	entry, err := dispatchEntry(ctx, q, d, conv)
+	if err != nil {
+		return "", err
+	}
+	vendors, err := answeredVendors(ctx, q, d, conv, entry)
+	if err != nil {
+		return "", err
+	}
+	if len(vendors) == 0 {
+		vendors, err = profilestore.ComboVendorsTx(ctx, q, entry)
+		if err != nil {
+			return "", err
+		}
+	}
+	switch len(vendors) {
+	case 0:
+		return dispatchVendor(ctx, q, d)
+	case 1:
+		return vendors[0], nil
+	}
+	return profilestore.VendorMixed, nil
+}
+
+// answeredVendors are the vendors of the targets that answered a Dispatch whose model the gateway's table routes, each
+// once; none for any other model, or once its usage rows are purged.
+func answeredVendors(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+	entry profilestore.RoleEntry,
+) ([]string, error) {
+	routed, err := profilestore.GatewayRoutedTx(ctx, q, entry)
+	if err != nil || !routed {
+		return nil, err
+	}
+	answered, err := q.AnsweredTargetsOfDispatch(ctx, store.AnsweredTargetsOfDispatchParams{
+		DispatchID: d.ID, Model: d.Model.String,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading what answered %s: %w", d.ID, err)
+	}
+	var vendors []string
+	for _, a := range answered {
+		if v := profilestore.ModelVendor(conv.Runtime, a.Provider+"/"+a.UpstreamModel); !slices.Contains(vendors, v) {
+			vendors = append(vendors, v)
+		}
+	}
+	return vendors, nil
+}
+
+// dispatchEntry is the runtime, provider and model a Dispatch ran: its chain's entry, else the model its Task names,
+// else its profile's; no provider when none of them says one.
+func dispatchEntry(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation,
+) (profilestore.RoleEntry, error) {
+	if entry, ok := dispatchRoleEntry(d); ok {
+		return entry, nil
+	}
+	entry := profilestore.RoleEntry{Runtime: conv.Runtime, Model: d.Model.String}
+	task, err := q.GetTask(ctx, d.TaskID)
+	if err != nil {
+		return entry, notFound(err, "task", d.TaskID)
+	}
+	if task.Model.Valid {
+		provider, model, err := profilestore.ModelRef(task.Model.String)
+		if err != nil {
+			return entry, err
+		}
+		entry.Provider, entry.Model = provider, model
+		return entry, nil
+	}
+	if !d.ProfileVersionID.Valid {
+		return entry, nil
+	}
+	version, err := q.GetProfileVersion(ctx, d.ProfileVersionID.String)
+	if err != nil {
+		return entry, notFound(err, "profile version", d.ProfileVersionID.String)
+	}
+	if version.Provider.Valid && version.Model.Valid {
+		entry.Provider, entry.Model = version.Provider.String, version.Model.String
+	}
+	return entry, nil
 }
 
 // roleRouted says whether a Task of the profile version runs down its role's chain, the role routing's (issue
@@ -53,30 +141,28 @@ func roleRouted(version store.ProfileVersion, task store.Task) bool {
 	return version.Runtime == profilestore.RoleRuntime || task.AuthorVendor != ""
 }
 
+// strictRuntime says whether a Task runs on the runtime it names and nothing else. One that names a model does not: the
+// model is the first entry of its chain, which it goes down like any other (issue #2895; owner, 2026-12-23), as
+// OpenClaw's Cron payload.model is tried before the configured fallbacks (docs/concepts/model-failover.md:92).
+func strictRuntime(task store.Task) bool { return task.Runtime.Valid && !task.Model.Valid }
+
+// chosenRoleChain is a role's chain for the Task: without its author's vendor, on the runtime it names, and after the
+// model it names. It fails when that model is not served; the Task goes on without it by taskRoleChain.
 func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
-	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
-	if err != nil {
-		return nil, err
-	}
-	vendors, err := entryVendors(ctx, q, chain)
-	if err != nil {
-		return nil, err
-	}
-	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
-		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
-			vendors[entry] == task.AuthorVendor ||
-			task.Runtime.Valid && entry.Runtime != task.Runtime.String ||
-			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
-	})
-	if !task.Model.Valid {
-		return chain, nil
+	chain, err := roleChainWithoutPin(ctx, q, task)
+	if err != nil || !task.Model.Valid {
+		return chain, err
 	}
 	provider, model, err := profilestore.ModelRef(task.Model.String)
 	if err != nil {
 		return nil, err
 	}
 	if task.Profile == "reviewer" {
-		vendor := profilestore.ModelVendor(task.Runtime.String, task.Model.String)
+		vendor, err := profilestore.ReviewerEntryVendorTx(ctx, q,
+			profilestore.RoleEntry{Runtime: task.Runtime.String, Provider: provider, Model: model})
+		if err != nil {
+			return nil, err
+		}
 		if vendor == "" || vendor == task.AuthorVendor {
 			return nil, fmt.Errorf("%w: the reviewer needs a model from another vendor", ErrInvalid)
 		}
@@ -85,7 +171,54 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	if err != nil {
 		return nil, err
 	}
-	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
+	return pinFirst(profilestore.RoleEntry{Runtime: runtime, Provider: provider, Model: model}, chain), nil
+}
+
+// taskRoleChain is chosenRoleChain for a Task that exists: when the model it names is served no more, the rest of the
+// chain.
+func taskRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
+	chain, err := chosenRoleChain(ctx, q, task)
+	if !task.Model.Valid || !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrNotFound) {
+		return chain, err
+	}
+	rest, restErr := roleChainWithoutPin(ctx, q, task)
+	if restErr != nil {
+		return nil, restErr
+	}
+	rest = slices.DeleteFunc(rest, func(e profilestore.RoleEntry) bool { return namesEntry(task, e) })
+	if len(rest) == 0 {
+		return nil, err
+	}
+	return rest, nil
+}
+
+// pinFirst is the chain with the model a Task names first, and once.
+func pinFirst(pin profilestore.RoleEntry, chain []profilestore.RoleEntry) []profilestore.RoleEntry {
+	rest := slices.DeleteFunc(slices.Clone(chain), func(e profilestore.RoleEntry) bool { return e == pin })
+	return append([]profilestore.RoleEntry{pin}, rest...)
+}
+
+// namesEntry reports whether an entry runs the model the Task names.
+func namesEntry(task store.Task, e profilestore.RoleEntry) bool {
+	provider, model, err := profilestore.ModelRef(task.Model.String)
+	return task.Model.Valid && err == nil && e.Provider == provider && e.Model == model
+}
+
+func roleChainWithoutPin(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
+	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
+	if err != nil {
+		return nil, err
+	}
+	vendors, err := entryVendors(ctx, q, chain)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
+		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
+			vendors[entry] == task.AuthorVendor ||
+			strictRuntime(task) && entry.Runtime != task.Runtime.String ||
+			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
+	}), nil
 }
 
 // readOnlyRuntime says whether a runtime's node can enforce the untrusted-PR deny list and keep edit tools off, as a
@@ -247,8 +380,19 @@ func resolveFirstRoleEntry(ctx context.Context, q *store.Queries, version store.
 	return resolved{}, firstErr
 }
 
+// resolveRoleStart resolves where a Task starts its role's chain: the first entry, or, for a Task that names its model,
+// the first one served, as its model may be offered no more since it was made (issue #2895).
+func resolveRoleStart(ctx context.Context, q *store.Queries, version store.ProfileVersion, task store.Task,
+	chain []profilestore.RoleEntry,
+) (resolved, error) {
+	if task.Model.Valid {
+		return resolveFirstRoleEntry(ctx, q, version, task, chain, 0)
+	}
+	return resolveRoleEntry(ctx, q, version, task, chain, 0)
+}
+
 // currentChain is the chain a Task that ran down one takes now (issue #1446): its role's routing as it is now, without
-// its author's vendor and within what the owner pinned (chosenRoleChain), or its profile's current fallbacks. version
+// its author's vendor and after the model the Task names (taskRoleChain), or its profile's current fallbacks. version
 // is the profile version its last Dispatch ran; the one returned is what the chain's entries run with: that version
 // for a role, whose routing is apart from its versions, and the profile's current one for a profile's chain, which
 // is part of the version. 9router reads the combo for each request (src/sse/handlers/chat.js:110, 5ae63d2); OpenClaw
@@ -256,7 +400,7 @@ func resolveFirstRoleEntry(ctx context.Context, q *store.Queries, version store.
 func currentChain(ctx context.Context, q *store.Queries, task store.Task, version store.ProfileVersion,
 ) ([]profilestore.RoleEntry, store.ProfileVersion, error) {
 	if roleRouted(version, task) {
-		chain, err := chosenRoleChain(ctx, q, task)
+		chain, err := taskRoleChain(ctx, q, task)
 		return chain, version, err
 	}
 	v, err := q.CurrentProfileVersion(ctx, task.Profile)
@@ -383,9 +527,9 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	default:
 		if roleRouted(version, task) {
 			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
-			if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
+			if errors.Is(err, profilestore.ErrRoleEntry) {
 				at = -1
-				r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+				r, err = resolveRoleStart(ctx, q, currentVersion, task, current)
 			}
 		} else {
 			if at > 0 {
@@ -422,8 +566,43 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	return r, nil
 }
 
+// recordedEntry is an entry of the chain a Dispatch records. Vendor is set on the one it runs: a combo's vendor is its
+// first target's, which the owner may change after (issue #2872); nil on the others and on a Dispatch made before.
+type recordedEntry struct {
+	profilestore.RoleEntry
+
+	Vendor *string `json:"vendor,omitempty"`
+}
+
+// recordedChain is the chain as a Dispatch that runs its entry at index records it.
+func recordedChain(ctx context.Context, q *store.Queries, chain []profilestore.RoleEntry, index int) (string, error) {
+	vendor, err := profilestore.EntryVendorTx(ctx, q, chain[index])
+	if err != nil {
+		return "", err
+	}
+	recorded := make([]recordedEntry, len(chain))
+	for i, e := range chain {
+		recorded[i].RoleEntry = e
+	}
+	recorded[index].Vendor = &vendor
+	raw, err := json.Marshal(recorded)
+	return string(raw), err
+}
+
 func dispatchRoleChain(last store.Dispatch) ([]profilestore.RoleEntry, error) {
-	var chain []profilestore.RoleEntry
+	recorded, err := dispatchRecordedChain(last)
+	if err != nil {
+		return nil, err
+	}
+	chain := make([]profilestore.RoleEntry, len(recorded))
+	for i, e := range recorded {
+		chain[i] = e.RoleEntry
+	}
+	return chain, nil
+}
+
+func dispatchRecordedChain(last store.Dispatch) ([]recordedEntry, error) {
+	var chain []recordedEntry
 	if err := json.Unmarshal([]byte(last.RoleChain), &chain); err != nil {
 		return nil, fmt.Errorf("decoding dispatch %s chain: %w", last.ID, err)
 	}

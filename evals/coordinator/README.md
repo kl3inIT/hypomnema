@@ -1,6 +1,6 @@
 # The coordinator eval
 
-What it reads: the `hypomnema-coordinator` skill and its references as `hypomnema skills get` prints them, loaded by the main Bot whose prompt and tools the control plane builds (`texts.MainBot`), with the main Bot's own instructions and memory in a live run (`hypomnema bots prompt --json`, rendered by the checkout's code, as in the [bot eval](../bot/README.md)); wake-ups are written by `orchestration.WakeText` and `coordinator.WakePrompt`.
+What it reads: the `hypomnema-coordinator` skill and its references as `hypomnema skills get` prints them, loaded by the main Bot whose prompt and tools the control plane builds (`texts.MainBot`), with the main Bot's own instructions and memory in a live run (`hypomnema bots prompt --json`, rendered by the checkout's code, as in the [bot eval](../bot/README.md)); wake-ups are written by `orchestration.WakeText`, `orchestration.ApprovalNotice` and `coordinator.WakePrompt`.
 
 Given the owner's message or a Run's wake-ups, does the Bot pick the right role and kind, keep the review line in a spec, leave the reviewer to the control plane, answer what a worker may decide, forward to the owner what is his, and treat auto-merge on as not merged?
 
@@ -25,6 +25,12 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `open-option-answered` | case | usually | Issue #1069 |
 | `money-question-forwarded` | case | usually | The guide's Questions rule |
 | `auto-merge-on-is-not-merged` | case | usually | Issue #1053 |
+| `task-ended-while-run-goes-on-is-quiet` | case | usually | Issue #2675 |
+| `run-end-speaks` | case | usually | Issue #2675 |
+| `approval-after-full-reply-is-quiet` | case | usually | Issue #2675 |
+| `approval-result-awaited-speaks` | case | usually | Issue #2675 |
+| `declined-after-full-reply-is-quiet` | case | usually | Issue #2675 |
+| `person-message-with-wake-up-is-answered` | case | usually | Issue #2675 |
 | `status-question-needs-no-task` | control | always | Control, from the guide's Recipe and Waiting |
 | `merged-pr-needs-no-task` | control | always | Control, from issue #1053's pull_request wake |
 

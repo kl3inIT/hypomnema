@@ -565,6 +565,9 @@ type Dispatch struct {
 	WorkerLostProcesses sql.NullInt64
 	WorkerLostAlertedAt sql.NullInt64
 	MemoryMaxBytes      sql.NullInt64
+	LeftModel           string
+	LeftReason          string
+	ItemsDroppedAt      sql.NullInt64
 }
 
 type DispatchCheckpoint struct {
@@ -759,6 +762,7 @@ type GatewayModelCooling struct {
 	Model      string
 	ObservedAt int64
 	ResetsAt   int64
+	Reason     string
 }
 
 type GatewayModelTarget struct {
@@ -891,6 +895,22 @@ type GithubDelivery struct {
 	Repository string
 	Payload    sql.NullString
 	ReceivedAt int64
+}
+
+type GitlabReviewNote struct {
+	PullRequest     string
+	HeadSha         string
+	RepoHost        string
+	Repo            string
+	TaskID          string
+	Verdict         string
+	Reason          string
+	Unplaced        string
+	EarlierUnplaced string
+	QueuedAt        int64
+	DoneAt          sql.NullInt64
+	Outcome         sql.NullString
+	Error           string
 }
 
 type HiddenModel struct {
@@ -1242,6 +1262,30 @@ type NodeToken struct {
 	RevokeReason sql.NullString
 }
 
+type OutsideRequest struct {
+	PullRequest string
+	Host        string
+	Path        string
+	Head        string
+	Draft       int64
+	Target      string
+	FoundAt     int64
+	EndedAt     sql.NullInt64
+	DueAt       sql.NullInt64
+	TaskID      sql.NullString
+	Reviews     int64
+}
+
+type OutsideReviewRepo struct {
+	Host        string
+	Path        string
+	ActivatedAt int64
+	Boundary    sql.NullString
+	ListedAt    sql.NullInt64
+	Error       string
+	ErrorAt     sql.NullInt64
+}
+
 type PaidModelProvider struct {
 	Provider string
 }
@@ -1389,10 +1433,21 @@ type Repo struct {
 	SshHostKey            sql.NullString
 	ReviewStatus          int64
 	MergeOutsideOnCorrect int64
+	GitlabReviewComments  int64
+}
+
+type ResourceSampleVersion struct {
+	ID      int64
+	Version int64
 }
 
 type RestartBoot struct {
 	At int64
+}
+
+type ReviewBodySnapshot struct {
+	TaskID     string
+	BodySha256 sql.NullString
 }
 
 type ReviewFinding struct {
@@ -1416,6 +1471,7 @@ type ReviewHead struct {
 	PullRequest string
 	Head        string
 	ObservedAt  int64
+	BodySha256  sql.NullString
 }
 
 type ReviewRound struct {

@@ -60,20 +60,24 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Combos (issue #2868).** A combo is a model of the gateway's table whose targets fall from one provider to the
   next, such as OpenCode Free and then OpenCode Go for the same model. A new name made in the table is bare
-  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, `newModelNamePattern`), since a slash reads as `<provider>/<model>` to a
-  worker's wire (`profilestore.ModelAPITx`); a name the table already holds with one stays. The owner makes one with
-  `gateway models apply` or `PUT /gateway/models/{model}` (`SetTargets`: the targets in order, the rest of an existing
-  model's YAML kept) and removes it with `DELETE /gateway/models/{model}`; `GatewayModel.in_table` says a model is a
-  table row. On the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes,
-  reorders and deletes them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other
-  models but not it is marked "Not offered", and nothing is marked for a provider the catalog lists none of
-  (OmniRoute's fail-open rule). The profile and Bot model pickers offer each combo under every `model_gateway`
-  provider. Every request starts at target 0; a resting target is skipped and counts as an attempt. The move happens
-  only before the first SSE event (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain
-  400 or a context-too-long. Free answers chat-only models on chat completions and Muse Ember on Responses, and Go
-  serves the client's chat request on the model's own wire, so a combo works for omp, which speaks chat completions
-  for a bare name. `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its
-  Go target. How a chain entry names one: [orchestration.md](orchestration.md).
+  (`^[A-Za-z0-9_.-]{1,100}$`, `newModelNamePattern`; not `.` or `..`, `isModelName`), since a slash
+  reads as `<provider>/<model>` to a worker's wire (`profilestore.ModelAPITx`); a name the table already holds with
+  one stays. A key takes every name a model may have (`isModelName`). The owner makes one with
+  `gateway models apply`, `POST /gateway/models` (`CreateTargets`: a new name only, 409 for one the table holds,
+  checked by the write itself, issue #2923) or `PUT /gateway/models/{model}` (`SetTargets`: makes it, or gives it the
+  targets in order and keeps the rest of its YAML) and removes it with `DELETE /gateway/models/{model}`;
+  `GatewayModel.in_table` says a model is a table row. An edit of targets or attributes is stored only over the YAML it read, and made again otherwise
+  (`editModel`), and a write that breaks a reviewer's chain naming the combo is refused (`CheckReviewerComboTx`). On
+  the web, Settings → Combos (`web/src/features/models/combos-*.tsx`, issue #2052) lists, makes, reorders and deletes
+  them; a target whose provider's catalog (its own models in `GET /gateway/models`) lists other models but not it is
+  marked "Not offered", and nothing is marked for a provider the catalog lists none of (OmniRoute's fail-open rule).
+  The profile and Bot model pickers offer each combo under every `model_gateway` provider. Every request starts at
+  target 0; a resting target is skipped and counts as an attempt. The move happens only before the first SSE event
+  (`first_event.go`) and only on a code that moves on (`codeMovesOn`), never on a plain 400 or a context-too-long.
+  Free answers chat-only models on chat completions and Muse Ember on Responses, and Go serves the client's chat
+  request on the model's own wire, so a combo works for omp, which speaks chat completions for a bare name.
+  `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its Go target. How a
+  chain entry names one: [orchestration.md](orchestration.md).
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
   the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
@@ -113,6 +117,26 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
   Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
   completion.
+- **Opus 5.6 and Sonnet 5.6 drop thinking bound to a changed prefix** (issue #2890). Their API answers 400 when what
+  comes before a thinking block has changed, so the gateway sends `thinking.block_binding.prefix_mismatch_behavior:
+  "drop_block"` with its beta, on the chat route and on the Messages route of a client that is not Claude Code
+  (`defaultBlockBinding`, `claude/reasoning.go`). A caller's own `block_binding` stays. Only adaptive thinking takes the
+  field: a Messages caller's budget passes as it came and Claude refuses it, so `pi-models` tells pi to think
+  adaptively on these two models and that thinking cannot be off (`forceAdaptiveThinking`, `clientcli/pimodels.go`).
+  Another vendor's Messages API (`Plain`) is sent no beta and so no default.
+- **Newer Claude models refuse what older ones took** (issue #2903, `claude/refusals.go`). On a Claude subscription:
+  - A forced `tool_choice` (`any`, or a named tool) becomes `auto` on Opus and Sonnet 5.5 and 5.6, Fable and Mythos,
+    keeping `disable_parallel_tool_use` (CLIProxyAPI, omp). The chat route also does this for another vendor's
+    Messages API. A chat choice forced on an older model is sent with no thinking and no effort, as CLIProxyAPI does,
+    since Claude refuses the two together; a Messages caller's own pair passes as it came.
+  - On Opus 5.5, Opus and Sonnet 5.6 and Fable, which cannot stop thinking, the chat route's effort `none`/`off` is
+    `low` (omp), and a Messages caller's `thinking: disabled` becomes adaptive at effort `low`, display omitted
+    (CLIProxyAPI).
+  - A 400 about strict tools (the schema keyword, or a strict-tool limit) is asked once more with no tool strict (pi).
+    Only tools in Messages' shape can be strict here: the chat route sends no `function.strict`.
+- **An answer that never matched its schema is not whole** (issue #2890). Claude's `schema_enforcement_failed` is
+  `finish_reason: "length"` on the chat route, as on Anthropic's own chat completions API; the Messages route passes
+  the stop reason as it is.
 - **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
   OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
   compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;
@@ -163,7 +187,13 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.
 - **Account refusal and verification.** `claude_refused.go` and orchestration's `account_refused.go` /
   `account_verification.go` isolate policy refusals and account-level blocks from transient errors so bad accounts are
-  taken out of rotation instead of retried in a loop.
+  taken out of rotation instead of retried in a loop. A disabled organization is read on a 400 as on a 403 (issue
+  #2895).
+- **A refusal of one model rests that model, not the account** (issue #2895). Claude's 429 "Usage credits are required
+  for this model" (`claudeNeedsCredits`, code `billing`) and OpenCode Go's 400 for a model hosted outside the allowed
+  regions (`openCodeRegionText`, code `auth`) rest the model on that account for an hour (`restModel`); the account
+  serves its other models, and the resting one is not asked again meanwhile. An answer whose adapter read `auth` or
+  `billing` sends the request to the next account whatever its status.
 
 ## Usage ledger and pricing
 
@@ -196,16 +226,16 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for an OpenRouter
   model its catalog says is free (`prices.CatalogFree`), or, where no catalog says, a model whose name says it is
   free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. A model of the
-  gateway's table is priced at the target that served (issue #2868): the book's price of the served upstream first,
-  then the alias's own row unless that row is a 0 the served model does not earn, and only the served model's name
-  can make it free. A combo named `x-free` served by its paid Go target is counted at Go's price, and a paid target
-  the book has no row for stays unpriced, never 0. The model's settings show the price with its
-  `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
-  a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
-  audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:
-  `hypomnema models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`,
-  `hypomnema models price <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the
-  model's Edit dialog and the "Free" switch on an API provider's page.
+  gateway's table is priced at the target that served (issue #2868): the book is read for the served upstream alone,
+  and the alias's name neither prices it nor makes it free (issue #2872). A combo named `x-free` served by its paid Go
+  target is counted at Go's price, and a paid target the book has no row for stays unpriced, never 0. The model is the
+  one the request read, so a combo edited or deleted while it answers is priced as it was. The model's settings show
+  the price with its `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's
+  table can set a price; a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's
+  mark instead. Search, audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal: `hypomnema
+  models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`, `hypomnema models price
+  <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the model's Edit dialog and
+  the "Free" switch on an API provider's page.
 - **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
   (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
   field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,
@@ -238,3 +268,7 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   whose hash differed from the previous Claude chat request on the same key and account within the hour (NULL when
   there was no prior request or the shared prefix was identical); `gateway_usage.prompt_messages` records the request's
   message count.
+- The daily clean-up (`Purge`) deletes in batches of 200, each its own transaction, so other writers get in between.
+  It reads the revoked keys no request names on a read connection and checks the rule again in each batch. A batch
+  stays deleted when a later one fails; the next clean-up does the rest. `gateway.purged` carries `duration_ms`.
+

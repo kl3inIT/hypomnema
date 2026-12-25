@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -1497,6 +1498,49 @@ func TestAWhatsAppReplyToAQuotedFileThatIsGoneKeepsTheText(t *testing.T) {
 	assert.Contains(t, w.texts(chat)[0], "and the total?")
 	assert.Contains(t, w.texts(chat)[0], "[quoted image 1 could not be read]")
 	assert.Equal(t, [][]orchestration.ChatAttachment{nil}, w.attachments(chat))
+}
+
+// Scenario (issue #2884): a reply carries its own invoice.pdf and quotes another invoice.pdf. Both are kept, each
+// at its own path with its own bytes.
+func TestAWhatsAppReplyKeepsItsFileAndTheQuotedOneOfTheSameName(t *testing.T) {
+	t.Parallel()
+
+	own, quoted := []byte("%PDF-1.4 the reply's"), []byte("%PDF-1.4 the quoted one")
+
+	w := newWorld(t)
+	require.NoError(t, os.MkdirAll(w.bots.Root(orchestration.DefaultBotID), 0o700))
+	w.phone.wantMedia("/own", own)
+	w.phone.wantMedia("/quoted", quoted)
+	w.linkWhatsApp(t)
+
+	invoice := func(path string, ci *waE2E.ContextInfo) *waE2E.Message {
+		return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{
+			FileName: new("invoice.pdf"), DirectPath: new(path), ContextInfo: ci,
+		}}
+	}
+	reply := waDirect("40", waOwner, "")
+	reply.Message = invoice("/own", &waE2E.ContextInfo{
+		StanzaID: new(waMsgBase + "39"), Participant: new(waOther.String()),
+		QuotedMessage: invoice("/quoted", nil),
+	})
+	w.phone.receive(reply)
+
+	chat := w.chatOf(waOwner.String())
+	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
+
+	got := w.attachments(chat)
+	require.Len(t, got, 1)
+	require.Len(t, got[0], 2)
+	assert.NotEqual(t, got[0][0].Path, got[0][1].Path)
+
+	for i, want := range [][]byte{own, quoted} {
+		assert.Equal(t, "invoice.pdf", got[0][i].Name)
+
+		data, err := os.ReadFile(filepath.Join(w.bots.Root(orchestration.DefaultBotID),
+			filepath.FromSlash(got[0][i].Path)))
+		require.NoError(t, err)
+		assert.Equal(t, want, data)
+	}
 }
 
 // waReply is the owner's text reply, in his chat with the bot, to the message the context names.

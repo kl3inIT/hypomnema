@@ -39,7 +39,7 @@ func (q *Queries) GatewayModelExists(ctx context.Context, name string) (int64, e
 }
 
 const getGatewayModelCooling = `-- name: GetGatewayModelCooling :one
-SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE route = ?1 AND model = ?2
+SELECT route, model, observed_at, resets_at, reason FROM gateway_model_cooling WHERE route = ?1 AND model = ?2
 `
 
 type GetGatewayModelCoolingParams struct {
@@ -55,12 +55,13 @@ func (q *Queries) GetGatewayModelCooling(ctx context.Context, arg GetGatewayMode
 		&i.Model,
 		&i.ObservedAt,
 		&i.ResetsAt,
+		&i.Reason,
 	)
 	return i, err
 }
 
 const listGatewayModelCooling = `-- name: ListGatewayModelCooling :many
-SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE resets_at > ?1
+SELECT route, model, observed_at, resets_at, reason FROM gateway_model_cooling WHERE resets_at > ?1
 `
 
 func (q *Queries) ListGatewayModelCooling(ctx context.Context, now int64) ([]GatewayModelCooling, error) {
@@ -77,6 +78,7 @@ func (q *Queries) ListGatewayModelCooling(ctx context.Context, now int64) ([]Gat
 			&i.Model,
 			&i.ObservedAt,
 			&i.ResetsAt,
+			&i.Reason,
 		); err != nil {
 			return nil, err
 		}
@@ -92,7 +94,7 @@ func (q *Queries) ListGatewayModelCooling(ctx context.Context, now int64) ([]Gat
 }
 
 const listGatewayModelCoolingBefore = `-- name: ListGatewayModelCoolingBefore :many
-SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE resets_at > ?1 AND observed_at < ?2 ORDER BY route, model
+SELECT route, model, observed_at, resets_at, reason FROM gateway_model_cooling WHERE resets_at > ?1 AND observed_at < ?2 ORDER BY route, model
 `
 
 type ListGatewayModelCoolingBeforeParams struct {
@@ -115,6 +117,7 @@ func (q *Queries) ListGatewayModelCoolingBefore(ctx context.Context, arg ListGat
 			&i.Model,
 			&i.ObservedAt,
 			&i.ResetsAt,
+			&i.Reason,
 		); err != nil {
 			return nil, err
 		}

@@ -148,6 +148,7 @@ type NewTask struct {
 	pushRepo      string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
 	reviewBase    string // host-reported target of the request under review
 	outsideReview bool   // internal marker for a pull request no worker made, which has no review_of (issue #2468)
+	outsideGitLab bool   // internal marker for such a review on GitLab, which its row admits (issue #2930)
 	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
 	// that is not NamedOnly.
 	Node string `json:",omitempty"`

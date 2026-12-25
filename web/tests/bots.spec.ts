@@ -396,6 +396,9 @@ async function fakeServer(
         return json({ data: [{ id: "dep_ops", name: "Operations", position: 0 }] })
       case "GET /models":
         return json({ data: models })
+      case "GET /gateway/models":
+      case "GET /providers":
+        return json({ data: [] })
       case "GET /skills":
         return json({ data: skills })
       case "GET /tools":
@@ -487,7 +490,7 @@ test("the Bots show as cards and as a table, each with its model and its memory"
   await expect(first).toContainText("Memory:108 of 2,200 characters")
   await expect(first).toContainText("Works with:Everything you switched on")
   const second = page.getByRole("article", { name: "researcher" })
-  await expect(second).toContainText("Model:Default (Claude Opus 5.5)")
+  await expect(second).toContainText("Model:Default (Claude Opus 5.6)")
   // The Connections a Bot is limited to, each as its Integration's mark and name (owner, 2026-11-13).
   await expect(second.getByRole("listitem")).toHaveText(["Google · work", "Lark · main"])
   expect(await fits(page)).toBe(true)
@@ -498,6 +501,73 @@ test("the Bots show as cards and as a table, each with its model and its memory"
   // The page itself does not scroll sideways: the table does, inside its box.
   expect(await fits(page)).toBe(true)
   await shot(page, "bots-table")
+})
+
+// Scenario (issue #2890): a Bot that names no model says the default it runs on, Claude Opus 5.6, wherever its model
+// is shown: its card and row, its page and model picker, the new Bot's form, its drawer in a chat and that chat's
+// model picker.
+test("a Bot that names no model says it runs on Claude Opus 5.6", async ({ page }) => {
+  const label = "Default (Claude Opus 5.6)"
+  const at = hours(1)
+  const chat = {
+    id: "cht_main_researcher",
+    title: "Weekly summary",
+    bot: "researcher",
+    working: false,
+    coordinator: true,
+    created_at: at,
+    updated_at: at,
+  }
+  await fakeServer(page, [coordinator, bot("researcher")], { chat })
+  await page.route("**/api/v1/models", (route) =>
+    route.fulfill({
+      json: {
+        data: [{ ...models[0], name: "claude-opus-5-6" }, ...models],
+      },
+    }),
+  )
+  await page.route("**/api/v1/chats/cht_main_researcher**", (route) =>
+    route.fulfill({ json: chat }),
+  )
+  await page.route("**/api/v1/chats/cht_main_researcher/messages**", (route) =>
+    route.fulfill({ json: { data: [], next_after: 0, has_more: false } }),
+  )
+  await page.route("**/api/v1/chats/cht_main_researcher/stream**", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: ": hello\n\n" }),
+  )
+
+  await page.goto("/bots")
+  const card = page.getByRole("article", { name: "researcher" })
+  await expect(card).toContainText(`Model:${label}`)
+  await card.scrollIntoViewIfNeeded()
+  await shot(page, "default-model-cards")
+  await page.getByRole("button", { name: "table" }).click()
+  await expect(page.getByRole("row", { name: /researcher/ })).toContainText(label)
+  await page.getByRole("cell", { name: label }).scrollIntoViewIfNeeded()
+  await shot(page, "default-model-table")
+
+  await page.goto("/bots/new")
+  await expect(page.getByLabel("Model", { exact: true })).toContainText(label)
+  await shot(page, "default-model-new-bot")
+
+  await page.goto("/bots/researcher")
+  await expect(page.getByText(`Bot · ${label}`)).toBeVisible()
+  await page.getByLabel("Model", { exact: true }).click()
+  await expect(page.getByRole("option", { name: label })).toBeVisible()
+  await shot(page, "default-model-bot-page")
+
+  await page.goto("/chats/cht_main_researcher")
+  await page.getByRole("combobox", { name: /^Model:/ }).click()
+  await expect(
+    page.getByRole("option", { name: "researcher's model: Claude Opus 5.6" }),
+  ).toBeVisible()
+  await shot(page, "default-model-chat-picker")
+  await page.keyboard.press("Escape")
+
+  await page.getByRole("button", { name: "researcher settings" }).click()
+  const drawer = page.getByRole("dialog", { name: "researcher" })
+  await expect(drawer.getByLabel("Model", { exact: true })).toContainText(label)
+  await shot(page, "default-model-drawer")
 })
 
 // Scenario: the owner makes a Bot. A name a Bot has keeps Create off; a model pi cannot use is refused in the server's

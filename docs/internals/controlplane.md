@@ -66,6 +66,10 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   proxied ([ADR](../decisions/2026-11-13-worker-credentials-in-the-environment.md)). A reviewer's App token is minted
   with read permissions only (`githubapp.ReviewPermissions`), and a fork's read-only review never gets a Connection's
   token; the control plane posts the review itself (issue #2262, [CI runbook](../ci.md#the-hypomnemareview-status)).
+  The automatic review of a GitLab merge request no worker made is the one read-only offer that keeps it, by the owner's
+  decision ([ADR](../decisions/2026-12-24-review-outside-merge-requests-on-gitlab.md)): the version offered is first
+  recorded as read by that Dispatch (`connections.maskOffered`), so its value is masked, after a restart too, and
+  without a token or that record the offer waits. No read-only review gets the SSH address or key (`gitssh.go`).
 - **Remote MCP servers (`mcpclient`).** Outbound connections pass through SSRF/egress guards (`egress` / `safedial`)
   so untrusted tool endpoints cannot reach private or link-local addresses. OAuth sign-in discovery probes
   `server/discover` (`2026-07-28`), falls back on `400`/`404`/`405`/`406` to legacy `initialize` (`2025-11-25`, then
@@ -88,3 +92,7 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   readiness; run `hypomnema doctor [--json]` (`internal/controlplane/doctor`) on the control plane host.
 - **Self-update (`internal/controlplane/selfupdate`).** Replaces the binary from verified SHA-256 release manifests
   (`internal/shared/release`), runs migrations, and rolls back on failure.
+- **Slow write transactions** (#2902). The database has one writer connection. A transaction started with
+  `sqlite.BeginWrite` that holds it for over 1 s logs `sqlite.slow_write` with `operation` (the Go function that
+  asked, never data), `held_ms` and `waited_ms` (the wait for the connection, not counted in the hold). A new write
+  transaction on the main database starts with `BeginWrite`; single statements outside a transaction are not timed.

@@ -206,7 +206,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because its vendor refused the Task or its login was refused, or no node or account fits; before those, the provider's words for the wait of its own entry, and that a Task naming only its runtime runs on no other (issue #2895); under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -556,6 +556,14 @@ export type Dispatch = {
    * With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
    */
   handoff?: boolean;
+  /**
+   * The model the Task names, when this Dispatch runs on another entry of its chain because that model could not be used (issue #2895); `model` is the one it runs on.
+   */
+  left_model?: string;
+  /**
+   * With `left_model`, why that model could not be used, in the provider's words.
+   */
+  left_reason?: string;
   result?: DispatchResult;
   created_at: string;
   updated_at: string;
@@ -3978,10 +3986,54 @@ export type Repo = {
    */
   merge_outside_on_correct: boolean;
   /**
+   * Whether the control plane writes the result of each review on the merge request, as one note it edits in place and a thread for each P0 or P1 finding on the diff (issue #2930), whether or not review_status is on. If the project requires all threads to be resolved, an open thread holds the merge. GitLab only: it has no effect on a GitHub repository, whose review comments follow review_status. Defaults to false. While it is on, merge requests no worker made are reviewed too, on their own; outside_reviews says where that is.
+   */
+  gitlab_review_comments: boolean;
+  outside_reviews?: OutsideReviews;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
   created_at: string;
+};
+
+/**
+ * Where the automatic review of a GitLab repository's merge requests no worker made is (issue #2930); absent while gitlab_review_comments is off.
+ */
+export type OutsideReviews = {
+  /**
+   * Nothing starts yet, as the first complete listing of its merge requests has not come.
+   */
+  initializing: boolean;
+  /**
+   * How many wait until no new version came for a while.
+   */
+  waiting_quiet: number;
+  /**
+   * How many wait for a free place, or for a worker that may have made them.
+   */
+  waiting_capacity: number;
+  /**
+   * How many open ones had their last automatic review.
+   */
+  stopped: number;
+  /**
+   * What became of the newest such review's note: waiting to be posted, or posted; else why it was not: closed, the merge request was; moved, it had a newer version or no longer fits; switched_off, the switch was; unfollowed, the repository has no Connection; refused, GitLab refused it; expired, it waited too long. Absent before the first.
+   */
+  last_note?: 'waiting' | 'posted' | 'closed' | 'moved' | 'switched_off' | 'unfollowed' | 'refused' | 'expired';
+  last_note_at?: string;
+  /**
+   * Why the last try to post it failed.
+   */
+  last_note_error?: string;
+  /**
+   * Why its merge requests cannot be listed now; absent when they can.
+   */
+  error?: string;
+  /**
+   * Since when.
+   */
+  error_at?: string;
 };
 
 export type PushSubscription = {
@@ -4059,6 +4111,10 @@ export type NewRepo = {
    * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
    */
   merge_outside_on_correct?: boolean;
+  /**
+   * Whether the control plane writes the result of each review on the merge request, with a thread for each P0 or P1 finding on the diff, which holds the merge if the project requires all threads to be resolved (issue #2930). GitLab only: it has no effect on a GitHub repository. Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+   */
+  gitlab_review_comments?: boolean;
 };
 
 export type NodeList = {
@@ -5703,6 +5759,17 @@ export type GatewayModelTarget = {
 };
 
 export type GatewayModelPut = {
+  /**
+   * Where the model is served from, tried in order.
+   */
+  targets: Array<GatewayModelTarget>;
+};
+
+export type GatewayModelCreate = {
+  /**
+   * What a client calls the model.
+   */
+  name: string;
   /**
    * Where the model is served from, tried in order.
    */
@@ -13767,6 +13834,31 @@ export type ListGatewayModelsResponses = {
 };
 
 export type ListGatewayModelsResponse = ListGatewayModelsResponses[keyof ListGatewayModelsResponses];
+
+export type CreateGatewayModelData = {
+  body: GatewayModelCreate;
+  path?: never;
+  query?: never;
+  url: '/gateway/models';
+};
+
+export type CreateGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateGatewayModelError = CreateGatewayModelErrors[keyof CreateGatewayModelErrors];
+
+export type CreateGatewayModelResponses = {
+  /**
+   * The new model.
+   */
+  201: GatewayModel;
+};
+
+export type CreateGatewayModelResponse = CreateGatewayModelResponses[keyof CreateGatewayModelResponses];
 
 export type DeleteGatewayModelData = {
   body?: never;

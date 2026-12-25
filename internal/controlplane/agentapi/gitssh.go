@@ -49,6 +49,14 @@ func (s *Server) gitSSHKeyFor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The key writes to every repository it was added to, so a read-only review, which reads no vault secret either
+	// (readsSecrets), is refused it and clones over HTTPS (issue #2930).
+	if a.readOnly {
+		refuse(w, http.StatusForbidden, "a read-only review does not get the SSH key")
+
+		return
+	}
+
 	hostKeys, overSSH, err := s.store.SSHOfDispatch(r.Context(), a.dispatchID)
 	if err != nil {
 		s.fail(w, r, err)

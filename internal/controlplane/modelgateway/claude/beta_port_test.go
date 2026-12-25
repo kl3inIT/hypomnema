@@ -59,6 +59,8 @@ func TestClaudeCodeCLIBetasMatches2321Captures(t *testing.T) {
 		{name: "fable-5-1 cli", body: claudeCode2321MainBody(t, "claude-fable-5-1", "updates"), native: claudeCode2321MainBetas},
 		{name: "opus-5-5 cli", body: claudeCode2321MainBody(t, "claude-opus-5-5", "updates"), native: claudeCode2321MainBetas},
 		{name: "sonnet-5-5 cli", body: claudeCode2321MainBody(t, "claude-sonnet-5-5", "updates"), native: claudeCode2321MainBetas},
+		{name: "opus-5-6 cli", body: claudeCode2321MainBody(t, "claude-opus-5-6", "updates"), native: claudeCode2321MainBetas},
+		{name: "sonnet-5-6 cli", body: claudeCode2321MainBody(t, "claude-sonnet-5-6", "updates"), native: claudeCode2321MainBetas},
 		{name: "haiku-5-5 cli", body: claudeCode2321MainBody(t, "claude-haiku-5-5", "updates"), native: haiku55},
 		{name: "fable-5-2 sdk-cli", body: claudeCode2321MainBody(t, "claude-fable-5-2", "omitted"), entrypoint: "sdk-cli", native: sdkCLI},
 	}
@@ -116,6 +118,8 @@ func TestIncludePerTurnTiming2321CatalogModels(t *testing.T) {
 		{model: "claude-fable-5-1", want: true},
 		{model: "claude-opus-5-5", want: true},
 		{model: "claude-sonnet-5-5", want: true},
+		{model: "claude-opus-5-6", want: true},
+		{model: "claude-sonnet-5-6", want: true},
 		{model: "claude-mythos-5-2", want: true},
 		{model: "claude-haiku-5-5", want: false},
 		{model: "claude-fable-5", want: false},
@@ -144,5 +148,42 @@ func TestCountTokensBetasProfile(t *testing.T) {
 		"context-management-2025-06-27,token-counting-2024-11-01"
 	if got := CountTokensBetas(false); got != wantAPIKey {
 		t.Fatalf("API-key countTokens betas = %q, want %q", got, wantAPIKey)
+	}
+}
+
+// Opus 5.6 and Sonnet 5.6 have Claude Code's per-turn effort and progress display, and Sonnet 5.6 is not Sonnet 5
+// (issue #2890; CLIProxyAPI claude_models_56_test.go).
+func TestClaude56ModelsHaveTheirOwnCapabilities(t *testing.T) {
+	for _, model := range []string{
+		"claude-opus-5-6", "claude-opus-5-6-20261221", "claude-opus-5-6[1m]", "anthropic/claude-opus-5-6",
+		"claude-sonnet-5-6", "claude-sonnet-5-6-20261221", "claude-sonnet-5-6[1m]", "anthropic/claude-sonnet-5-6",
+	} {
+		t.Run(model, func(t *testing.T) {
+			if isSonnet5Model(model) {
+				t.Error("isSonnet5Model() = true, want false")
+			}
+
+			if !modelUsesProgressDisplay(model) {
+				t.Error("modelUsesProgressDisplay() = false, want true")
+			}
+
+			if !modelHasPerTurnEffort(model) {
+				t.Error("modelHasPerTurnEffort() = false, want true")
+			}
+
+			if !modelHasPerTurnTiming(model) {
+				t.Error("modelHasPerTurnTiming() = false, want true")
+			}
+		})
+	}
+
+	for _, model := range []string{"claude-sonnet-5", "claude-sonnet-5-20260401", "claude-sonnet-5[1m]"} {
+		if !isSonnet5Model(model) {
+			t.Errorf("isSonnet5Model(%q) = false, want true", model)
+		}
+	}
+
+	if modelHasPerTurnEffort("claude-opus-5-60") {
+		t.Error("claude-opus-5-60 is not Opus 5.6")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -275,4 +276,228 @@ func slashedTableModel(t *testing.T, db *sql.DB, name, provider, upstream string
 		name, provider, upstream,
 		fmt.Sprintf("name: %s\ntargets: [{provider: %s, model: %s}]\n", name, provider, upstream))
 	require.NoError(t, err)
+}
+
+// Scenario (#2872): a combo named like a model the book prices is served by a paid target the book has no row for. The
+// request is unpriced: the alias's row is another model's price.
+func TestAComboIsNotPricedAtItsAliasWhenItsServedModelHasNoRow(t *testing.T) {
+	t.Parallel()
+
+	g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire,
+		"name: deepseek-v4.1-flash\ntargets: [{provider: opencode-go, model: muse-ember-1.1}]\n")
+
+	status, _, body := g.call(t, g.key, fmt.Sprintf(askCombo, "deepseek-v4.1-flash"))
+	require.Equal(t, http.StatusOK, status, body)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "muse-ember-1.1", u.UpstreamModel)
+	assert.Nil(t, u.CostMicros)
+	assert.Empty(t, u.PricedModel)
+
+	m, err := g.svc.GetModel(t.Context(), "deepseek-v4.1-flash")
+	require.NoError(t, err)
+	r, err := g.svc.Resolve(t.Context(), m)
+	require.NoError(t, err)
+	assert.Nil(t, r.Price, "the model's settings show no price either")
+}
+
+// Scenario (#2872): the owner deletes a combo while its paid target answers. The request is priced as the combo it
+// asked for: at the combo's own price, and at none when the target has no row, though the combo's name ends in -free.
+func TestAComboDeletedWhileItAnswersIsStillPricedAsACombo(t *testing.T) {
+	t.Parallel()
+
+	const target = "\ntargets: [{provider: opencode-go, model: muse-ember-1.1}]\n"
+
+	for _, c := range []struct {
+		name, price string
+		cost        *int64
+	}{
+		{"unpriced", "", nil},
+		// 1000 tokens in at $1 and 100 out at $10 per million.
+		{"its own price", "price: {input: 1, output: 10}\n", new(int64(2000))},
+	} {
+		for _, wire := range []struct{ name, path, body string }{
+			{"chat", "/v1/chat/completions", askCombo},
+			{"responses", "/v1/responses", `{"model":%q,"input":[{"role":"user","content":"hi"}],"stream":true}`},
+			{"messages", "/v1/messages",
+				`{"model":%q,"max_tokens":64,"messages":[{"role":"user","content":"hi"}],"stream":true}`},
+			{"in process", "", `{"model":%q,"messages":[{"role":"user","content":"hi"}]}`},
+		} {
+			t.Run(c.name+"/"+wire.name, func(t *testing.T) {
+				t.Parallel()
+
+				var g comboGateway
+
+				g = newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused),
+					func(w http.ResponseWriter, r *http.Request) {
+						assert.NoError(t, g.svc.DeleteModel(r.Context(), "muse-ember-1.1-free"))
+						answerOnItsWire(w, r)
+					}, "name: muse-ember-1.1-free"+target+c.price)
+
+				body := fmt.Sprintf(wire.body, "muse-ember-1.1-free")
+				if wire.path == "" {
+					keys, err := g.svc.ListKeys(t.Context())
+					require.NoError(t, err)
+					_, err = g.server.Complete(t.Context(), keys[0].ID, []byte(body))
+					require.NoError(t, err)
+				} else {
+					req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, wire.path, strings.NewReader(body))
+					req.Header.Set("Authorization", "Bearer "+g.key)
+					rec := httptest.NewRecorder()
+					g.mux.ServeHTTP(rec, req)
+					require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				}
+
+				u := g.lastUsage(t)
+				assert.Equal(t, "opencode-go", u.Provider)
+				assert.Equal(t, int64(1000), u.Tokens.Prompt)
+				assert.Equal(t, c.cost, u.CostMicros)
+			})
+		}
+	}
+}
+
+// Scenario (#2872): a new combo's name is the approved one (#2868), ^[a-zA-Z0-9_.-]+$, of at most the 100 characters
+// the API takes.
+func TestANewCombosNameMayStartWithADotADashOrAnUnderscore(t *testing.T) {
+	t.Parallel()
+
+	g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire)
+	targets := []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}}
+
+	for _, name := range []string{"_fast", ".fast", "-fast", "fast_1.2-x", strings.Repeat("a", 100)} {
+		m, err := g.svc.SetTargets(t.Context(), name, targets)
+		require.NoError(t, err, name)
+		assert.Equal(t, name, m.Name)
+	}
+
+	for _, name := range []string{"", ".", "..", "a/b", "a:b", "a b", "é", "a\n", strings.Repeat("a", 101)} {
+		_, err := g.svc.SetTargets(t.Context(), name, targets)
+		require.ErrorIs(t, err, modelgateway.ErrInvalid, "%q", name)
+	}
+}
+
+// Scenario (#2872): whatever name a new combo may have, the keys that name a model take it too: an owner's key limited
+// to it, a benchmark's, a chat's and a Dispatch's. Each calls the combo.
+func TestAComboIsUsableByEveryKeyWhateverItsNameStartsWith(t *testing.T) {
+	t.Parallel()
+
+	for i, name := range []string{"_fast", ".fast", "-fast"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire)
+			_, err := g.svc.SetTargets(ctx, name,
+				[]modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}})
+			require.NoError(t, err)
+
+			chat := fmt.Sprintf("cht_%d", i)
+			chatFor(t, g.db, chat, "")
+
+			for kind, add := range map[string]func() (string, error){
+				"owner": func() (string, error) {
+					_, secret, err := g.svc.AddKey(ctx, "laptop", []string{name}, nil)
+
+					return secret, err
+				},
+				"benchmark": func() (string, error) {
+					_, secret, err := g.svc.AddBenchmarkKey(ctx, "bench", []string{name}, nil)
+
+					return secret, err
+				},
+				"chat": func() (string, error) {
+					_, secret, err := g.svc.AddChatKey(ctx, chat, "", name)
+
+					return secret, err
+				},
+				"dispatch": func() (string, error) { return g.svc.AddDispatchKey(ctx, "dsp_1", name) },
+			} {
+				secret, err := add()
+				require.NoError(t, err, kind)
+
+				status, _, body := g.call(t, secret, fmt.Sprintf(askCombo, name))
+				assert.Equal(t, http.StatusOK, status, "%s: %s", kind, body)
+			}
+		})
+	}
+}
+
+// Scenario (#2872): a model's YAML names a value once, with an anchor in the part an edit replaces, and uses it in the
+// part the edit keeps. The edit is stored, and the kept part keeps its values and its anchor.
+func TestAnEditKeepsTheAnchorsTheRestOfTheYAMLUses(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire,
+		"targets: [{provider: opencode-go, model: &n minimax-m3.1-flash}]\nname: *n\n"+
+			"context_window: &w 1000\nmax_output: *w\n")
+
+	m, err := g.svc.SetTargets(ctx, "minimax-m3.1-flash",
+		[]modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}})
+	require.NoError(t, err)
+	assert.Equal(t, []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}}, m.Targets)
+	assert.Contains(t, m.Source, "name: &n minimax-m3.1-flash")
+	assert.Contains(t, m.Source, "context_window: &w 1000")
+	assert.Contains(t, m.Source, "max_output: *w")
+	assert.Equal(t, int64(1000), *m.Attributes.MaxOutput)
+
+	_, err = g.svc.ApplyModel(ctx, "efforts: [&l high]\nname: *l\n"+
+		"targets: [{provider: opencode-go, model: deepseek-v4.1-flash}]\n")
+	require.NoError(t, err)
+
+	window := int64(2000)
+	m, err = g.svc.SetAttributes(ctx, "high", modelgateway.Attributes{ContextWindow: &window})
+	require.NoError(t, err)
+	assert.Equal(t, window, *m.Attributes.ContextWindow)
+	assert.Contains(t, m.Source, "name: &l high")
+	assert.Empty(t, m.Attributes.Efforts)
+}
+
+// Scenario (#2872): two edits of one combo overlap, the second stored after the first read the YAML and before it
+// writes. Both are kept.
+func TestOverlappingEditsOfAComboAreBothKept(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	g := newComboGateway(t, plain(http.StatusTooManyRequests, freeRefused), answerOnItsWire, deepSeekCombo)
+
+	// overlapped is the service with another edit stored once, as the first edit checks its targets.
+	overlapped := func(edit func() error) *modelgateway.Service {
+		var once atomic.Bool
+
+		return modelgateway.New(g.db, g.clock, platform.NewID,
+			func(_ context.Context, name string) (modelgateway.ProviderInfo, error) {
+				if once.CompareAndSwap(false, true) {
+					if err := edit(); err != nil {
+						return modelgateway.ProviderInfo{}, err
+					}
+				}
+
+				return modelgateway.ProviderInfo{Name: name, Kind: "opencode_go",
+					Models: []string{"deepseek-v4.1-flash", "deepseek-v4.1-flash-free", "minimax-m3.1-flash"}}, nil
+			}, nil)
+	}
+	window, output := int64(9000), int64(800)
+	goOnly := []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "deepseek-v4.1-flash"}}
+
+	m, err := overlapped(func() error {
+		_, err := g.svc.SetAttributes(ctx, "deepseek-v4.1-flash", modelgateway.Attributes{ContextWindow: &window})
+
+		return err
+	}).SetTargets(ctx, "deepseek-v4.1-flash", goOnly)
+	require.NoError(t, err)
+	assert.Equal(t, goOnly, m.Targets)
+	require.NotNil(t, m.Attributes.ContextWindow, "the attributes set meanwhile are kept")
+	assert.Equal(t, window, *m.Attributes.ContextWindow)
+
+	other := []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: "minimax-m3.1-flash"}}
+	m, err = overlapped(func() error {
+		_, err := g.svc.SetTargets(ctx, "deepseek-v4.1-flash", other)
+
+		return err
+	}).SetAttributes(ctx, "deepseek-v4.1-flash", modelgateway.Attributes{MaxOutput: &output})
+	require.NoError(t, err)
+	assert.Equal(t, other, m.Targets, "the targets set meanwhile are kept")
+	assert.Equal(t, output, *m.Attributes.MaxOutput)
 }

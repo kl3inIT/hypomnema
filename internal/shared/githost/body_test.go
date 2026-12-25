@@ -178,3 +178,67 @@ func TestUpdateRequestBodyGitLab(t *testing.T) {
 	assert.Equal(t, BodySHA256("## Verification\nOK\n"), res.SHA256)
 	assert.Equal(t, updatedAt, res.UpdatedAt)
 }
+
+// Scenario (issue #2848): two forks have an open merge request from a branch of the same name. The one of the Task's
+// own fork is updated, found by its source project, and never the other's.
+func TestUpdateRequestBodyGitLabFork(t *testing.T) {
+	t.Parallel()
+
+	stored := map[string]string{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const requests = "/api/v4/projects/team%2Fapi/merge_requests"
+
+		switch path := r.URL.EscapedPath(); {
+		case r.Method == http.MethodGet && path == "/api/v4/projects/me%2Fapi":
+			_, _ = io.WriteString(w, `{"id":77}`)
+		case r.Method == http.MethodGet && path == requests:
+			assert.Equal(t, "fix", r.URL.Query().Get("source_branch"))
+
+			if r.URL.Query().Get("source_project_id") == "77" {
+				_, _ = io.WriteString(w, `[{"iid":23,"source_project_id":77}]`)
+			} else {
+				_, _ = io.WriteString(w, `[{"iid":19,"source_project_id":55}]`)
+			}
+		case r.Method == http.MethodPut:
+			var in struct {
+				Description string `json:"description"`
+			}
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
+			stored[path] = in.Description
+			_, _ = io.WriteString(w, `{}`)
+		case r.Method == http.MethodGet && stored[path] != "":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"description": stored[path]}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	res, err := UpdateRequestBody(t.Context(), httptestClient(t, srv), GitLab,
+		Repo{Host: "gitlab.example", Path: "team/api"}, "me/api", "fix", "new body", "gl-tok")
+	require.NoError(t, err)
+	assert.Equal(t, "https://gitlab.example/team/api/-/merge_requests/23", res.URL)
+	assert.Equal(t, map[string]string{"/api/v4/projects/team%2Fapi/merge_requests/23": "new body"}, stored)
+}
+
+// Scenario (issue #2848): a GitLab that answers a merge request of another source project than the one asked for, as one
+// that does not know the filter would, gets no update.
+func TestUpdateRequestBodyGitLabForkRefusesAnotherProjectsRequest(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method, "nothing is written")
+
+		if r.URL.EscapedPath() == "/api/v4/projects/me%2Fapi" {
+			_, _ = io.WriteString(w, `{"id":77}`)
+		} else {
+			_, _ = io.WriteString(w, `[{"iid":19,"source_project_id":55}]`)
+		}
+	}))
+	defer srv.Close()
+
+	_, err := UpdateRequestBody(t.Context(), httptestClient(t, srv), GitLab,
+		Repo{Host: "gitlab.example", Path: "team/api"}, "me/api", "fix", "new body", "gl-tok")
+	require.ErrorIs(t, err, ErrNoRequest)
+}

@@ -135,7 +135,7 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 			return err
 		}
 
-		return s.applyReviewPlan(ctx, q, now, f, head, st.Base, &plan)
+		return s.applyReviewPlan(ctx, q, now, f, head, st, &plan)
 	})
 	if err != nil {
 		return plan.outcome, fmt.Errorf("starting the review of %s at %s: %w", f.URL, short(head), err)
@@ -185,7 +185,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 			return plan, nil
 		}
 
-		reviewable, err := q.BranchHasReviewableWork(ctx, pushBranchOf(plan.author))
+		reviewable, err := branchHasReviewableWork(ctx, q, pushBranchOf(plan.author))
 		if err != nil || !reviewable {
 			return plan, err
 		}
@@ -215,6 +215,14 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
 	if err != nil {
 		return plan, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+	}
+
+	// An automatic review from before a worker took the merge request is being stopped: the worker's waits for it
+	// (issue #2930).
+	if live, err := liveOutsideReviews(ctx, q); err != nil || live.of(f.URL) {
+		plan.outcome = reviewWaiting
+
+		return plan, err
 	}
 
 	if plan.verdicts, err = q.ListReviewVerdicts(ctx, f.URL); err != nil {
@@ -456,12 +464,12 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 // applyReviewPlan records the head the read saw, cancels the reviews plan supersedes and creates the one it plans; a
 // creation refused is told to the coordinator once for that head.
 func (s *Service) applyReviewPlan(
-	ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head, base string,
+	ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string, st githost.RequestState,
 	plan *reviewPlanned,
 ) error {
 	if plan.observe {
 		if err := q.ObserveReviewHead(ctx, store.ObserveReviewHeadParams{
-			PullRequest: f.URL, Head: head, ObservedAt: f.readAt,
+			PullRequest: f.URL, Head: head, ObservedAt: f.readAt, BodySha256: nullString(st.BodySHA256),
 		}); err != nil {
 			return fmt.Errorf("recording the head of %s read at %d: %w", f.URL, f.readAt, err)
 		}
@@ -494,7 +502,7 @@ func (s *Service) applyReviewPlan(
 		return err
 	}
 
-	nt.reviewBase = base
+	nt.reviewBase = st.Base
 	_, err = s.insertTasks(ctx, q, now, plan.author.RunID, []NewTask{nt})
 
 	switch {

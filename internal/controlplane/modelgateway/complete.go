@@ -57,7 +57,7 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 		return nil, err
 	}
 
-	record := Usage{KeyID: keyID, Model: model.Name, Effort: requestEffort(body), Kind: RequestInternal}
+	record := Usage{KeyID: keyID, Model: model.Name, serving: &model, Effort: requestEffort(body), Kind: RequestInternal}
 	ctx = withCaller(context.WithValue(ctx, servedKey{}, &served{}))
 
 	call := chatCall{req: req, keyID: keyID, model: model.Name, optionalSchema: optionalSchema}

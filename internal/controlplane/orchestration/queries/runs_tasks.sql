@@ -206,15 +206,17 @@ SELECT * FROM task_follow_ups WHERE id = @id;
 -- name: SucceededTasksOfOpenRuns :many
 -- The Tasks whose pull request the control plane may follow after they succeeded (issue #1053). From the open Runs to
 -- their succeeded Tasks by tasks_run_status; CROSS JOIN keeps that order, where SQLite read all of tasks (issue #1619).
-SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+-- Only the columns followedRequestsOf uses: spec and result are most of a row (issue #2921).
+SELECT t.id, t.run_id, t.profile, t.push_branch FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position;
 
 -- name: ReviewerTasksOfOpenRuns :many
 -- The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
--- #1801).
+-- #1801). An automatic review of a GitLab merge request no worker made (issue #2930) counts only until it ends.
 SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+  AND (r.created_by <> 'gitlab' OR t.status NOT IN ('succeeded', 'failed', 'canceled'))
 ORDER BY t.created_at, t.id;
 
 -- name: TasksPushingToOfOpenRuns :many

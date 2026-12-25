@@ -319,14 +319,14 @@ func botUndoProblem(ctx context.Context, q *store.Queries, r store.SetupChange) 
 
 	// Used: it answered in a chat since, other than the one the change was made in, where the Bot coordinator
 	// goes on in the same turn (OpenMausBot: a created bot whose thread a person wrote in).
-	used, err := q.CountRepliesOfBotSince(ctx, store.CountRepliesOfBotSinceParams{
+	used, err := q.BotRepliedSince(ctx, store.BotRepliedSinceParams{
 		Bot: r.Name, Since: r.CreatedAt, ChatID: r.ChatID,
 	})
 	if err != nil {
 		return fmt.Errorf("reading the use of bot %s: %w", r.Name, err)
 	}
 
-	if used > 0 {
+	if used != 0 {
 		return fmt.Errorf("%w: bot %s %s", ErrConflict, r.Name, undoStale)
 	}
 
