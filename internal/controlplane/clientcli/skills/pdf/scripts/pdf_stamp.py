@@ -125,8 +125,9 @@ def main() -> int:
             writer.add_page(page)
         else:
             # pypdf rewrites a page's content stream in place, and pages may
-            # share one: the stamped page gets a copy of its own.
-            stamped = writer.add_page(page, excluded_keys=["/Contents"])
+            # share one: the stamped page gets a copy of its own. The 1 keeps
+            # the exclusion to the page: a note's text is a /Contents too.
+            stamped = writer.add_page(page, excluded_keys=[1, "/Contents"])
             content = page.get_contents()
             if content is not None:
                 stamped.replace_contents(content)
