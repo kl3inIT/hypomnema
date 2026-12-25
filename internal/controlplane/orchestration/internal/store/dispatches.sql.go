@@ -2473,6 +2473,19 @@ func (q *Queries) StopWaiting(ctx context.Context, arg StopWaitingParams) error 
 	return err
 }
 
+const taskHasStartedDispatch = `-- name: TaskHasStartedDispatch :one
+SELECT EXISTS (SELECT 1 FROM dispatches WHERE task_id = ?1 AND started_at IS NOT NULL)
+`
+
+// Whether any Dispatch of the Task began: a Task with earlier work is not fresh even when its latest Conversation
+// never started (issue #2891).
+func (q *Queries) TaskHasStartedDispatch(ctx context.Context, taskID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskHasStartedDispatch, taskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const transcriptsOfTask = `-- name: TranscriptsOfTask :many
 SELECT d.id, d.status, d.model, d.handoff, d.created_at,
     CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = d.id AND i.kind <> 'reasoning') AS INTEGER) AS items

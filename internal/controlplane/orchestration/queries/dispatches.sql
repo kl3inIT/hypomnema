@@ -8,6 +8,11 @@ SELECT * FROM conversations WHERE id = @id;
 -- name: LatestConversationOfTask :one
 SELECT * FROM conversations WHERE task_id = @task_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
+-- name: TaskHasStartedDispatch :one
+-- Whether any Dispatch of the Task began: a Task with earlier work is not fresh even when its latest Conversation
+-- never started (issue #2891).
+SELECT EXISTS (SELECT 1 FROM dispatches WHERE task_id = @task_id AND started_at IS NOT NULL);
+
 -- name: ListChatWorktrees :many
 -- The worktree of each Task of a chat's Runs that has had one: its newest Conversation's, with its node's name.
 SELECT t.id AS task_id, t.run_id, t.profile, t.spec, t.status, c.node_id, c.worktree, n.name AS node_name
