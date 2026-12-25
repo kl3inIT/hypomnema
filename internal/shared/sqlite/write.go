@@ -96,7 +96,7 @@ func (t *WriteTx) end() {
 const module = "github.com/kl3inIT/hypomnema/internal/"
 
 // writeHelpers are the names of the functions that only run another's transaction.
-var writeHelpers = []string{"write", "writeTx", "Write", "WriteTx"}
+var writeHelpers = []string{"write", "writeTx", "Write", "WriteTx", "writeWithVPA"}
 
 // operationName is the function that asked for the transaction: the nearest caller that is neither this file's
 // nor a write helper. It is a name from the code, never from data.

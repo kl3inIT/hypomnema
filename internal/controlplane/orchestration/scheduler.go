@@ -50,17 +50,7 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 		return out, nil
 	}
 
-	samples, err := readVPASamples(ctx, s.read(), at)
-	if err != nil {
-		return Scheduled{}, fmt.Errorf("scheduling: %w", err)
-	}
-
-	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		p, err := loadPlacement(ctx, q, now, samples)
-		if err != nil {
-			return err
-		}
-
+	err = s.writeWithVPA(ctx, func(q *store.Queries, now int64, p *placement) error {
 		ready, err := q.ListSchedulableTasks(ctx, now)
 		if err != nil {
 			return fmt.Errorf("listing ready tasks: %w", err)
