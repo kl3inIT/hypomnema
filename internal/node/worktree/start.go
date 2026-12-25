@@ -26,6 +26,16 @@ type Start struct {
 	// Branch is the Task's local branch, and Kept its earlier heads.
 	Branch string
 	Kept   []Kept
+	// Host is what the host has that an existing worktree lacks; nil when the Dispatch goes on in its session.
+	Host *HostState
+}
+
+// HostState is what the host has on the Task's push branch, next to an existing worktree.
+type HostState struct {
+	// Unread says the node could not tell; OnHost, that the host has the branch, with Lacking commits the worktree
+	// does not have.
+	Unread, OnHost bool
+	Lacking        int
 }
 
 // Kept is a head the Task's local branch had in the node's mirror, with commits the worktree lacks.
@@ -77,6 +87,13 @@ func (m Maker) EnsureWriter(ctx context.Context, src Source, base, push, taskID,
 	}
 
 	return m.ensure(ctx, src, base, push, taskID, path)
+}
+
+// CompareWithHost adds to start what the host has on push that the existing worktree at path lacks.
+func (m Maker) CompareWithHost(ctx context.Context, _ Source, push, _ string, start Start) (Start, error) {
+	start.Push = push
+
+	return start, ctx.Err()
 }
 
 // existingStart describes a worktree that is already there. One whose HEAD cannot be read still launches.

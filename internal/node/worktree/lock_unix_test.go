@@ -40,6 +40,7 @@ func mirrorProcessFixture(t *testing.T) (Maker, Source, *os.Root) {
 	fake := []byte(`#!/bin/sh
 command=$3
 if [ "$1" = -c ]; then command=$5; fi
+if [ -n "$MIRROR_TEST_HANG" ] && [ "$command" = "$MIRROR_TEST_HANG" ]; then exec sleep 10; fi
 if [ "$MIRROR_TEST_ACTION" = clone-silent ] && ([ "$1" = clone ] || [ "$3" = clone ]); then
     sleep 1
     exec "$MIRROR_TEST_REAL_GIT" "$@"
@@ -159,6 +160,72 @@ func TestHungFetchStopsItsChildrenAndReleasesMirror(t *testing.T) {
 			healthy.Env = nil
 			maker.GitTimeout = 0
 			require.NoError(t, maker.Ensure(guard, healthy, "main", "next", filepath.Join(root.Name(), "wt", "next")))
+		})
+	}
+}
+
+// Scenario (issue #2955): the fetch for a new session in an existing worktree hangs. It ends by the node's Git timeout,
+// the launch goes on, and the mirror is free for the next Task.
+func TestAHungFetchForAnExistingWorktreeEndsAndTheLaunchGoesOn(t *testing.T) {
+	maker, src, root := mirrorProcessFixture(t)
+	path := filepath.Join(root.Name(), "wt", "seed")
+	maker.GitTimeout, maker.GitGrace = time.Second, 150*time.Millisecond
+	hung := src
+	hung.Env = []string{"MIRROR_TEST_ACTION=timeout"}
+
+	began := time.Now()
+	start, err := maker.EnsureWriter(t.Context(), hung, "main", "hyp/seed", "seed", path)
+	require.NoError(t, err)
+	start, err = maker.CompareWithHost(t.Context(), hung, "hyp/seed", path, start)
+	require.NoError(t, err)
+	assert.Less(t, time.Since(began), 5*time.Second)
+	assert.Contains(t, start.String(), "The node could not read `hyp/seed` from the host")
+
+	maker.GitTimeout = 0
+	guard, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	require.NoError(t, maker.Ensure(guard, src, "main", "next", filepath.Join(root.Name(), "wt", "next")))
+
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = maker.CompareWithHost(stopped, src, "hyp/seed", path, start)
+	require.ErrorIs(t, err, context.Canceled, "a launch that was stopped does not go on")
+}
+
+// Scenario (issue #2955): a read of the mirror's refs hangs. It ends by the node's Git timeout like the commands that
+// change the mirror: a new worktree's launch fails and frees the mirror, an existing one's goes on.
+func TestAHungRefReadEndsByTheGitTimeout(t *testing.T) {
+	for _, command := range []string{"rev-parse", "for-each-ref", "rev-list"} {
+		t.Run(command, func(t *testing.T) {
+			maker, src, root := mirrorProcessFixture(t)
+			mirror := maker.mirrorPath(src.Repo)
+			main := run(t, mirror, "rev-parse", "refs/remotes/origin/main")
+			ahead := run(t, mirror, "commit-tree", main+"^{tree}", "-p", main, "-m", "local")
+			run(t, mirror, "update-ref", "refs/heads/hyp/next", ahead)
+			run(t, src.URL, "branch", "hyp/seed")
+			seed, next := filepath.Join(root.Name(), "wt", "seed"), filepath.Join(root.Name(), "wt", "next")
+			bounded := maker
+			bounded.GitTimeout, bounded.GitGrace = time.Second, 150*time.Millisecond
+
+			t.Setenv("MIRROR_TEST_HANG", command)
+			began := time.Now()
+			_, err := bounded.EnsureWriter(t.Context(), src, "main", "hyp/next", "next", next)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Less(t, time.Since(began), 5*time.Second)
+
+			if command != "for-each-ref" {
+				began = time.Now()
+				start, err := bounded.EnsureWriter(t.Context(), src, "main", "hyp/seed", "seed", seed)
+				require.NoError(t, err)
+				start, err = bounded.CompareWithHost(t.Context(), src, "hyp/seed", seed, start)
+				require.NoError(t, err)
+				assert.Less(t, time.Since(began), 5*time.Second)
+				assert.Contains(t, start.String(), "The node could not read `hyp/seed` from the host")
+			}
+
+			t.Setenv("MIRROR_TEST_HANG", "")
+			_, err = maker.EnsureWriter(t.Context(), src, "main", "hyp/next", "next", next)
+			require.NoError(t, err)
 		})
 	}
 }
