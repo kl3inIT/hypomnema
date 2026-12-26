@@ -13,9 +13,10 @@ permissions:
   actions: read
 
 env:
-  # A git HTTP transfer under 1 B/s for 30 s stops, so actions/checkout retries its fetch (3 attempts) instead of
-  # waiting for the job's limit (issue #2982). Git reads both variables for every HTTP fetch in the job.
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  # A git HTTP transfer under 1 MB/s for 30 s stops, so actions/checkout retries its fetch (3 attempts) instead of
+  # waiting for the job's limit (issue #2982). The depth-1 pack is about 200 MiB and healthy runners get it in
+  # seconds; a lower limit let a fetch run for 10 minutes. Git reads both variables for every HTTP fetch in the job.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000000"
   GIT_HTTP_LOW_SPEED_TIME: "30"
 
 concurrency:
