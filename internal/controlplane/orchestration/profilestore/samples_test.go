@@ -64,6 +64,7 @@ func TestTheReviewerSampleBlocksOnlyOnBugsSupportedUseReaches(t *testing.T) {
 		"hold its body's Verification section against the diff":                                                            "OpenClaw .github/pull_request_template.md:54-62",
 		"`evidence missing: <what>` when a bug fix shows neither":                                                          "pstack skills/poteto-mode/playbooks/bug-fix.md:10-15",
 		"is a reminder and never a finding, also where a repository rule asks for it":                                      "omp packages/coding-agent/src/prompts/agents/reviewer.md:129",
+		"when the change breaks a repository rule about the work itself":                                                   "inference, from the live eval of issue #2976",
 		"never by its title, body or branch":                                                                               "dependabot/fetch-metadata src/dependabot/verified_commits.ts:27-51",
 		"typecheck-only, which never backs `correct` for a change of behavior":                                             "t3code CONTRIBUTING.md:89, omp CONTRIBUTING.md:74",
 	} {
