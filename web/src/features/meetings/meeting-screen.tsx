@@ -58,7 +58,7 @@ import { SpeakerBadge } from "./speaker-badge"
 import { SpeakerPicker } from "./speaker-picker"
 import { Suggestions } from "./suggestions"
 import { WordFix } from "./word-fix"
-import { useMeetingAnswers } from "./use-meeting-answers"
+import { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 import {
   recordingUrl,
   useMarkDone,
@@ -610,11 +610,10 @@ function Live({ detail }: { detail: MeetingDetail }) {
   const recorder = active?.meetingId === detail.meeting.id ? active.recorder : undefined
   const previews = useRecorderValue(recorder, (s) => s.previews)
   const feed = useMeetingAnswers(detail.meeting.id)
+  const prepNote = usePrepNote(detail.meeting.id, detail.prep_note ?? "")
   const phone = useIsMobile()
   const transcript = <LiveTranscript detail={detail} previews={previews} />
-  const suggestions = (
-    <Suggestions meetingId={detail.meeting.id} prepNote={detail.prep_note ?? ""} feed={feed} />
-  )
+  const suggestions = <Suggestions meetingId={detail.meeting.id} prepNote={prepNote} feed={feed} />
 
   return (
     <>
@@ -634,10 +633,7 @@ function Live({ detail }: { detail: MeetingDetail }) {
             <TabsTrigger value="suggestions">Suggestions</TabsTrigger>
           </TabsList>
           <TabsContent value="transcript">{transcript}</TabsContent>
-          {/* Kept while hidden: the prep note may hold words not saved yet. */}
-          <TabsContent value="suggestions" keepMounted>
-            {suggestions}
-          </TabsContent>
+          <TabsContent value="suggestions">{suggestions}</TabsContent>
         </Tabs>
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">

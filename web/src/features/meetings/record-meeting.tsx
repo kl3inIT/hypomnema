@@ -49,7 +49,7 @@ import { everyCall } from "@/lib/query-keys"
 
 import { captureSupport, openMeetingSources, sourceError } from "./meeting-capture"
 import { startRecording } from "./meeting-session"
-import { languages, listOf, maxPrepNote, translationLanguage } from "./meetings-state"
+import { languages, listOf, prepNoteSchema, translationLanguage } from "./meetings-state"
 
 // RecordMeeting is the "Record" button beside "Upload recording" and its dialog (issue #820), after MemoryOS's
 // new-meeting-dialog.tsx: how the meeting is held, online (the microphone and a shared tab) or in person (the
@@ -62,7 +62,7 @@ const schema = z.object({
   kind: z.enum(["online", "in_person"]),
   language: z.string(),
   translate: z.boolean(),
-  prepNote: z.string().max(maxPrepNote, `At most ${maxPrepNote.toLocaleString("en")} characters.`),
+  prepNote: prepNoteSchema,
   title: z.string().max(200, "At most 200 characters."),
   people: z.string(),
 })

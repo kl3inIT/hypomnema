@@ -9,10 +9,12 @@ import {
 } from "@/api/generated/@tanstack/react-query.gen"
 import { streamMeetingAnswers } from "@/api/generated/sdk.gen"
 import type { MeetingAnswer, MeetingDetail } from "@/api/generated/types.gen"
+import { toast } from "@/components/ui/toast"
 import { checkSession } from "@/features/auth/session"
 import { createReconnectBackoff, isAuthFailure, waitForReconnect } from "@/lib/reconnect-backoff"
 
 import { putAnswer } from "./meetings-state"
+import { useSavedText } from "./use-saved-text"
 
 // useMeetingAnswers follows what the owner asked in a meeting being recorded (issue #3006) from GET
 // /meetings/{id}/answers/stream, the way useChatStream follows a chat: each frame is an answer with its whole text so
@@ -79,11 +81,11 @@ export function useMeetingAnswers(id: string) {
   return { answers, ready, ask }
 }
 
-// useSetPrepNote keeps a meeting's prep note.
-export function useSetPrepNote(id: string) {
+// usePrepNote is the form of a meeting's prep note, held by the page so that a tab or a change of width that takes the
+// field away loses nothing typed.
+export function usePrepNote(id: string, note: string) {
   const queryClient = useQueryClient()
-
-  return useMutation({
+  const set = useMutation({
     ...setMeetingPrepNoteMutation(),
     onSuccess: (kept) =>
       queryClient.setQueryData<MeetingDetail>(
@@ -91,4 +93,12 @@ export function useSetPrepNote(id: string) {
         (d) => (d ? { ...d, prep_note: kept.prep_note || undefined } : d),
       ),
   })
+  const form = useSavedText(note, async (text) => {
+    const kept = await set.mutateAsync({ path: { meeting_id: id }, body: { prep_note: text } })
+    toast.add({ title: "Prep note saved", type: "success" })
+
+    return kept.prep_note
+  })
+
+  return { form, error: set.error }
 }

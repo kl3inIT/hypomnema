@@ -1,4 +1,3 @@
-import { useForm } from "@tanstack/react-form"
 import { Link } from "@tanstack/react-router"
 import { BookA, ChevronRight, Sparkles, UserRound } from "lucide-react"
 
@@ -16,8 +15,9 @@ import { pickGroups } from "@/features/models/gateway-keys-state"
 import { useGatewayModels, useProviders } from "@/features/models/use-models"
 
 import { MeetingWordsField } from "./meeting-words-field"
-import { maxUserName } from "./meetings-state"
+import { cutUserName } from "./meetings-state"
 import { useMeetingSettings, useSetMeetingSettings } from "./use-meetings"
+import { useSavedText } from "./use-saved-text"
 
 // MeetingSettingsScreen is the meetings' own settings (issue #1121), opened from the gear on the Meetings page: the
 // dictionary, the model that writes the notes and the owner's name (issue #3006), what is set up once for every meeting, kept out of the Settings
@@ -153,13 +153,11 @@ function YourNameSection() {
 
 function YourName({ name }: { name: string }) {
   const set = useSetMeetingSettings()
-  const form = useForm({
-    defaultValues: { name },
-    onSubmit: async ({ value, formApi }) => {
-      const kept = await set.mutateAsync({ body: { user_name: value.name } })
-      formApi.reset({ name: kept.user_name })
-      toast.add({ title: "Your name saved", type: "success" })
-    },
+  const form = useSavedText(name, async (text) => {
+    const kept = await set.mutateAsync({ body: { user_name: text } })
+    toast.add({ title: "Your name saved", type: "success" })
+
+    return kept.user_name
   })
 
   return (
@@ -172,14 +170,13 @@ function YourName({ name }: { name: string }) {
       }}
     >
       <div className="flex gap-2">
-        <form.Field name="name">
+        <form.Field name="text">
           {(field) => (
             <Input
               aria-label="Your name"
               autoComplete="off"
-              maxLength={maxUserName}
               value={field.state.value}
-              onChange={(e) => field.handleChange(e.target.value)}
+              onChange={(e) => field.handleChange(cutUserName(e.target.value))}
             />
           )}
         </form.Field>

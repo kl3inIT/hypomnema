@@ -1,8 +1,6 @@
-import { useForm } from "@tanstack/react-form"
 import { Check, CircleAlert, Copy, WandSparkles } from "lucide-react"
 import { useEffect, useState } from "react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
-import { z } from "zod"
 
 import type { MeetingAnswer } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
@@ -13,12 +11,11 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { toast } from "@/components/ui/toast"
 import { copyText } from "@/features/browser/copy-text"
 import Markdown from "@/features/chat/markdown"
 
-import { maxPrepNote } from "./meetings-state"
-import { useSetPrepNote, type useMeetingAnswers } from "./use-meeting-answers"
+import { prepNoteSchema } from "./meetings-state"
+import type { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 
 // The suggestions beside a meeting being recorded (issue #3006), following Project Raven's overlay
 // (https://github.com/Laxcorp-Research/project-raven, src/renderer/src/components/overlay/OverlayWindow.tsx at
@@ -35,7 +32,7 @@ export function Suggestions({
   feed,
 }: {
   meetingId: string
-  prepNote: string
+  prepNote: ReturnType<typeof usePrepNote>
   feed: ReturnType<typeof useMeetingAnswers>
 }) {
   const { answers, ready, ask } = feed
@@ -77,7 +74,7 @@ export function Suggestions({
           </Button>
         </div>
       </section>
-      <PrepNote meetingId={meetingId} note={prepNote} />
+      <PrepNote {...prepNote} />
     </div>
   )
 }
@@ -149,26 +146,8 @@ function CopyAnswer({ text }: { text: string }) {
   )
 }
 
-const schema = z.object({
-  note: z.string().max(maxPrepNote, `At most ${maxPrepNote.toLocaleString("en")} characters.`),
-})
-
 // PrepNote is the owner's brief, which the next suggestion follows (Raven's mode text).
-function PrepNote({ meetingId, note }: { meetingId: string; note: string }) {
-  const save = useSetPrepNote(meetingId)
-  const form = useForm({
-    defaultValues: { note },
-    validators: { onSubmit: schema },
-    onSubmit: async ({ value, formApi }) => {
-      const kept = await save.mutateAsync({
-        path: { meeting_id: meetingId },
-        body: { prep_note: value.note },
-      })
-      formApi.reset({ note: kept.prep_note })
-      toast.add({ title: "Prep note saved", type: "success" })
-    },
-  })
-
+function PrepNote({ form, error }: ReturnType<typeof usePrepNote>) {
   return (
     <div className="rounded-xl border bg-card p-3">
       <form
@@ -180,7 +159,7 @@ function PrepNote({ meetingId, note }: { meetingId: string; note: string }) {
           void form.handleSubmit().catch(() => undefined)
         }}
       >
-        <form.Field name="note">
+        <form.Field name="text" validators={{ onSubmit: prepNoteSchema }}>
           {(field) => (
             <Field data-invalid={!field.state.meta.isValid || undefined}>
               <FieldLabel htmlFor="prep-note">Prep note</FieldLabel>
@@ -199,7 +178,7 @@ function PrepNote({ meetingId, note }: { meetingId: string; note: string }) {
             </Field>
           )}
         </form.Field>
-        <ErrorAlert error={save.error} />
+        <ErrorAlert error={error} />
         <form.Subscribe selector={(s) => [s.isSubmitting, s.isDefaultValue] as const}>
           {([submitting, same]) => (
             <div className="flex justify-end">

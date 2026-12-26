@@ -9,6 +9,7 @@ import {
   clock,
   listOf,
   ownWords,
+  prepNoteSchema,
   putAnswer,
   sameName,
   stageOf,
@@ -139,4 +140,12 @@ describe("putAnswer", () => {
       ["b", ""],
     ])
   })
+})
+
+// The server counts code points: a rare Han character is one, though two units of a JavaScript string.
+it("takes a prep note of 10,000 characters as the server counts them", () => {
+  expect(prepNoteSchema.safeParse(` ${"𠮷".repeat(10_000)}\n`).success).toBe(true)
+  expect(prepNoteSchema.safeParse("𠮷".repeat(10_001)).error?.issues[0]?.message).toBe(
+    "At most 10,000 characters.",
+  )
 })

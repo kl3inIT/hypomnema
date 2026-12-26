@@ -1,3 +1,5 @@
+import { z } from "zod"
+
 import type {
   MeetingAnswer,
   Meeting,
@@ -307,15 +309,28 @@ export function addWords(own: string[], typed: string) {
 // maxRecording is the largest recording the server takes: 128 MB.
 export const maxRecording = 128 * 1024 * 1024
 
-// maxPrepNote is the longest prep note the server keeps, in characters.
-export const maxPrepNote = 10_000
+// maxPrepNote is the longest prep note the server keeps, in characters as it counts them (Unicode code points).
+const maxPrepNote = 10_000
 
-// maxUserName is how long the owner's name may be, as the server cuts it.
-export const maxUserName = 50
+export const prepNoteSchema = z
+  .string()
+  .refine(
+    (note) => [...note.trim()].length <= maxPrepNote,
+    `At most ${maxPrepNote.toLocaleString("en")} characters.`,
+  )
 
-// putAnswer keeps an answer the stream told, in place of what it told of it before.
+// cutUserName cuts the owner's name where the server does, at 50 characters (Unicode code points, which an input's
+// maxLength does not count).
+export function cutUserName(name: string) {
+  return [...name].slice(0, 50).join("")
+}
+
+// putAnswer keeps an answer the stream or a press told, in place of what was told of it before, in the server's order: as
+// they were asked.
 export function putAnswer(all: MeetingAnswer[], answer: MeetingAnswer): MeetingAnswer[] {
-  return all.some((a) => a.id === answer.id)
+  const next = all.some((a) => a.id === answer.id)
     ? all.map((a) => (a.id === answer.id ? answer : a))
     : [...all, answer]
+
+  return next.toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
 }
