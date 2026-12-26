@@ -32,6 +32,8 @@ type translatedLine struct {
 	text, told string
 	// awaits: words of it were heard whose translation has not begun.
 	awaits bool
+	// met: this stream has said it, or heard it again, so the two below are settled.
+	met bool
 	// again: its translation comes a second time, in place of text; partly: only of its end, so it is dropped.
 	again, partly bool
 }
@@ -64,7 +66,7 @@ func (t *translations) said(speaker string, start time.Duration, status string) 
 	t.replayed = -1
 
 	if !t.open {
-		t.add(translatedLine{speaker: speaker, start: start})
+		t.add(translatedLine{speaker: speaker, start: start, met: true})
 		t.open = true
 	}
 
@@ -91,20 +93,29 @@ func (t *translations) heardAgain(speaker string, start, end, began time.Duratio
 		}
 	}
 
+	if r := t.replayed; at < 0 && r >= 0 && t.lines[r].n == 0 && t.lines[r].speaker == speaker {
+		// They go on from such words, whose one translation is of them all.
+		at = r
+	}
+
 	if at < 0 {
 		// Of a line this stream did not give: its translation is no other line's.
 		if t.open {
 			return
 		}
 
-		t.add(translatedLine{start: start, end: end, partly: true})
+		t.add(translatedLine{start: start, end: end, met: true, partly: true})
 		at = len(t.lines) - 1
 	}
 
 	l := &t.lines[at]
-	if !l.awaits {
+	if !l.met {
+		l.met = true
 		l.again = l.start >= began
-		l.partly = !l.again && (l.n == 0 || l.text != "")
+		l.partly = !l.again && l.text != ""
+	}
+
+	if !l.awaits {
 		l.awaits = true
 		l.speaker = speaker
 	}
@@ -129,7 +140,7 @@ func (t *translations) drop() {
 // close gives the line being built its number, and returns its translation so far.
 func (t *translations) close(speaker string, start, end time.Duration) string {
 	if !t.open {
-		t.add(translatedLine{speaker: speaker, start: start})
+		t.add(translatedLine{speaker: speaker, start: start, met: true})
 	}
 
 	t.open = false
@@ -204,7 +215,8 @@ func (t *translations) broken() {
 	t.run, t.replayed = -1, -1
 
 	for i := range t.lines {
-		t.lines[i].awaits, t.lines[i].again, t.lines[i].partly = false, false, false
+		l := &t.lines[i]
+		l.awaits, l.met, l.again, l.partly = false, false, false, false
 	}
 }
 

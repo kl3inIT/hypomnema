@@ -139,6 +139,8 @@ func (r sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []by
 		return false
 	}
 
+	l.answered()
+
 	var (
 		pending        strings.Builder
 		pendingSpeaker string

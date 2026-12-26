@@ -145,9 +145,11 @@ type Live struct {
 	// replay is the retained audio a new stream is sent again before the queue; replayBytes its bytes.
 	replay      []liveFrame
 	replayBytes int
-	// retained is the last liveReplay of audio sent, replayed into a new stream.
+	// retained is the last liveReplay of audio sent, replayed into a new stream; all of it, up to LiveMaxBehind, while
+	// unanswered: the provider may still refuse the translation, having heard nothing.
 	retained      []liveFrame
 	retainedBytes int
+	unanswered    bool
 	sent          int64
 	// usage is the audio each provider's model was sent, in the order they heard it; heardBy is the stream's own.
 	usage    []liveHeard
@@ -367,7 +369,7 @@ func (l *Live) dial(ctx context.Context, first string) (opened, error) {
 func (l *Live) use(s opened) {
 	l.conn, l.proto, l.route = s.conn, s.proto, s.route
 	l.provider, l.model = s.provider, s.model
-	l.reading = nil
+	l.reading, l.unanswered = nil, s.translates
 
 	if s.translates {
 		l.reading = make(chan struct{})
@@ -808,12 +810,27 @@ func (l *Live) reconnect(base context.Context, gen int) {
 	go l.read(base, stream.conn, stream.proto, gen, l.reading)
 }
 
-// retain keeps a frame sent among the last liveReplay of audio. The caller holds l.mu.
+// retain keeps a frame sent among the audio a new stream is replayed. The caller holds l.mu.
 func (l *Live) retain(f liveFrame) {
 	l.retained = append(l.retained, f)
 	l.retainedBytes += len(f.pcm)
+	l.trim()
+}
 
-	for len(l.retained) > 1 && l.retainedBytes-len(l.retained[0].pcm) >= int(durationToBytes(liveReplay)) {
+// answered says the provider took the stream as it was asked. The caller holds l.mu.
+func (l *Live) answered() {
+	l.unanswered = false
+	l.trim()
+}
+
+// trim drops the retained audio a new stream is not replayed. The caller holds l.mu.
+func (l *Live) trim() {
+	keep := liveReplay
+	if l.unanswered {
+		keep = LiveMaxBehind
+	}
+
+	for len(l.retained) > 1 && l.retainedBytes-len(l.retained[0].pcm) >= int(durationToBytes(keep)) {
 		l.retainedBytes -= len(l.retained[0].pcm)
 		l.retained = l.retained[1:]
 	}

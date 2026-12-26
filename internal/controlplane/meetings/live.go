@@ -230,7 +230,8 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 	// The track outlives the request that opened it only as long as its socket; what it keeps is not cut short.
 	kept := context.WithoutCancel(ctx)
 
-	// numbers are the lines kept of the stream's segments, in order: a translation still coming names its segment.
+	// numbers are the lines kept of the stream's segments, in order, 0 for one not kept, whose number another track's
+	// line may take: a translation still coming names its segment.
 	// The listener's calls come one at a time.
 	var numbers []int
 
@@ -263,14 +264,16 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 			line, err := s.cfg.Store.AppendLine(kept, id, track, meetingstore.HeardLine{
 				Start: seg.Start, End: seg.End, Speaker: seg.Speaker, Text: seg.Text,
 			})
-			numbers = append(numbers, line.N)
-
 			if err != nil {
+				numbers = append(numbers, 0)
+
 				// The meeting was deleted or ended meanwhile: nothing more is kept.
 				go t.fail(kept, ErrNotRecording)
 
 				return
 			}
+
+			numbers = append(numbers, line.N)
 
 			if seg.Translation != "" && translate(line.N, seg.Translation) {
 				line.Translation = seg.Translation
