@@ -143,7 +143,7 @@ export function RecordingBar({
       {untranslatedBy && !saving && (
         <output className="flex items-center gap-1.5 text-xs text-needs-you">
           <CircleAlert className="size-3.5 shrink-0" aria-hidden />
-          {untranslatedBy} hears this meeting without translating it. Its lines have no translation.
+          {untranslatedBy} hears this meeting without translating it. New lines have no translation.
         </output>
       )}
     </section>
