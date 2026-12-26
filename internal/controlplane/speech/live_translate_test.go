@@ -355,6 +355,43 @@ func TestATranslationSurvivesAReconnect(t *testing.T) {
 			want: []string{"1: We ship | ", "1: on Friday. | Ta giao thứ Sáu."},
 		},
 		{
+			name:   "two voices' lines that touch are both translated again",
+			tenths: 3,
+			first: []string{
+				final(false, original("Yes.", 0, 80, "1"), translation("Có.", "1"),
+					original("No.", 80, 180, "2"), translation("Không.", "2")),
+				final(true),
+			},
+			second: []string{
+				final(false, original("Yes.", 0, 80, "1"), translation("Có.", "1"),
+					original("No.", 80, 180, "2"), translation("Không.", "2")),
+				final(true),
+			},
+			want: []string{"1: Yes. | Có.", "2: No. | Không."},
+		},
+		{
+			name:   "one voice's lines that touch, timed a little apart the second time",
+			tenths: 3,
+			first: []string{
+				final(true, original("Yes.", 0, 80, "1")),
+				final(true, translation("Có.", "1"), original("No.", 80, 180, "1"), translation("Không.", "1")),
+			},
+			second: []string{
+				final(true, original("Yes.", 0, 90, "1")),
+				final(true, translation("Có.", "1"), original("No.", 70, 180, "1"), translation("Không.", "1")),
+			},
+			want: []string{"1: Yes. | Có.", "1: No. | Không."},
+		},
+		{
+			name:   "the new stream numbers the voices anew",
+			tenths: 61,
+			first: append(make([]string, 59), final(true, original("Ready?", 0, 500, "1"), translation("Xong chưa?", "1"),
+				original("Yes.", 5000, 5800, "2"), translation("Rồi.", "2"))),
+			// The new stream starts at the meeting's first second, and hears the second voice first.
+			second: append(make([]string, 50), final(true, original("Yes.", 4000, 4800, "1"), translation("Rồi.", "1"))),
+			want:   []string{"1: Ready? | Xong chưa?", "2: Yes. | Rồi."},
+		},
+		{
 			name:   "only the end of a translated line is heard again",
 			tenths: 61,
 			first: append(make([]string, 59), final(true, original("A long", 0, 500, "1"), original(" line.", 5000, 5800, "1"),

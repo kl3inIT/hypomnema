@@ -121,16 +121,18 @@ func TestALiveMeetingKeepsItsTranslation(t *testing.T) {
 	assert.Zero(t, w.count(t, "SELECT count(*) FROM meeting_lines"), "the translations go with their lines")
 }
 
-// Scenario: a translation that cannot be kept is lost alone: the lines are kept, the track goes on, and the meeting
-// ends as it would.
+// Scenario: a translation that cannot be kept is lost alone, whether it came with its line or after it: the lines are
+// kept, the track goes on, and the meeting ends as it would.
 func TestATranslationThatCannotBeKeptStopsNothing(t *testing.T) {
 	t.Parallel()
 
 	w := liveWorld(t, translatingSoniox())
 	ctx := t.Context()
 
-	w.exec(t, `CREATE TRIGGER no_translation BEFORE UPDATE OF translation ON meeting_lines
-		BEGIN SELECT RAISE(ABORT, 'no translation is kept'); END`)
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		w.exec(t, `CREATE TRIGGER no_translation_`+event+` BEFORE `+event+` ON meeting_lines WHEN NEW.translation <> ''
+			BEGIN SELECT RAISE(ABORT, 'no translation is kept'); END`)
+	}
 
 	m, err := w.svc.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.InPerson, TranslateTo: "vi"})
 	require.NoError(t, err)
@@ -138,16 +140,21 @@ func TestATranslationThatCannotBeKeptStopsNothing(t *testing.T) {
 	k := record(t, w, m.ID, 0)
 	assert.Empty(t, k.failed)
 
+	lines, err := w.store.Lines(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, lines, 2)
+
+	for i, text := range []string{"We ship on Friday.", "Agreed."} {
+		assert.Equal(t, text, lines[i].Text)
+		assert.Empty(t, lines[i].Translation)
+		assert.Equal(t, text, k.lines[i].Text)
+		assert.Empty(t, k.lines[i].Translation, "the page shows what is kept")
+	}
+
 	ended, err := w.svc.End(ctx, m.ID)
 	require.NoError(t, err)
 	assert.Equal(t, meetingstore.Transcribed, ended.State)
 	assert.Equal(t, meetingstore.NotesWriting, ended.Notes.State)
-
-	lines, err := w.store.Lines(ctx, m.ID)
-	require.NoError(t, err)
-	require.Len(t, lines, 2)
-	assert.Equal(t, "We ship on Friday.", lines[0].Text)
-	assert.Empty(t, lines[0].Translation)
 }
 
 // Scenario: ElevenLabs hears a meeting to be translated: the socket is told it does not translate, and the line is
