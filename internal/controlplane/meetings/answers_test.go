@@ -91,6 +91,10 @@ func (w *writer) messages() int { return len(w.body["messages"].([]any)) } //nol
 func (m *fakeModel) CompleteStream(
 	ctx context.Context, keyID string, body []byte, onText func(string),
 ) (string, error) {
+	if !m.givesNone {
+		modelgateway.Given(ctx)
+	}
+
 	w := &writer{keyID: keyID, pieces: make(chan string), ended: make(chan error), left: make(chan struct{})}
 	if err := json.Unmarshal(body, &w.body); err != nil {
 		return "", err

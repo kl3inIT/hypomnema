@@ -295,6 +295,8 @@ type refusingModel struct {
 }
 
 func (m refusingModel) CompleteStream(ctx context.Context, _ string, body []byte, onText func(string)) (string, error) {
+	modelgateway.Given(ctx)
+
 	if bytes.Contains(body, []byte("image_url")) {
 		select {
 		case <-ctx.Done():
@@ -349,6 +351,22 @@ func TestTheOwnerAsksWithAPicture(t *testing.T) {
 		assert.Less(t, len(refused.Body), 1000, name)
 	}
 
+	// Only the owner may send that much: anybody else's is read no further than another request's.
+	big := openapi.MeetingAsk{Action: openapi.MeetingAnswerActionAssist, Picture: picture(maxBodyBytes / 4 * 3)}
+
+	_, coordinator, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	for _, other := range []string{"nobody", coordinator} {
+		refused, err := w.client(other).AskMeetingWithResponse(ctx, id, big)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, refused.StatusCode())
+
+		refused, err = w.client(other).AskMeetingWithResponse(ctx, id, openapi.MeetingAsk{Action: big.Action})
+		require.NoError(t, err)
+		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, refused.StatusCode())
+	}
+
 	page, _ := w.answersOf(ctx, t, secret, id)
 	readUntil(t, page, func(f answerFrame) bool { return f.event == "ready" })
 
@@ -359,7 +377,6 @@ func TestTheOwnerAsksWithAPicture(t *testing.T) {
 	require.Equal(t, http.StatusCreated, asked.StatusCode(), string(asked.Body))
 	assert.Equal(t, "Who is it?", *asked.JSON201.Question)
 	assert.Equal(t, 1, asked.JSON201.N)
-	assert.True(t, asked.JSON201.Picture)
 
 	readUntil(t, page, func(f answerFrame) bool { return f.N == 1 && f.Picture })
 	close(model.refuse)

@@ -1,6 +1,7 @@
 package modelgateway
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -17,6 +18,22 @@ type chatTransportError struct {
 }
 
 func (e *chatTransportError) Unwrap() error { return e.error }
+
+type givenKey struct{}
+
+// WithGiven has given called each time a chat request of ctx is given to a provider: a connection to it is held and the
+// request is about to be written there. A model nobody serves, an account that rests and a provider that cannot be
+// reached are given nothing.
+func WithGiven(ctx context.Context, given func()) context.Context {
+	return context.WithValue(ctx, givenKey{}, given)
+}
+
+// Given calls what WithGiven asked for.
+func Given(ctx context.Context) {
+	if given, ok := ctx.Value(givenKey{}).(func()); ok {
+		given()
+	}
+}
 
 // doChatHTTP classifies errors at the provider HTTP boundary, where request
 // building, credential lookup and response conversion cannot produce them.

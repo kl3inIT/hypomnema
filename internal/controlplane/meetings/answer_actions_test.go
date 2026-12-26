@@ -2,14 +2,17 @@ package meetings_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -250,8 +253,8 @@ func TestAnAnswerComesWithoutARefusedPicture(t *testing.T) {
 			w := newWorld(t)
 			m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: What is the total?")
 
-			a, model := w.ask(t, m.ID, meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)})
-			assert.True(t, a.Picture)
+			_, model := w.ask(t, m.ID, meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)})
+			w.last(t, m.ID, func(a meetingstore.Answer) bool { return a.Picture })
 			model.ended <- &modelgateway.CompletionError{Status: status, Message: "refused"}
 
 			model = w.asked(t)
@@ -287,20 +290,84 @@ func TestAnAnswerComesWithoutARefusedPicture(t *testing.T) {
 	})
 }
 
-// Scenario: the gateway serves no such model, so nothing is sent to a provider. The answer fails, and the thread does
-// not say a picture was sent.
-func TestAPictureThatWentNowhereIsNotSaidToBeSent(t *testing.T) {
+// Scenario: the thread says a picture was sent only once a provider was given it. With a model nobody serves it never
+// says so, not while the answer is awaited, after a restart in it, or once it failed. One a provider was given says so
+// also after a restart.
+func TestAPictureIsSaidToBeSentOnceAProviderWasGivenIt(t *testing.T) {
+	t.Parallel()
+
+	for _, given := range []bool{false, true} {
+		t.Run(fmt.Sprintf("given %t", given), func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.model.givesNone = !given
+			m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: What is the total?")
+			ask := meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)}
+			told := func(meetingstore.Answer) bool { return true }
+
+			_, model := w.ask(t, m.ID, ask)
+			assert.Equal(t, given, w.last(t, m.ID, told).Picture)
+
+			old := model
+			w.svc = w.service(t)
+			stopped := w.last(t, m.ID, told)
+			assert.Equal(t, meetingstore.AnswerCutShort, stopped.State)
+			assert.Equal(t, given, stopped.Picture)
+
+			old.ended <- errors.New("stopped")
+
+			_, model = w.ask(t, m.ID, ask)
+			model.ended <- fmt.Errorf("%w: model", modelgateway.ErrNotFound)
+
+			assert.Equal(t, given, w.last(t, m.ID, ended).Picture)
+		})
+	}
+}
+
+// Scenario (issue #3015): the owner sees an answer ended and presses at once, before the one who wrote it has let the
+// meeting go. The press waits for that and starts.
+func TestAPressRightAfterAnAnswerEndedStarts(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: What is the total?")
+	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: When?")
+	kept, letGo := make(chan struct{}), make(chan struct{})
 
-	_, model := w.ask(t, m.ID, meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)})
-	model.ended <- fmt.Errorf("%w: model", modelgateway.ErrNotFound)
+	meetings.SetKept(w.svc, func() {
+		kept <- struct{}{}
+		<-letGo
+	})
 
-	got := w.last(t, m.ID, ended)
-	assert.Equal(t, meetingstore.AnswerFailed, got.State)
-	assert.False(t, got.Picture)
+	_, model := w.press(t, m.ID)
+	model.pieces <- "Friday."
+	model.ended <- nil
+	<-kept
+	require.Equal(t, meetingstore.AnswerDone, w.last(t, m.ID, ended).State)
+
+	started := make(chan bool, 1)
+
+	go func() {
+		_, ok, err := w.svc.Ask(context.WithoutCancel(t.Context()), m.ID, toSay)
+		started <- ok && err == nil
+	}()
+
+	select {
+	case ok := <-started:
+		assert.True(t, ok, "the press found the answer that had ended")
+		close(letGo)
+
+		return
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	letGo <- struct{}{}
+
+	require.True(t, <-started)
+	w.asked(t).ended <- nil
+	<-kept
+	close(letGo)
+	w.last(t, m.ID, ended)
 }
 
 // Scenario: requests that cannot be done are refused, and nothing is asked or kept.

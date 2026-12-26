@@ -161,10 +161,15 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 	keyID := keyOf(t, g)
 	never := func(string) { t.Error("no text was sent") }
 
-	_, err := g.server.CompleteStream(t.Context(), keyID, askModel("gpt"), never)
+	// The provider that refused was given the request; below, none is.
+	given := 0
+	ctx := modelgateway.WithGiven(t.Context(), func() { given++ })
+
+	_, err := g.server.CompleteStream(ctx, keyID, askModel("gpt"), never)
 
 	var answered *modelgateway.CompletionError
 	require.ErrorAs(t, err, &answered)
+	assert.Equal(t, 1, given)
 	assert.Equal(t, http.StatusUnauthorized, answered.Status)
 	assert.Equal(t, "bad key", answered.Message)
 	assert.Equal(t, modelgateway.OutcomeUpstreamError, g.lastUsage(t).Outcome)
@@ -173,7 +178,7 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 	gone.Close()
 
 	unreached := newChatGateway(t, modelgateway.Config{}, gone)
-	_, err = unreached.server.CompleteStream(t.Context(), keyOf(t, unreached), askModel("gpt"), never)
+	_, err = unreached.server.CompleteStream(ctx, keyOf(t, unreached), askModel("gpt"), never)
 	require.ErrorAs(t, err, &answered)
 	assert.Zero(t, answered.Status)
 	assert.Contains(t, answered.Message, "no provider")
@@ -190,8 +195,9 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 	assert.NotEmpty(t, answered.Message)
 	assert.Equal(t, modelgateway.OutcomeNoAccount, resting.lastUsage(t).Outcome)
 
-	_, err = g.server.CompleteStream(t.Context(), keyID, askModel("nope"), never)
+	_, err = g.server.CompleteStream(ctx, keyID, askModel("nope"), never)
 	require.ErrorIs(t, err, modelgateway.ErrNotFound)
+	assert.Equal(t, 1, given)
 
 	_, err = g.server.CompleteStream(t.Context(), keyID, []byte(`[]`), never)
 	require.ErrorIs(t, err, modelgateway.ErrInvalid)

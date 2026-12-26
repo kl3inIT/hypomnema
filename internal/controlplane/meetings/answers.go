@@ -239,6 +239,10 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 		s.failed(context.WithoutCancel(ctx), "keeping an answer", id, err)
 	}
 
+	if s.kept != nil {
+		s.kept()
+	}
+
 	// After it is kept, so that a reader finds it in one place or the other.
 	s.answered(id)
 	s.tellAnswers(id)

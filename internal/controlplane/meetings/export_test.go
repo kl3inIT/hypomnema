@@ -6,6 +6,9 @@ import "time"
 // the opening there to end the meeting meanwhile.
 func SetPublished(s *Service, f func()) { s.published = f }
 
+// SetKept makes a Service call f right after an answer's end is kept: a test asks again meanwhile.
+func SetKept(s *Service, f func()) { s.kept = f }
+
 // SetLastWords makes a Service wait d for the tracks' last words in place of endWait.
 func SetLastWords(s *Service, d time.Duration) { s.lastWords = d }
 

@@ -85,6 +85,8 @@ func (f *fakeSoniox) serve(t *testing.T) *httptest.Server {
 
 // fakeModel is the gateway's chat model as the notes ask it: it keeps each request and answers the notes given.
 type fakeModel struct {
+	// givesNone: no provider is given the request, as when none serves the model.
+	givesNone    bool
 	mu           sync.Mutex
 	asked        []string
 	keys         []string

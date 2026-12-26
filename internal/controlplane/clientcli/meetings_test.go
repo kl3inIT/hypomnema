@@ -31,7 +31,9 @@ func (sayingModel) CompleteWithOptionalSchema(context.Context, string, []byte) (
 
 func (sayingModel) MaxOutput(context.Context, string) (int64, bool) { return 0, false }
 
-func (m sayingModel) CompleteStream(_ context.Context, _ string, _ []byte, onText func(string)) (string, error) {
+func (m sayingModel) CompleteStream(ctx context.Context, _ string, _ []byte, onText func(string)) (string, error) {
+	modelgateway.Given(ctx)
+
 	if m.text != "" {
 		onText(m.text)
 	}
