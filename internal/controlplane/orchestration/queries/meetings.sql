@@ -123,11 +123,11 @@ INSERT INTO meeting_speakers (meeting_id, track, label, position, name)
 VALUES (@meeting_id, @track, @label, @position, @name);
 
 -- name: InsertMeetingLine :exec
-INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text, translation)
-VALUES (@meeting_id, @n, @track, @start_ms, @end_ms, @speaker, @heard, @text, @translation);
+INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text)
+VALUES (@meeting_id, @n, @track, @start_ms, @end_ms, @speaker, @heard, @text);
 
 -- name: TranslateMeetingLine :exec
--- A line's translation may still come after the line was kept (issue #3006).
+-- Apart from the line's insert, so that a translation refused never costs the line (issue #3006).
 UPDATE meeting_lines SET translation = @translation WHERE meeting_id = @meeting_id AND n = @n;
 
 -- name: DeleteMeetingTranscript :exec

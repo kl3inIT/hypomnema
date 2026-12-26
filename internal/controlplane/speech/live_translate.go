@@ -17,9 +17,6 @@ import (
 //   - a replay is translated again: a line heard again whole takes the new translation in place of the old, one heard
 //     again in part keeps what it had, and one the break cut in two has the whole sentence's under its second part.
 
-// translatedLines bounds the lines a translation may still come for; one comes within seconds of its words.
-const translatedLines = 32
-
 // The translation_status of a token of Soniox's.
 const (
 	statusOriginal    = "original"
@@ -76,22 +73,21 @@ func (t *translations) said(speaker string, start time.Duration, status string) 
 	}
 }
 
-// heardAgain says words were heard that a line given holds already; began is where the new stream's
-// audio starts, so a line that starts after it is heard again whole.
-func (t *translations) heardAgain(start, end, began time.Duration, status string) {
+// heardAgain says words were heard that a line given holds already: the one they share the most time with, as lines
+// that follow each other touch. began is where the new stream's audio starts, so a line that starts after it is heard
+// again whole; speaker is the new stream's name for the voice, which its translation will carry.
+func (t *translations) heardAgain(speaker string, start, end, began time.Duration, status string) {
 	t.run = -1
 
 	if status != statusOriginal {
 		return
 	}
 
-	at := -1
+	at, most := -1, time.Duration(-1)
 
-	for i, l := range slices.Backward(t.lines) {
-		if l.n > 0 && start <= l.end && end >= l.start {
-			at = i
-
-			break
+	for i, l := range t.lines {
+		if shared := min(end, l.end) - max(start, l.start); l.n > 0 && shared > most {
+			at, most = i, shared
 		}
 	}
 
@@ -110,6 +106,7 @@ func (t *translations) heardAgain(start, end, began time.Duration, status string
 		l.again = l.start >= began
 		l.partly = !l.again && (l.n == 0 || l.text != "")
 		l.awaits = true
+		l.speaker = speaker
 	}
 
 	t.replayed = at
@@ -233,9 +230,4 @@ func (t *translations) preview(pending []liveToken) string {
 
 func (t *translations) add(l translatedLine) {
 	t.lines = append(t.lines, l)
-
-	if over := len(t.lines) - translatedLines; over > 0 {
-		t.lines = slices.Delete(t.lines, 0, over)
-		t.run, t.replayed = max(t.run-over, -1), max(t.replayed-over, -1)
-	}
 }

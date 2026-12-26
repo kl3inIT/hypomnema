@@ -551,8 +551,6 @@ type HeardLine struct {
 	// Speaker is the provider's label; empty when it told none.
 	Speaker string
 	Text    string
-	// Translation is Text translated, as far as it came with the line (Translate keeps the rest).
-	Translation string
 }
 
 // noSpeaker labels the lines of a provider that told no speaker.

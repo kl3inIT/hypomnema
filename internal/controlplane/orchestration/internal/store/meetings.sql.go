@@ -402,20 +402,19 @@ func (q *Queries) InsertMeetingItem(ctx context.Context, arg InsertMeetingItemPa
 }
 
 const insertMeetingLine = `-- name: InsertMeetingLine :exec
-INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text, translation)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 `
 
 type InsertMeetingLineParams struct {
-	MeetingID   string
-	N           int64
-	Track       string
-	StartMs     int64
-	EndMs       int64
-	Speaker     string
-	Heard       string
-	Text        string
-	Translation string
+	MeetingID string
+	N         int64
+	Track     string
+	StartMs   int64
+	EndMs     int64
+	Speaker   string
+	Heard     string
+	Text      string
 }
 
 func (q *Queries) InsertMeetingLine(ctx context.Context, arg InsertMeetingLineParams) error {
@@ -428,7 +427,6 @@ func (q *Queries) InsertMeetingLine(ctx context.Context, arg InsertMeetingLinePa
 		arg.Speaker,
 		arg.Heard,
 		arg.Text,
-		arg.Translation,
 	)
 	return err
 }
@@ -1303,7 +1301,7 @@ type TranslateMeetingLineParams struct {
 	N           int64
 }
 
-// A line's translation may still come after the line was kept (issue #3006).
+// Apart from the line's insert, so that a translation refused never costs the line (issue #3006).
 func (q *Queries) TranslateMeetingLine(ctx context.Context, arg TranslateMeetingLineParams) error {
 	_, err := q.db.ExecContext(ctx, translateMeetingLine, arg.Translation, arg.MeetingID, arg.N)
 	return err

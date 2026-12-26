@@ -145,13 +145,12 @@ func (s *Store) AppendLine(ctx context.Context, id, track string, h HeardLine) (
 
 		line = Line{
 			N: int(last.N) + 1, Track: track, Start: max(h.Start, 0), End: max(h.End, h.Start, 0),
-			Speaker: label, Heard: h.Speaker, Text: text, Translation: h.Translation,
+			Speaker: label, Heard: h.Speaker, Text: text,
 		}
 
 		if err := q.InsertMeetingLine(ctx, store.InsertMeetingLineParams{
 			MeetingID: id, N: int64(line.N), Track: track, StartMs: line.Start.Milliseconds(),
 			EndMs: line.End.Milliseconds(), Speaker: label, Heard: h.Speaker, Text: text,
-			Translation: h.Translation,
 		}); err != nil {
 			return fmt.Errorf("storing a line of meeting %s: %w", id, err)
 		}
@@ -162,7 +161,7 @@ func (s *Store) AppendLine(ctx context.Context, id, track string, h HeardLine) (
 	return line, err
 }
 
-// Translate keeps the translation of a line kept before it all came; a line that is gone keeps none.
+// Translate keeps the translation of a line already kept; a line that is gone keeps none.
 func (s *Store) Translate(ctx context.Context, id string, n int, translation string) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		err := q.TranslateMeetingLine(ctx, store.TranslateMeetingLineParams{

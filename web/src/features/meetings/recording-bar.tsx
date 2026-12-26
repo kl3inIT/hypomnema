@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils"
 
 import type { MeetingRecorder } from "./meeting-recorder"
 import { endMeeting, useRecorderValue } from "./meeting-session"
-import { clock, providerName } from "./meetings-state"
+import { clock, untranslatedText } from "./meetings-state"
 
 // RecordingBar is the live controls over a meeting being recorded (issue #820), adapted from MemoryOS's
 // recording-bar.tsx without its bookmark: the time recorded, a level meter a track, a warning when the shared tab has
@@ -44,9 +44,7 @@ export function RecordingBar({
   const quiet = useRecorderValue(recorder, (s) => s.tracks.some((t) => t.quiet))
   const tabEnded = useRecorderValue(recorder, (s) => s.tracks.some((t) => t.ended))
   const micMuted = useRecorderValue(recorder, (s) => s.micMuted)
-  const untranslatedBy = useRecorderValue(recorder, (s) =>
-    [...new Set(s.tracks.flatMap((t) => t.untranslatedBy ?? []))].map(providerName).join(" and "),
-  )
+  const untranslated = useRecorderValue(recorder, (s) => untranslatedText(s.tracks))
   const saving = phase === "stopping"
   const paused = phase === "paused"
   const state = saving
@@ -140,10 +138,10 @@ export function RecordingBar({
             : "The meeting tab has been silent for 20 seconds. Was its sound shared?"}
         </output>
       )}
-      {untranslatedBy && !saving && (
+      {untranslated && !saving && (
         <output className="flex items-center gap-1.5 text-xs text-needs-you">
           <CircleAlert className="size-3.5 shrink-0" aria-hidden />
-          {untranslatedBy} hears this meeting without translating it. New lines have no translation.
+          {untranslated}
         </output>
       )}
     </section>

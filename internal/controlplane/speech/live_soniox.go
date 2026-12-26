@@ -190,7 +190,7 @@ func (r sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []by
 		// A replay hears again the end of what was given: none of it is given twice.
 		if l.replayed(t.Text, start, end) {
 			if r.translates {
-				l.translations.heardAgain(start, end, l.base, t.Status)
+				l.translations.heardAgain(speaker, start, end, l.base, t.Status)
 			}
 
 			continue

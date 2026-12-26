@@ -234,6 +234,18 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 	// The listener's calls come one at a time.
 	var numbers []int
 
+	// translate keeps a line's translation; only it is lost when it cannot be kept: the recording goes on.
+	translate := func(line int, translation string) bool {
+		err := s.cfg.Store.Translate(kept, id, line, translation)
+		if err != nil {
+			s.cfg.Logger.WarnContext(kept, "keeping a line's translation",
+				slog.String("event", "meetings.translation_failed"), slog.String("meeting_id", id),
+				slog.String("error", err.Error()))
+		}
+
+		return err == nil
+	}
+
 	return s.cfg.Speech.Live(ctx, speech.LiveRequest{
 		Language: m.Language, Speakers: diarize, Terms: words, Offset: offset, After: after,
 		TranslateTo: m.TranslateTo,
@@ -250,7 +262,6 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 		Segment: func(seg speech.Segment) {
 			line, err := s.cfg.Store.AppendLine(kept, id, track, meetingstore.HeardLine{
 				Start: seg.Start, End: seg.End, Speaker: seg.Speaker, Text: seg.Text,
-				Translation: seg.Translation,
 			})
 			numbers = append(numbers, line.N)
 
@@ -259,6 +270,10 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 				go t.fail(kept, ErrNotRecording)
 
 				return
+			}
+
+			if seg.Translation != "" && translate(line.N, seg.Translation) {
+				line.Translation = seg.Translation
 			}
 
 			if l.Line != nil {
@@ -271,16 +286,7 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 				return
 			}
 
-			// Only the translation is lost when it cannot be kept: the recording goes on.
-			if err := s.cfg.Store.Translate(kept, id, line, translation); err != nil {
-				s.cfg.Logger.WarnContext(kept, "keeping a line's translation",
-					slog.String("event", "meetings.translation_failed"), slog.String("meeting_id", id),
-					slog.String("error", err.Error()))
-
-				return
-			}
-
-			if l.Translated != nil {
+			if translate(line, translation) && l.Translated != nil {
 				l.Translated(line, translation)
 			}
 		},

@@ -6,6 +6,7 @@ import { captureSupport } from "./meeting-capture"
 import { MeetingRecorder } from "./meeting-recorder"
 import { withLine, withTranslation } from "./meeting-session"
 import { MeetingStreamError, openMeetingSocket, type MeetingSocketOptions } from "./meeting-socket"
+import { untranslatedText } from "./meetings-state"
 
 function detail(): MeetingDetail {
   return {
@@ -72,6 +73,27 @@ describe("a meeting recorded live", () => {
       ["line 1", "dòng 1"],
       ["line 2", undefined],
     ])
+  })
+
+  // Two tracks may be heard by different providers: the notice names the one that is not translated.
+  it("says which track is not translated", () => {
+    const mic = { track: "mic" as const }
+    const tab = { track: "tab" as const }
+    const untranslatedBy = "elevenlabs"
+
+    expect(untranslatedText([mic, tab])).toBe("")
+    expect(untranslatedText([mic, { ...tab, untranslatedBy }])).toBe(
+      "ElevenLabs hears the meeting tab without translating it. Its new lines have no translation.",
+    )
+    expect(untranslatedText([{ ...mic, untranslatedBy }, tab])).toBe(
+      "ElevenLabs hears your microphone without translating it. Its new lines have no translation.",
+    )
+    expect(
+      untranslatedText([
+        { ...mic, untranslatedBy },
+        { ...tab, untranslatedBy },
+      ]),
+    ).toBe("ElevenLabs hears this meeting without translating it. New lines have no translation.")
   })
 
   // The socket's messages of a translated meeting reach the page: the preview's translation, a kept line's, and who
