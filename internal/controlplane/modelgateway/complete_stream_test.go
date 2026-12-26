@@ -1,0 +1,307 @@
+package modelgateway_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+)
+
+func textChunk(text string) string {
+	return `data: {"choices":[{"index":0,"delta":{"content":"` + text + `"}}]}` + "\n\n"
+}
+
+const (
+	roleChunk   = `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}` + "\n\n"
+	finishChunk = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	usageChunk  = `data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5}}` + "\n\n"
+	doneChunk   = "data: [DONE]\n\n"
+)
+
+// told collects the pieces of text a caller of CompleteStream is told.
+type told []string
+
+func (p *told) add(text string) { *p = append(*p, text) }
+
+// Scenario (issue #3006): the control plane asks a chat model and is told each piece of text as it comes, then the
+// whole of it. The first target is overloaded, so the next one answers. The call is recorded on the key as Complete's
+// are, with its tokens and the time to its first token.
+func TestCompleteStreamTellsTheTextInOrderFromTheTargetThatAnswers(t *testing.T) {
+	t.Parallel()
+
+	overloaded, first := provider(t, plain(http.StatusServiceUnavailable, `{"error":{"message":"overloaded"}}`))
+	healthy, got := provider(t, stream(roleChunk, textChunk("hel"), textChunk("lo"), finishChunk, usageChunk, doneChunk))
+	g := newChatGateway(t, modelgateway.Config{}, overloaded, healthy)
+	keyID := keyOf(t, g)
+
+	var pieces told
+
+	text, err := g.server.CompleteStream(t.Context(), keyID, askModel("gpt"), pieces.add)
+	require.NoError(t, err)
+	assert.Equal(t, told{"hel", "lo"}, pieces)
+	assert.Equal(t, "hello", text)
+	assert.Equal(t, 1, first.calls())
+
+	_, sent := got.last(t)
+	assert.JSONEq(t, `{"model":"up-2","stream":true,"stream_options":{"include_usage":true},`+
+		`"messages":[{"role":"user","content":"hi"}]}`, sent)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, keyID, u.KeyID)
+	assert.Equal(t, 2, u.Attempts)
+	assert.Equal(t, int64(12), u.Tokens.Prompt)
+	assert.Equal(t, int64(5), u.Tokens.Completion)
+	assert.Equal(t, modelgateway.OutcomeOK, u.Outcome)
+	assert.Equal(t, modelgateway.RequestInternal, u.Kind)
+	assert.True(t, u.Stream)
+	assert.NotNil(t, u.TTFT)
+}
+
+// Scenario (issue #3006): a stream that stops short is an error, not a whole answer, and once text was told the next
+// target is not asked, whatever ended it. Nor is it after a first event with no text, as the chat route does not
+// (first_event.go): that is an error too, never an empty answer.
+func TestCompleteStreamEndsWithAnErrorWhenTheAnswerStopsShort(t *testing.T) {
+	t.Parallel()
+
+	errorFrame := `data: {"error":{"type":"server_error","message":"lost"}}` + "\n\n"
+
+	for _, c := range []struct {
+		name   string
+		frames []string
+		why    string
+		told   told
+	}{
+		{"closed early", []string{textChunk("hel")}, "upstream closed before a finish reason or [DONE]", told{"hel"}},
+		{"an error inside", []string{textChunk("hel"), errorFrame}, "server_error: lost", told{"hel"}},
+		{"closed before any text", []string{roleChunk}, "upstream closed before a finish reason or [DONE]", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			cut, _ := provider(t, stream(c.frames...))
+			spare, second := provider(t, stream(textChunk("other"), finishChunk, doneChunk))
+			g := newChatGateway(t, modelgateway.Config{}, cut, spare)
+
+			var pieces told
+
+			text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("gpt"), pieces.add)
+
+			var failed *modelgateway.CompletionError
+			require.ErrorAs(t, err, &failed)
+			assert.Contains(t, failed.Message, c.why)
+			assert.Empty(t, text)
+			assert.Equal(t, c.told, pieces)
+			assert.Zero(t, second.calls(), "no second target after the first event")
+
+			u := g.lastUsage(t)
+			assert.Equal(t, modelgateway.OutcomeTruncated, u.Outcome)
+			assert.Equal(t, 1, u.Attempts)
+			assert.Positive(t, u.Tokens.Prompt)
+		})
+	}
+}
+
+// Scenario (issue #3006): a translated answer (Codex's) is told the same way, and cut short it is an error.
+func TestCompleteStreamOverATranslatedStream(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name    string
+		events  []string
+		outcome modelgateway.Outcome
+	}{
+		{"whole", helloEvents, modelgateway.OutcomeOK},
+		{"cut short", helloEvents[:2], modelgateway.OutcomeTruncated},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := httptest.NewServer(stream(c.events...))
+			t.Cleanup(upstream.Close)
+			g := newCodexGateway(t, upstream, &accounts{})
+
+			var pieces told
+
+			text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("sol"), pieces.add)
+			if c.outcome == modelgateway.OutcomeOK {
+				require.NoError(t, err)
+				assert.Equal(t, "hello", text)
+				assert.Equal(t, told{"hel", "lo"}, pieces)
+			} else {
+				require.Error(t, err)
+				assert.Equal(t, told{"hel"}, pieces)
+			}
+
+			assert.Equal(t, c.outcome, g.lastUsage(t).Outcome)
+		})
+	}
+}
+
+// Scenario (issue #3006): no text comes: a refusal keeps its status and message, a gateway that reaches no provider
+// says so, and a model the gateway does not serve or a body it cannot read is refused before any call.
+func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
+	t.Parallel()
+
+	refusing, _ := provider(t, plain(http.StatusUnauthorized, `{"error":{"message":"bad key"}}`))
+	g := newChatGateway(t, modelgateway.Config{}, refusing)
+	keyID := keyOf(t, g)
+	never := func(string) { t.Error("no text was sent") }
+
+	_, err := g.server.CompleteStream(t.Context(), keyID, askModel("gpt"), never)
+
+	var answered *modelgateway.CompletionError
+	require.ErrorAs(t, err, &answered)
+	assert.Equal(t, http.StatusUnauthorized, answered.Status)
+	assert.Equal(t, "bad key", answered.Message)
+	assert.Equal(t, modelgateway.OutcomeUpstreamError, g.lastUsage(t).Outcome)
+
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+
+	unreached := newChatGateway(t, modelgateway.Config{}, gone)
+	_, err = unreached.server.CompleteStream(t.Context(), keyOf(t, unreached), askModel("gpt"), never)
+	require.ErrorAs(t, err, &answered)
+	assert.Zero(t, answered.Status)
+	assert.Contains(t, answered.Message, "no provider")
+	assert.Equal(t, modelgateway.OutcomeTransportError, unreached.lastUsage(t).Outcome)
+
+	// Every account of a subscription resting is the gateway's 429, as Complete gives it.
+	limited := httptest.NewServer(plain(http.StatusTooManyRequests, `{"error":{"message":"no"}}`))
+	t.Cleanup(limited.Close)
+
+	resting := newCodexGateway(t, limited, &accounts{})
+	_, err = resting.server.CompleteStream(t.Context(), keyOf(t, resting), askModel("sol"), never)
+	require.ErrorAs(t, err, &answered)
+	assert.Equal(t, http.StatusTooManyRequests, answered.Status)
+	assert.NotEmpty(t, answered.Message)
+	assert.Equal(t, modelgateway.OutcomeNoAccount, resting.lastUsage(t).Outcome)
+
+	_, err = g.server.CompleteStream(t.Context(), keyID, askModel("nope"), never)
+	require.ErrorIs(t, err, modelgateway.ErrNotFound)
+
+	_, err = g.server.CompleteStream(t.Context(), keyID, []byte(`[]`), never)
+	require.ErrorIs(t, err, modelgateway.ErrInvalid)
+}
+
+// Scenario (issue #3006): a provider that answers a streamed request with one JSON completion, which the chat route
+// passes on as it came, is told as one piece; one that is not a whole completion is an error.
+func TestCompleteStreamOfAPlainAnswer(t *testing.T) {
+	t.Parallel()
+
+	whole, _ := provider(t, plain(http.StatusOK, answer))
+	g := newChatGateway(t, modelgateway.Config{}, whole)
+
+	var pieces told
+
+	text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("gpt"), pieces.add)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", text)
+	assert.Equal(t, told{"hello"}, pieces)
+	assert.Equal(t, modelgateway.OutcomeOK, g.lastUsage(t).Outcome)
+
+	short, _ := provider(t, plain(http.StatusOK, partialJSON))
+	s := newChatGateway(t, modelgateway.Config{}, short)
+	_, err = s.server.CompleteStream(t.Context(), keyOf(t, s), askModel("gpt"), pieces.add)
+	require.Error(t, err)
+	assert.Equal(t, modelgateway.OutcomeTruncated, s.lastUsage(t).Outcome)
+}
+
+// Scenario (issue #3006): a picture sent as an image part reaches the provider as an HTTP client's does.
+func TestCompleteStreamSendsAPictureAsTheChatRouteDoes(t *testing.T) {
+	t.Parallel()
+
+	const messages = `"messages":[{"role":"user","content":[{"type":"text","text":"what is this?"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}]`
+
+	upstream, got := provider(t, stream(textChunk("a cat"), finishChunk, doneChunk))
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+	status, _, _ := g.call(t, g.key, `{"model":"gpt","stream":true,`+messages+`}`)
+	require.Equal(t, http.StatusOK, status)
+	_, fromClient := got.last(t)
+
+	_, err := g.server.CompleteStream(t.Context(), keyOf(t, g), []byte(`{"model":"gpt",`+messages+`}`),
+		func(string) {})
+	require.NoError(t, err)
+	_, inProcess := got.last(t)
+
+	assert.JSONEq(t, fromClient, inProcess)
+}
+
+// Scenario (issue #3006): the caller stops half way, by its cancel or its own deadline. The call ends at once with the
+// context's error, nothing more is told or tried, the provider's answer is closed, the call is recorded as
+// client_gone and no account rests. The synctest bubble fails the test if a goroutine is left behind.
+func TestCompleteStreamEndsWithItsCallersContext(t *testing.T) {
+	t.Parallel()
+
+	paths := []completePath{completePaths[0], completePaths[1], {
+		name: "OpenAI-compatible", model: "gpt", contentType: sse, start: textChunk("hel"),
+		gateway: completePaths[len(completePaths)-1].gateway,
+	}}
+
+	for _, path := range paths {
+		for _, end := range callerEnds {
+			t.Run(path.name+"/"+end.name, func(t *testing.T) {
+				t.Parallel()
+
+				synctest.Test(t, func(t *testing.T) {
+					ctx, leave := end.start(t)
+					backend := &pipeBackend{}
+					upstream, network := pipeProvider(t, backend.serve(openThenWait(path.contentType, path.start, leave)))
+					g, subs := path.gateway(t, upstream)
+					g.server.DialProviders(t, network.dial)
+
+					var pieces told
+
+					started := time.Now()
+					text, err := g.server.CompleteStream(ctx, keyOf(t, g), askModel(path.model), pieces.add)
+					require.ErrorIs(t, err, end.want)
+					assert.Empty(t, text)
+					assert.LessOrEqual(t, time.Since(started), callerDeadline)
+
+					assertCallerLeft(t, g.lastUsage(t), 1)
+					assertNotRested(t, subs, "acc_1")
+
+					synctest.Wait()
+
+					called, ended := backend.counts()
+					assert.Equal(t, 1, called, "nothing more is tried")
+					assert.Equal(t, 1, ended, "the provider's answer is closed")
+				})
+			})
+		}
+	}
+}
+
+// Scenario (issue #3006): a cancel made while a piece is told stops the telling, even with more of the answer already
+// received.
+func TestCompleteStreamTellsNothingAfterACancel(t *testing.T) {
+	t.Parallel()
+
+	upstream, _ := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, strings.Join([]string{textChunk("hel"), textChunk("lo"), finishChunk, doneChunk}, ""))
+	})
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var pieces told
+
+	_, err := g.server.CompleteStream(ctx, keyOf(t, g), askModel("gpt"), func(text string) {
+		pieces.add(text)
+		cancel()
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, told{"hel"}, pieces)
+	assert.Equal(t, modelgateway.OutcomeClientGone, g.lastUsage(t).Outcome)
+}
