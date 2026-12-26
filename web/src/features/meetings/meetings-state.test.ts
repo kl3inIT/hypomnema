@@ -16,6 +16,10 @@ import {
   sameName,
   stageOf,
   stepsOf,
+  anyLeftOut,
+  leftOutText,
+  nothingLeftOut,
+  withName,
 } from "./meetings-state"
 
 function meeting(over: Partial<Meeting> = {}): Meeting {
@@ -164,4 +168,26 @@ it("takes a prep note of 10,000 characters as the server counts them", () => {
   expect(prepNoteSchema.safeParse("𠮷".repeat(10_001)).error?.issues[0]?.message).toBe(
     "At most 10,000 characters.",
   )
+})
+
+it("says what the suggestions read, and leaves a name out and puts it back", () => {
+  expect(leftOutText(nothingLeftOut)).toBe("All of it")
+  expect(anyLeftOut(nothingLeftOut)).toBe(false)
+
+  for (const part of [
+    { memory: true },
+    { all_notes: true },
+    { all_meetings: true },
+    { notes: ["a.md"] },
+    { meetings: ["m1"] },
+  ]) {
+    expect(leftOutText({ ...nothingLeftOut, ...part })).toBe("Some left out")
+  }
+
+  const all = { ...nothingLeftOut, memory: true, all_notes: true, all_meetings: true }
+  expect(leftOutText(all)).toBe("Only this meeting")
+
+  expect(withName(["a.md"], "b.md", true)).toEqual(["a.md", "b.md"])
+  expect(withName(["a.md", "b.md"], "a.md", false)).toEqual(["b.md"])
+  expect(withName(["a.md"], "a.md", true)).toEqual(["a.md"])
 })

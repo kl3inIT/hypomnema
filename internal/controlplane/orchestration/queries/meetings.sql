@@ -6,9 +6,9 @@ VALUES (@id, @title, @titled, @language, @people, @file_name, @media_type, @size
 -- name: InsertLiveMeeting :execrows
 -- A meeting recorded live (issue #820), only while no other is recording: one at a time, so at most two streams.
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      translate_to, prep_note, created_at, updated_at)
+                      translate_to, prep_note, left_out, created_at, updated_at)
 SELECT @id, @title, @titled, @language, @people, 'recording.wav', 'audio/wav', 0, 'recording', 'live', @kind,
-       @translate_to, @prep_note, @now, @now
+       @translate_to, @prep_note, @left_out, @now, @now
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording');
 
 -- name: MeetingRecording :many
@@ -256,3 +256,62 @@ WHERE id = @id AND state = 'writing';
 
 -- name: ListMeetingAnswers :many
 SELECT * FROM meeting_answers WHERE meeting_id = @meeting_id ORDER BY n;
+
+-- name: SetMeetingLeftOut :execrows
+UPDATE meetings SET left_out = @left_out, updated_at = @now WHERE id = @id;
+
+-- name: ListAnswerNotes :many
+-- The notes an answer may read (issue #3006), read here with the meetings; the memory_notes table is the memories' own.
+SELECT path, updated_at FROM memory_notes WHERE kind = 'bot' AND name = @bot ORDER BY path;
+
+-- name: ListAnswerMeetings :many
+-- The past meetings an answer may read, the newest first: each that has ended and was heard.
+SELECT id, title, created_at FROM meetings WHERE state = 'transcribed' ORDER BY created_at DESC, id DESC;
+
+-- name: ListNotesToIndex :many
+-- The notes whose passages are to be written, but those left out (a JSON array of paths).
+SELECT n.path FROM memory_notes n
+WHERE n.kind = 'bot' AND n.name = @bot
+  AND n.path NOT IN (SELECT value FROM json_each(CAST(@left_out AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM answer_passages p WHERE p.note_bot = n.name AND p.note_path = n.path AND p.stale = 0)
+ORDER BY n.path;
+
+-- name: ListMeetingsToIndex :many
+-- The past meetings whose passages are to be written, but those left out (a JSON array of ids), the newest first.
+SELECT m.id FROM meetings m
+WHERE m.state = 'transcribed'
+  AND m.id NOT IN (SELECT value FROM json_each(CAST(@left_out AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM answer_passages p WHERE p.meeting_id = m.id AND p.stale = 0)
+ORDER BY m.created_at DESC, m.id DESC;
+
+-- name: DeleteStaleNotePassages :exec
+DELETE FROM answer_passages WHERE note_bot = @bot AND note_path = @path AND stale = 1;
+
+-- name: DeleteStaleMeetingPassages :exec
+DELETE FROM answer_passages WHERE meeting_id = @meeting_id AND stale = 1;
+
+-- name: CountNotePassages :one
+SELECT count(*) FROM answer_passages WHERE note_bot = @bot AND note_path = @path;
+
+-- name: CountMeetingPassages :one
+SELECT count(*) FROM answer_passages WHERE meeting_id = @meeting_id;
+
+-- name: InsertAnswerPassage :exec
+INSERT INTO answer_passages (meeting_id, note_bot, note_path, text) VALUES (@meeting_id, @note_bot, @note_path, @text);
+
+-- name: SearchAnswerPassages :many
+-- The passages the FTS5 query @match finds, the best first by BM25, with its words marked: of the Bot's notes unless
+-- @all_notes leaves them out, and of past meetings unless @all_meetings does, but those left out alone (JSON arrays).
+SELECT p.meeting_id, p.note_path, m.title, m.created_at,
+       CAST(highlight(answer_passages_fts, 0, CAST(@open AS TEXT), CAST(@close AS TEXT)) AS TEXT) AS marked
+FROM answer_passages_fts
+JOIN answer_passages p ON p.id = answer_passages_fts.rowid
+LEFT JOIN meetings m ON m.id = p.meeting_id
+WHERE answer_passages_fts = CAST(@match AS TEXT)
+  AND p.stale = 0
+  AND ((p.note_bot = @bot AND CAST(@all_notes AS INTEGER) = 0
+        AND p.note_path NOT IN (SELECT value FROM json_each(CAST(@notes AS TEXT))))
+    OR (m.state = 'transcribed' AND CAST(@all_meetings AS INTEGER) = 0
+        AND m.id NOT IN (SELECT value FROM json_each(CAST(@meetings AS TEXT)))))
+ORDER BY bm25(answer_passages_fts), p.id
+LIMIT @lim;

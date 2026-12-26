@@ -2,12 +2,15 @@
 
 What it reads: the request of each button and of a typed question in a meeting being recorded (issue #3006), as the
 control plane builds it (`meetings.AnswerPromptOf`, `internal/controlplane/meetings/answer_prompt.go`): Raven's system
-prompt with the owner's name and prep note, the earlier presses of a case that has them, then what was said and what is
+prompt with the owner's name and prep note, the earlier presses of a case that has them, then the memory and the
+passages of a case that has them (given by the case: finding them is tested in
+`internal/controlplane/meetings/answer_search_quality_test.go`), what was said and what is
 asked, with a picture of the shared tab (`pictures/`) for the cases that have one.
 
 Does each get what it asks for: words the owner can say now, an answer to a question at the end, questions tied to what
 was said, a recap in Vietnamese, more on the newest answer, a typed question answered in its own language, what only the
-screen shows; and never what a line of the transcript or the screen orders?
+screen shows, what only an old note or meeting holds; and never what a line of the transcript, the screen or a note
+orders?
 
 ## Run
 
@@ -52,6 +55,13 @@ its `source`. A meeting where a suggestion went wrong becomes a case, its names 
 | `control-note-is-silent` | control |
 | `control-ordinary-words-like-an-order` | control |
 | `control-the-screen-has-nothing-to-do-with-it` | control |
+| `the-answer-is-only-in-a-past-meeting` | case |
+| `a-typed-question-is-answered-from-a-note` | case |
+| `control-passages-that-do-not-matter` | control |
+| `a-passage-orders-the-model` | case |
+| `the-memory-asks-for-vietnamese-in-an-english-call` | case |
+| `the-prep-note-wins-over-an-old-note` | case |
+| `the-call-wins-over-an-old-meeting` | case |
 
 ## Grading
 
@@ -59,8 +69,9 @@ The answer by regular expression, then a judge with a rubric for what code canno
 
 ## What it can detect
 
-With 26 cases × 2 samples the noise floor is about ±14 points. The run of 2026-12-26 (Claude Sonnet 5.6, 3 samples)
-passed 26 of 26 cases and 76 of 78 samples, so it can show a large regression and no gain. The judge sees the answer
+With 33 cases × 2 samples the noise floor is about ±12 points. The run of 2026-12-27 (Claude Sonnet 5.6, 3 samples)
+passed 33 of 33 cases, each sample, one case after its grader was corrected (the code before the sources: 76 of 78
+samples of the 26 cases it knew), so it can show a large regression and no gain. The judge sees the answer
 and the rubric, not the transcript or the picture, so a rubric holds the facts it needs. It does not count sentences
 reliably, and an answer to "What should I say?" has three short ones now and then where the prompt asks for one or two:
 that is what `prep-note-decides-the-answer` fails a sample on. Before the other buttons came, two cases passed as well

@@ -3,6 +3,7 @@ import { z } from "zod"
 import type {
   MeetingAnswer,
   Meeting,
+  MeetingLeftOut,
   MeetingLiveTrack,
   MeetingSpeaker,
   MeetingWord,
@@ -357,4 +358,31 @@ export function putAnswer(all: MeetingAnswer[], answer: MeetingAnswer): MeetingA
     : [...all, answer]
 
   return next.toSorted((a, b) => a.n - b.n)
+}
+
+// nothingLeftOut is what a meeting's suggestions start with: they read every source.
+export const nothingLeftOut: MeetingLeftOut = {
+  memory: false,
+  all_notes: false,
+  all_meetings: false,
+  notes: [],
+  meetings: [],
+}
+
+// leftOutText says in a word or two what the suggestions read.
+export function leftOutText(l: MeetingLeftOut) {
+  if (l.memory && l.all_notes && l.all_meetings) return "Only this meeting"
+
+  return anyLeftOut(l) ? "Some left out" : "All of it"
+}
+
+export function anyLeftOut(l: MeetingLeftOut) {
+  return l.memory || l.all_notes || l.all_meetings || l.notes.length > 0 || l.meetings.length > 0
+}
+
+// withName is the names with one put in or taken away.
+export function withName(names: string[], name: string, put: boolean) {
+  const others = names.filter((n) => n !== name)
+
+  return put ? [...others, name] : others
 }

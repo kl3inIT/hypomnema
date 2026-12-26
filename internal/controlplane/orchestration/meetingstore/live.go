@@ -26,6 +26,8 @@ type NewLive struct {
 	TranslateTo string
 	// PrepNote is what the suggestions follow; empty for none.
 	PrepNote string
+	// LeftOut is what the suggestions may not read.
+	LeftOut LeftOut
 }
 
 // CreateLive records a meeting that starts recording; refused while another is recording, so that one meeting is
@@ -51,6 +53,11 @@ func (s *Store) CreateLive(ctx context.Context, nl NewLive) (Meeting, error) {
 		return Meeting{}, err
 	}
 
+	leftOut, err := nl.LeftOut.encode()
+	if err != nil {
+		return Meeting{}, err
+	}
+
 	people, err := cleanList(nl.People, MaxPeople, MaxName, "people")
 	if err != nil {
 		return Meeting{}, err
@@ -66,7 +73,7 @@ func (s *Store) CreateLive(ctx context.Context, nl NewLive) (Meeting, error) {
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.InsertLiveMeeting(ctx, store.InsertLiveMeetingParams{
 			ID: id, Title: title, Titled: flag(titled), Language: nl.Language, People: string(peopleJSON),
-			Kind: nl.Kind, TranslateTo: nl.TranslateTo, PrepNote: note, Now: now,
+			Kind: nl.Kind, TranslateTo: nl.TranslateTo, PrepNote: note, LeftOut: leftOut, Now: now,
 		})
 		if err != nil {
 			return fmt.Errorf("storing meeting %s: %w", id, err)

@@ -18,7 +18,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 )
 
 // saidModel writes the pieces of a suggestion a test sends it; a closed channel ends the answer whole, "cut" ends it
@@ -384,4 +386,77 @@ func TestTheOwnerAsksWithAPicture(t *testing.T) {
 	done := readUntil(t, page, func(f answerFrame) bool { return f.State == openapi.MeetingAnswerStateDone })
 	assert.Equal(t, "Fine.", done.Text)
 	assert.False(t, done.Picture, "the thread does not say there was one")
+}
+
+// Scenario (issue #3006): the owner lists the main Bot's notes and the past meetings, starts a meeting with some left
+// out and changes that while it runs. Only the owner does or reads it.
+func TestTheOwnerLeavesSourcesOutOfAMeeting(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: noUsage{},
+		NotesOf: orchestration.DefaultBotID,
+	})
+	require.NoError(t, err)
+	w.srv.WithMeetings(work)
+
+	_, err = w.svc.Memories().WriteNote(ctx, memorystore.BotDir(orchestration.DefaultBotID), "/memories/falcon.md", "Hi.")
+	require.NoError(t, err)
+
+	_, secret, err := w.svc.AddToken(ctx, "web", bearertoken.Owner)
+	require.NoError(t, err)
+	_, piSecret, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	owner, pi := w.client(secret), w.client(piSecret)
+
+	past, err := work.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.Online, Title: "Kickoff"})
+	require.NoError(t, err)
+	_, err = w.svc.Meetings().EndLive(ctx, past.ID, meetingstore.Ended{})
+	require.NoError(t, err)
+
+	left := openapi.MeetingLeftOut{Notes: []string{"falcon.md"}, Meetings: []string{past.ID}}
+	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{Kind: openapi.Online, LeftOut: &left})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, started.StatusCode(), string(started.Body))
+
+	id := started.JSON201.Id
+
+	sources, err := owner.ListMeetingSourcesWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, sources.StatusCode(), string(sources.Body))
+	require.Len(t, sources.JSON200.Notes, 1)
+	assert.Equal(t, "falcon.md", sources.JSON200.Notes[0].Path)
+	require.Len(t, sources.JSON200.Meetings, 1, "not the meeting being held")
+	assert.Equal(t, past.ID, sources.JSON200.Meetings[0].Id)
+	assert.Equal(t, "Kickoff", sources.JSON200.Meetings[0].Title)
+
+	got, err := owner.GetMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, left, *got.JSON200.LeftOut)
+
+	all := openapi.MeetingLeftOut{Memory: true, AllNotes: true, AllMeetings: true, Notes: []string{}, Meetings: []string{}}
+	set, err := owner.SetMeetingLeftOutWithResponse(ctx, id, all)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
+	assert.Equal(t, all, *set.JSON200)
+
+	gone, err := owner.SetMeetingLeftOutWithResponse(ctx, "mtg_gone", all)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, gone.StatusCode())
+
+	seen, err := pi.GetMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Nil(t, seen.JSON200.LeftOut, "only the owner reads what is left out")
+
+	refusedList, err := pi.ListMeetingSourcesWithResponse(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refusedList.StatusCode())
+
+	refused, err := pi.SetMeetingLeftOutWithResponse(ctx, id, all)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
 }

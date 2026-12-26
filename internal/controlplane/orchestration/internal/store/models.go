@@ -148,6 +148,19 @@ type AlertingSource struct {
 	UpdatedAt       int64
 }
 
+type AnswerPassage struct {
+	ID        int64
+	MeetingID sql.NullString
+	NoteBot   sql.NullString
+	NotePath  sql.NullString
+	Text      string
+	Stale     int64
+}
+
+type AnswerPassagesFt struct {
+	Text string
+}
+
 type AntigravityPromptRewrite struct {
 	Position    int64
 	Find        string
@@ -1105,6 +1118,7 @@ type Meeting struct {
 	Kind        string
 	TranslateTo string
 	PrepNote    string
+	LeftOut     string
 }
 
 type MeetingAnswer struct {

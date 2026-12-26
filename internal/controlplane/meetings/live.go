@@ -52,6 +52,8 @@ type LiveStart struct {
 	TranslateTo string
 	// PrepNote is what the suggestions follow; empty for none.
 	PrepNote string
+	// LeftOut is what the suggestions may not read.
+	LeftOut meetingstore.LeftOut
 }
 
 // StartLive records a meeting that starts recording now; refused while another is recording.
@@ -69,7 +71,7 @@ func (s *Service) StartLive(ctx context.Context, ls LiveStart) (meetingstore.Mee
 
 	return s.cfg.Store.CreateLive(ctx, meetingstore.NewLive{
 		Kind: ls.Kind, Title: ls.Title, Language: ls.Language, People: ls.People, TranslateTo: ls.TranslateTo,
-		PrepNote: ls.PrepNote,
+		PrepNote: ls.PrepNote, LeftOut: ls.LeftOut,
 	})
 }
 

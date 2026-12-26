@@ -32,8 +32,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { copyText } from "@/features/browser/copy-text"
 import Markdown from "@/features/chat/markdown"
 
+import { AnswerSources } from "./answer-sources"
 import { cutQuestion, prepNoteSchema, pressed } from "./meetings-state"
-import type { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
+import type { useLeftOut, useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 
 // The thread beside a meeting being recorded (issue #3006), following Project Raven's overlay
 // (https://github.com/Laxcorp-Research/project-raven, src/renderer/src/components/overlay/OverlayWindow.tsx at
@@ -54,12 +55,14 @@ const buttons = [
 
 export function Suggestions({
   prepNote,
+  leftOut,
   feed,
   question,
   setQuestion,
   seesTab,
 }: {
   prepNote: ReturnType<typeof usePrepNote>
+  leftOut: ReturnType<typeof useLeftOut>
   feed: Feed
   // question is what is typed, held by the page as the prep note is.
   question: string
@@ -131,6 +134,10 @@ export function Suggestions({
         </div>
       </section>
       <PrepNote {...prepNote} />
+      <div className="rounded-lg bg-card">
+        <AnswerSources value={leftOut.value} onChange={leftOut.change} />
+      </div>
+      <ErrorAlert error={leftOut.error} />
     </div>
   )
 }

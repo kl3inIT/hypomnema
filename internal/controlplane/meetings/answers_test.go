@@ -366,7 +366,7 @@ func TestASuggestionIsToldTheOwnersName(t *testing.T) {
 				assert.NotContains(t, system, "user_name")
 				assert.NotContains(t, system, "speech is labeled")
 			} else {
-				assert.Contains(t, system, "</conversation_history>\n\n"+tc.want)
+				assert.Contains(t, system, "</reference_rules>\n\n"+tc.want)
 			}
 
 			model.ended <- nil

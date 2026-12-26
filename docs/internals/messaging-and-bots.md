@@ -240,6 +240,16 @@ Routines, Inbox workflows, and media/meeting pipelines.
   and is `writing` until it is `done`, `cut_short` (some words, not all) or `failed` (none); one still `writing` that
   this process does not write is shown as cut short. Only a `done` one is sent again with a later request. The page
   reads them from `GET /meetings/{id}/answers/stream`, each frame the whole text so far.
+  An answer also reads what was kept before the call (`meetings/answer_sources.go`): the memory about the owner with
+  every request, and at most five passages of 500 words of the main Bot's notes and of past meetings, found by the
+  words of the typed question or of the last 500 characters said (`orchestration/wordsearch`, shared with the chats'
+  recall). They are in the message inside `<reference_documents>`, as data, for that request only. `answer_passages`
+  and its FTS5 index hold the passages: a change of a source marks them stale by trigger, and
+  `meetingstore.IndexPassages` writes them again at a start of the control plane and before a search. No trigger is on
+  what a recording writes. The words are matched as written, so an English question rarely finds a Vietnamese passage.
+  What the owner leaves out of a meeting (`meetings.left_out`: a kind, or notes and meetings by name) is not read; a
+  source made later is read unless its kind is out. Reading all this is bounded at one second, and a failure costs the
+  passages, not the answer.
   Online, Assist and a typed question send one frame of the shared tab, taken at the press
   (`web/src/features/meetings/meeting-picture.ts`); no other button does. The tab's video track therefore stays live
   in the sound's own stream, drawn nowhere, and stops with it. The picture goes to the model and is kept nowhere: the

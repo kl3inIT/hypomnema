@@ -58,7 +58,7 @@ import { SpeakerBadge } from "./speaker-badge"
 import { SpeakerPicker } from "./speaker-picker"
 import { Suggestions } from "./suggestions"
 import { WordFix } from "./word-fix"
-import { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
+import { useLeftOut, useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 import {
   recordingUrl,
   useMarkDone,
@@ -609,7 +609,8 @@ function Live({ detail }: { detail: MeetingDetail }) {
   const active = useActiveMeeting()
   const recorder = active?.meetingId === detail.meeting.id ? active.recorder : undefined
   const previews = useRecorderValue(recorder, (s) => s.previews)
-  const feed = useMeetingAnswers(detail.meeting.id, () => recorder?.tabPicture())
+  const leftOut = useLeftOut(detail.meeting.id, detail.left_out)
+  const feed = useMeetingAnswers(detail.meeting.id, () => recorder?.tabPicture(), leftOut.saved)
   const prepNote = usePrepNote(detail.meeting.id, detail.prep_note ?? "")
   const phone = useIsMobile()
   const transcript = <LiveTranscript detail={detail} previews={previews} />
@@ -618,6 +619,7 @@ function Live({ detail }: { detail: MeetingDetail }) {
   const suggestions = (
     <Suggestions
       prepNote={prepNote}
+      leftOut={leftOut}
       feed={feed}
       question={question}
       setQuestion={setQuestion}

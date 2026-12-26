@@ -1,19 +1,25 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import "@/api/client"
 import {
   getMeetingQueryKey,
+  setMeetingLeftOutMutation,
   setMeetingPrepNoteMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { askMeeting, streamMeetingAnswers } from "@/api/generated/sdk.gen"
-import type { MeetingAnswer, MeetingAsk, MeetingDetail } from "@/api/generated/types.gen"
+import type {
+  MeetingAnswer,
+  MeetingAsk,
+  MeetingDetail,
+  MeetingLeftOut,
+} from "@/api/generated/types.gen"
 import { toast } from "@/components/ui/toast"
 import { checkSession } from "@/features/auth/session"
 import { createReconnectBackoff, isAuthFailure, waitForReconnect } from "@/lib/reconnect-backoff"
 
 import { takePicture } from "./meeting-picture"
-import { putAnswer } from "./meetings-state"
+import { nothingLeftOut, putAnswer } from "./meetings-state"
 import { useSavedText } from "./use-saved-text"
 
 // useMeetingAnswers follows what the owner asked in a meeting being recorded (issue #3006) from GET
@@ -21,7 +27,12 @@ import { useSavedText } from "./use-saved-text"
 // far, all of them when the stream opens, so one opened again after a drop or a reload misses nothing. picture is the shared
 // tab's, of a meeting recorded in this page: one frame of it goes with Assist and a typed question (Raven's
 // handleAssist and handleSend), and its preview stays in this page.
-export function useMeetingAnswers(id: string, picture: () => MediaStreamTrack | undefined) {
+// saved is settled once what the owner left out is kept: a press waits for it, and asks nothing when it was not kept.
+export function useMeetingAnswers(
+  id: string,
+  picture: () => MediaStreamTrack | undefined,
+  saved: () => Promise<unknown>,
+) {
   const [answers, setAnswers] = useState<MeetingAnswer[]>([])
   const [ready, setReady] = useState(false)
   const [previews, setPreviews] = useState<Record<string, string>>({})
@@ -79,6 +90,7 @@ export function useMeetingAnswers(id: string, picture: () => MediaStreamTrack | 
         asked.action === "assist" || asked.action === "question"
           ? await takePicture(picture())
           : undefined
+      await saved()
       const { data, response } = await askMeeting({
         path: { meeting_id: id },
         body: { ...asked, ...(taken && { picture: taken.data }) },
@@ -118,4 +130,35 @@ export function usePrepNote(id: string, note: string) {
   })
 
   return { form, error: set.error }
+}
+
+// useLeftOut is what a meeting's suggestions may not read, kept as each box is changed: one save after another, and
+// what was chosen last shows meanwhile. One that fails is told, and the boxes show what is kept.
+export function useLeftOut(id: string, kept: MeetingLeftOut = nothingLeftOut) {
+  const queryClient = useQueryClient()
+  const queryKey = getMeetingQueryKey({ path: { meeting_id: id } })
+  const [chosen, setChosen] = useState<MeetingLeftOut>()
+  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const set = useMutation({ ...setMeetingLeftOutMutation(), scope: { id: `left-out-${id}` } })
+
+  function change(next: MeetingLeftOut) {
+    setChosen(next)
+
+    const save = set.mutateAsync({ path: { meeting_id: id }, body: next })
+    saving.current = save
+
+    const settled = async () => {
+      await queryClient.invalidateQueries({ queryKey })
+      if (saving.current !== save) return
+      saving.current = Promise.resolve()
+      setChosen(undefined)
+    }
+    void save.then((now) => {
+      queryClient.setQueryData<MeetingDetail>(queryKey, (d) => (d ? { ...d, left_out: now } : d))
+
+      return settled()
+    }, settled)
+  }
+
+  return { value: chosen ?? kept, change, error: set.error, saved: () => saving.current }
 }

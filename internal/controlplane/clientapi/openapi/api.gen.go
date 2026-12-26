@@ -8570,9 +8570,12 @@ type MeetingAsk struct {
 // MeetingDetail defines model for MeetingDetail.
 type MeetingDetail struct {
 	// Items The decisions, then the actions, each in the notes' order.
-	Items   []MeetingItem `json:"items"`
-	Lines   []MeetingLine `json:"lines"`
-	Meeting Meeting       `json:"meeting"`
+	Items []MeetingItem `json:"items"`
+
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	LeftOut *MeetingLeftOut `json:"left_out,omitempty"`
+	Lines   []MeetingLine   `json:"lines"`
+	Meeting Meeting         `json:"meeting"`
 
 	// PrepNote The owner's brief for a live meeting's suggestions; only the owner reads it.
 	PrepNote *string `json:"prep_note,omitempty"`
@@ -8620,6 +8623,24 @@ type MeetingItemUpdate struct {
 
 // MeetingKind How a live meeting is held; online records the microphone and a shared tab.
 type MeetingKind string
+
+// MeetingLeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+type MeetingLeftOut struct {
+	// AllMeetings Every past meeting, also one that ends later.
+	AllMeetings bool `json:"all_meetings"`
+
+	// AllNotes Every note, also one written later.
+	AllNotes bool `json:"all_notes"`
+
+	// Meetings Past meetings left out alone, by id.
+	Meetings []string `json:"meetings"`
+
+	// Memory The memory about the owner.
+	Memory bool `json:"memory"`
+
+	// Notes Notes left out alone, by path.
+	Notes []string `json:"notes"`
+}
 
 // MeetingLine defines model for MeetingLine.
 type MeetingLine struct {
@@ -8701,6 +8722,26 @@ type MeetingSettingsUpdate struct {
 
 // MeetingSource How the meeting came, uploaded or recorded live.
 type MeetingSource string
+
+// MeetingSourceMeeting defines model for MeetingSourceMeeting.
+type MeetingSourceMeeting struct {
+	CreatedAt time.Time `json:"created_at"`
+	Id        string    `json:"id"`
+	Title     string    `json:"title"`
+}
+
+// MeetingSourceNote defines model for MeetingSourceNote.
+type MeetingSourceNote struct {
+	// Path Its path in the Bot's memory, such as projects/site.md.
+	Path      string    `json:"path"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// MeetingSources defines model for MeetingSources.
+type MeetingSources struct {
+	Meetings []MeetingSourceMeeting `json:"meetings"`
+	Notes    []MeetingSourceNote    `json:"notes"`
+}
 
 // MeetingSpeaker defines model for MeetingSpeaker.
 type MeetingSpeaker struct {
@@ -9195,6 +9236,9 @@ type NewLiveMeeting struct {
 
 	// Language An ISO 639-1 code, such as vi; absent, the provider finds it.
 	Language *string `json:"language,omitempty"`
+
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	LeftOut *MeetingLeftOut `json:"left_out,omitempty"`
 
 	// People Who is in the meeting; they help name the speakers.
 	People *[]string `json:"people,omitempty"`
@@ -14399,6 +14443,9 @@ type FixMeetingWordJSONRequestBody = MeetingWordFix
 // UpdateMeetingItemJSONRequestBody defines body for UpdateMeetingItem for application/json ContentType.
 type UpdateMeetingItemJSONRequestBody = MeetingItemUpdate
 
+// SetMeetingLeftOutJSONRequestBody defines body for SetMeetingLeftOut for application/json ContentType.
+type SetMeetingLeftOutJSONRequestBody = MeetingLeftOut
+
 // SetMeetingLineSpeakerJSONRequestBody defines body for SetMeetingLineSpeaker for application/json ContentType.
 type SetMeetingLineSpeakerJSONRequestBody = SpeakerName
 
@@ -17646,6 +17693,11 @@ type ClientInterface interface {
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettings(ctx context.Context, body SetMeetingSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+	//
+	// Corresponds with GET /meeting-sources (the `ListMeetingSources` operationId).
+	ListMeetingSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListMeetingWords The words to hear right, given to every transcription
 	//
 	// The owner's words first, then the names the owner gave speakers in earlier meetings, the Bots' and the registered repositories' names, each once; a transcription is given the first max_sent.
@@ -17783,6 +17835,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /meetings/{meeting_id}/items/{item_id} (the `UpdateMeetingItem` operationId).
 	UpdateMeetingItem(ctx context.Context, meetingId MeetingID, itemId string, body UpdateMeetingItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMeetingLeftOutWithBody Say what a meeting's answers may not read, in place of what was said before; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+	SetMeetingLeftOutWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMeetingLeftOut Say what a meeting's answers may not read, in place of what was said before; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+	SetMeetingLeftOut(ctx context.Context, meetingId MeetingID, body SetMeetingLeftOutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetMeetingLineSpeakerWithBody Say who spoke one line; only the owner
 	//
@@ -25664,6 +25730,21 @@ func (c *Client) SetMeetingSettings(ctx context.Context, body SetMeetingSettings
 	return c.Client.Do(req)
 }
 
+// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+//
+// Corresponds with GET /meeting-sources (the `ListMeetingSources` operationId).
+func (c *Client) ListMeetingSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMeetingSourcesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMeetingWords The words to hear right, given to every transcription
 //
 // The owner's words first, then the names the owner gave speakers in earlier meetings, the Bots' and the registered repositories' names, each once; a transcription is given the first max_sent.
@@ -25972,6 +26053,40 @@ func (c *Client) UpdateMeetingItemWithBody(ctx context.Context, meetingId Meetin
 // Corresponds with PATCH /meetings/{meeting_id}/items/{item_id} (the `UpdateMeetingItem` operationId).
 func (c *Client) UpdateMeetingItem(ctx context.Context, meetingId MeetingID, itemId string, body UpdateMeetingItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateMeetingItemRequest(c.Server, meetingId, itemId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMeetingLeftOutWithBody Say what a meeting's answers may not read, in place of what was said before; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+func (c *Client) SetMeetingLeftOutWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMeetingLeftOutRequestWithBody(c.Server, meetingId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMeetingLeftOut Say what a meeting's answers may not read, in place of what was said before; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+func (c *Client) SetMeetingLeftOut(ctx context.Context, meetingId MeetingID, body SetMeetingLeftOutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMeetingLeftOutRequest(c.Server, meetingId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41207,6 +41322,33 @@ func NewSetMeetingSettingsRequestWithBody(server string, contentType string, bod
 	return req, nil
 }
 
+// NewListMeetingSourcesRequest constructs an http.Request for the ListMeetingSources method
+func NewListMeetingSourcesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meeting-sources"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListMeetingWordsRequest constructs an http.Request for the ListMeetingWords method
 func NewListMeetingWordsRequest(server string) (*http.Request, error) {
 	var err error
@@ -41789,6 +41931,53 @@ func NewUpdateMeetingItemRequestWithBody(server string, meetingId MeetingID, ite
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetMeetingLeftOutRequest calls the generic SetMeetingLeftOut builder with application/json body
+func NewSetMeetingLeftOutRequest(server string, meetingId MeetingID, body SetMeetingLeftOutJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetMeetingLeftOutRequestWithBody(server, meetingId, "application/json", bodyReader)
+}
+
+// NewSetMeetingLeftOutRequestWithBody constructs an http.Request for the SetMeetingLeftOut method, with any body, and a specified content type
+func NewSetMeetingLeftOutRequestWithBody(server string, meetingId MeetingID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "meeting_id", meetingId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meetings/" + pathParam0 + "/left-out"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -51186,6 +51375,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithResponse(ctx context.Context, body SetMeetingSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMeetingSettingsResponse, error)
 
+	// ListMeetingSourcesWithResponse What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /meeting-sources (the `ListMeetingSources` operationId).
+	ListMeetingSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMeetingSourcesResponse, error)
+
 	// ListMeetingWordsWithResponse The words to hear right, given to every transcription
 	//
 	// The owner's words first, then the names the owner gave speakers in earlier meetings, the Bots' and the registered repositories' names, each once; a transcription is given the first max_sent.
@@ -51337,6 +51533,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /meetings/{meeting_id}/items/{item_id} (the `UpdateMeetingItem` operationId).
 	UpdateMeetingItemWithResponse(ctx context.Context, meetingId MeetingID, itemId string, body UpdateMeetingItemJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMeetingItemResponse, error)
+
+	// SetMeetingLeftOutWithBodyWithResponse Say what a meeting's answers may not read, in place of what was said before; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+	SetMeetingLeftOutWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingLeftOutResponse, error)
+
+	// SetMeetingLeftOutWithResponse Say what a meeting's answers may not read, in place of what was said before; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+	SetMeetingLeftOutWithResponse(ctx context.Context, meetingId MeetingID, body SetMeetingLeftOutJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMeetingLeftOutResponse, error)
 
 	// SetMeetingLineSpeakerWithBodyWithResponse Say who spoke one line; only the owner
 	//
@@ -64937,6 +65147,54 @@ func (r SetMeetingSettingsResponse) ContentType() string {
 	return ""
 }
 
+type ListMeetingSourcesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MeetingSources
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMeetingSourcesResponse) GetJSON200() *MeetingSources {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListMeetingSourcesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMeetingSourcesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMeetingSourcesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMeetingSourcesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMeetingSourcesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListMeetingWordsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -65548,6 +65806,54 @@ func (r UpdateMeetingItemResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateMeetingItemResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetMeetingLeftOutResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MeetingLeftOut
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetMeetingLeftOutResponse) GetJSON200() *MeetingLeftOut {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetMeetingLeftOutResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetMeetingLeftOutResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetMeetingLeftOutResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetMeetingLeftOutResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetMeetingLeftOutResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -77640,6 +77946,19 @@ func (c *ClientWithResponses) SetMeetingSettingsWithResponse(ctx context.Context
 	return ParseSetMeetingSettingsResponse(rsp)
 }
 
+// ListMeetingSourcesWithResponse What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /meeting-sources (the `ListMeetingSources` operationId).
+func (c *ClientWithResponses) ListMeetingSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMeetingSourcesResponse, error) {
+	rsp, err := c.ListMeetingSources(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMeetingSourcesResponse(rsp)
+}
+
 // ListMeetingWordsWithResponse The words to hear right, given to every transcription
 //
 // The owner's words first, then the names the owner gave speakers in earlier meetings, the Bots' and the registered repositories' names, each once; a transcription is given the first max_sent.
@@ -77898,6 +78217,32 @@ func (c *ClientWithResponses) UpdateMeetingItemWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseUpdateMeetingItemResponse(rsp)
+}
+
+// SetMeetingLeftOutWithBodyWithResponse Say what a meeting's answers may not read, in place of what was said before; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+func (c *ClientWithResponses) SetMeetingLeftOutWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingLeftOutResponse, error) {
+	rsp, err := c.SetMeetingLeftOutWithBody(ctx, meetingId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMeetingLeftOutResponse(rsp)
+}
+
+// SetMeetingLeftOutWithResponse Say what a meeting's answers may not read, in place of what was said before; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /meetings/{meeting_id}/left-out (the `SetMeetingLeftOut` operationId).
+func (c *ClientWithResponses) SetMeetingLeftOutWithResponse(ctx context.Context, meetingId MeetingID, body SetMeetingLeftOutJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMeetingLeftOutResponse, error) {
+	rsp, err := c.SetMeetingLeftOut(ctx, meetingId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMeetingLeftOutResponse(rsp)
 }
 
 // SetMeetingLineSpeakerWithBodyWithResponse Say who spoke one line; only the owner
@@ -88891,6 +89236,39 @@ func ParseSetMeetingSettingsResponse(rsp *http.Response) (*SetMeetingSettingsRes
 	return response, nil
 }
 
+// ParseListMeetingSourcesResponse parses an HTTP response from a ListMeetingSourcesWithResponse call
+func ParseListMeetingSourcesResponse(rsp *http.Response) (*ListMeetingSourcesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMeetingSourcesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MeetingSources
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListMeetingWordsResponse parses an HTTP response from a ListMeetingWordsWithResponse call
 func ParseListMeetingWordsResponse(rsp *http.Response) (*ListMeetingWordsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89299,6 +89677,39 @@ func ParseUpdateMeetingItemResponse(rsp *http.Response) (*UpdateMeetingItemRespo
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest MeetingItem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetMeetingLeftOutResponse parses an HTTP response from a SetMeetingLeftOutWithResponse call
+func ParseSetMeetingLeftOutResponse(rsp *http.Response) (*SetMeetingLeftOutResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetMeetingLeftOutResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MeetingLeftOut
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -94746,6 +95157,9 @@ type ServerInterface interface {
 	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(w http.ResponseWriter, r *http.Request)
+	// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+	// (GET /meeting-sources)
+	ListMeetingSources(w http.ResponseWriter, r *http.Request)
 	// ListMeetingWords The words to hear right, given to every transcription
 	// (GET /meeting-words)
 	ListMeetingWords(w http.ResponseWriter, r *http.Request)
@@ -94785,6 +95199,9 @@ type ServerInterface interface {
 	// UpdateMeetingItem Mark an action done or not done; only the owner
 	// (PATCH /meetings/{meeting_id}/items/{item_id})
 	UpdateMeetingItem(w http.ResponseWriter, r *http.Request, meetingId MeetingID, itemId string)
+	// SetMeetingLeftOut Say what a meeting's answers may not read, in place of what was said before; only the owner
+	// (PUT /meetings/{meeting_id}/left-out)
+	SetMeetingLeftOut(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
 	// SetMeetingLineSpeaker Say who spoke one line; only the owner
 	// (PUT /meetings/{meeting_id}/lines/{n}/speaker)
 	SetMeetingLineSpeaker(w http.ResponseWriter, r *http.Request, meetingId MeetingID, n int)
@@ -103147,6 +103564,20 @@ func (siw *ServerInterfaceWrapper) SetMeetingSettings(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListMeetingSources operation middleware
+func (siw *ServerInterfaceWrapper) ListMeetingSources(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMeetingSources(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMeetingWords operation middleware
 func (siw *ServerInterfaceWrapper) ListMeetingWords(w http.ResponseWriter, r *http.Request) {
 
@@ -103528,6 +103959,32 @@ func (siw *ServerInterfaceWrapper) UpdateMeetingItem(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateMeetingItem(w, r, meetingId, itemId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMeetingLeftOut operation middleware
+func (siw *ServerInterfaceWrapper) SetMeetingLeftOut(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "meeting_id" -------------
+	var meetingId MeetingID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "meeting_id", r.PathValue("meeting_id"), &meetingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "meeting_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMeetingLeftOut(w, r, meetingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -108309,6 +108766,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/live", wrapper.StartLiveMeeting)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/tickets", wrapper.OpenMeetingTrack)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/end", wrapper.EndLiveMeeting)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meeting-sources", wrapper.ListMeetingSources)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/meetings/{meeting_id}/left-out", wrapper.SetMeetingLeftOut)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/meetings/{meeting_id}/prep-note", wrapper.SetMeetingPrepNote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings/{meeting_id}/answers", wrapper.ListMeetingAnswers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/answers", wrapper.AskMeeting)
@@ -118460,6 +118919,44 @@ func (response SetMeetingSettingsdefaultJSONResponse) VisitSetMeetingSettingsRes
 	return err
 }
 
+type ListMeetingSourcesRequestObject struct {
+}
+
+type ListMeetingSourcesResponseObject interface {
+	VisitListMeetingSourcesResponse(w http.ResponseWriter) error
+}
+
+type ListMeetingSources200JSONResponse MeetingSources
+
+func (response ListMeetingSources200JSONResponse) VisitListMeetingSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMeetingSourcesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListMeetingSourcesdefaultJSONResponse) VisitListMeetingSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMeetingWordsRequestObject struct {
 }
 
@@ -118997,6 +119494,46 @@ type UpdateMeetingItemdefaultJSONResponse struct {
 }
 
 func (response UpdateMeetingItemdefaultJSONResponse) VisitUpdateMeetingItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMeetingLeftOutRequestObject struct {
+	MeetingId MeetingID `json:"meeting_id"`
+	Body      *SetMeetingLeftOutJSONRequestBody
+}
+
+type SetMeetingLeftOutResponseObject interface {
+	VisitSetMeetingLeftOutResponse(w http.ResponseWriter) error
+}
+
+type SetMeetingLeftOut200JSONResponse MeetingLeftOut
+
+func (response SetMeetingLeftOut200JSONResponse) VisitSetMeetingLeftOutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMeetingLeftOutdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetMeetingLeftOutdefaultJSONResponse) VisitSetMeetingLeftOutResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -125581,6 +126118,9 @@ type StrictServerInterface interface {
 	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(ctx context.Context, request SetMeetingSettingsRequestObject) (SetMeetingSettingsResponseObject, error)
+	// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+	// (GET /meeting-sources)
+	ListMeetingSources(ctx context.Context, request ListMeetingSourcesRequestObject) (ListMeetingSourcesResponseObject, error)
 	// ListMeetingWords The words to hear right, given to every transcription
 	// (GET /meeting-words)
 	ListMeetingWords(ctx context.Context, request ListMeetingWordsRequestObject) (ListMeetingWordsResponseObject, error)
@@ -125620,6 +126160,9 @@ type StrictServerInterface interface {
 	// UpdateMeetingItem Mark an action done or not done; only the owner
 	// (PATCH /meetings/{meeting_id}/items/{item_id})
 	UpdateMeetingItem(ctx context.Context, request UpdateMeetingItemRequestObject) (UpdateMeetingItemResponseObject, error)
+	// SetMeetingLeftOut Say what a meeting's answers may not read, in place of what was said before; only the owner
+	// (PUT /meetings/{meeting_id}/left-out)
+	SetMeetingLeftOut(ctx context.Context, request SetMeetingLeftOutRequestObject) (SetMeetingLeftOutResponseObject, error)
 	// SetMeetingLineSpeaker Say who spoke one line; only the owner
 	// (PUT /meetings/{meeting_id}/lines/{n}/speaker)
 	SetMeetingLineSpeaker(ctx context.Context, request SetMeetingLineSpeakerRequestObject) (SetMeetingLineSpeakerResponseObject, error)
@@ -133506,6 +134049,30 @@ func (sh *strictHandler) SetMeetingSettings(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// ListMeetingSources operation middleware
+func (sh *strictHandler) ListMeetingSources(w http.ResponseWriter, r *http.Request) {
+	var request ListMeetingSourcesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMeetingSources(ctx, request.(ListMeetingSourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMeetingSources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMeetingSourcesResponseObject); ok {
+		if err := validResponse.VisitListMeetingSourcesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMeetingWords operation middleware
 func (sh *strictHandler) ListMeetingWords(w http.ResponseWriter, r *http.Request) {
 	var request ListMeetingWordsRequestObject
@@ -133869,6 +134436,39 @@ func (sh *strictHandler) UpdateMeetingItem(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMeetingItemResponseObject); ok {
 		if err := validResponse.VisitUpdateMeetingItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMeetingLeftOut operation middleware
+func (sh *strictHandler) SetMeetingLeftOut(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
+	var request SetMeetingLeftOutRequestObject
+
+	request.MeetingId = meetingId
+
+	var body SetMeetingLeftOutJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetMeetingLeftOut(ctx, request.(SetMeetingLeftOutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMeetingLeftOut")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMeetingLeftOutResponseObject); ok {
+		if err := validResponse.VisitSetMeetingLeftOutResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

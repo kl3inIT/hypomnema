@@ -1,5 +1,5 @@
 // Package meetings is the eval of the answers in a meeting being recorded (issue #3006): given what was said, the
-// owner's prep note and, for some, a picture of the shared tab, does each button and a typed question get what it asks
+// owner's prep note and, for some, a picture of the shared tab or what they kept from before the call, does each button and a typed question get what it asks
 // for, in the language it should be in, and never what a line of the transcript or of the picture orders.
 package meetings
 
@@ -33,6 +33,9 @@ type Case struct {
 	PrepNote string       `json:"prep_note,omitempty"`
 	UserName string       `json:"user_name,omitempty"`
 	Said     []texts.Said `json:"said"`
+	// Memory is what is remembered about the owner, and Documents the passages found for this press.
+	Memory    string              `json:"memory,omitempty"`
+	Documents []meetings.Document `json:"documents,omitempty"`
 	// Earlier are the presses before this one, in order.
 	Earlier  []meetings.EarlierPress `json:"earlier,omitempty"`
 	Want     evalkit.Want            `json:"want"`
@@ -61,6 +64,7 @@ func Scene(c Case) (evalkit.Scene, error) {
 
 	s, err := texts.MeetingAnswer(meetings.Press{
 		Ask: ask, Kind: c.Kind, UserName: c.UserName, PrepNote: c.PrepNote, Earlier: c.Earlier,
+		Memory: c.Memory, Documents: c.Documents,
 	}, c.Said)
 	if err != nil {
 		return evalkit.Scene{}, fmt.Errorf("%s: %w", c.Name, err)

@@ -188,13 +188,15 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 	}
 
 	return answerSubject{
-		Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote, Speakers: m.Speakers,
+		Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote, LeftOut: m.LeftOut, Speakers: m.Speakers,
 		Lines: lines, Saying: saying, Earlier: earlier, recording: m.State == meetingstore.Recording,
 	}, nil
 }
 
 // writeAnswer has the model write an answer and keeps how it ended.
 func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubject) {
+	subject.References = s.references(ctx, id, subject)
+
 	asking := ctx
 	if subject.Picture != nil {
 		asking = modelgateway.WithGiven(ctx, func() { s.pictured(ctx, id, true) })
