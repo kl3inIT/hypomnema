@@ -154,9 +154,9 @@ func TestTheBackupHoldsTheMusicAsLinks(t *testing.T) {
 }
 
 // Scenario: with five backups already there, an update that rolls back, one that fails to put its binary in place
-// and one whose coordinator fails to be set up each leave exactly five backups, the newest their own. The oldest is
-// removed with the links it held; the track it linked stays in the music folder.
-func TestEveryOutcomeKeepsFiveBackups(t *testing.T) {
+// and one whose coordinator fails to be set up each leave one backup, their own. The others are removed with the
+// links they held; the track one linked stays in the music folder.
+func TestEveryOutcomeKeepsOneBackup(t *testing.T) {
 	t.Parallel()
 
 	for name, setUp := range map[string]func(o *selfupdate.Options, cmds *commands){
@@ -191,17 +191,16 @@ func TestEveryOutcomeKeepsFiveBackups(t *testing.T) {
 			require.Error(t, selfupdate.Install(t.Context(), o, from))
 
 			names, part := backups(t, o)
-			assert.Len(t, names, 5, "%v", names)
+			assert.Len(t, names, 1, "%v", names)
 			assert.False(t, part)
 			ownBackup(t, names)
-			assert.NotContains(t, names, "predeploy-old-0", "the oldest is removed")
 			assert.Equal(t, "a track", read(t, live), "the track it linked stays")
 		})
 	}
 }
 
 // Scenario: the disk fills while the backup is written. No backup carries the official name, nothing half-written
-// is left, the five backups there are kept, and the control plane is started again.
+// is left, the backup there is kept, and the control plane is started again.
 func TestABackupThatFailsLeavesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -214,14 +213,14 @@ func TestABackupThatFailsLeavesNothing(t *testing.T) {
 	o = selfupdate.WithCopyData(o, func(io.Writer, io.Reader) (int64, error) { return 0, syscall.ENOSPC })
 
 	track(t, o, "mus_a.mp3", "a track")
-	oldBackups(t, o, 5, "")
+	oldBackups(t, o, 1, "")
 
 	err := selfupdate.Install(t.Context(), o, from)
 	require.ErrorIs(t, err, syscall.ENOSPC)
 
 	names, part := backups(t, o)
 	assert.False(t, part, "no .part is left")
-	assert.Len(t, names, 5)
+	assert.Len(t, names, 1)
 
 	for _, n := range names {
 		assert.True(t, strings.HasPrefix(n, "predeploy-old-"), n)
@@ -472,7 +471,7 @@ func TestACutCopyOnRollbackLeavesNoTrack(t *testing.T) {
 }
 
 // Scenario (review of #1049): syncing the data folder fails once the backup has its name. The update stops and
-// starts the control plane again, and still keeps no more than five backups, its own among them.
+// starts the control plane again, and still keeps its own backup alone.
 func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
 	t.Parallel()
 
@@ -502,7 +501,7 @@ func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
 	require.ErrorIs(t, selfupdate.Install(t.Context(), o, from), syscall.EIO)
 
 	names, _ := backups(t, o)
-	assert.Len(t, names, 5, "%v", names)
+	assert.Len(t, names, 1, "%v", names)
 	ownBackup(t, names)
 
 	ran := cmds.lines()
@@ -603,7 +602,7 @@ func decoys(t *testing.T, dir string) []string {
 // Scenario (review round 2 of #1049): once the backup is made, the control plane's user, who owns the control plane's
 // folder, renames data/ and puts a symlink to another tree in its place; the new release does not become ready. The
 // prune and the rollback go through the data folder the update opened: the other tree's backups are all there
-// after, nothing is written into it, and the opened folder gets its database back and keeps five backups.
+// after, nothing is written into it, and the opened folder gets its database back and keeps one backup.
 func TestASwappedDataFolderIsNeverFollowed(t *testing.T) {
 	t.Parallel()
 
@@ -654,7 +653,7 @@ func TestASwappedDataFolderIsNeverFollowed(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, 5, kept, "the opened folder keeps five backups")
+	assert.Equal(t, 1, kept, "the opened folder keeps one backup")
 
 	ran := cmds.lines()
 	assert.Equal(t, "systemctl start hypomnema-cp.service", ran[len(ran)-1])
