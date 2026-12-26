@@ -634,8 +634,12 @@ func meetingsAnswers(ctx context.Context, e *env, fs *flag.FlagSet) error {
 // pressed is what was asked, as the live page shows it.
 func pressed(a openapi.MeetingAnswer) string {
 	asked := map[openapi.MeetingAnswerAction]string{
-		openapi.MeetingAnswerActionAssist: "Assist", openapi.MeetingAnswerActionWhatShouldISay: "What should I say?", openapi.MeetingAnswerActionFollowUp: "Follow-up",
-		openapi.MeetingAnswerActionRecap: "Recap", openapi.MeetingAnswerActionTellMeMore: "Tell me more", openapi.MeetingAnswerActionQuestion: val(a.Question),
+		openapi.MeetingAnswerActionAssist:         "Assist",
+		openapi.MeetingAnswerActionWhatShouldISay: "What should I say?",
+		openapi.MeetingAnswerActionFollowUp:       "Follow-up",
+		openapi.MeetingAnswerActionRecap:          "Recap",
+		openapi.MeetingAnswerActionTellMeMore:     "Tell me more",
+		openapi.MeetingAnswerActionQuestion:       val(a.Question),
 	}[a.Action]
 
 	if a.Picture {

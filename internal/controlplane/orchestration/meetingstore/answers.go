@@ -156,7 +156,8 @@ func (s *Store) Answers(ctx context.Context, meetingID string) ([]Answer, error)
 	out := make([]Answer, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Answer{
-			ID: r.ID, N: int(r.N), Action: r.Action, Question: r.Question, Picture: r.Picture == 1, Digest: r.Digest, Through: int(r.Through), Model: r.Model, State: r.State,
+			ID: r.ID, N: int(r.N), Action: r.Action, Question: r.Question, Picture: r.Picture == 1,
+			Digest: r.Digest, Through: int(r.Through), Model: r.Model, State: r.State,
 			Text: r.Text, Failure: r.Failure, CreatedAt: storeutil.Millis(r.CreatedAt),
 		})
 	}

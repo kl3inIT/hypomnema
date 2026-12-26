@@ -219,23 +219,31 @@ In the transcript, this user's speech is labeled "You". Other speakers are label
 // buttons are the thread's buttons: the name each is replayed under (getActionLabel) and the words it asks with
 // (ACTION_PROMPTS, claudeService.ts:262-325). A recap is read by the owner, not said, so it is in their language.
 var buttons = map[string]struct{ label, prompt string }{
-	meetingstore.Assist: {"Assist", `Execute the <priority_system>, using <mode_personality> as the primary
+	meetingstore.Assist: {
+		"Assist",
+		`Execute the <priority_system>, using <mode_personality> as the primary
 brief when it is present. The END of <transcript> is the live moment - if
 someone just asked a question, answer it the way the mode says to (prescribed
 wording, topics, tone). If <screen> shows a solvable problem (math/code/logic/MC)
 and the mode does not override that, solve it using <content_formats>. If
 neither, use the mode's topics and response rules; only if the mode is silent
 suggest a next-step talking point grounded in what was just said. Cite the
-transcript line that anchors your response.`},
-	meetingstore.WhatShouldISay: {"What should I say?", `Suggest what the user should say next in this conversation, based on
+transcript line that anchors your response.`,
+	},
+	meetingstore.WhatShouldISay: {
+		"What should I say?",
+		`Suggest what the user should say next in this conversation, based on
 <transcript>. Give the EXACT words as a verbatim quote they can say
 right now - natural spoken register, 1-2 sentences, no meta-commentary.
 
 If the other party just asked a question, answer on the user's behalf.
 If only the user has been speaking, suggest how to continue - an
 insightful follow-up question, a clarification, or a concrete next step.
-Match the conversation's formality. Never recommend filler ("um", "well").`},
-	meetingstore.FollowUp: {"Follow-up", `Suggest 2-3 follow-up questions the user can ask RIGHT NOW, based on
+Match the conversation's formality. Never recommend filler ("um", "well").`,
+	},
+	meetingstore.FollowUp: {
+		"Follow-up",
+		`Suggest 2-3 follow-up questions the user can ask RIGHT NOW, based on
 what was just discussed in <transcript>. Each must:
 
 - Sound natural in spoken conversation (not formal interview prose).
@@ -244,8 +252,11 @@ what was just discussed in <transcript>. Each must:
 - Be directly usable without rewording.
 
 No generic fallback questions ("What do you think?"). Tie each one to
-a specific thing the other party said.`},
-	meetingstore.Recap: {"Recap", `Produce a concise recap of <transcript>. Structure it as:
+a specific thing the other party said.`,
+	},
+	meetingstore.Recap: {
+		"Recap",
+		`Produce a concise recap of <transcript>. Structure it as:
 
 - **Key points:** 2-5 bullets covering the substantive topics discussed.
 - **Decisions:** what was agreed (with who / what / when, if specified).
@@ -257,8 +268,11 @@ from the transcript. Never fabricate content that isn't in the
 transcript. If a section has nothing, omit it rather than writing "none".` + `
 
 Write all of it, the section names too, in ` + ownerLanguage + `, whatever language the
-transcript is in. Keep the names of people and products as they were said.`},
-	meetingstore.TellMeMore: {"Tell me more", `Expand on your most recent response in the conversation history. The
+transcript is in. Keep the names of people and products as they were said.`,
+	},
+	meetingstore.TellMeMore: {
+		"Tell me more",
+		`Expand on your most recent response in the conversation history. The
 user wants depth on what you just said - not a rehash.
 
 Add at least one of:
@@ -268,7 +282,8 @@ Add at least one of:
 - An alternative perspective.
 
 Do NOT repeat what you already said. Use the prior turn as the shared
-starting point and build outward from there.`},
+starting point and build outward from there.`,
+	},
 }
 
 // unfinished are the words a track is hearing and has not kept yet.

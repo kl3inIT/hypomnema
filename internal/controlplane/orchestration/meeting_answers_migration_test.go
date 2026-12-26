@@ -79,5 +79,6 @@ func TestMigrationNumbersTheAnswersOfAMeeting(t *testing.T) {
 
 	_, err = p.DownTo(ctx, before)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"b", "a", "d", "c"}, list(`SELECT id FROM meeting_answers ORDER BY meeting_id, created_at, rowid`))
+	assert.Equal(t, []string{"b", "a", "d", "c"},
+		list(`SELECT id FROM meeting_answers ORDER BY meeting_id, created_at, rowid`))
 }

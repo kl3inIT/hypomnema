@@ -61,7 +61,9 @@ func TestEachButtonAndAQuestionAreAskedInOneThread(t *testing.T) {
 		{meetings.Ask{Action: meetingstore.TellMeMore}, "Expand on your most recent response", "Tell me more: " + said},
 	}
 
-	for i, s := range steps {
+	last := ""
+
+	for _, s := range steps {
 		model := w.answer(t, m.ID, s.ask, "Answer.")
 
 		_, asked := model.message(t, -1)
@@ -72,10 +74,12 @@ func TestEachButtonAndAQuestionAreAskedInOneThread(t *testing.T) {
 		assert.NotContains(t, words, "<screen note")
 		assert.Empty(t, model.pictures(t))
 
-		if i > 0 {
+		if last != "" {
 			_, before := model.message(t, -3)
-			assert.Equal(t, "[Previous request: "+steps[i-1].replayed+"]", before)
+			assert.Equal(t, "[Previous request: "+last+"]", before)
 		}
+
+		last = s.replayed
 	}
 
 	all, err := w.svc.Answers(t.Context(), m.ID)
