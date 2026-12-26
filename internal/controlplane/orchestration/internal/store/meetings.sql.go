@@ -1276,11 +1276,16 @@ func (q *Queries) SaveNotes(ctx context.Context, arg SaveNotesParams) error {
 }
 
 const setMeetingAnswerPictured = `-- name: SetMeetingAnswerPictured :exec
-UPDATE meeting_answers SET picture = 1 WHERE id = ?1 AND state = 'writing'
+UPDATE meeting_answers SET picture = ?1 WHERE id = ?2 AND state = 'writing'
 `
 
-func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, id)
+type SetMeetingAnswerPicturedParams struct {
+	Picture int64
+	ID      string
+}
+
+func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, arg SetMeetingAnswerPicturedParams) error {
+	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, arg.Picture, arg.ID)
 	return err
 }
 

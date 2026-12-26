@@ -126,11 +126,13 @@ func (s *Store) StartAnswer(ctx context.Context, meetingID string, a Answer) (An
 	return a, err
 }
 
-// AnswerPictured keeps that a picture was sent for an answer being written.
-func (s *Store) AnswerPictured(ctx context.Context, id string) error {
+// AnswerPictured keeps whether a picture was sent for an answer being written.
+func (s *Store) AnswerPictured(ctx context.Context, id string, picture bool) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		if err := q.SetMeetingAnswerPictured(ctx, id); err != nil {
-			return fmt.Errorf("storing that answer %s has a picture: %w", id, err)
+		if err := q.SetMeetingAnswerPictured(ctx, store.SetMeetingAnswerPicturedParams{
+			Picture: flag(picture), ID: id,
+		}); err != nil {
+			return fmt.Errorf("storing whether answer %s has a picture: %w", id, err)
 		}
 
 		return nil

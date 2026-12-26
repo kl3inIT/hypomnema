@@ -123,7 +123,7 @@ func TestTheOwnerAsksAQuestionFromTheTerminal(t *testing.T) {
 	}
 }
 
-// heldModel answers once it is let go.
+// heldModel answers once it is let go, unless its call ends first.
 type heldModel struct {
 	sayingModel
 
@@ -131,7 +131,11 @@ type heldModel struct {
 }
 
 func (m heldModel) CompleteStream(ctx context.Context, key string, body []byte, onText func(string)) (string, error) {
-	<-m.letGo
+	select {
+	case <-m.letGo:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 
 	return m.sayingModel.CompleteStream(ctx, key, body, onText)
 }

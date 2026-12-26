@@ -159,6 +159,13 @@ export class MeetingRecorder {
         onChunk: (pcm) => this.chunk(pipe, pcm),
         onLevel: (level) => this.level(pipe, level),
       })
+      if (this.over()) {
+        // Stopped while the sound was being set up: every stream is let go, also one whose turn had not come.
+        this.release()
+        for (const { stream } of sources) for (const track of stream.getTracks()) track.stop()
+
+        return
+      }
     }
     await Promise.all(added.map((pipe) => this.connect(pipe)))
     if (!this.wakeLock) void this.lockScreen()
@@ -223,6 +230,10 @@ export class MeetingRecorder {
     }
     this.release()
     this.listeners.clear()
+  }
+
+  private over() {
+    return this.snapshot.phase !== "recording" && this.snapshot.phase !== "paused"
   }
 
   private release() {

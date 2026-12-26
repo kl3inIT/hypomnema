@@ -24,10 +24,12 @@ func (deadConn) Write([]byte) (int, error) { return 0, errors.New("broken pipe")
 func TestAProviderIsGivenARequestOnceItIsWritten(t *testing.T) {
 	t.Parallel()
 
+	// Longer than the transport's buffer, as a picture is: a shorter request is told written before it is flushed.
+	picture := strings.Repeat("the picture ", 1000)
 	given := 0
 	ctx := WithGiven(t.Context(), func() { given++ })
 	ask := func(client *http.Client, url string) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader("the picture"))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(picture))
 		require.NoError(t, err)
 
 		resp, err := doChatHTTP(client, req)

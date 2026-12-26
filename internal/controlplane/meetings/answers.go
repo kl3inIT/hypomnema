@@ -197,7 +197,7 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubject) {
 	asking := ctx
 	if subject.Picture != nil {
-		asking = modelgateway.WithGiven(ctx, func() { s.pictureGiven(ctx, id) })
+		asking = modelgateway.WithGiven(ctx, func() { s.pictured(ctx, id, true) })
 	}
 
 	text, err := s.askModel(asking, subject, func(piece string) {
@@ -211,7 +211,7 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 			slog.String("event", "meetings.picture_refused"), slog.String("meeting_id", id))
 
 		subject.Picture = nil
-		s.writing(id, func(a *meetingstore.Answer) { a.Picture = false })
+		s.pictured(ctx, id, false)
 
 		text, err = s.askModel(ctx, subject, func(piece string) {
 			s.writing(id, func(a *meetingstore.Answer) { a.Text += piece })
@@ -263,18 +263,18 @@ func (s *Service) writing(id string, change func(*meetingstore.Answer)) {
 	s.tellAnswers(id)
 }
 
-// pictureGiven says in the thread that a picture was sent, as a provider is given it, and keeps that at once: an answer
-// the control plane is stopped in says so too.
-func (s *Service) pictureGiven(ctx context.Context, id string) {
+// pictured says in the thread whether a picture was sent, as a provider is given it or refuses it, and keeps that at
+// once: an answer the control plane is stopped in says the same.
+func (s *Service) pictured(ctx context.Context, id string, sent bool) {
 	answer, ok := s.beingWritten(id)
-	if !ok || answer.Picture {
+	if !ok || answer.Picture == sent {
 		return
 	}
 
-	s.writing(id, func(a *meetingstore.Answer) { a.Picture = true })
+	s.writing(id, func(a *meetingstore.Answer) { a.Picture = sent })
 
-	if err := s.cfg.Store.AnswerPictured(context.WithoutCancel(ctx), answer.ID); err != nil {
-		s.failed(ctx, "keeping that a picture was sent", id, err)
+	if err := s.cfg.Store.AnswerPictured(context.WithoutCancel(ctx), answer.ID, sent); err != nil {
+		s.failed(ctx, "keeping whether a picture was sent", id, err)
 	}
 }
 
