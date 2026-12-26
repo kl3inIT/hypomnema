@@ -42,8 +42,9 @@ class NoTabAudioError extends Error {
   }
 }
 
-// pickMeetingTab asks to share the meeting's tab with its sound. Chrome offers the sound only when video is asked, so
-// the video is stopped at once (OpenNoteTaker), and the tab's sound is taken as it is (silent-notetaker).
+// pickMeetingTab asks to share the meeting's tab with its sound, taken as it is (silent-notetaker). Its picture stays
+// in the same stream, drawn nowhere, for the frame an answer may be asked with (meeting-picture.ts): whatever stops the
+// sound's tracks stops it too.
 async function pickMeetingTab(media: MediaDevices = navigator.mediaDevices) {
   let shared: MediaStream
   try {
@@ -58,11 +59,12 @@ async function pickMeetingTab(media: MediaDevices = navigator.mediaDevices) {
     throw new ShareCancelledError(error)
   }
 
-  for (const track of shared.getVideoTracks()) track.stop()
-  const audio = shared.getAudioTracks()
-  if (audio.length === 0) throw new NoTabAudioError()
+  if (shared.getAudioTracks().length === 0) {
+    for (const track of shared.getTracks()) track.stop()
+    throw new NoTabAudioError()
+  }
 
-  return new MediaStream(audio)
+  return shared
 }
 
 // openMicrophone is the microphone with the browser's echo cancellation, noise suppression and gain control.

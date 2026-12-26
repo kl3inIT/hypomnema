@@ -501,6 +501,9 @@ func (s *Server) Register(mux *http.ServeMux) error {
 // the rest of the request.
 const maxAttachmentBody = (routinestore.MaxAttachmentBytes+2)/3*4 + 64<<10
 
+// maxAskBody bounds what is asked in a meeting (AskMeeting): its picture in base64 and the rest of the request.
+const maxAskBody = (meetings.MaxPicture+2)/3*4 + 64<<10
+
 // bodyLimit is what a request's body may hold: a skill's archive
 // (skillpack.MaxArchive) and an artifact's files (artifactpack.MaxBody) are
 // the bodies over the default.
@@ -527,6 +530,11 @@ func bodyLimit(r *http.Request) int64 {
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/meetings" {
 		return meetings.MaxRecording
+	}
+
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, BasePath+"/meetings/") &&
+		strings.HasSuffix(r.URL.Path, "/answers") {
+		return maxAskBody
 	}
 
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, BasePath+"/routines/") &&

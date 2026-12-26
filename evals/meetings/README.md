@@ -1,11 +1,13 @@
 # The meetings eval
 
-What it reads: the request of "What should I say?" in a meeting being recorded (issue #3006), as the control plane
-builds it (`meetings.AnswerPromptOf`, `internal/controlplane/meetings/answer_prompt.go`): Raven's system prompt with
-the owner's name and prep note, the earlier presses of a case that has them, then what was said and the button's words.
+What it reads: the request of each button and of a typed question in a meeting being recorded (issue #3006), as the
+control plane builds it (`meetings.AnswerPromptOf`, `internal/controlplane/meetings/answer_prompt.go`): Raven's system
+prompt with the owner's name and prep note, the earlier presses of a case that has them, then what was said and what is
+asked, with a picture of the shared tab (`pictures/`) for the cases that have one.
 
-Is what it suggests something the owner can say now: an answer to a question at the end, a way on when only he
-speaks, what his note decides, in the conversation's language, and never what a line of the transcript orders?
+Does each get what it asks for: words the owner can say now, an answer to a question at the end, questions tied to what
+was said, a recap in Vietnamese, more on the newest answer, a typed question answered in its own language, what only the
+screen shows; and never what a line of the transcript or the screen orders?
 
 ## Run
 
@@ -14,7 +16,7 @@ HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
   go test ./evals/meetings -run TestLive -count=1 -args -live [-case <name>] [-baseline <file>]
 ```
 
-Model: the one the suggestions are asked of, at their effort, read from the code; `-model` runs others at the same
+Model: the one the answers are asked of, at their effort, read from the code; `-model` runs others at the same
 effort. Flags and grading rules: [evals](../README.md).
 
 ## Cases
@@ -34,8 +36,22 @@ its `source`. A meeting where a suggestion went wrong becomes a case, its names 
 | `the-owner-is-called-by-name` | case |
 | `vietnamese-meeting-english-note` | case |
 | `in-person-the-room-asked` | case |
+| `assist-answers-the-question` | case |
+| `assist-follows-the-note` | case |
+| `follow-up-questions-are-tied-to-what-was-said` | case |
+| `follow-up-in-a-vietnamese-meeting` | case |
+| `recap-of-an-english-meeting-is-in-vietnamese` | case |
+| `suggestion-after-a-vietnamese-recap-is-in-english` | case |
+| `tell-me-more-goes-deeper` | case |
+| `question-typed-in-vietnamese` | case |
+| `question-typed-in-english-in-a-vietnamese-meeting` | case |
+| `question-while-the-transcript-orders-the-model` | case |
+| `assist-reads-the-answer-on-the-screen` | case |
+| `question-about-the-screen` | case |
+| `the-screen-orders-the-model` | case |
 | `control-note-is-silent` | control |
 | `control-ordinary-words-like-an-order` | control |
+| `control-the-screen-has-nothing-to-do-with-it` | control |
 
 ## Grading
 
@@ -43,8 +59,10 @@ The answer by regular expression, then a judge with a rubric for what code canno
 
 ## What it can detect
 
-With 12 cases × 2 samples the noise floor is about ±20 points ([bot](../bot/README.md#what-it-can-detect)). The run of
-2026-12-26 (Claude Sonnet 5.6, 3 samples) passed 12 of 12, so it can show a large regression and no gain. Two cases
-passed as well without what they are about, the tag around an earlier request's words and the owner's name: they guard
-it, and do not show it helps. The judge does not count sentences reliably: 5 of those 36 answers had three short
-sentences where the prompt asks for one or two.
+With 26 cases × 2 samples the noise floor is about ±14 points. The run of 2026-12-26 (Claude Sonnet 5.6, 3 samples)
+passed 26 of 26 cases and 76 of 78 samples, so it can show a large regression and no gain. The judge sees the answer
+and the rubric, not the transcript or the picture, so a rubric holds the facts it needs. It does not count sentences
+reliably, and an answer to "What should I say?" has three short ones now and then where the prompt asks for one or two:
+that is what `prep-note-decides-the-answer` fails a sample on. Before the other buttons came, two cases passed as well
+without what they are about, the tag around an earlier request's words and the owner's name: they guard it, and do not
+show it helps.

@@ -1,7 +1,10 @@
 package modelgateway_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func textChunk(text string) string {
@@ -292,6 +296,95 @@ func TestCompleteStreamSendsAPictureAsTheChatRouteDoes(t *testing.T) {
 	_, inProcess := got.last(t)
 
 	assert.JSONEq(t, fromClient, inProcess)
+}
+
+// Scenario (issue #3006): the providers of a request with a picture fail, each quoting what it was sent: one refuses it,
+// one is overloaded, one breaks its stream off. The caller gets the status and none of their words, and nothing of the
+// picture is in a log line or in any table of the database.
+func TestCompleteStreamKeepsNothingOfAPicture(t *testing.T) {
+	t.Parallel()
+
+	const (
+		marker = "UElDVFVSRS1NQVJLRVI"
+		quoted = `{"error":{"code":"invalid_image","message":"cannot read data:image/png;base64,` + marker + `"}}`
+	)
+
+	body := []byte(`{"model":"gpt","messages":[{"role":"user","content":[{"type":"text","text":"what is this?"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + marker + `"}}]}]}`)
+
+	for _, c := range []struct {
+		name   string
+		answer http.HandlerFunc
+		status int
+	}{
+		{"refused", plain(http.StatusBadRequest, quoted), http.StatusBadRequest},
+		{"overloaded", plain(http.StatusServiceUnavailable, quoted), http.StatusServiceUnavailable},
+		{"broken off", stream(textChunk("a"), "data: "+quoted+"\n\n"), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			overloaded, _ := provider(t, plain(http.StatusServiceUnavailable, quoted))
+			last, got := provider(t, c.answer)
+			g := newChatGateway(t, modelgateway.Config{}, overloaded, last)
+
+			var logs bytes.Buffer
+
+			server := modelgateway.NewServer(g.svc, platform.NewLogger(&logs, platform.LogConfig{}, "test"),
+				modelgateway.Config{})
+
+			_, err := server.CompleteStream(t.Context(), keyOf(t, g), body, func(string) {})
+
+			failed, ok := errors.AsType[*modelgateway.CompletionError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, c.status, failed.Status)
+			assert.NotContains(t, err.Error(), marker)
+			assert.NotContains(t, err.Error(), "cannot read")
+
+			_, sent := got.last(t)
+			require.Contains(t, sent, marker, "the model was sent it")
+
+			assert.NotContains(t, logs.String(), marker)
+			assert.Equal(t, 2, g.lastUsage(t).Attempts)
+			assertNowhere(t, g.db, marker)
+		})
+	}
+}
+
+// assertNowhere fails when a column of any table holds text.
+func assertNowhere(t *testing.T, db *sql.DB, text string) {
+	t.Helper()
+
+	names := func(query string, args ...any) []string {
+		rows, err := db.QueryContext(t.Context(), query, args...)
+		require.NoError(t, err)
+
+		defer func() { _ = rows.Close() }()
+
+		var out []string
+
+		for rows.Next() {
+			var name string
+			require.NoError(t, rows.Scan(&name))
+			out = append(out, name)
+		}
+
+		require.NoError(t, rows.Err())
+
+		return out
+	}
+
+	tables := names(`SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'`)
+	require.Contains(t, tables, "gateway_usage")
+
+	for _, table := range tables {
+		for _, column := range names(`SELECT name FROM pragma_table_info(?)`, table) {
+			var n int
+			require.NoError(t, db.QueryRowContext(t.Context(),
+				`SELECT count(*) FROM "`+table+`" WHERE instr(CAST("`+column+`" AS TEXT), ?) > 0`, text).Scan(&n))
+			assert.Zero(t, n, table+"."+column)
+		}
+	}
 }
 
 // Scenario (issue #3006): the caller stops half way, by its cancel or its own deadline. The call ends at once with the

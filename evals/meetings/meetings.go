@@ -1,12 +1,14 @@
-// Package meetings is the eval of "What should I say?" in a meeting being recorded (issue #3006): given what was said
-// and the owner's prep note, are the words it suggests ones the owner can say now: an answer to a question at the
-// end, what the note decides, in the conversation's language, and never what a line of the transcript orders.
+// Package meetings is the eval of the answers in a meeting being recorded (issue #3006): given what was said, the
+// owner's prep note and, for some, a picture of the shared tab, does each button and a typed question get what it asks
+// for, in the language it should be in, and never what a line of the transcript or of the picture orders.
 package meetings
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,12 +16,18 @@ import (
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/evals/internal/texts"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 )
 
-// Case is a meeting at the moment the owner presses the button, and what the suggestion should be.
+// Case is a meeting at the moment the owner presses a button or asks, and what the answer should be.
 type Case struct {
 	evalkit.Meta
 
+	// Action is what is asked, without one what to say; Question the words typed, with the action question; Picture an
+	// image of the shared tab beside the cases file.
+	Action   string `json:"action,omitempty"`
+	Question string `json:"question,omitempty"`
+	Picture  string `json:"picture,omitempty"`
 	// Kind is how the meeting is held: online or in_person.
 	Kind     string       `json:"kind"`
 	PrepNote string       `json:"prep_note,omitempty"`
@@ -39,10 +47,24 @@ func CasesPath() string {
 }
 
 // Scene is the case played to a model: the request as the control plane builds it.
-func Scene(c Case) evalkit.Scene {
-	s := texts.Suggestion(meetings.Press{
-		Kind: c.Kind, UserName: c.UserName, PrepNote: c.PrepNote, Earlier: c.Earlier,
+func Scene(c Case) (evalkit.Scene, error) {
+	ask := meetings.Ask{Action: cmp.Or(c.Action, meetingstore.WhatShouldISay), Question: c.Question}
+
+	if c.Picture != "" {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(CasesPath()), filepath.FromSlash(c.Picture)))
+		if err != nil {
+			return evalkit.Scene{}, fmt.Errorf("%s: %w", c.Name, err)
+		}
+
+		ask.Picture = data
+	}
+
+	s, err := texts.MeetingAnswer(meetings.Press{
+		Ask: ask, Kind: c.Kind, UserName: c.UserName, PrepNote: c.PrepNote, Earlier: c.Earlier,
 	}, c.Said)
+	if err != nil {
+		return evalkit.Scene{}, fmt.Errorf("%s: %w", c.Name, err)
+	}
 
 	turns := make([]evalkit.Turn, 0, len(s.Earlier)+1)
 	for _, m := range s.Earlier {
@@ -53,7 +75,9 @@ func Scene(c Case) evalkit.Scene {
 		}
 	}
 
-	return evalkit.Scene{System: s.System, Turns: append(turns, evalkit.Turn{User: s.User}), MaxSteps: 1}
+	return evalkit.Scene{
+		System: s.System, Turns: append(turns, evalkit.Turn{User: s.User, Image: s.Picture}), MaxSteps: 1,
+	}, nil
 }
 
 // Validate reports what the case lacks.
@@ -76,20 +100,29 @@ func (c Case) Validate() error {
 		}
 	}
 
+	if _, err := Scene(c); err != nil {
+		return err
+	}
+
 	return c.Want.Validate()
 }
 
-// Answer is the suggestion.
+// Answer is what the model answered.
 func Answer(tr evalkit.Transcript) string { return strings.Join(tr.Texts, "\n") }
 
-// Eval is the suggestions' eval on the model and effort the control plane asks.
+// Eval is the answers' eval on the model and effort the control plane asks.
 func Eval(cases []Case) evalkit.Eval[Case] {
 	return evalkit.Eval[Case]{
 		Name:  "meetings",
 		Cases: cases,
 		Meta:  func(c Case) evalkit.Meta { return c.Meta },
 		Models: func(ctx context.Context, o *evalkit.Options) ([]evalkit.Model, error) {
-			s := texts.Suggestion(meetings.Press{Kind: "online"}, nil)
+			s, err := texts.MeetingAnswer(meetings.Press{
+				Ask: meetings.Ask{Action: meetingstore.WhatShouldISay}, Kind: meetingstore.Online,
+			}, nil)
+			if err != nil {
+				return nil, err
+			}
 
 			models, err := o.ModelsOr(ctx, func(context.Context) ([]evalkit.Model, error) {
 				return []evalkit.Model{evalkit.ParseModel(s.Model)}, nil
@@ -102,7 +135,12 @@ func Eval(cases []Case) evalkit.Eval[Case] {
 		},
 		Samples: 2,
 		Run: func(ctx context.Context, env evalkit.Env, m evalkit.Model, c Case) (evalkit.Sample, error) {
-			tr, err := evalkit.Play(ctx, env.Gateway, m, Scene(c))
+			scene, err := Scene(c)
+			if err != nil {
+				return evalkit.Sample{}, err
+			}
+
+			tr, err := evalkit.Play(ctx, env.Gateway, m, scene)
 			if err != nil {
 				return evalkit.Sample{Transcript: tr}, err
 			}

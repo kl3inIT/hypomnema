@@ -10,6 +10,7 @@ import {
   listOf,
   ownWords,
   prepNoteSchema,
+  cutUserName,
   putAnswer,
   sameName,
   stageOf,
@@ -116,30 +117,37 @@ describe("meetings", () => {
 })
 
 describe("putAnswer", () => {
-  const answer = (id: string, text: string, created_at = "2026-12-26T10:00:00Z") => ({
-    id,
+  const answer = (n: number, text: string) => ({
+    id: `mta_${n}`,
+    n,
     action: "what_should_i_say" as const,
+    picture: false,
     state: "writing" as const,
     text,
-    created_at,
+    created_at: "2026-12-26T10:00:05Z",
   })
 
-  // The server's order is by time, whose fractions Go writes without their last zeros.
+  // Two of one millisecond have the same time: the server's number orders them.
   it("puts an answer read later before the ones asked after it", () => {
-    const pressed = putAnswer([], answer("b", "", "2026-12-26T10:00:05.123456Z"))
-    const all = putAnswer(pressed, answer("a", "Yes", "2026-12-26T10:00:05.1Z"))
+    const all = putAnswer(putAnswer([], answer(2, "")), answer(1, "Yes"))
 
-    expect(all.map((a) => a.id)).toEqual(["a", "b"])
+    expect(all.map((a) => a.n)).toEqual([1, 2])
   })
 
   it("keeps the answers in the order asked and each as it was last told", () => {
-    const two = putAnswer(putAnswer([], answer("a", "")), answer("b", ""))
+    const two = putAnswer(putAnswer([], answer(1, "")), answer(2, ""))
 
-    expect(putAnswer(two, answer("a", "Yes")).map((a) => [a.id, a.text])).toEqual([
-      ["a", "Yes"],
-      ["b", ""],
+    expect(putAnswer(two, answer(1, "Yes")).map((a) => [a.n, a.text])).toEqual([
+      [1, "Yes"],
+      [2, ""],
     ])
   })
+})
+
+// A name pasted with spaces before it keeps its 50 characters: the server takes the spaces off, then counts.
+it("counts the owner's name without the spaces before it", () => {
+  expect(cutUserName(`  ${"𠮷".repeat(51)}`).trim()).toBe("𠮷".repeat(50))
+  expect(cutUserName("Dan ")).toBe("Dan ")
 })
 
 // The server counts code points: a rare Han character is one, though two units of a JavaScript string.

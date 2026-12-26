@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { MeetingDetail, MeetingLine } from "@/api/generated/types.gen"
 
-import { captureSupport } from "./meeting-capture"
+import { captureSupport, openMeetingSources } from "./meeting-capture"
 import { MeetingRecorder } from "./meeting-recorder"
 import { withLine, withTranslation } from "./meeting-session"
 import { MeetingStreamError, openMeetingSocket, type MeetingSocketOptions } from "./meeting-socket"
@@ -325,6 +325,110 @@ describe("a meeting recorded live", () => {
     await recorder.stop()
     expect(phases).toEqual(["recording", "paused", "recording", "paused", "stopping", "stopped"])
     recorder.dispose()
+  })
+})
+
+// The shared tab's picture is kept for a frame at a press (issue #3006), and stops with its sound, however that ends.
+describe("the shared tab's picture", () => {
+  class FakeTrack extends EventTarget {
+    readyState = "live"
+    readonly kind: "audio" | "video"
+    constructor(kind: "audio" | "video") {
+      super()
+      this.kind = kind
+    }
+    stop() {
+      this.readyState = "ended"
+    }
+  }
+
+  const shared = (...kinds: ("audio" | "video")[]) => {
+    const tracks = kinds.map((k) => new FakeTrack(k))
+    const stream = {
+      getTracks: () => tracks,
+      getAudioTracks: () => tracks.filter((t) => t.kind === "audio"),
+      getVideoTracks: () => tracks.filter((t) => t.kind === "video"),
+    } as unknown as MediaStream
+
+    return { stream, tracks }
+  }
+
+  const media = (tab: MediaStream, mic: () => Promise<MediaStream>) =>
+    ({
+      getDisplayMedia: () => Promise.resolve(tab),
+      getUserMedia: mic,
+    }) as unknown as MediaDevices
+
+  async function recording() {
+    const tab = shared("video", "audio")
+    const sources = await openMeetingSources(
+      "online",
+      media(tab.stream, () => Promise.resolve(shared("audio").stream)),
+    )
+    let fail: MeetingSocketOptions["onFailure"] = () => undefined
+    const recorder = new MeetingRecorder({
+      meetingId: "mtg_1",
+      issueTicket: () => Promise.resolve("ticket"),
+      onLine: () => undefined,
+      onTranslation: () => undefined,
+      openSocket: (options) => {
+        fail = options.onFailure
+
+        return Promise.resolve({
+          send: () => undefined,
+          finish: () => Promise.resolve(),
+          close: () => undefined,
+        })
+      },
+      // As startStreamCapture stops: every track of the stream.
+      capture: (stream) =>
+        Promise.resolve({ stop: () => stream.getTracks().forEach((t) => t.stop()) }),
+    })
+    await recorder.start([{ track: "tab", stream: sources.tab!, offsetMs: 0 }])
+
+    return { recorder, tab, fail: (e: MeetingStreamError) => fail(e) }
+  }
+
+  it("is there while the meeting records, paused too", async () => {
+    const { recorder, tab } = await recording()
+    expect(recorder.tabPicture()).toBe(tab.tracks[0])
+    await recorder.pause()
+    expect(recorder.tabPicture()).toBe(tab.tracks[0])
+    recorder.dispose()
+  })
+
+  for (const [how, end] of [
+    ["the meeting stops", async ({ recorder }) => recorder.stop()],
+    ["the recording fails", async ({ fail }) => fail(new MeetingStreamError("ended"))],
+    ["the page lets it go", async ({ recorder }) => recorder.dispose()],
+    ["the tab's sound ends", async ({ tab }) => tab.tracks[1]!.dispatchEvent(new Event("ended"))],
+  ] as [string, (r: Awaited<ReturnType<typeof recording>>) => Promise<unknown>][]) {
+    it(`stops when ${how}`, async () => {
+      const r = await recording()
+      await end(r)
+      expect(r.tab.tracks[0]!.readyState).toBe("ended")
+      expect(r.recorder.tabPicture()).toBeUndefined()
+    })
+  }
+
+  it("stops when the tab has no sound or the microphone does not open", async () => {
+    const silent = shared("video")
+    await expect(
+      openMeetingSources(
+        "online",
+        media(silent.stream, () => Promise.reject(new Error("no"))),
+      ),
+    ).rejects.toThrow("no sound")
+    expect(silent.tracks[0]!.readyState).toBe("ended")
+
+    const tab = shared("video", "audio")
+    await expect(
+      openMeetingSources(
+        "online",
+        media(tab.stream, () => Promise.reject(new Error("denied"))),
+      ),
+    ).rejects.toThrow("denied")
+    expect(tab.tracks.map((t) => t.readyState)).toEqual(["ended", "ended"])
   })
 })
 
