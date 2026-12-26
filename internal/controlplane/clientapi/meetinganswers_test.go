@@ -111,7 +111,7 @@ func readUntil(t *testing.T, frames <-chan answerFrame, want func(answerFrame) b
 }
 
 // Scenario (issue #3006): the owner starts a meeting with a prep note and changes it; only the owner does, and only the
-// owner reads the answers. They press on one page while another is open: both are told the answer as it is written, a
+// owner reads it and the answers. They press on one page while another is open: both are told the answer as it is written, a
 // second press gives the same answer, and a page loaded again reads it from its beginning. An answer cut short is told
 // apart from a whole one. Deleting the meeting ends the streams.
 func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
@@ -150,6 +150,11 @@ func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
 	assert.Equal(t, "Ask the price.", note.JSON200.PrepNote)
+
+	seen, err := pi.GetMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, seen.StatusCode(), string(seen.Body))
+	assert.Nil(t, seen.JSON200.PrepNote, "only the owner reads the prep note")
 
 	ask := openapi.MeetingAsk{Action: openapi.WhatShouldISay}
 

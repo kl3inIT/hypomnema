@@ -1316,6 +1316,13 @@ test.describe("recording a meeting live", () => {
     const save = page.getByRole("button", { name: "Save" })
     await expect(save).toBeDisabled()
     await note.fill("We ship on the 14th. Ask who writes the release notes.")
+    if (isMobile) {
+      // A look at the transcript keeps what is not saved yet.
+      await page.getByRole("tab", { name: "Transcript" }).click()
+      await expect(note).toBeHidden()
+      await page.getByRole("tab", { name: "Suggestions" }).click()
+      await expect(note).toHaveValue("We ship on the 14th. Ask who writes the release notes.")
+    }
     await save.click()
     await expect(page.getByText("Prep note saved")).toBeVisible()
     await expect(save).toBeDisabled()

@@ -235,8 +235,8 @@ func TestASuggestionIsToldAsItIsWritten(t *testing.T) {
 
 	role, replayed := model.message(t, 1)
 	assert.Equal(t, "user", role)
-	assert.Equal(t, "[Previous request: What should I say?: Speaker 1: Thanks for joining. You: Happy to be here. "+
-		"Speaker 1: When can you ship?]", replayed)
+	assert.Equal(t, "[Previous request: What should I say?: <transcript>Speaker 1: Thanks for joining. "+
+		"You: Happy to be here. Speaker 1: When can you ship?</transcript>]", replayed, "what was said stays data")
 	role, replayed = model.message(t, 2)
 	assert.Equal(t, "assistant", role)
 	assert.Equal(t, "\"We can ship on the 14th.\"", replayed)
@@ -314,8 +314,8 @@ func TestASuggestionSendsAtMostRavensLimits(t *testing.T) {
 
 	role, first := model.message(t, 1)
 	assert.Equal(t, "user", role)
-	assert.LessOrEqual(t, len(first), len("[Previous request: What should I say?: ]")+400)
-	assert.Contains(t, first, "Line 305.]")
+	assert.LessOrEqual(t, len(first), len("[Previous request: What should I say?: <transcript></transcript>]")+400)
+	assert.Contains(t, first, "Line 305.</transcript>]")
 
 	_, answer := model.message(t, 2)
 	assert.Equal(t, strings.Repeat("ă", 6000)+"\n[...answer truncated]", answer)
