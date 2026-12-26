@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -33,17 +34,77 @@ func (o Options) unfinished() (string, bool, error) {
 	return strings.TrimSpace(string(data)), true, nil
 }
 
-// markUnfinished records name as the good backup, durably: it is read after a power cut.
+// markUnfinished records name as the good backup.
 func (o Options) markUnfinished(name string) error {
-	path := filepath.Join(o.State, unfinishedFile)
+	if err := o.writeRecord(unfinishedFile, name+"\n"); err != nil {
+		return fmt.Errorf("recording the update: %w", err)
+	}
+
+	return nil
+}
+
+// musicFile names, one a line, the backups whose music a rollback has still to put back. It is apart from the
+// unfinished update's record: the database may be whole while the music is not.
+const musicFile = "music-unrestored"
+
+// musicDue answers the backups musicFile names.
+func (o Options) musicDue() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(o.State, musicFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("reading the record of the music to put back: %w", err)
+	}
+
+	return strings.Fields(string(data)), nil
+}
+
+func (o Options) markMusic(backup string) error {
+	due, err := o.musicDue()
+	if err != nil || slices.Contains(due, backup) {
+		return err
+	}
+
+	if err := o.writeRecord(musicFile, strings.Join(append(due, backup), "\n")+"\n"); err != nil {
+		return fmt.Errorf("recording the music to put back: %w", err)
+	}
+
+	return nil
+}
+
+func (o Options) musicRestored(backup string) error {
+	due, err := o.musicDue()
+	if err != nil {
+		return err
+	}
+
+	due = slices.DeleteFunc(due, func(n string) bool { return n == backup })
+	if len(due) == 0 {
+		err = o.removeRecord(musicFile)
+	} else {
+		err = o.writeRecord(musicFile, strings.Join(due, "\n")+"\n")
+	}
+
+	if err != nil {
+		return fmt.Errorf("recording the music put back: %w", err)
+	}
+
+	return nil
+}
+
+// writeRecord puts content in the file name of State, durably: it is read after a power cut.
+func (o Options) writeRecord(name, content string) error {
+	path := filepath.Join(o.State, name)
 	staged := path + ".new"
 
 	f, err := os.OpenFile(staged, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // root's own state
 	if err != nil {
-		return fmt.Errorf("recording the update: %w", err)
+		return err
 	}
 
-	_, err = f.WriteString(name + "\n")
+	_, err = f.WriteString(content)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -60,16 +121,16 @@ func (o Options) markUnfinished(name string) error {
 		err = syncPath(o.State)
 	}
 
-	if err != nil {
-		return fmt.Errorf("recording the update: %w", err)
-	}
-
-	return nil
+	return err
 }
 
 // finished removes the record, durably.
 func (o Options) finished() error {
-	err := os.Remove(filepath.Join(o.State, unfinishedFile))
+	return o.removeRecord(unfinishedFile)
+}
+
+func (o Options) removeRecord(name string) error {
+	err := os.Remove(filepath.Join(o.State, name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

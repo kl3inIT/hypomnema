@@ -141,43 +141,46 @@ func Install(ctx context.Context, o Options, from string) error {
 		return err
 	}
 
-	published, err := backUp(o, data, name, owner)
+	// A track an earlier rollback could not link back is linked now, so that this update's copy holds it too.
+	o.retryMusic(data, owner)
 
-	// keep are the backups left once this one is published; nil removes none. After an unfinished update this one's
-	// copy may be of a half-migrated database, so the recorded one stays beside it.
-	keep := []string{name}
+	// Until the new copy is written whole and on the disk, nothing is removed.
+	if err := backUp(o, data, name, owner); err != nil {
+		return errors.Join(err, start(ctx, run, o.Unit))
+	}
 
+	// keeper is the copy to keep alone once the database is known good: this update's own, or, after an unfinished
+	// update whose copy of this one may be half-migrated, the recorded one.
+	keeper, gone := name, false
+
+	// Removed now, not once the update ends: a kill during the migration runs nothing more, and each such try would
+	// leave a copy behind. Two stay until the database is known good.
 	switch {
 	case !recorded:
+		o.prune(data, name, o.previousBackup(data, name))
 	case o.holdsDatabase(data, good):
-		keep = []string{good, name}
+		keeper = good
 
 		o.printf("an earlier update did not finish: keeping %s, the backup from before it\n", good)
+		o.prune(data, good, name)
 	default:
-		keep = nil
+		gone = true
 
 		o.printf("an earlier update did not finish and its backup %s is gone: removing no backup\n", good)
 	}
 
-	if published {
-		// Whatever happens next, a failure syncing the backup's folder included: an update that rolls back or fails
-		// leaves no more backups than it needs (issue #910, row 6d).
-		defer func() {
-			if keep == nil {
-				return
-			}
-
-			if err := pruneBackups(data, keep...); err != nil {
-				o.printf("removing old backups failed: %v\n", err)
-			}
-		}()
-	}
-
-	if err != nil {
-		return errors.Join(err, start(ctx, run, o.Unit))
+	// A rollback that had no room for a copy moved the keeper's database into place: the other copy stays then.
+	keepOne := func() {
+		if !gone && o.holdsDatabase(data, keeper) {
+			o.prune(data, keeper)
+		}
 	}
 
 	if err := place(o.binary(), previous, from, owner); err != nil {
+		if !recorded {
+			keepOne()
+		}
+
 		return errors.Join(err, start(ctx, run, o.Unit))
 	}
 
@@ -201,16 +204,23 @@ func Install(ctx context.Context, o Options, from string) error {
 	if err != nil {
 		o.printf("the new control plane did not start; putting the old one back: %v\n", err)
 
-		return errors.Join(err, rollBack(ctx, o, run, previous, data, name, recorded))
+		whole, rerr := rollBack(ctx, o, run, previous, data, name, recorded)
+		if whole && !recorded {
+			keepOne()
+		}
+
+		return errors.Join(err, rerr)
 	}
 
-	// The release is ready: the database is good, and after an unfinished update the backup from before it is the one
-	// left.
+	// The release is ready: the database is good.
 	if ferr := o.finished(); ferr != nil {
 		o.printf("removing the unfinished update's record failed: %v\n", ferr)
-	} else if recorded && keep != nil {
-		keep = []string{good}
-		backup = filepath.Join(o.Home, "data", good)
+	} else {
+		keepOne()
+
+		if !gone {
+			backup = filepath.Join(o.Home, "data", keeper)
+		}
 	}
 
 	// The launchers, extensions, pi and the root-owned binary of this release, now that it runs: a chat started
@@ -316,17 +326,22 @@ func place(binary, previous, from string, owner ids) error {
 func rollBack(
 	ctx context.Context, o Options, run func(context.Context, string, ...string) error, previous string,
 	data *os.Root, backup string, recorded bool,
-) error {
+) (whole bool, err error) {
 	owner, err := lookup(o.User)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	// Stopped, or it never started.
 	_ = run(ctx, "systemctl", "stop", o.Unit)
 
 	if err := os.Rename(previous, o.binary()); err != nil {
-		return fmt.Errorf("putting the old binary back: %w", err)
+		return false, fmt.Errorf("putting the old binary back: %w", err)
+	}
+
+	// Recorded before anything is restored: from here the backup may hold the only file of a deleted track.
+	if err := o.markMusic(backup); err != nil {
+		o.printf("%v\n", err)
 	}
 
 	// Whatever putting the database and the music back returns, the control plane is started again (review round 3
@@ -337,6 +352,8 @@ func rollBack(
 		o.printf("%v\n", dbErr)
 	}
 
+	durable := dbErr == nil
+
 	// A database put back is good only if it was when this update copied it: after an unfinished update the record
 	// stays. The restored files' names are made durable before the record goes.
 	if dbErr == nil && !recorded {
@@ -346,6 +363,8 @@ func rollBack(
 		}
 
 		if ferr != nil {
+			durable = false
+
 			o.printf("removing the unfinished update's record failed: %v\n", ferr)
 		}
 	}
@@ -355,13 +374,17 @@ func rollBack(
 	if musicErr != nil {
 		musicErr = fmt.Errorf("putting the videos' music back: %w", musicErr)
 		o.printf("%v\n", musicErr)
+	} else if err := o.musicRestored(backup); err != nil {
+		o.printf("%v\n", err)
 	}
+
+	whole = durable && musicErr == nil
 
 	if err := start(ctx, run, o.Unit); err != nil {
-		return errors.Join(dbErr, musicErr, err)
+		return whole, errors.Join(dbErr, musicErr, err)
 	}
 
-	return errors.Join(dbErr, musicErr, o.waitReady(ctx))
+	return whole, errors.Join(dbErr, musicErr, o.waitReady(ctx))
 }
 
 // Coordinator holds the update lock and syncs the coordinator's embedded launchers, extensions, AGENTS.md and

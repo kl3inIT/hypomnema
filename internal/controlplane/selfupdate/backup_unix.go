@@ -132,17 +132,20 @@ func (o Options) musicFolder() string {
 // and hard-links every regular file of the music folder (copying across file systems; an absent folder is backed up
 // empty), syncs them, gives them to the control plane's user, and only then renames the folder to name, once its
 // name is checked to still be the folder made. Whatever fails before empties the folder made and removes it while it
-// still has its name; published says the backup has its name, even when syncing the data folder after failed.
-func backUp(o Options, root *os.Root, name string, owner ids) (published bool, err error) {
+// still has its name. A failure to sync the data folder after the rename leaves the backup under its name, not known
+// to be on the disk.
+func backUp(o Options, root *os.Root, name string, owner ids) error {
 	part := "." + name + partSuffix
 
 	if err := root.Mkdir(part, 0o700); err != nil {
-		return false, fmt.Errorf("making %s: %w", part, err)
+		return fmt.Errorf("making %s: %w", part, err)
 	}
+
+	published := false
 
 	held, info, err := heldDir(root, part)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer held.Close() //nolint:errcheck // A folder.
 
@@ -164,47 +167,49 @@ func backUp(o Options, root *os.Root, name string, owner ids) (published bool, e
 				continue
 			}
 
-			return false, fmt.Errorf("backing up the database: %w", err)
+			return fmt.Errorf("backing up the database: %w", err)
 		}
 	}
 
 	if err := held.Mkdir(musicBackup, 0o700); err != nil {
-		return false, fmt.Errorf("making %s: %w", musicBackup, err)
+		return fmt.Errorf("making %s: %w", musicBackup, err)
 	}
 
 	music, _, err := heldDir(held, musicBackup)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer music.Close() //nolint:errcheck // A folder.
 
 	if err := o.copyMusic(root, o.musicFolder(), part+"/"+musicBackup, music, owner, false); err != nil {
-		return false, fmt.Errorf("backing up the videos' music: %w", err)
+		return fmt.Errorf("backing up the videos' music: %w", err)
 	}
 
 	for _, d := range []*os.Root{music, held} {
 		if err := o.sync(d, "."); err != nil {
-			return false, err
+			return err
 		}
 
 		if err := chownHeld(d, owner); err != nil {
-			return false, fmt.Errorf("giving the backup to the control plane's user: %w", err)
+			return fmt.Errorf("giving the backup to the control plane's user: %w", err)
 		}
 	}
 
 	if !isStill(root, part, info) {
-		return false, fmt.Errorf("%s: %w", part, errReplaced)
+		return fmt.Errorf("%s: %w", part, errReplaced)
 	}
 
 	if err := root.Rename(part, name); err != nil {
-		return false, fmt.Errorf("publishing the backup %s: %w", name, err)
+		return fmt.Errorf("publishing the backup %s: %w", name, err)
 	}
 
 	if !isStill(root, name, info) {
-		return false, fmt.Errorf("%s: %w", name, errReplaced)
+		return fmt.Errorf("%s: %w", name, errReplaced)
 	}
 
-	return true, o.sync(root, ".")
+	published = true
+
+	return o.sync(root, ".")
 }
 
 // emptyHeld removes what a held folder holds.
@@ -219,6 +224,80 @@ func emptyHeld(held *os.Root) {
 
 	for _, e := range entries {
 		_ = held.RemoveAll(e.Name())
+	}
+}
+
+// prune removes the backups keep does not name; a failure is only said. While a rollback's music is still to be put
+// back, none is removed: a copy may hold the only file of a track.
+func (o Options) prune(root *os.Root, keep ...string) {
+	due, err := o.musicDue()
+	if err == nil && len(due) > 0 {
+		o.printf("music is still to be put back from %s: removing no backup\n", strings.Join(due, ", "))
+
+		return
+	}
+
+	if err == nil {
+		err = pruneBackups(root, keep...)
+	}
+
+	if err != nil {
+		o.printf("removing old backups failed: %v\n", err)
+	}
+}
+
+// previousBackup is the newest backup but name that holds a database, or "": by the time in its name, not its folder's,
+// which the control plane's user may change.
+func (o Options) previousBackup(root *os.Root, name string) string {
+	dir, err := root.Open(".")
+	if err != nil {
+		return ""
+	}
+
+	entries, _ := dir.ReadDir(-1)
+	_ = dir.Close()
+
+	previous := ""
+
+	for _, e := range entries {
+		if n := e.Name(); n != name && n > previous && o.holdsDatabase(root, n) {
+			previous = n
+		}
+	}
+
+	return previous
+}
+
+// retryMusic links back the tracks an earlier rollback could not. A failure is said, and the record stays.
+func (o Options) retryMusic(root *os.Root, owner ids) {
+	due, err := o.musicDue()
+	if err != nil {
+		o.printf("%v\n", err)
+
+		return
+	}
+
+	for _, backup := range due {
+		info, err := root.Lstat(backup)
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			o.printf("the backup %s, with music still to be put back, is gone\n", backup)
+
+			err = nil
+		case err == nil && (!info.IsDir() || !strings.HasPrefix(backup, "predeploy-")):
+			err = fmt.Errorf("%s is not a backup", backup)
+		case err == nil:
+			err = o.restoreMusic(root, backup, owner)
+		}
+
+		if err == nil {
+			err = o.musicRestored(backup)
+		}
+
+		if err != nil {
+			o.printf("putting back the music of %s: %v\n", backup, err)
+		}
 	}
 }
 

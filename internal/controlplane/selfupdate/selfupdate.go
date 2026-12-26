@@ -4,7 +4,7 @@
 // manifest, downloads the binary into a root-owned folder, requires the manifest's SHA-256 and the version the
 // binary reports, and then has the NEW binary install itself (`hypomnema update install`), so that the steps and the
 // launchers are always the release's own: stop the control plane, back up its database with the videos' music
-// library (published whole; one backup is kept, and the one from before an unfinished update beside it), put the
+// library (published whole; then at most two backups until the database is known good, and one after), put the
 // binary in place,
 // migrate as the control plane's user, start it, wait for /readyz, and only then run the release's
 // setup-coordinator.sh. A control plane that does not become ready is put back as it was, binary and database.
