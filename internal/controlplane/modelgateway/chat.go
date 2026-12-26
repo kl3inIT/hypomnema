@@ -831,6 +831,12 @@ func (s *Server) tryChat(
 		}
 		if first != nil {
 			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
+			// An HTTP client is passed the stream the provider opened; an in-process caller has been told nothing yet,
+			// so a stream that ends before its first event is a network failure of the attempt.
+			if err == nil && first.unstarted != nil && inProcess(ctx) && ctx.Err() == nil {
+				_ = resp.Body.Close()
+				resp, err = nil, &chatTransportError{error: first.unstarted, reason: "closed before its first event"}
+			}
 		}
 		if err != nil {
 			s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, nil, "", err)
