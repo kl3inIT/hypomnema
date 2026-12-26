@@ -122,14 +122,14 @@ func startOf(line string) (int, string) {
 	return 0, ""
 }
 
-// fieldValue is what a field says on its own line, also in a heading or a bold line ("Findings: P2 a name"); "" for
-// any other line.
-func fieldValue(line string) string {
+// findingsValue is what a findings field says on its own line, also in a heading or a bold line ("Findings: P2 a
+// name"); "" for any other line.
+func findingsValue(line string) string {
 	if _, name := startOf(line); headingRE.MatchString(line) || boldRE.MatchString(line) {
 		line = name
 	}
 
-	if m := fieldRE.FindStringSubmatch(line); m != nil {
+	if m := fieldRE.FindStringSubmatch(line); m != nil && findingsRE.MatchString(m[1]) {
 		return strings.TrimSpace(m[2])
 	}
 
@@ -153,7 +153,7 @@ func withoutMinor(text string, blocks bool) string {
 
 		if !code {
 			level, name := startOf(line)
-			value := fieldValue(line)
+			value := findingsValue(line)
 
 			switch {
 			case value != "":
