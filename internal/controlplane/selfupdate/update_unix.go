@@ -102,8 +102,8 @@ func Update(ctx context.Context, o Options) error {
 // by Update, from that binary.
 func Install(ctx context.Context, o Options, from string) error {
 	run := o.run()
-	stamp := time.Now().UTC().Format("20060102-150405")
-	name := "predeploy-" + stamp
+	// To the millisecond: a try right after a failed one does not take its backup's name.
+	name := "predeploy-" + time.Now().UTC().Format("20060102-150405.000")
 	backup := filepath.Join(o.Home, "data", name)
 	previous := o.binary() + ".previous"
 
@@ -120,6 +120,12 @@ func Install(ctx context.Context, o Options, from string) error {
 	}
 	defer data.Close() //nolint:errcheck // A folder.
 
+	// The record is there when an earlier update did not finish (record_unix.go).
+	good, recorded, err := o.unfinished()
+	if err != nil {
+		return err
+	}
+
 	// From here until the release's coordinator is set up, the control plane starts no pi and no new turn (issue
 	// #716), and the turns that run end first, within a bound. Workers are not waited for: a node reconnects and its
 	// worker goes on.
@@ -135,28 +141,58 @@ func Install(ctx context.Context, o Options, from string) error {
 		return err
 	}
 
-	published, err := backUp(o, data, name, owner)
-	if published {
-		// Once the backup is published, the newest backupsKept are kept whatever happens next, a failure syncing its
-		// folder included: an update that rolls back or fails leaves no more backups than one that works (issue
-		// #910, row 6d).
-		defer func() {
-			if err := pruneBackups(data, backupsKept); err != nil {
-				o.printf("removing old backups failed: %v\n", err)
-			}
-		}()
+	// A track an earlier rollback could not link back is linked now, so that this update's copy holds it too.
+	o.retryMusic(data, owner)
+
+	// Until the new copy is written whole and on the disk, nothing is removed.
+	if err := backUp(o, data, name, owner); err != nil {
+		return errors.Join(err, start(ctx, run, o.Unit))
 	}
 
-	if err != nil {
-		return errors.Join(err, start(ctx, run, o.Unit))
+	// keeper is the copy to keep alone once the database is known good: this update's own, or, after an unfinished
+	// update whose copy of this one may be half-migrated, the recorded one.
+	keeper, gone := name, false
+
+	// Removed now, not once the update ends: a kill during the migration runs nothing more, and each such try would
+	// leave a copy behind. Two stay until the database is known good.
+	switch {
+	case !recorded:
+		o.prune(data, name, o.previousBackup(data, name))
+	case o.holdsDatabase(data, good):
+		keeper = good
+
+		o.printf("an earlier update did not finish: keeping %s, the backup from before it\n", good)
+		o.prune(data, good, name)
+	default:
+		gone = true
+
+		o.printf("an earlier update did not finish and its backup %s is gone: removing no backup\n", good)
+	}
+
+	// A rollback that had no room for a copy moved the keeper's database into place: the other copy stays then.
+	keepOne := func() {
+		if !gone && o.holdsDatabase(data, keeper) {
+			o.prune(data, keeper)
+		}
 	}
 
 	if err := place(o.binary(), previous, from, owner); err != nil {
+		if !recorded {
+			keepOne()
+		}
+
 		return errors.Join(err, start(ctx, run, o.Unit))
 	}
 
-	err = run(ctx, "runuser", "-u", o.User, "--", "sh", "-c",
-		`. "$1/env" && exec "$1/bin/hypomnema" migrate`, "migrate", o.Home)
+	if !recorded {
+		err = o.markUnfinished(name)
+	}
+
+	if err == nil {
+		err = run(ctx, "runuser", "-u", o.User, "--", "sh", "-c",
+			`. "$1/env" && exec "$1/bin/hypomnema" migrate`, "migrate", o.Home)
+	}
+
 	if err == nil {
 		err = run(ctx, "systemctl", "start", o.Unit)
 	}
@@ -168,7 +204,23 @@ func Install(ctx context.Context, o Options, from string) error {
 	if err != nil {
 		o.printf("the new control plane did not start; putting the old one back: %v\n", err)
 
-		return errors.Join(err, rollBack(ctx, o, run, previous, data, name))
+		restored, rerr := rollBack(ctx, o, run, previous, data, name, recorded)
+		if restored && !recorded {
+			keepOne()
+		}
+
+		return errors.Join(err, rerr)
+	}
+
+	// The release is ready: the database is good.
+	if ferr := o.finished(); ferr != nil {
+		o.printf("removing the unfinished update's record failed: %v\n", ferr)
+	} else {
+		keepOne()
+
+		if !gone {
+			backup = filepath.Join(o.Home, "data", keeper)
+		}
 	}
 
 	// The launchers, extensions, pi and the root-owned binary of this release, now that it runs: a chat started
@@ -181,10 +233,6 @@ func Install(ctx context.Context, o Options, from string) error {
 
 	return nil
 }
-
-// backupsKept is how many copies of the database an update keeps, the newest (issue #335; the number is inferred:
-// a rollback needs only the newest, the others are for the owner).
-const backupsKept = 5
 
 func (o Options) run() func(ctx context.Context, name string, args ...string) error {
 	if o.Run != nil {
@@ -277,18 +325,23 @@ func place(binary, previous, from string, owner ids) error {
 
 func rollBack(
 	ctx context.Context, o Options, run func(context.Context, string, ...string) error, previous string,
-	data *os.Root, backup string,
-) error {
+	data *os.Root, backup string, recorded bool,
+) (restored bool, err error) {
 	owner, err := lookup(o.User)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	// Stopped, or it never started.
 	_ = run(ctx, "systemctl", "stop", o.Unit)
 
 	if err := os.Rename(previous, o.binary()); err != nil {
-		return fmt.Errorf("putting the old binary back: %w", err)
+		return false, fmt.Errorf("putting the old binary back: %w", err)
+	}
+
+	// Recorded before anything is restored: from here the backup may hold the only file of a deleted track.
+	if err := o.markMusic(backup); err != nil {
+		o.printf("%v\n", err)
 	}
 
 	// Whatever putting the database and the music back returns, the control plane is started again (review round 3
@@ -299,18 +352,37 @@ func rollBack(
 		o.printf("%v\n", dbErr)
 	}
 
+	restored = dbErr == nil
+
+	// A database put back is good only if it was when this update copied it: after an unfinished update the record
+	// stays. The restored files' names are made durable before the record goes.
+	if dbErr == nil && !recorded {
+		ferr := o.sync(data, ".")
+		if ferr == nil {
+			ferr = o.finished()
+		}
+
+		if ferr != nil {
+			restored = false
+
+			o.printf("removing the unfinished update's record failed: %v\n", ferr)
+		}
+	}
+
 	// The tracks deleted since the backup come back, as the same files: their rows came back with the database.
 	musicErr := o.restoreMusic(data, backup, owner)
 	if musicErr != nil {
 		musicErr = fmt.Errorf("putting the videos' music back: %w", musicErr)
 		o.printf("%v\n", musicErr)
+	} else if err := o.musicRestored(backup); err != nil {
+		o.printf("%v\n", err)
 	}
 
 	if err := start(ctx, run, o.Unit); err != nil {
-		return errors.Join(dbErr, musicErr, err)
+		return restored, errors.Join(dbErr, musicErr, err)
 	}
 
-	return errors.Join(dbErr, musicErr, o.waitReady(ctx))
+	return restored, errors.Join(dbErr, musicErr, o.waitReady(ctx))
 }
 
 // Coordinator holds the update lock and syncs the coordinator's embedded launchers, extensions, AGENTS.md and

@@ -121,7 +121,9 @@ not a separate utility model: `internal/controlplane/coordinator/usage.go` sends
 ### Rolling back migration `00256`
 
 To roll back migration `00256`, prefer restoring the `data/predeploy-*` database backup created by `hypomnema update`
-before the upgrade (`internal/controlplane/selfupdate/update_unix.go`).
+before the upgrade (`internal/controlplane/selfupdate/update_unix.go`). One copy is kept after an update, so copy the one
+from before `00256` elsewhere before the next update starts, which the timer may do by itself: that update removes it
+even if it fails and rolls back.
 
 If rolling back in place with `goose down` past `00256` on a server that had a custom `architect` profile hard-deleted
 before `00256` ran (while `planner` still existed), `00256`'s `Down` moves that deleted profile's historical

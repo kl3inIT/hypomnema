@@ -154,9 +154,9 @@ func TestTheBackupHoldsTheMusicAsLinks(t *testing.T) {
 }
 
 // Scenario: with five backups already there, an update that rolls back, one that fails to put its binary in place
-// and one whose coordinator fails to be set up each leave exactly five backups, the newest their own. The oldest is
-// removed with the links it held; the track it linked stays in the music folder.
-func TestEveryOutcomeKeepsFiveBackups(t *testing.T) {
+// and one whose coordinator fails to be set up each leave one backup, their own. The others are removed with the
+// links they held; the track one linked stays in the music folder.
+func TestEveryOutcomeKeepsOneBackup(t *testing.T) {
 	t.Parallel()
 
 	for name, setUp := range map[string]func(o *selfupdate.Options, cmds *commands){
@@ -187,21 +187,21 @@ func TestEveryOutcomeKeepsFiveBackups(t *testing.T) {
 
 			live := track(t, o, "mus_a.mp3", "a track")
 			oldBackups(t, o, 5, live)
+			write(t, filepath.Join(o.Home, "data", "predeploy-old-4", "hypomnema.db"), "the earlier database")
 
 			require.Error(t, selfupdate.Install(t.Context(), o, from))
 
 			names, part := backups(t, o)
-			assert.Len(t, names, 5, "%v", names)
+			assert.Len(t, names, 1, "%v", names)
 			assert.False(t, part)
 			ownBackup(t, names)
-			assert.NotContains(t, names, "predeploy-old-0", "the oldest is removed")
 			assert.Equal(t, "a track", read(t, live), "the track it linked stays")
 		})
 	}
 }
 
 // Scenario: the disk fills while the backup is written. No backup carries the official name, nothing half-written
-// is left, the five backups there are kept, and the control plane is started again.
+// is left, the backup there is kept, and the control plane is started again.
 func TestABackupThatFailsLeavesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -214,14 +214,14 @@ func TestABackupThatFailsLeavesNothing(t *testing.T) {
 	o = selfupdate.WithCopyData(o, func(io.Writer, io.Reader) (int64, error) { return 0, syscall.ENOSPC })
 
 	track(t, o, "mus_a.mp3", "a track")
-	oldBackups(t, o, 5, "")
+	oldBackups(t, o, 1, "")
 
 	err := selfupdate.Install(t.Context(), o, from)
 	require.ErrorIs(t, err, syscall.ENOSPC)
 
 	names, part := backups(t, o)
 	assert.False(t, part, "no .part is left")
-	assert.Len(t, names, 5)
+	assert.Len(t, names, 1)
 
 	for _, n := range names {
 		assert.True(t, strings.HasPrefix(n, "predeploy-old-"), n)
@@ -472,8 +472,8 @@ func TestACutCopyOnRollbackLeavesNoTrack(t *testing.T) {
 }
 
 // Scenario (review of #1049): syncing the data folder fails once the backup has its name. The update stops and
-// starts the control plane again, and still keeps no more than five backups, its own among them.
-func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
+// starts the control plane again. The new backup is not known to be on the disk: the earlier ones stay.
+func TestAFailedSyncAfterPublishingRemovesNothing(t *testing.T) {
 	t.Parallel()
 
 	o := installed(t)
@@ -502,7 +502,7 @@ func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
 	require.ErrorIs(t, selfupdate.Install(t.Context(), o, from), syscall.EIO)
 
 	names, _ := backups(t, o)
-	assert.Len(t, names, 5, "%v", names)
+	assert.Len(t, names, 6, "%v", names)
 	ownBackup(t, names)
 
 	ran := cmds.lines()
@@ -603,7 +603,7 @@ func decoys(t *testing.T, dir string) []string {
 // Scenario (review round 2 of #1049): once the backup is made, the control plane's user, who owns the control plane's
 // folder, renames data/ and puts a symlink to another tree in its place; the new release does not become ready. The
 // prune and the rollback go through the data folder the update opened: the other tree's backups are all there
-// after, nothing is written into it, and the opened folder gets its database back and keeps five backups.
+// after, nothing is written into it, and the opened folder gets its database back and keeps one backup.
 func TestASwappedDataFolderIsNeverFollowed(t *testing.T) {
 	t.Parallel()
 
@@ -654,7 +654,7 @@ func TestASwappedDataFolderIsNeverFollowed(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, 5, kept, "the opened folder keeps five backups")
+	assert.Equal(t, 1, kept, "the opened folder keeps one backup")
 
 	ran := cmds.lines()
 	assert.Equal(t, "systemctl start hypomnema-cp.service", ran[len(ran)-1])
@@ -745,10 +745,10 @@ func addLibraryTrack(t *testing.T, o selfupdate.Options, exec func(string, ...an
 // PR2.5 end to end through the updater, with the control plane's database and library:
 //   - a track uploaded after an update's backup is gone from the database the rollback puts back, and the next
 //     start's sweep unlinks its file;
-//   - restoring an older pair the updater made (its database, and its music's files the live folder lacks linked
-//     back, the live folder left in place) brings back its tracks as the same files, and the next start's sweep
-//     unlinks the newer track, still in the live folder, whose bytes stay in the newer backup.
-func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
+//   - restoring the pair the updater kept (its database, and its music's files the live folder lacks linked back,
+//     the live folder left in place) brings back its tracks as the same files, and the next start's sweep unlinks
+//     a track added since.
+func TestTheKeptPairComesBackThroughTheUpdater(t *testing.T) {
 	t.Parallel()
 
 	o := installed(t)
@@ -773,16 +773,11 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	o.Ready = ready(t, http.StatusNoContent)
 	require.NoError(t, selfupdate.Install(t.Context(), o, from))
 
-	older, _ := backups(t, o)
-	require.Len(t, older, 1)
-
 	withLibrary(t, data, func(_ *videos.Service, exec func(string, ...any)) {
 		addLibraryTrack(t, o, exec, second, "the second track")
 	})
 
 	// The second update does not become ready: a track uploaded after its backup is not in the database put back.
-	time.Sleep(1100 * time.Millisecond) // a backup is named by the second.
-
 	o.Ready = ready(t, http.StatusServiceUnavailable)
 	o.ReadyWithin = time.Second
 	o.Run = func(_ context.Context, name string, _ ...string) error {
@@ -805,14 +800,15 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(musicDir(o), late+".mp3"), "the sweep unlinks the late track")
 
 	names, _ := backups(t, o)
-	require.Len(t, names, 2)
+	require.Len(t, names, 1)
+	kept := filepath.Join(data, names[0])
 
-	newer := names[0]
-	if newer == older[0] {
-		newer = names[1]
-	}
+	newer := platform.NewID("mus")
+	withLibrary(t, data, func(_ *videos.Service, exec func(string, ...any)) {
+		addLibraryTrack(t, o, exec, newer, "a newer track")
+	})
 
-	// The first track's file is gone from the live folder, which holds the second's. The owner restores the older
+	// The first track's file is gone from the live folder, which holds the newer's. The owner restores the kept
 	// pair, the control plane stopped: its database, and its music's files the live folder lacks linked back, the
 	// live folder left in place, so what is unlinked after is the sweep's doing.
 	require.NoError(t, os.Remove(filepath.Join(musicDir(o), first+".mp3")))
@@ -821,29 +817,28 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	restore := exec.CommandContext(t.Context(), "sh", "-ec", `cd "$1"
 cp "$2/hypomnema.db" hypomnema.db && rm -f hypomnema.db-wal hypomnema.db-shm
 for f in "$2"/videos-music/*; do [ -e "videos/music/${f##*/}" ] || ln "$f" videos/music/; done`,
-		"sh", data, older[0])
+		"sh", data, kept)
 	out, err := restore.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
-	require.FileExists(t, filepath.Join(musicDir(o), second+".mp3"), "the newer track's file is there before the sweep")
+	require.FileExists(t, filepath.Join(musicDir(o), newer+".mp3"), "the newer track's file is there before the sweep")
 	require.True(t, sameFile(t, filepath.Join(musicDir(o), first+".mp3"),
-		filepath.Join(data, older[0], "videos-music", first+".mp3")), "the restore brings the first track's file back")
+		filepath.Join(kept, "videos-music", first+".mp3")), "the restore brings the first track's file back")
 
 	withLibrary(t, data, func(svc *videos.Service, _ func(string, ...any)) {
 		lib, err := svc.Music(t.Context())
 		require.NoError(t, err)
-		require.Len(t, lib.Tracks, 1, "the older pair's library")
-		assert.Equal(t, first, lib.Tracks[0].ID)
-		assert.False(t, lib.Tracks[0].Missing)
+		require.Len(t, lib.Tracks, 2, "the kept pair's library")
+
+		for _, tr := range lib.Tracks {
+			assert.NotEqual(t, newer, tr.ID)
+			assert.False(t, tr.Missing)
+		}
 	})
 
-	assert.NoFileExists(t, filepath.Join(musicDir(o), second+".mp3"), "the sweep unlinks the newer track")
-	assert.Equal(t, "the second track", read(t, filepath.Join(data, newer, "videos-music", second+".mp3")),
-		"its bytes stay in the newer backup")
+	assert.NoFileExists(t, filepath.Join(musicDir(o), newer+".mp3"), "the sweep unlinks the newer track")
 	assert.True(t, sameFile(t, filepath.Join(musicDir(o), first+".mp3"),
-		filepath.Join(data, older[0], "videos-music", first+".mp3")), "the same file as the backups'")
-	assert.True(t, sameFile(t, filepath.Join(data, older[0], "videos-music", first+".mp3"),
-		filepath.Join(data, newer, "videos-music", first+".mp3")), "one inode across backups")
+		filepath.Join(kept, "videos-music", first+".mp3")), "the same file as the backup's")
 }
 
 // Scenario (review round 3 of #1049): the new release does not become ready and the disk has no room for a second
