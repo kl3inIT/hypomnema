@@ -1085,6 +1085,160 @@ test("the owner uses an account again whose quota came back at the vendor", asyn
   await shot(page, "models-use-again-done")
 })
 
+// restingCodex is a Codex account the page is first told rests on its used-up 5 hours. used is what its limits
+// call answers; free puts it back in use on the server, as a reading of its limits does (issue #3003).
+async function restingCodex(page: Page) {
+  const account: Account = {
+    id: "acc_back",
+    runtime: "codex",
+    label: "back",
+    status: "active",
+    position: 1,
+    created_at: added,
+    email: "back@example.com",
+    plan: "pro",
+    sign_in: "active",
+    cooling_until: iso(now + 3 * 86_400_000),
+    cooling_code: "usage_limit",
+    cooling_reason: "The usage limit has been reached",
+  }
+  const server = {
+    account,
+    used: 100,
+    listed: 0,
+    free() {
+      const rest = { ...server.account }
+      delete rest.cooling_until
+      delete rest.cooling_code
+      delete rest.cooling_reason
+      server.account = rest
+    },
+  }
+
+  await fakeServer(page, [account])
+  await page.addInitScript(() => localStorage.setItem("theme", "light"))
+  await page.route("**/api/v1/accounts", (route) => {
+    server.listed++
+    return route.fulfill({ json: { data: [server.account] } })
+  })
+  await page.route("**/api/v1/accounts/acc_back/limits*", (route) => {
+    if (server.used < 100) server.free()
+    return route.fulfill({
+      json: {
+        windows: [
+          { name: "5 hours", used_percent: server.used },
+          { name: "week", used_percent: 0 },
+        ],
+        read_at: iso(Date.now()),
+      },
+    })
+  })
+
+  return server
+}
+
+async function backRow(page: Page) {
+  await page.goto("/settings/models")
+
+  return (await card(page, "Codex")).getByLabel("Codex account back")
+}
+
+// Scenario (issue #3003): reading an account's limits puts it back in use on the server. The page asks for the
+// accounts again when the reading has quota left everywhere, so the label and the button go without a click, on the
+// page's own read and on "read again".
+test("a usage-limit label goes once a limits reading shows the quota back", async ({ page }) => {
+  const server = await restingCodex(page)
+  server.used = 0
+  const back = await backRow(page)
+
+  await expect(back.getByRole("meter", { name: "5 hours used by back" })).toHaveAttribute(
+    "aria-valuenow",
+    "0",
+  )
+  await expect(back).not.toContainText("Usage limit")
+  await expect(back.getByTestId("use-again")).toHaveCount(0)
+})
+
+test("reading the limits again takes the usage-limit label away", async ({ page }) => {
+  const server = await restingCodex(page)
+  const back = await backRow(page)
+  await expect(back).toContainText("Usage limit")
+  await expect(back.getByTestId("use-again")).toBeVisible()
+  await shot(page, "models-use-again-read-before")
+
+  server.used = 0
+  await back.getByRole("button", { name: "Read the limits of back again" }).click()
+
+  await expect(back).not.toContainText("Usage limit")
+  await expect(back.getByTestId("use-again")).toHaveCount(0)
+  await shot(page, "models-use-again-read-after")
+})
+
+// Scenario (issue #3003): the server still says the account rests though the reading has quota left, as when a limit
+// was met after the reading. The page asks for the accounts once for that reading, not over and over.
+test("an account still resting after a reading with quota left is asked about once", async ({
+  page,
+}) => {
+  const server = await restingCodex(page)
+  server.used = 0
+  server.free = () => {}
+  const back = await backRow(page)
+
+  await expect.poll(() => server.listed).toBe(2)
+  await page.waitForTimeout(1000)
+  expect(server.listed).toBe(2)
+  await expect(back).toContainText("Usage limit")
+})
+
+// Scenario (issue #3003): the account was freed after the page read it, and the owner presses "Use again now". The
+// server has nothing to end and says so; the card is brought up to date and shows no error.
+test("using an account again that is already back in use shows no error", async ({ page }) => {
+  const server = await restingCodex(page)
+  await page.route("**/api/v1/accounts/acc_back/limits/back", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: "conflict", message: "conflict: the account does not rest on a used-up limit" },
+    }),
+  )
+  const back = await backRow(page)
+  await expect(back.getByTestId("use-again")).toBeVisible()
+  await shot(page, "models-use-again-freed-before")
+
+  server.used = 0
+  server.free()
+  await back.getByRole("button", { name: "Use back again now" }).click()
+
+  await expect(back.getByTestId("use-again")).toHaveCount(0)
+  await expect(back).not.toContainText("Usage limit")
+  await expect(back.getByRole("alert")).toHaveCount(0)
+  await shot(page, "models-use-again-freed-after")
+})
+
+// Scenario (issue #3003): the account now rests for another cause, so it stays a refusal: the card shows that cause.
+test("using an account again that now rests for another cause shows that cause", async ({
+  page,
+}) => {
+  const server = await restingCodex(page)
+  await page.route("**/api/v1/accounts/acc_back/limits/back", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: "conflict", message: "conflict: the account does not rest on a used-up limit" },
+    }),
+  )
+  const back = await backRow(page)
+  await expect(back.getByTestId("use-again")).toBeVisible()
+
+  server.account = {
+    ...server.account,
+    cooling_code: "rate_limit",
+    cooling_reason: "Too many requests",
+  }
+  await back.getByRole("button", { name: "Use back again now" }).click()
+
+  await expect(back.getByTitle("Too many requests")).toContainText("Rate limited")
+  await expect(back.getByTestId("use-again")).toHaveCount(0)
+})
+
 // Scenario: the owner opens Models from Settings. Each subscription shows whether it serves now and, open, its
 // accounts in the order the gateway tries them, each with the one thing wrong with it, and then its models.
 test("the owner sees where models come from", async ({ page }) => {
