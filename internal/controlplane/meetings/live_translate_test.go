@@ -157,6 +157,61 @@ func TestATranslationThatCannotBeKeptStopsNothing(t *testing.T) {
 	assert.Equal(t, meetingstore.NotesWriting, ended.Notes.State)
 }
 
+// Scenario: the microphone's line cannot be kept, and the tab's takes the number it would have had before the
+// microphone's translation comes: the translation is put under no other line.
+func TestATranslationOfALineNotKeptGoesToNoOther(t *testing.T) {
+	t.Parallel()
+
+	fake := &speechtest.Realtime{
+		Answer: func(_ int, _ map[string]any, received int) ([]string, bool) {
+			if received != speech.LiveBytesPerSecond/2 {
+				return nil, false
+			}
+
+			return []string{
+				speechtest.Tokens(false, false, speechtest.Token{Text: "Yes", End: 400, Speaker: "1", Status: "original"}),
+				speechtest.Tokens(true, true, speechtest.Token{Text: "Yes.", End: 400, Speaker: "1", Status: "original"}),
+				speechtest.Tokens(true, false, speechtest.Token{Text: "Có.", Speaker: "1", Status: "translation"}),
+			}, false
+		},
+	}
+	w := liveWorld(t, fake)
+	ctx := t.Context()
+
+	w.exec(t, `CREATE TRIGGER no_mic_line BEFORE INSERT ON meeting_lines WHEN NEW.track = 'mic'
+		BEGIN SELECT RAISE(ABORT, 'no line of the microphone is kept'); END`)
+
+	m, err := w.svc.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.Online, TranslateTo: "vi"})
+	require.NoError(t, err)
+
+	k := &told{}
+	l := k.listener()
+	previews := 0
+	l.Preview = func(string, string, string) {
+		previews++
+
+		switch previews {
+		case 1:
+			// Everything the stream says is read before its line is refused.
+			assert.Eventually(t, func() bool { return fake.Streams()[0].Closed }, 10*time.Second, 5*time.Millisecond)
+		case 2:
+			_, err := w.store.AppendLine(ctx, m.ID, meetingstore.TrackTab, meetingstore.HeardLine{Text: "No."})
+			assert.NoError(t, err)
+		}
+	}
+
+	track, err := w.svc.OpenTrack(ctx, m.ID, meetingstore.TrackMic, 0, l)
+	require.NoError(t, err)
+	require.NoError(t, track.Append(pcm(500*time.Millisecond, 0)))
+	track.Finish(ctx)
+
+	lines, err := w.store.Lines(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "No.", lines[0].Text)
+	assert.Empty(t, lines[0].Translation)
+}
+
 // Scenario: ElevenLabs hears a meeting to be translated: the socket is told it does not translate, and the line is
 // kept without a translation.
 func TestALiveMeetingElevenLabsHearsIsNotTranslated(t *testing.T) {

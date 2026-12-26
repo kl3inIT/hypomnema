@@ -355,6 +355,19 @@ func TestATranslationSurvivesAReconnect(t *testing.T) {
 			want: []string{"1: We ship | ", "1: on Friday. | Ta giao thứ Sáu."},
 		},
 		{
+			name:   "a line translated again comes in pieces between its words",
+			tenths: 3,
+			first: []string{
+				final(true, original("We ship", 0, 100, "1"), original(" on Friday.", 100, 190, "1")),
+				final(false, translation("Ta giao thứ Sáu.", "1")),
+			},
+			second: []string{
+				final(false, original("We ship", 0, 100, "1"), translation("Ta giao", "1")),
+				final(true, original(" on Friday.", 100, 190, "1"), translation(" thứ Sáu.", "1")),
+			},
+			want: []string{"1: We ship on Friday. | Ta giao thứ Sáu."},
+		},
+		{
 			name:   "two voices' lines that touch are both translated again",
 			tenths: 3,
 			first: []string{
@@ -437,6 +450,28 @@ func TestATranslationSurvivesAReconnect(t *testing.T) {
 	}
 }
 
+// A resumed recording hears again words kept before it, of a line its stream never gave: the sentence that goes on
+// from them has its translation.
+func TestATranslationAfterWordsKeptBeforeTheStream(t *testing.T) {
+	t.Parallel()
+
+	fake := &speechtest.Realtime{
+		Answer: func(_ int, _ map[string]any, received int) ([]string, bool) {
+			return say([]string{final(true, original("We", 0, 100, "1"), original(" ship", 100, 200, "1"),
+				original(" on Friday.", 200, 300, "1"), translation("Ta giao thứ Sáu.", "1"))}, received, false)
+		},
+	}
+	h := &translated{}
+
+	live, err := liveService(fake.Serve(t), nil).Live(t.Context(),
+		speech.LiveRequest{Speakers: true, TranslateTo: "vi", After: 200 * time.Millisecond}, h.listener())
+	require.NoError(t, err)
+	appendTenths(t, live, 1)
+	live.Finish(t.Context())
+
+	assert.Equal(t, []string{"1: on Friday. | Ta giao thứ Sáu."}, h.lines())
+}
+
 // With no translation asked, the start is today's and a translation told all the same is no one's business: the
 // listener hears of none.
 func TestWithoutATranslationNothingIsToldOfOne(t *testing.T) {
@@ -503,6 +538,7 @@ func TestAProviderThatDoesNotTranslateSaysSo(t *testing.T) {
 
 	appendTenths(t, live, 10)
 	require.Eventually(t, func() bool { return len(p.soniox.Streams()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return len(h.lines()) == 1 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, []string{": Before. | "}, h.lines())
 
 	appendTenths(t, live, 10)
@@ -550,5 +586,42 @@ func TestARefusedTranslationNeverStopsTheHearing(t *testing.T) {
 	assert.Equal(t, []any{"en"}, streams[1].Start["language_hints"], "the rest is asked as before")
 	assert.Equal(t, []string{"soniox translates", "soniox"}, h.heardBy())
 	assert.Equal(t, []string{"1: Hi. | ", "1: Bye. | "}, h.lines())
+	assert.Empty(t, h.errors())
+}
+
+// The refusal is read only after more audio was sent than a new stream is replayed: the stream without the translation
+// still hears all of it, from the first word.
+func TestATranslationRefusedLateLosesNoAudio(t *testing.T) {
+	t.Parallel()
+
+	const tenths = 60
+
+	fake := &speechtest.Realtime{
+		Answer: func(_ int, start map[string]any, received int) ([]string, bool) {
+			if start["translation"] != nil {
+				if received < tenths*len(tenth()) {
+					return nil, false
+				}
+
+				return []string{`{"tokens":[],"error_code":400,"error_type":"invalid_request"}`}, true
+			}
+
+			return say([]string{final(true, speechtest.Token{Text: "Hi.", End: 100, Speaker: "1"})}, received, false)
+		},
+	}
+	h := &translated{}
+
+	live, err := liveService(fake.Serve(t), nil).Live(t.Context(),
+		speech.LiveRequest{TranslateTo: "vi", After: -1}, h.listener())
+	require.NoError(t, err)
+
+	appendTenths(t, live, tenths)
+	live.Finish(t.Context())
+
+	streams := fake.Streams()
+	require.Equal(t, 2, len(streams))                           //nolint:testifylint // the streams hold audio
+	assert.Equal(t, tenths*len(tenth()), len(streams[1].Audio)) //nolint:testifylint // audio is not printed
+	assert.Equal(t, []speech.Segment{{End: 100 * time.Millisecond, Text: "Hi.", Speaker: "1"}}, h.said())
+	assert.Equal(t, tenths*100*time.Millisecond, live.Sent())
 	assert.Empty(t, h.errors())
 }

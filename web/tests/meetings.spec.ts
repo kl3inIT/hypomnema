@@ -288,8 +288,12 @@ function silence() {
 
 // more.stopWith makes each track's socket end at its first audio with that error, as the server ends a track whose
 // provider cannot hear it.
-// heardBy is the provider that hears a meeting recorded live, which translates it when that is Soniox (issue #3006).
-async function fakeServer(page: Page, more: { stopWith?: string; heardBy?: string } = {}) {
+// heardBy is the provider that hears each track of a meeting recorded live, which translates it when that is Soniox
+// (issue #3006).
+async function fakeServer(
+  page: Page,
+  more: { stopWith?: string; heardBy?: { mic: string; tab?: string } } = {},
+) {
   const w = world()
   const calls: string[] = []
   // The lines of the meetings recorded live (issue #820), as the fake track sockets keep them.
@@ -543,15 +547,16 @@ async function fakeServer(page: Page, more: { stopWith?: string; heardBy?: strin
     const track = url.searchParams.get("track") ?? "mic"
     const offset = Number(url.searchParams.get("offset"))
     sockets.push(`${id} ${track} ${offset}`)
+    const heardBy = more.heardBy?.[track as "mic" | "tab"]
     let heard = false
     ws.send(JSON.stringify({ type: "ready" }))
-    if (more.heardBy && w.meetings.find((x) => x.id === id)?.translate_to) {
+    if (heardBy && w.meetings.find((x) => x.id === id)?.translate_to) {
       ws.send(
         JSON.stringify({
           type: "heard",
           track,
-          provider: more.heardBy,
-          translates: more.heardBy === "soniox",
+          provider: heardBy,
+          translates: heardBy === "soniox",
         }),
       )
     }
@@ -608,10 +613,10 @@ async function fakeServer(page: Page, more: { stopWith?: string; heardBy?: strin
       ws.send(JSON.stringify({ type: "preview", track, speaker: "1", text: said.split(" ")[0] }))
       setTimeout(() => {
         ws.send(JSON.stringify({ type: "line", line: l }))
-        if (!more.heardBy) return
+        if (!heardBy) return
 
         // The line's translation comes once it was kept, then what is said next with the beginning of its own.
-        const translates = m.translate_to !== undefined && more.heardBy === "soniox"
+        const translates = m.translate_to !== undefined && heardBy === "soniox"
         if (translates) {
           const text = "Chúng ta bắt đầu buổi rà soát ra mắt nhé?"
           live.set(
@@ -1106,7 +1111,7 @@ test.describe("recording a meeting live", () => {
       await page.setViewportSize(
         isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       )
-      const { calls } = await fakeServer(page, { heardBy: c.heardBy })
+      const { calls } = await fakeServer(page, { heardBy: { mic: c.heardBy } })
       await page.goto("/meetings")
       await page.getByRole("button", { name: "Record" }).first().click()
       const dialog = page.getByRole("dialog", { name: "Record a meeting" })
@@ -1149,6 +1154,49 @@ test.describe("recording a meeting live", () => {
       await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
     })
   }
+
+  // Scenario: online, Soniox hears the owner's microphone and ElevenLabs the shared tab (issue #3006): the microphone's
+  // line has its translation, the tab's has none, and the bar names the tab, not the whole meeting.
+  test("the owner records a meeting of which only one track is translated", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "a phone cannot share a tab's sound")
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript({ content: sharedTab })
+    await fakeServer(page, { heardBy: { mic: "soniox", tab: "elevenlabs" } })
+    await page.goto("/meetings")
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await dialog.getByRole("switch", { name: "Translate to Vietnamese" }).click()
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+
+    const transcript = page.getByRole("list", { name: "Live transcript" })
+    const line = transcript.getByTestId("transcript-line")
+    await expect(line).toHaveCount(2)
+    await expect(transcript.getByTestId("transcript-preview")).toHaveCount(2)
+    await expect(
+      line
+        .filter({ hasText: "Shall we start the launch review?" })
+        .getByTestId("transcript-translation"),
+    ).toHaveText("Chúng ta bắt đầu buổi rà soát ra mắt nhé?")
+    await shot(page, "live-one-track")
+    await expect(
+      line.filter({ hasText: "Kai here" }).getByTestId("transcript-translation"),
+    ).toHaveCount(0)
+    const bar = page.getByRole("region", { name: "Recording" })
+    await expect(
+      bar.getByText(
+        "ElevenLabs hears the meeting tab without translating it. Its new lines have no translation.",
+      ),
+    ).toBeVisible()
+    await expect(bar.getByText("hears this meeting")).toHaveCount(0)
+    expect(await fits(page)).toBe(true)
+
+    await bar.getByRole("button", { name: "Stop" }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
+    await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+  })
 
   // Scenario: no speech-to-text provider can hear the meeting live (issue #1732: Soniox and ElevenLabs are both
   // asked): the server ends the track with unavailable, and the meeting's page says the recording stopped and where to
