@@ -127,6 +127,28 @@ func (o Options) musicFolder() string {
 	return filepath.ToSlash(rel)
 }
 
+// removeParts removes the `.predeploy-*.part` folders that a backup killed half-written left. They are no backups,
+// and the caller holds the update's lock, so none is being written.
+func removeParts(root *os.Root) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+
+	errs := []error{err}
+
+	for _, e := range entries {
+		if name := e.Name(); strings.HasPrefix(name, ".predeploy-") && strings.HasSuffix(name, partSuffix) {
+			errs = append(errs, root.RemoveAll(name))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
 // backUp makes the backup of an update in the data folder root, as a pair, the database and the videos' music
 // library, published whole as name: into .<name>.part, made here and held, it copies the database and its WAL files
 // and hard-links every regular file of the music folder (copying across file systems; an absent folder is backed up
@@ -136,6 +158,11 @@ func (o Options) musicFolder() string {
 // to be on the disk.
 func backUp(o Options, root *os.Root, name string, owner ids) error {
 	part := "." + name + partSuffix
+
+	// Before the new copy is written, not after: killed tries must not fill the disk it needs.
+	if err := removeParts(root); err != nil {
+		o.printf("removing half-written backups failed: %v\n", err)
+	}
 
 	if err := root.Mkdir(part, 0o700); err != nil {
 		return fmt.Errorf("making %s: %w", part, err)
@@ -227,18 +254,12 @@ func emptyHeld(held *os.Root) {
 	}
 }
 
-// prune removes the backups keep does not name; a failure is only said. While a rollback's music is still to be put
-// back, none is removed: a copy may hold the only file of a track.
+// prune removes the backups keep does not name; a failure is only said. Of a copy whose music a rollback has still to
+// put back, which may hold the only file of a track, only the database goes.
 func (o Options) prune(root *os.Root, keep ...string) {
 	due, err := o.musicDue()
-	if err == nil && len(due) > 0 {
-		o.printf("music is still to be put back from %s: removing no backup\n", strings.Join(due, ", "))
-
-		return
-	}
-
 	if err == nil {
-		err = pruneBackups(root, keep...)
+		err = o.pruneBackups(root, due, keep)
 	}
 
 	if err != nil {
@@ -301,11 +322,10 @@ func (o Options) retryMusic(root *os.Root, owner ids) {
 	}
 }
 
-// pruneBackups removes the `predeploy-*` folders of the data folder root that keep does not name, and the
-// `.predeploy-*.part` folders a backup that stopped half-written left, through the root: an entry that is not a folder
-// (a symlink put there) is no backup, and is never followed. A music file's bytes go with the last backup that links
-// it.
-func pruneBackups(root *os.Root, keep ...string) error {
+// pruneBackups removes the `predeploy-*` folders of the data folder root that keep does not name, through the root: an
+// entry that is not a folder (a symlink put there) is no backup, and is never followed. Of a folder music names, the
+// database files are removed and the rest stays. A music file's bytes go with the last backup that links it.
+func (o Options) pruneBackups(root *os.Root, music, keep []string) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
@@ -323,13 +343,26 @@ func pruneBackups(root *os.Root, keep ...string) error {
 	for _, e := range entries {
 		name := e.Name()
 
-		switch {
-		case strings.HasPrefix(name, ".predeploy-") && strings.HasSuffix(name, partSuffix):
+		if !strings.HasPrefix(name, "predeploy-") || slices.Contains(keep, name) {
+			continue
+		}
+
+		info, err := root.Lstat(name)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+
+		if !slices.Contains(music, name) {
 			errs = append(errs, root.RemoveAll(name))
-		case strings.HasPrefix(name, "predeploy-") && !slices.Contains(keep, name):
-			info, err := root.Lstat(name)
-			if err == nil && info.IsDir() {
-				errs = append(errs, root.RemoveAll(name))
+
+			continue
+		}
+
+		// The database first: without it the folder no longer counts as a copy of one.
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			err := root.Remove(name + "/" + filepath.Base(o.database()) + suffix)
+			if !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
 			}
 		}
 	}
@@ -362,6 +395,13 @@ func (o Options) restoreDatabase(root *os.Root, backup string, owner ids) error 
 			}
 
 			o.printf("no room to copy %s back; moving it into place\n", saved)
+
+			// The backup is about to lack a WAL file, so its database, copied back already, goes first: a backup
+			// with a database has every file it was made with.
+			if suffix != "" {
+				_ = root.Remove(backup + "/" + db)
+			}
+
 			err = root.Rename(saved, db+suffix)
 		}
 

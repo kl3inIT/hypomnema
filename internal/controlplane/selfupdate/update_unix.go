@@ -204,8 +204,8 @@ func Install(ctx context.Context, o Options, from string) error {
 	if err != nil {
 		o.printf("the new control plane did not start; putting the old one back: %v\n", err)
 
-		whole, rerr := rollBack(ctx, o, run, previous, data, name, recorded)
-		if whole && !recorded {
+		restored, rerr := rollBack(ctx, o, run, previous, data, name, recorded)
+		if restored && !recorded {
 			keepOne()
 		}
 
@@ -326,7 +326,7 @@ func place(binary, previous, from string, owner ids) error {
 func rollBack(
 	ctx context.Context, o Options, run func(context.Context, string, ...string) error, previous string,
 	data *os.Root, backup string, recorded bool,
-) (whole bool, err error) {
+) (restored bool, err error) {
 	owner, err := lookup(o.User)
 	if err != nil {
 		return false, err
@@ -352,7 +352,7 @@ func rollBack(
 		o.printf("%v\n", dbErr)
 	}
 
-	durable := dbErr == nil
+	restored = dbErr == nil
 
 	// A database put back is good only if it was when this update copied it: after an unfinished update the record
 	// stays. The restored files' names are made durable before the record goes.
@@ -363,7 +363,7 @@ func rollBack(
 		}
 
 		if ferr != nil {
-			durable = false
+			restored = false
 
 			o.printf("removing the unfinished update's record failed: %v\n", ferr)
 		}
@@ -378,13 +378,11 @@ func rollBack(
 		o.printf("%v\n", err)
 	}
 
-	whole = durable && musicErr == nil
-
 	if err := start(ctx, run, o.Unit); err != nil {
-		return whole, errors.Join(dbErr, musicErr, err)
+		return restored, errors.Join(dbErr, musicErr, err)
 	}
 
-	return whole, errors.Join(dbErr, musicErr, o.waitReady(ctx))
+	return restored, errors.Join(dbErr, musicErr, o.waitReady(ctx))
 }
 
 // Coordinator holds the update lock and syncs the coordinator's embedded launchers, extensions, AGENTS.md and
