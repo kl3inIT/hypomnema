@@ -1135,6 +1135,7 @@ test("a late save of one model leaves the other's as picked", async ({ page }) =
   await page.getByRole("option", { name: /GPT-5.1/ }).click()
   await expect.poll(() => calls).toContain("PUT /meeting-settings answers gpt-5.1")
   copilot.held = Promise.resolve()
+  await expect(page.getByRole("option")).toHaveCount(0)
   await notes.click()
   await page.getByRole("option", { name: /Claude Sonnet 4.6/ }).click()
   await expect(notes).toContainText("Claude Sonnet 4.6")
@@ -2141,7 +2142,7 @@ ImageCapture.prototype.grabFrame = async function () {
     for (const [i, [name, failure]] of [
       [
         "suggestions-model-no-account",
-        `No account that can be used is left for claude-subscription/claude-opus-5-5. Connect or enable one on Settings → Gateway, or pick another ${setting}`,
+        `No account that can be used is left for claude-subscription/claude-opus-5-5. Connect or enable one on Settings → Gateway, or pick another model ${setting}`,
       ],
       [
         "suggestions-model-not-served",
