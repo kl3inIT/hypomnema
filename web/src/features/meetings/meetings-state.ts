@@ -310,6 +310,9 @@ export const maxRecording = 128 * 1024 * 1024
 // maxPrepNote is the longest prep note the server keeps, in characters.
 export const maxPrepNote = 10_000
 
+// maxUserName is how long the owner's name may be, as the server cuts it.
+export const maxUserName = 50
+
 // putAnswer keeps an answer the stream told, in place of what it told of it before.
 export function putAnswer(all: MeetingAnswer[], answer: MeetingAnswer): MeetingAnswer[] {
   return all.some((a) => a.id === answer.id)

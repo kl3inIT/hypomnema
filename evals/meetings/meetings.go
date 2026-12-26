@@ -23,6 +23,7 @@ type Case struct {
 	// Kind is how the meeting is held: online or in_person.
 	Kind     string       `json:"kind"`
 	PrepNote string       `json:"prep_note,omitempty"`
+	UserName string       `json:"user_name,omitempty"`
 	Said     []texts.Said `json:"said"`
 	// Earlier are the presses before this one, in order.
 	Earlier  []meetings.EarlierPress `json:"earlier,omitempty"`
@@ -39,7 +40,9 @@ func CasesPath() string {
 
 // Scene is the case played to a model: the request as the control plane builds it.
 func Scene(c Case) evalkit.Scene {
-	s := texts.Suggestion(c.Kind, c.PrepNote, c.Said, c.Earlier)
+	s := texts.Suggestion(meetings.Press{
+		Kind: c.Kind, UserName: c.UserName, PrepNote: c.PrepNote, Earlier: c.Earlier,
+	}, c.Said)
 
 	turns := make([]evalkit.Turn, 0, len(s.Earlier)+1)
 	for _, m := range s.Earlier {
@@ -86,7 +89,7 @@ func Eval(cases []Case) evalkit.Eval[Case] {
 		Cases: cases,
 		Meta:  func(c Case) evalkit.Meta { return c.Meta },
 		Models: func(ctx context.Context, o *evalkit.Options) ([]evalkit.Model, error) {
-			s := texts.Suggestion("online", "", nil, nil)
+			s := texts.Suggestion(meetings.Press{Kind: "online"}, nil)
 
 			models, err := o.ModelsOr(ctx, func(context.Context) ([]evalkit.Model, error) {
 				return []evalkit.Model{evalkit.ParseModel(s.Model)}, nil

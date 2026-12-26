@@ -261,6 +261,7 @@ function world() {
     ],
     items,
     notesModel: "",
+    userName: "",
     words: ["MapOps", "ĐKSD"],
   }
 }
@@ -542,12 +543,15 @@ async function fakeServer(
       case "GET /me":
         return json({ id: "tok_1", name: "web", kind: "owner" })
       case "GET /meeting-settings":
-        return json({ notes_model: w.notesModel })
-      case "PUT /meeting-settings":
-        w.notesModel = (request.postDataJSON() as { notes_model: string }).notes_model
-        calls.push(`${call} ${w.notesModel}`)
+        return json({ notes_model: w.notesModel, user_name: w.userName })
+      case "PUT /meeting-settings": {
+        const body = request.postDataJSON() as { notes_model?: string; user_name?: string }
+        w.notesModel = body.notes_model ?? w.notesModel
+        w.userName = body.user_name?.trim() ?? w.userName
+        calls.push(`${call} ${body.notes_model ?? `name ${body.user_name}`}`)
 
-        return json({ notes_model: w.notesModel })
+        return json({ notes_model: w.notesModel, user_name: w.userName })
+      }
       case "GET /meeting-words":
         return json(words())
       case "PUT /meeting-words":
@@ -930,8 +934,8 @@ test("the Meetings page has no Actions tab", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveCount(0)
 })
 
-// Scenario: the gear on the Meetings page opens the meetings' settings, its two sections the dictionary and the notes
-// model, out of the Settings menu (issue #1121).
+// Scenario: the gear on the Meetings page opens the meetings' settings, its sections the dictionary, the notes
+// model and the owner's name, out of the Settings menu (issue #1121).
 test("the gear opens the meeting settings", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/meetings")
@@ -939,7 +943,11 @@ test("the gear opens the meeting settings", async ({ page }) => {
   await page.getByRole("link", { name: "Meeting settings" }).click()
   await expect(page).toHaveURL(/\/meetings\/settings$/)
   await expect(page.getByRole("heading", { name: "Meeting settings", level: 1 })).toBeVisible()
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Dictionary", "Notes model"])
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "Dictionary",
+    "Notes model",
+    "Your name",
+  ])
   await expect(page.getByRole("list", { name: "Your words" })).toBeVisible()
   await expect(page.getByTestId("notes-model").getByRole("combobox")).toBeVisible()
   expect(await fits(page)).toBe(true)
@@ -964,6 +972,33 @@ test("the owner picks the model that writes notes", async ({ page }) => {
   await model.click()
   await page.getByRole("option", { name: "None: notes are not written" }).click()
   await expect.poll(() => calls).toContain("PUT /meeting-settings ")
+})
+
+// Scenario: the owner writes what the others call them, for "What should I say?" (issue #3006). It is empty until then,
+// is there when the page is opened again, and can be taken out.
+test("the owner sets their name", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  const { calls } = await fakeServer(page)
+  await page.goto("/meetings/settings")
+
+  const name = page.getByRole("textbox", { name: "Your name" })
+  const save = page.getByRole("button", { name: "Save" })
+  await expect(name).toHaveValue("")
+  await expect(save).toBeDisabled()
+  await name.fill("Dan ")
+  await save.click()
+  await expect(page.getByText("Your name saved")).toBeVisible()
+  await expect(name).toHaveValue("Dan")
+  await expect(save).toBeDisabled()
+  expect(calls).toContain("PUT /meeting-settings name Dan ")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "meetings-settings-name")
+
+  await page.reload()
+  await expect(name).toHaveValue("Dan")
+  await name.fill("")
+  await save.click()
+  await expect.poll(() => calls).toContain("PUT /meeting-settings name ")
 })
 
 // Scenario: the owner's dictionary is listed with the names added for them (a speaker, a Bot, a

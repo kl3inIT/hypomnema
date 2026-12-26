@@ -287,13 +287,18 @@ func (q *Queries) GetMeetingNotes(ctx context.Context, meetingID string) (Meetin
 }
 
 const getMeetingSettings = `-- name: GetMeetingSettings :one
-SELECT id, notes_model, updated_at FROM meeting_settings WHERE id = 1
+SELECT id, notes_model, updated_at, user_name FROM meeting_settings WHERE id = 1
 `
 
 func (q *Queries) GetMeetingSettings(ctx context.Context) (MeetingSetting, error) {
 	row := q.db.QueryRowContext(ctx, getMeetingSettings)
 	var i MeetingSetting
-	err := row.Scan(&i.ID, &i.NotesModel, &i.UpdatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.NotesModel,
+		&i.UpdatedAt,
+		&i.UserName,
+	)
 	return i, err
 }
 
@@ -1315,17 +1320,19 @@ func (q *Queries) SetMeetingPrepNote(ctx context.Context, arg SetMeetingPrepNote
 }
 
 const setMeetingSettings = `-- name: SetMeetingSettings :exec
-INSERT INTO meeting_settings (id, notes_model, updated_at) VALUES (1, ?1, ?2)
-ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, updated_at = excluded.updated_at
+INSERT INTO meeting_settings (id, notes_model, user_name, updated_at) VALUES (1, ?1, ?2, ?3)
+ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, user_name = excluded.user_name,
+                               updated_at = excluded.updated_at
 `
 
 type SetMeetingSettingsParams struct {
 	NotesModel string
+	UserName   string
 	Now        int64
 }
 
 func (q *Queries) SetMeetingSettings(ctx context.Context, arg SetMeetingSettingsParams) error {
-	_, err := q.db.ExecContext(ctx, setMeetingSettings, arg.NotesModel, arg.Now)
+	_, err := q.db.ExecContext(ctx, setMeetingSettings, arg.NotesModel, arg.UserName, arg.Now)
 	return err
 }
 

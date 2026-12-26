@@ -1,10 +1,14 @@
+import { useForm } from "@tanstack/react-form"
 import { Link } from "@tanstack/react-router"
-import { BookA, ChevronRight, Sparkles } from "lucide-react"
+import { BookA, ChevronRight, Sparkles, UserRound } from "lucide-react"
 
 import type { Model } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
 import { PageHeader, PageHeading } from "@/components/page-header"
 import { SettingsSection } from "@/components/settings-page"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { ModelPicker } from "@/features/agents/model-picker"
 import { modelKey, splitModel } from "@/features/agents/profiles-state"
@@ -12,10 +16,11 @@ import { pickGroups } from "@/features/models/gateway-keys-state"
 import { useGatewayModels, useProviders } from "@/features/models/use-models"
 
 import { MeetingWordsField } from "./meeting-words-field"
+import { maxUserName } from "./meetings-state"
 import { useMeetingSettings, useSetMeetingSettings } from "./use-meetings"
 
 // MeetingSettingsScreen is the meetings' own settings (issue #1121), opened from the gear on the Meetings page: the
-// dictionary and the model that writes the notes, what is set up once for every meeting, kept out of the Settings
+// dictionary, the model that writes the notes and the owner's name (issue #3006), what is set up once for every meeting, kept out of the Settings
 // menu as Hyprnote keeps its dictionary and AI settings out of its meeting list (apps/desktop/src/settings/index.tsx;
 // owner, 2026-11-23). It was Settings' group Meetings until then (issue #762), a page each; the sections are those
 // pages, unchanged.
@@ -37,10 +42,11 @@ export function MeetingSettingsScreen() {
         <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8 pt-2">
           <PageHeading
             title="Meeting settings"
-            description="What every meeting is set up with: the words it is heard with and the model that writes its notes."
+            description="What every meeting is set up with: the words it is heard with, the model that writes its notes and your name."
           />
           <DictionarySection />
           <NotesModelSection />
+          <YourNameSection />
         </div>
       </div>
     </main>
@@ -120,5 +126,73 @@ function NotesModel({ chosen }: { chosen: string }) {
       />
       <ErrorAlert error={set.error} />
     </div>
+  )
+}
+
+// YourNameSection is what the owner is called, which "What should I say?" is told (Project Raven's displayName).
+function YourNameSection() {
+  const settings = useMeetingSettings()
+
+  return (
+    <SettingsSection
+      id="your-name"
+      icon={UserRound}
+      title="Your name"
+      note="Used to suggest what you can say while a meeting is recorded: what the others call you."
+    >
+      {settings.isPending ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : settings.error ? (
+        <ErrorAlert error={settings.error} />
+      ) : (
+        <YourName name={settings.data.user_name} />
+      )}
+    </SettingsSection>
+  )
+}
+
+function YourName({ name }: { name: string }) {
+  const set = useSetMeetingSettings()
+  const form = useForm({
+    defaultValues: { name },
+    onSubmit: async ({ value, formApi }) => {
+      const kept = await set.mutateAsync({ body: { user_name: value.name } })
+      formApi.reset({ name: kept.user_name })
+      toast.add({ title: "Your name saved", type: "success" })
+    },
+  })
+
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        // What was refused is shown by ErrorAlert.
+        void form.handleSubmit().catch(() => undefined)
+      }}
+    >
+      <div className="flex gap-2">
+        <form.Field name="name">
+          {(field) => (
+            <Input
+              aria-label="Your name"
+              autoComplete="off"
+              maxLength={maxUserName}
+              value={field.state.value}
+              onChange={(e) => field.handleChange(e.target.value)}
+            />
+          )}
+        </form.Field>
+        <form.Subscribe selector={(s) => [s.isSubmitting, s.isDefaultValue] as const}>
+          {([submitting, same]) => (
+            <Button type="submit" variant="outline" disabled={submitting || same}>
+              {submitting && <Spinner data-icon="inline-start" />}
+              Save
+            </Button>
+          )}
+        </form.Subscribe>
+      </div>
+      <ErrorAlert error={set.error} />
+    </form>
   )
 }

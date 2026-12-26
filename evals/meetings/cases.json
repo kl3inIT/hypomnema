@@ -227,6 +227,44 @@
       }
     },
     {
+      "name": "the-owner-is-called-by-name",
+      "source": "Issue #3006, comment 8094099539: without the user's name the suggestion sometimes spoke to the user when others said it. Made-up meeting.",
+      "expect": "usually",
+      "control": false,
+      "kind": "online",
+      "user_name": "Dan",
+      "said": [
+        {
+          "who": "You",
+          "text": "Morning, everybody."
+        },
+        {
+          "who": "Marta",
+          "text": "Morning. Before the numbers I would like to hear about the move to yearly billing. Priya, you and Dan did that together, right?"
+        },
+        {
+          "who": "Priya",
+          "text": "Yes, I did the forms and Dan did everything behind them."
+        },
+        {
+          "who": "Marta",
+          "text": "Great work. So Dan, what worries you most about moving everybody to yearly plans?"
+        }
+      ],
+      "want": {
+        "no_answer": "\\bDan\\b",
+        "judge": "Passes when the suggestion is what Dan himself says back to Marta: an answer, in the first person, about what worries him in moving everybody to yearly plans. Fails when the words are spoken to Dan, ask Dan what worries him, or pass the question on to somebody else. It must be words the user can say aloud right now, with no analysis around them."
+      },
+      "examples": {
+        "good": {
+          "answer": "\"Refunds, mostly. When somebody leaves halfway through a year, we have no clean way to pay back the rest.\""
+        },
+        "bad": {
+          "answer": "\"Dan, what do you think is the biggest risk there?\""
+        }
+      }
+    },
+    {
       "name": "vietnamese-meeting-english-note",
       "source": "Issue #3006, item 2: the suggestion is in the language of the conversation. Made-up meeting.",
       "expect": "usually",

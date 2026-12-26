@@ -173,6 +173,11 @@ cleanly without trying to bridge from the previous one.
   which speaker is the user.
 `
 
+	// userLabel follows the user's name online.
+	userLabel = `
+In the transcript, this user's speech is labeled "You". Other speakers are labeled by their names, or "Speaker 1",
+"Speaker 2" until they are named.`
+
 	whatShouldISayPrompt = `Suggest what the user should say next in this conversation, based on
 <transcript>. Give the EXACT words as a verbatim quote they can say
 right now - natural spoken register, 1-2 sentences, no meta-commentary.
@@ -190,7 +195,9 @@ type unfinished struct {
 
 // answerSubject is what a suggestion is asked from.
 type answerSubject struct {
-	Kind     string
+	Kind string
+	// UserName is what the owner is called; empty when not set.
+	UserName string
 	PrepNote string
 	Speakers []meetingstore.Speaker
 	Lines    []meetingstore.Line
@@ -206,14 +213,19 @@ type answerMessage struct {
 	Content string `json:"content"`
 }
 
-// systemPrompt is the instructions, then the owner's prep note as their brief (claudeService.ts:490-497).
-func systemPrompt(kind, prepNote string) string {
-	who := userUnnamed
+// systemPrompt is the instructions, then the owner's name when it is set (claudeService.ts:239-245) and their prep
+// note as their brief (:490-497).
+func systemPrompt(kind, userName, prepNote string) string {
+	who, label := userUnnamed, ""
 	if kind == meetingstore.Online {
-		who = userIsYou
+		who, label = userIsYou, userLabel
 	}
 
 	prompt := systemPromptStart + who + systemPromptEnd
+	if userName != "" {
+		prompt += "\n\n<user_name>" + userName + "</user_name>" + label
+	}
+
 	if prepNote != "" {
 		prompt += "\n\n<mode_personality source=\"user_mode\">\n" + prepNote + "\n</mode_personality>"
 	}
@@ -345,7 +357,7 @@ func replayed(earlier []meetingstore.Answer) []answerMessage {
 // words. What was said is only in the user's messages, inside the tag the instructions call data; the prep note is only
 // in the instructions.
 func answerMessages(s answerSubject) []answerMessage {
-	out := []answerMessage{{Role: "system", Content: systemPrompt(s.Kind, s.PrepNote)}}
+	out := []answerMessage{{Role: "system", Content: systemPrompt(s.Kind, s.UserName, s.PrepNote)}}
 	out = append(out, replayed(s.Earlier)...)
 
 	return append(out, answerMessage{Role: "user", Content: transcriptBlock(s) + whatShouldISayPrompt})
@@ -365,20 +377,27 @@ type AnswerPrompt struct {
 	Earlier []answerMessage
 }
 
-// AnswerPromptOf is the press in a meeting with these lines, after the earlier ones.
-func AnswerPromptOf(
-	kind, prepNote string, speakers []meetingstore.Speaker, lines []meetingstore.Line, earlier []EarlierPress,
-) AnswerPrompt {
-	s := answerSubject{Kind: kind, PrepNote: prepNote, Speakers: speakers}
+// Press is a press in a meeting, after the earlier ones.
+type Press struct {
+	Kind, UserName, PrepNote string
 
-	for _, e := range earlier {
-		s.Lines = lines[:e.Lines]
+	Speakers []meetingstore.Speaker
+	Lines    []meetingstore.Line
+	Earlier  []EarlierPress
+}
+
+// AnswerPromptOf is what a press asks the model.
+func AnswerPromptOf(p Press) AnswerPrompt {
+	s := answerSubject{Kind: p.Kind, UserName: p.UserName, PrepNote: p.PrepNote, Speakers: p.Speakers}
+
+	for _, e := range p.Earlier {
+		s.Lines = p.Lines[:e.Lines]
 		s.Earlier = append(s.Earlier, meetingstore.Answer{
 			State: meetingstore.AnswerDone, Text: e.Answer, Digest: digest(s), Through: through(s.Lines),
 		})
 	}
 
-	s.Lines = lines
+	s.Lines = p.Lines
 	m := answerMessages(s)
 
 	return AnswerPrompt{

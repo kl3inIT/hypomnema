@@ -738,7 +738,7 @@ func (s *Service) Settings(ctx context.Context) (meetingstore.Settings, error) {
 	return s.cfg.Store.GetSettings(ctx)
 }
 
-// SetSettings keeps what the owner set.
-func (s *Service) SetSettings(ctx context.Context, set meetingstore.Settings) error {
+// SetSettings changes the settings it is given.
+func (s *Service) SetSettings(ctx context.Context, set meetingstore.SettingsUpdate) error {
 	return s.cfg.Store.SetSettings(ctx, set)
 }

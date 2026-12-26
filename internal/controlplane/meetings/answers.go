@@ -106,8 +106,14 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 		return answerSubject{}, err
 	}
 
+	set, err := s.cfg.Store.GetSettings(ctx)
+	if err != nil {
+		return answerSubject{}, err
+	}
+
 	return answerSubject{
-		Kind: m.Kind, PrepNote: m.PrepNote, Speakers: m.Speakers, Lines: lines, Saying: saying, Earlier: earlier,
+		Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote, Speakers: m.Speakers,
+		Lines: lines, Saying: saying, Earlier: earlier,
 	}, nil
 }
 

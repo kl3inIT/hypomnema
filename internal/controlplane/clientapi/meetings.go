@@ -33,7 +33,7 @@ type Meetings interface {
 	SetDone(ctx context.Context, id, itemID string, done bool) (meetingstore.Item, error)
 	Actions(ctx context.Context, who string, done *bool) ([]meetingstore.MeetingAction, error)
 	Settings(ctx context.Context) (meetingstore.Settings, error)
-	SetSettings(ctx context.Context, set meetingstore.Settings) error
+	SetSettings(ctx context.Context, set meetingstore.SettingsUpdate) error
 	Words(ctx context.Context) ([]meetings.Word, error)
 	SetWords(ctx context.Context, words []string) error
 	ReplaceWord(ctx context.Context, id string, fix meetingstore.Fix) (meetingstore.Fixed, error)
@@ -353,7 +353,7 @@ func (s *Server) ListMeetingActions(ctx context.Context, req openapi.ListMeeting
 	return openapi.ListMeetingActions200JSONResponse(out), nil
 }
 
-// GetMeetingSettings returns the notes model.
+// GetMeetingSettings returns the notes model and what the owner is called.
 func (s *Server) GetMeetingSettings(ctx context.Context, _ openapi.GetMeetingSettingsRequestObject,
 ) (openapi.GetMeetingSettingsResponseObject, error) {
 	out, err := s.meetingSettings(ctx)
@@ -364,14 +364,15 @@ func (s *Server) GetMeetingSettings(ctx context.Context, _ openapi.GetMeetingSet
 	return openapi.GetMeetingSettings200JSONResponse(out), nil
 }
 
-// SetMeetingSettings picks the notes model.
+// SetMeetingSettings changes the settings it is given.
 func (s *Server) SetMeetingSettings(ctx context.Context, req openapi.SetMeetingSettingsRequestObject,
 ) (openapi.SetMeetingSettingsResponseObject, error) {
 	if s.meetings == nil {
 		return nil, errNoMeetings
 	}
 
-	if err := s.meetings.SetSettings(ctx, meetingstore.Settings{NotesModel: req.Body.NotesModel}); err != nil {
+	set := meetingstore.SettingsUpdate{NotesModel: req.Body.NotesModel, UserName: req.Body.UserName}
+	if err := s.meetings.SetSettings(ctx, set); err != nil {
 		return nil, err
 	}
 
@@ -393,7 +394,7 @@ func (s *Server) meetingSettings(ctx context.Context) (openapi.MeetingSettings, 
 		return openapi.MeetingSettings{}, err
 	}
 
-	return openapi.MeetingSettings{NotesModel: set.NotesModel}, nil
+	return openapi.MeetingSettings{NotesModel: set.NotesModel, UserName: set.UserName}, nil
 }
 
 // ListMeetingWords lists the words to hear right (issue #747).

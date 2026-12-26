@@ -231,7 +231,17 @@ type MeetingAction struct {
 type Settings struct {
 	// NotesModel is the gateway model that writes notes; empty: none picked.
 	NotesModel string
+	// UserName is what the owner is called, for the suggestions of a live meeting; empty: not set.
+	UserName string
 }
+
+// SettingsUpdate changes the settings that are not nil.
+type SettingsUpdate struct {
+	NotesModel, UserName *string
+}
+
+// maxUserName bounds the owner's name, in characters (Raven's 50, src/main/claudeService.ts:241).
+const maxUserName = 50
 
 // Store keeps the meetings.
 type Store struct {
@@ -902,16 +912,40 @@ func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 		return Settings{}, fmt.Errorf("reading the meetings' settings: %w", err)
 	}
 
-	return Settings{NotesModel: row.NotesModel}, nil
+	return Settings{NotesModel: row.NotesModel, UserName: row.UserName}, nil
 }
 
-// SetSettings keeps what the owner set.
-func (s *Store) SetSettings(ctx context.Context, set Settings) error {
+// SetSettings changes the settings it is given.
+func (s *Store) SetSettings(ctx context.Context, set SettingsUpdate) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetMeetingSettings(ctx)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading the meetings' settings: %w", err)
+		}
+
+		if set.NotesModel != nil {
+			row.NotesModel = strings.TrimSpace(*set.NotesModel)
+		}
+
+		if set.UserName != nil {
+			row.UserName = cleanUserName(*set.UserName)
+		}
+
 		return q.SetMeetingSettings(ctx, store.SetMeetingSettingsParams{
-			NotesModel: strings.TrimSpace(set.NotesModel), Now: now,
+			NotesModel: row.NotesModel, UserName: row.UserName, Now: now,
 		})
 	})
+}
+
+// cleanUserName is a name as the suggestions' instructions take it, after Project Raven
+// (src/main/claudeService.ts:239-241 at 9e8869c957a04bd1f09563863fc27eadd21e3371): on one line, trimmed, 50
+// characters. Raven leaves angle brackets in; without them the name cannot open or close a tag of the instructions.
+func cleanUserName(name string) string {
+	name = strings.NewReplacer("\n", " ", "\r", " ", "<", "", ">", "").Replace(name)
+
+	r := []rune(strings.TrimSpace(name))
+
+	return string(r[:min(len(r), maxUserName)])
 }
 
 func speakersIn(ctx context.Context, q *store.Queries, id string) ([]Speaker, error) {

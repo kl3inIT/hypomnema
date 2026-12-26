@@ -221,7 +221,7 @@ func newWorld(t *testing.T) *world {
 	})
 	w.svc = w.service(t)
 
-	require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: "notes-model"}))
+	require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.SettingsUpdate{NotesModel: new("notes-model")}))
 
 	return w
 }
@@ -561,7 +561,7 @@ func TestAFailureSaysWhyAndWhereToFixIt(t *testing.T) {
 	assert.Contains(t, d.Meeting.Failure, "Settings → Gateway → Audio")
 
 	w2 := newWorld(t)
-	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.Settings{}))
+	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.SettingsUpdate{NotesModel: new("")}))
 	m = w2.upload(t, meetings.Upload{})
 	w2.svc.Work(ctx)
 
@@ -572,7 +572,7 @@ func TestAFailureSaysWhyAndWhereToFixIt(t *testing.T) {
 	assert.Equal(t, meetingstore.NotesFailed, d.Meeting.Notes.State)
 	assert.Contains(t, d.Meeting.Notes.Failure, "Settings → Meetings")
 
-	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.Settings{NotesModel: "notes-model"}))
+	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.SettingsUpdate{NotesModel: new("notes-model")}))
 	w2.model.failWith = &modelgateway.CompletionError{Status: http.StatusUnauthorized, Message: "bad key"}
 	require.NoError(t, w2.svc.WriteAgain(ctx, m.ID))
 	w2.svc.Work(ctx)
@@ -700,7 +700,7 @@ func TestNotesRequestUsesModelMaxOutputWithFallback(t *testing.T) {
 
 			w := newWorld(t)
 			w.model.maxOutput = tc.maxOutput
-			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: tc.model}))
+			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.SettingsUpdate{NotesModel: new(tc.model)}))
 
 			_ = w.upload(t, meetings.Upload{})
 			w.svc.Work(t.Context())

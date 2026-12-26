@@ -8286,10 +8286,21 @@ export type MeetingSettings = {
    * The gateway chat model that writes notes; empty for none.
    */
   notes_model: string;
+  /**
+   * What the owner is called, which the suggestions of a live meeting are told; empty for none.
+   */
+  user_name: string;
 };
 
+/**
+ * One left out stays as it is.
+ */
 export type MeetingSettingsUpdate = {
-  notes_model: string;
+  notes_model?: string;
+  /**
+   * Kept on one line, without angle brackets, and cut at 50 characters.
+   */
+  user_name?: string;
 };
 
 /**

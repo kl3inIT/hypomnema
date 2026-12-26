@@ -49,6 +49,7 @@ func TestCases(t *testing.T) {
 
 			asked := s.Turns[len(s.Turns)-1].User
 			assert.Contains(t, s.System, c.PrepNote)
+			assert.Contains(t, s.System, c.UserName)
 
 			for _, l := range c.Said {
 				assert.Contains(t, asked, l.Who+": "+l.Text)

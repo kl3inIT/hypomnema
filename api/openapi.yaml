@@ -6713,7 +6713,7 @@ paths:
   /meeting-settings:
     get:
       operationId: GetMeetingSettings
-      summary: The model that writes notes
+      summary: The model that writes notes, and what the owner is called
       responses:
         "200":
           description: The settings.
@@ -6723,7 +6723,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     put:
       operationId: SetMeetingSettings
-      summary: Pick the model that writes notes; only the owner
+      summary: Pick the model that writes notes, or say what the owner is called; only the owner
       requestBody:
         required: true
         content:
@@ -16964,15 +16964,22 @@ components:
           items: { type: string, minLength: 1, maxLength: 100 }
     MeetingSettings:
       type: object
-      required: [notes_model]
+      required: [notes_model, user_name]
       properties:
         notes_model: { type: string, description: The gateway chat model that writes notes; empty for none. }
+        user_name:
+          type: string
+          description: What the owner is called, which the suggestions of a live meeting are told; empty for none.
     MeetingSettingsUpdate:
       type: object
-      required: [notes_model]
+      description: One left out stays as it is.
       additionalProperties: false
       properties:
         notes_model: { type: string, maxLength: 100 }
+        user_name:
+          type: string
+          maxLength: 50
+          description: Kept on one line, without angle brackets, and cut at 50 characters.
     TodoState:
       type: string
       description: >-

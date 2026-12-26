@@ -8656,11 +8656,17 @@ type MeetingSection struct {
 type MeetingSettings struct {
 	// NotesModel The gateway chat model that writes notes; empty for none.
 	NotesModel string `json:"notes_model"`
+
+	// UserName What the owner is called, which the suggestions of a live meeting are told; empty for none.
+	UserName string `json:"user_name"`
 }
 
-// MeetingSettingsUpdate defines model for MeetingSettingsUpdate.
+// MeetingSettingsUpdate One left out stays as it is.
 type MeetingSettingsUpdate struct {
-	NotesModel string `json:"notes_model"`
+	NotesModel *string `json:"notes_model,omitempty"`
+
+	// UserName Kept on one line, without angle brackets, and cut at 50 characters.
+	UserName *string `json:"user_name,omitempty"`
 }
 
 // MeetingSource How the meeting came, uploaded or recorded live.
@@ -17591,19 +17597,19 @@ type ClientInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActions(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettingsWithBody Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25579,7 +25585,7 @@ func (c *Client) ListMeetingActions(ctx context.Context, params *ListMeetingActi
 	return c.Client.Do(req)
 }
 
-// GetMeetingSettings The model that writes notes
+// GetMeetingSettings The model that writes notes, and what the owner is called
 //
 // Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -25594,7 +25600,7 @@ func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettingsWithBody Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type.
 //
@@ -25611,7 +25617,7 @@ func (c *Client) SetMeetingSettingsWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettings Pick the model that writes notes; only the owner
+// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type.
 //
@@ -51129,21 +51135,21 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActionsWithResponse(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*ListMeetingActionsResponse, error)
 
-	// GetMeetingSettingsWithResponse The model that writes notes
+	// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithResponse Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77565,7 +77571,7 @@ func (c *ClientWithResponses) ListMeetingActionsWithResponse(ctx context.Context
 	return ParseListMeetingActionsResponse(rsp)
 }
 
-// GetMeetingSettingsWithResponse The model that writes notes
+// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -77578,7 +77584,7 @@ func (c *ClientWithResponses) GetMeetingSettingsWithResponse(ctx context.Context
 	return ParseGetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77591,7 +77597,7 @@ func (c *ClientWithResponses) SetMeetingSettingsWithBodyWithResponse(ctx context
 	return ParseSetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithResponse Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -94704,10 +94710,10 @@ type ServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(w http.ResponseWriter, r *http.Request, params ListMeetingActionsParams)
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(w http.ResponseWriter, r *http.Request)
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(w http.ResponseWriter, r *http.Request)
 	// ListMeetingWords The words to hear right, given to every transcription
@@ -125539,10 +125545,10 @@ type StrictServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(ctx context.Context, request ListMeetingActionsRequestObject) (ListMeetingActionsResponseObject, error)
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(ctx context.Context, request GetMeetingSettingsRequestObject) (GetMeetingSettingsResponseObject, error)
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(ctx context.Context, request SetMeetingSettingsRequestObject) (SetMeetingSettingsResponseObject, error)
 	// ListMeetingWords The words to hear right, given to every transcription

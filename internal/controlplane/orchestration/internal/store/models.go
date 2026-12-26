@@ -1165,6 +1165,7 @@ type MeetingSetting struct {
 	ID         int64
 	NotesModel string
 	UpdatedAt  int64
+	UserName   string
 }
 
 type MeetingSpeaker struct {

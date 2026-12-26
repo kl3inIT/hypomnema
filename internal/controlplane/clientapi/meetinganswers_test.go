@@ -156,6 +156,14 @@ func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
 	require.Equal(t, http.StatusOK, seen.StatusCode(), string(seen.Body))
 	assert.Nil(t, seen.JSON200.PrepNote, "only the owner reads the prep note")
 
+	// The name goes on one line without a tag; another setting changed leaves it.
+	_, err = owner.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{UserName: new(" <b>Dan\n")})
+	require.NoError(t, err)
+	settings, err := owner.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{NotesModel: new("m")})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, settings.StatusCode(), string(settings.Body))
+	assert.Equal(t, openapi.MeetingSettings{NotesModel: "m", UserName: "bDan"}, *settings.JSON200)
+
 	ask := openapi.MeetingAsk{Action: openapi.WhatShouldISay}
 
 	refused, err := pi.AskMeetingWithResponse(ctx, id, ask)

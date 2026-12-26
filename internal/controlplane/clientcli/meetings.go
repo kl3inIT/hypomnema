@@ -428,16 +428,24 @@ func meetingsRecording(ctx context.Context, e *env, fs *flag.FlagSet) error {
 func meetingsSettings(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	var out *openapi.MeetingSettings
 
-	if model := fs.Lookup("notes-model"); model != nil && isSet(fs, "notes-model") {
-		resp, err := e.api.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{
-			NotesModel: model.Value.String(),
-		})
+	var change openapi.MeetingSettingsUpdate
+
+	if isSet(fs, "notes-model") {
+		change.NotesModel = new(str(fs, "notes-model"))
+	}
+
+	if isSet(fs, "user-name") {
+		change.UserName = new(str(fs, "user-name"))
+	}
+
+	if change != (openapi.MeetingSettingsUpdate{}) {
+		resp, err := e.api.SetMeetingSettingsWithResponse(ctx, change)
 		if err != nil {
-			return fmt.Errorf("setting the notes model: %w", err)
+			return fmt.Errorf("changing the meetings' settings: %w", err)
 		}
 
 		if resp.JSON200 == nil {
-			return apiError("setting the notes model", resp.StatusCode(), resp.JSONDefault)
+			return apiError("changing the meetings' settings", resp.StatusCode(), resp.JSONDefault)
 		}
 
 		out = resp.JSON200
@@ -460,7 +468,12 @@ func meetingsSettings(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			model = "none picked"
 		}
 
-		e.printf("Notes model: %s\n", model)
+		name := out.UserName
+		if name == "" {
+			name = "not set"
+		}
+
+		e.printf("Notes model: %s\nYour name: %s\n", model, name)
 	})
 }
 
@@ -781,9 +794,10 @@ func meetingsCommands() []command {
 			run: meetingsRecording,
 		},
 		{
-			name: "meetings settings", summary: "the model that writes notes; --notes-model sets it",
+			name: "meetings settings", summary: "the model that writes notes and your name; a flag sets one",
 			flags: func(fs *flag.FlagSet) {
 				fs.String("notes-model", "", "the gateway chat model that writes notes; \"\" for none (owner)")
+				fs.String("user-name", "", "what you are called, for the suggestions of a live meeting; \"\" for none (owner)")
 				jsonFlag(fs)
 			},
 			run: meetingsSettings,

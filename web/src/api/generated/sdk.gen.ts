@@ -4164,7 +4164,7 @@ export const listMeetingActions = <ThrowOnError extends boolean = true>(options?
 });
 
 /**
- * The model that writes notes
+ * The model that writes notes, and what the owner is called
  */
 export const getMeetingSettings = <ThrowOnError extends boolean = true>(options?: Options<GetMeetingSettingsData, ThrowOnError>): RequestResult<GetMeetingSettingsResponses, GetMeetingSettingsErrors, ThrowOnError> => (options?.client ?? client).get<GetMeetingSettingsResponses, GetMeetingSettingsErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
@@ -4173,7 +4173,7 @@ export const getMeetingSettings = <ThrowOnError extends boolean = true>(options?
 });
 
 /**
- * Pick the model that writes notes; only the owner
+ * Pick the model that writes notes, or say what the owner is called; only the owner
  */
 export const setMeetingSettings = <ThrowOnError extends boolean = true>(options: Options<SetMeetingSettingsData, ThrowOnError>): RequestResult<SetMeetingSettingsResponses, SetMeetingSettingsErrors, ThrowOnError> => (options.client ?? client).put<SetMeetingSettingsResponses, SetMeetingSettingsErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

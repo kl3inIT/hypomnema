@@ -4,6 +4,9 @@
 -- What the owner wrote for the suggestions to follow, before or during the meeting; empty for none.
 ALTER TABLE meetings ADD COLUMN prep_note TEXT NOT NULL DEFAULT '';
 
+-- What the owner is called, for the suggestions' instructions; empty for none.
+ALTER TABLE meeting_settings ADD COLUMN user_name TEXT NOT NULL DEFAULT '';
+
 -- A press of a suggestion's button and its answer, deleted with the meeting. An answer is kept when it ends: one that
 -- is 'writing' with no control plane writing it was stopped with it. digest is how the request is replayed to the
 -- model later; through is the number of the last line the request was sent, so the next one tells the new lines.
@@ -25,4 +28,5 @@ CREATE INDEX meeting_answers_meeting ON meeting_answers (meeting_id, created_at)
 -- +goose Down
 DROP INDEX meeting_answers_meeting;
 DROP TABLE meeting_answers;
+ALTER TABLE meeting_settings DROP COLUMN user_name;
 ALTER TABLE meetings DROP COLUMN prep_note;
