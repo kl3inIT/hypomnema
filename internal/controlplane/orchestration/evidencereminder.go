@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -162,40 +164,58 @@ func codeLines(lines []string) []bool {
 
 // reminderNote is what the author is told of a review's reminder, after the step its message or Task asks for: OpenClaw
 // has a contributor edit the description for missing proof (CONTRIBUTING.md:117) and t3code names the exact gap
-// (.agents/skills/contribution-triage/SKILL.md:96). "" without a reminder.
-func reminderNote(reminder string) string {
+// (.agents/skills/contribution-triage/SKILL.md:96). "" without a reminder. An incorrect review's says first that the
+// verdict holds: its reminder may even hold a defect by mistake.
+func reminderNote(verdict, reminder string) string {
 	if reminder == "" {
 		return ""
 	}
 
-	return "\n\n## Evidence reminder\n\nThe review found this missing from the pull request's Verification section. It " +
+	holds := ""
+	if verdict == "incorrect" {
+		holds = "The review of this head is `incorrect`, and nothing here changes that: what it found wrong still blocks. "
+	}
+
+	return "\n\n## Evidence reminder\n\n" + holds +
+		"The review found this missing from the pull request's Verification section. It " +
 		"blocks nothing: add to the body with `publish_pr_body` what you have or can run now, say there what you " +
 		"cannot get or attach, such as a picture, and go on with the step above. It holds neither auto-merge nor " +
 		"`finish`. Never push a commit for it: a new head needs a new review.\n\n" + cutText(reminder, maxFindingBytes)
 }
 
-// reminderOfVerdict is the reminder of the review that gave v, when v is a correct verdict its Task's result still
-// states: a follow-up on the Task may have reviewed another head since.
-func reminderOfVerdict(ctx context.Context, q *store.Queries, v *store.ReviewVerdict) (string, error) {
-	if v == nil || v.Verdict != "correct" {
+// reviewReminder is the reminder of the review Task's result that gave a verdict at the time at: a follow-up on the
+// Task may have ended with another result since. "" when that result is not kept.
+func reviewReminder(ctx context.Context, q *store.Queries, task string, at int64) (string, error) {
+	encoded, err := q.ReviewResultAt(ctx, store.ReviewResultAtParams{TaskID: task, At: sql.NullInt64{Int64: at, Valid: true}})
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 
-	review, err := q.GetTask(ctx, v.TaskID)
 	if err != nil {
-		return "", notFound(err, "task", v.TaskID)
+		return "", fmt.Errorf("reading the result of review task %s: %w", task, err)
 	}
 
-	verdict, head := ReviewVerdict(review.Result.String)
-	if verdict != v.Verdict || head == "" || !sameCommit(head, v.HeadSha) {
+	result, ok := dispatchResult(store.Dispatch{Result: encoded})
+	if !ok {
 		return "", nil
 	}
 
-	return EvidenceReminder(review.Result.String), nil
+	return EvidenceReminder(result.Summary), nil
 }
 
-// reminderOfHead is the reminder of pull request pr's review of head.
-func reminderOfHead(ctx context.Context, q *store.Queries, pr, head string) (string, error) {
+// verdictReminder is what the author is told of the reminder of the review that gave v.
+func verdictReminder(ctx context.Context, q *store.Queries, v *store.ReviewVerdict) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+
+	reminder, err := reviewReminder(ctx, q, v.TaskID, v.CreatedAt)
+
+	return reminderNote(v.Verdict, reminder), err
+}
+
+// headReminder is what the author is told of the reminder of pull request pr's review of head.
+func headReminder(ctx context.Context, q *store.Queries, pr, head string) (string, error) {
 	if head == "" {
 		return "", nil
 	}
@@ -205,5 +225,5 @@ func reminderOfHead(ctx context.Context, q *store.Queries, pr, head string) (str
 		return "", fmt.Errorf("reading the review verdicts of %s: %w", pr, err)
 	}
 
-	return reminderOfVerdict(ctx, q, verdictOfHead(verdicts, head))
+	return verdictReminder(ctx, q, verdictOfHead(verdicts, head))
 }

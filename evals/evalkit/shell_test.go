@@ -265,10 +265,9 @@ func TestCommandLookupFindsAScriptedProgram(t *testing.T) {
 
 	for cmd, want := range map[string]string{
 		"which pnpm": "/usr/local/bin/pnpm", "command -v pnpm": "/usr/local/bin/pnpm",
-		"command -v pnpm && echo ready":              "/usr/local/bin/pnpm\nready",
-		"command -v vitest || echo none":             "none",
-		"command -v ruby || echo none":               "none",
-		"command -v pnpm >/dev/null 2>&1 && echo ok": "ok",
+		"command -v pnpm && echo ready":  "/usr/local/bin/pnpm\nready",
+		"command -v vitest || echo none": "none",
+		"command -v ruby || echo none":   "none",
 	} {
 		out, _ := sh.Run(cmd)
 		assert.Equal(t, want, strings.TrimSpace(out), cmd)

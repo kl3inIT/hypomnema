@@ -2340,6 +2340,25 @@ func (q *Queries) RetainLease(ctx context.Context, arg RetainLeaseParams) (int64
 	return result.RowsAffected()
 }
 
+const reviewResultAt = `-- name: ReviewResultAt :one
+SELECT result FROM dispatches
+WHERE task_id = ?1 AND status = 'succeeded' AND settled_at = ?2
+ORDER BY rowid DESC LIMIT 1
+`
+
+type ReviewResultAtParams struct {
+	TaskID string
+	At     sql.NullInt64
+}
+
+// The result a review Task gave a verdict with at @at, which its later follow-ups do not change (issue #2976).
+func (q *Queries) ReviewResultAt(ctx context.Context, arg ReviewResultAtParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, reviewResultAt, arg.TaskID, arg.At)
+	var result sql.NullString
+	err := row.Scan(&result)
+	return result, err
+}
+
 const setCLISessionRef = `-- name: SetCLISessionRef :exec
 UPDATE conversations SET cli_session_ref = ?1, updated_at = ?2 WHERE id = ?3
 `

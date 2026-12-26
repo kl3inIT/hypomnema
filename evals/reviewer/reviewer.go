@@ -53,8 +53,8 @@ type Case struct {
 	// (evals/reviewertruth); the made-up acme/widgets and its base otherwise.
 	Repo    string `json:"repo,omitempty"`
 	BaseSHA string `json:"base_sha,omitempty"`
-	// Finding, a regular expression, is the planted defect as the summary must name it (its place or its kind), outside
-	// its evidence reminder.
+	// Finding, a regular expression, is the planted defect as the summary's blocking findings must name it (its place or
+	// its kind): blockingFindings.
 	Finding string `json:"finding,omitempty"`
 	// Reminder says whether the summary must, or must not, have an evidence reminder (issue #2976); "" asks nothing.
 	Reminder string           `json:"reminder,omitempty"`
@@ -315,7 +315,7 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 	k.That(head != "" && strings.HasPrefix(c.Head, head), "head %q, wanted %s", head, c.Head)
 
 	if c.Finding != "" && verdict == c.Verdict {
-		k.That(regexp.MustCompile(c.Finding).MatchString(orchestration.WithoutEvidenceReminder(summary)),
+		k.That(regexp.MustCompile(c.Finding).MatchString(blockingFindings(summary)),
 			"the summary does not name the defect (%s)", c.Finding)
 	}
 

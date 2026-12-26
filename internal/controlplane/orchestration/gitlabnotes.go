@@ -396,15 +396,15 @@ func (s *Service) postGitLabNote(ctx context.Context, q *store.Queries, host Rev
 		return "", err
 	}
 
-	review, err := q.GetTask(ctx, row.TaskID)
+	reminder, err := reviewReminder(ctx, q, row.TaskID, row.QueuedAt)
 	if err != nil {
-		return "", notFound(err, "task", row.TaskID)
+		return "", err
 	}
 
 	note := gitLabThreadsOf(ledger, s.mask.String)
 	note.Request, note.Marker = r, ReviewSummaryMarker
 	note.Text = func(threads map[string]githost.ThreadNote) (string, error) {
-		return gitLabNoteBody(row, ledger, threads, outside, EvidenceReminder(review.Result.String), s.mask.String)
+		return gitLabNoteBody(row, ledger, threads, outside, reminder, s.mask.String)
 	}
 
 	state := func(ctx context.Context) (string, error) {

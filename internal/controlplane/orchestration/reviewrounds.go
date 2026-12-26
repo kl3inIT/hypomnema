@@ -400,7 +400,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		payload["review_task"] = review.ID
 	}
 
-	reminder, err := reminderOfVerdict(ctx, q, plan.verdict)
+	reminder, err := verdictReminder(ctx, q, plan.verdict)
 	if err != nil {
 		return err
 	}
@@ -484,7 +484,7 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		}
 	case reviewRoundAutoMerge, reviewRoundRereview:
 		fid := s.newID("fup")
-		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)+reminderNote(reminder)
+		target, note := plan.author.ID, autoMergeNote(review.ID, f.URL, head)+reminder
 		if plan.action == reviewRoundRereview {
 			target, note = review.ID, rereviewNote(plan.author, f, head)
 		}
@@ -576,7 +576,8 @@ func continuingTask(ref string, author store.Task, f FollowedRequest, st githost
 
 // ciFixTask is the Task that makes author's pull request at head mergeable again: it conflicts or failed a required
 // check with auto-merge off (issue #2370). Its spec says what settling's follow-up says (pullrequests.go), and that a
-// canceled check is run again once before it counts as failed. reminder is that of the head's correct review.
+// canceled check is run again once before it counts as failed. reminder is what the head's correct review adds
+// (reminderNote).
 func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f FollowedRequest, head string,
 	st githost.RequestState, reminder string,
 ) NewTask {
@@ -614,7 +615,7 @@ func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f Follo
 		"- Push to the same branch with `publish_branch`; do not open another pull request.\n" +
 		"- Do not merge, and do not turn on auto-merge: the control plane starts the review of the new head once its " +
 		"checks are green.")
-	b.WriteString(reminderNote(reminder) + "\n")
+	b.WriteString(reminder + "\n")
 	fmt.Fprintf(&b, "\n## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
 
 	return continuingTask("ci-fix", author, f, st, b.String())
