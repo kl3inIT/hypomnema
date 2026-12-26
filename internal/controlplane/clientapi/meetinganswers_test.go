@@ -456,7 +456,8 @@ func TestTheOwnerLeavesSourcesOutOfAMeeting(t *testing.T) {
 	assert.Equal(t, all, *got.JSON200.LeftOut)
 
 	for _, was := range []*openapi.MeetingLeftOut{nil, &all} {
-		gone, err := owner.SetMeetingLeftOutWithResponse(ctx, "mtg_gone", openapi.MeetingLeftOutChange{LeftOut: all, Was: was})
+		change := openapi.MeetingLeftOutChange{LeftOut: all, Was: was}
+		gone, err := owner.SetMeetingLeftOutWithResponse(ctx, "mtg_gone", change)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, gone.StatusCode())
 	}
