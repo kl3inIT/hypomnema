@@ -131,7 +131,7 @@ func (s *Service) Ask(ctx context.Context, id string, ask Ask) (answer meetingst
 	}
 
 	a := meetingstore.Answer{
-		ID: s.cfg.Store.NewAnswerID(), Action: ask.Action, Question: ask.Question, Picture: pic != nil,
+		ID: s.cfg.Store.NewAnswerID(), Action: ask.Action, Question: ask.Question,
 		Digest: digest(subject), Through: through(subject.Lines), Model: answerModel, State: meetingstore.AnswerWriting,
 	}
 
@@ -195,7 +195,12 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 
 // writeAnswer has the model write an answer and keeps how it ended.
 func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubject) {
-	text, err := s.askModel(ctx, subject, func(piece string) {
+	asking := ctx
+	if subject.Picture != nil {
+		asking = modelgateway.WithGiven(ctx, func() { s.pictureGiven(ctx, id) })
+	}
+
+	text, err := s.askModel(asking, subject, func(piece string) {
 		s.writing(id, func(a *meetingstore.Answer) { a.Text += piece })
 	})
 
@@ -220,11 +225,6 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 	if err != nil {
 		written.State, written.Failure = meetingstore.AnswerFailed, answerFailure(err)
 
-		// The gateway has no such model, so the picture went to no provider.
-		if errors.Is(err, modelgateway.ErrNotFound) {
-			written.Picture = false
-		}
-
 		// What came before it failed is kept, told apart from a whole answer.
 		if strings.TrimSpace(partly) != "" {
 			written.State, written.Text = meetingstore.AnswerCutShort, partly
@@ -234,6 +234,9 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 			slog.String("event", "meetings.answer_failed"), slog.String("meeting_id", id),
 			slog.String("state", written.State), slog.String("reason", written.Failure))
 	}
+
+	// A reader who finds it ended may ask at once: a press waits until this one is let go (issue #3015).
+	s.asking.Lock()
 
 	if err := s.cfg.Store.EndAnswer(context.WithoutCancel(ctx), written); err != nil {
 		s.failed(context.WithoutCancel(ctx), "keeping an answer", id, err)
@@ -245,6 +248,7 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 
 	// After it is kept, so that a reader finds it in one place or the other.
 	s.answered(id)
+	s.asking.Unlock()
 	s.tellAnswers(id)
 }
 
@@ -257,6 +261,21 @@ func (s *Service) writing(id string, change func(*meetingstore.Answer)) {
 	s.mu.Unlock()
 
 	s.tellAnswers(id)
+}
+
+// pictureGiven says in the thread that a picture was sent, as a provider is given it, and keeps that at once: an answer
+// the control plane is stopped in says so too.
+func (s *Service) pictureGiven(ctx context.Context, id string) {
+	answer, ok := s.beingWritten(id)
+	if !ok || answer.Picture {
+		return
+	}
+
+	s.writing(id, func(a *meetingstore.Answer) { a.Picture = true })
+
+	if err := s.cfg.Store.AnswerPictured(context.WithoutCancel(ctx), answer.ID); err != nil {
+		s.failed(ctx, "keeping that a picture was sent", id, err)
+	}
 }
 
 // refusedWithPicture says a provider refused a request with a picture in a way the picture can be the reason of: its

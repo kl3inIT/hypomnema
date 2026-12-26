@@ -126,6 +126,17 @@ func (s *Store) StartAnswer(ctx context.Context, meetingID string, a Answer) (An
 	return a, err
 }
 
+// AnswerPictured keeps that a picture was sent for an answer being written.
+func (s *Store) AnswerPictured(ctx context.Context, id string) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := q.SetMeetingAnswerPictured(ctx, id); err != nil {
+			return fmt.Errorf("storing that answer %s has a picture: %w", id, err)
+		}
+
+		return nil
+	})
+}
+
 // EndAnswer keeps how an answer ended, its State, Text, Failure and Picture, once; one deleted with its meeting keeps
 // nothing.
 func (s *Store) EndAnswer(ctx context.Context, a Answer) error {

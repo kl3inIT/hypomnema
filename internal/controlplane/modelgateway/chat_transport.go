@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"syscall"
 )
@@ -40,6 +41,12 @@ func Given(ctx context.Context) {
 // It also strips the gateway-internal clientBodyHeader so an external provider
 // cannot spoof a gateway-rewritten refusal body (issue #1671).
 func doChatHTTP(client *http.Client, req *http.Request) (*http.Response, error) {
+	if _, ok := req.Context().Value(givenKey{}).(func()); ok {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { Given(req.Context()) },
+		}))
+	}
+
 	resp, err := client.Do(req)
 	if resp != nil {
 		resp.Header.Del(clientBodyHeader)

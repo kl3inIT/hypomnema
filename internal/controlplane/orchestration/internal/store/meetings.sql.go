@@ -1275,6 +1275,15 @@ func (q *Queries) SaveNotes(ctx context.Context, arg SaveNotesParams) error {
 	return err
 }
 
+const setMeetingAnswerPictured = `-- name: SetMeetingAnswerPictured :exec
+UPDATE meeting_answers SET picture = 1 WHERE id = ?1 AND state = 'writing'
+`
+
+func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, id)
+	return err
+}
+
 const setMeetingItemDone = `-- name: SetMeetingItemDone :execrows
 UPDATE meeting_items SET done = ?1 WHERE id = ?2 AND kind = 'action'
 `

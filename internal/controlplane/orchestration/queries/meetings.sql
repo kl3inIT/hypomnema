@@ -247,6 +247,9 @@ SELECT @id, m.id, (SELECT coalesce(max(a.n), 0) + 1 FROM meeting_answers a WHERE
 FROM meetings m WHERE m.id = @meeting_id AND m.state = 'recording'
 RETURNING n;
 
+-- name: SetMeetingAnswerPictured :exec
+UPDATE meeting_answers SET picture = 1 WHERE id = @id AND state = 'writing';
+
 -- name: EndMeetingAnswer :exec
 UPDATE meeting_answers SET state = @state, text = @text, failure = @failure, picture = @picture
 WHERE id = @id AND state = 'writing';
