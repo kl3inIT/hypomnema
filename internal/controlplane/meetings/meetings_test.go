@@ -94,6 +94,8 @@ type fakeModel struct {
 	finishReason string
 	maxOutput    map[string]int64
 	failWith     error
+	// noEffort is a model that takes none.
+	noEffort string
 	// writers are the suggestions asked, for the test to write (answers_test.go).
 	writers chan *writer
 }
@@ -107,6 +109,14 @@ func (m *fakeModel) MaxOutput(_ context.Context, model string) (int64, bool) {
 	}
 
 	return 0, false
+}
+
+func (m *fakeModel) EffortFor(_ context.Context, model, effort string) string {
+	if model == m.noEffort {
+		return ""
+	}
+
+	return effort
 }
 
 func (m *fakeModel) CompleteWithOptionalSchema(_ context.Context, keyID string, body []byte) ([]byte, error) {

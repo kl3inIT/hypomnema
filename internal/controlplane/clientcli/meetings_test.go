@@ -33,6 +33,8 @@ func (sayingModel) CompleteWithOptionalSchema(context.Context, string, []byte) (
 
 func (sayingModel) MaxOutput(context.Context, string) (int64, bool) { return 0, false }
 
+func (sayingModel) EffortFor(_ context.Context, _, effort string) string { return effort }
+
 func (m sayingModel) CompleteStream(ctx context.Context, _ string, _ []byte, onText func(string)) (string, error) {
 	modelgateway.Given(ctx)
 
@@ -257,6 +259,41 @@ func TestTheOwnerAsksWhatToSayFromTheTerminal(t *testing.T) {
 
 			assert.Equal(t, tc.printed, out)
 		})
+	}
+}
+
+// Scenario (issue #3006): the owner reads which model writes the suggestions, picks another and goes back to the
+// default; the notes' model stays.
+func TestTheOwnerPicksTheSuggestionsModelFromTheTerminal(t *testing.T) {
+	t.Parallel()
+
+	var srv *clientapi.Server
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { srv = s })
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: sayingUsage{}, Models: sayingModel{},
+	})
+	require.NoError(t, err)
+	srv.WithMeetings(work)
+
+	_, secret, err := w.svc.AddToken(t.Context(), "web", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	byDefault := "Suggestions model: " + meetings.DefaultAnswerModel + " (default)\n"
+
+	for _, c := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, "Notes model: none picked\n" + byDefault},
+		{[]string{"--notes-model", "notes"}, "Notes model: notes\n" + byDefault},
+		{[]string{"--answer-model", "codex/gpt"}, "Notes model: notes\nSuggestions model: codex/gpt\n"},
+		{[]string{"--answer-model", ""}, "Notes model: notes\n" + byDefault},
+	} {
+		out, err := w.cmd(t, append([]string{"meetings", "settings"}, c.flags...)...)
+		require.NoError(t, err)
+		assert.Contains(t, out, c.want)
 	}
 }
 

@@ -61,6 +61,8 @@ type Speech interface {
 type Models interface {
 	CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error)
 	MaxOutput(ctx context.Context, model string) (int64, bool)
+	// EffortFor is the effort a model is asked for when effort is wanted, empty for one that takes none.
+	EffortFor(ctx context.Context, model, effort string) string
 	// CompleteStream tells the text as it is written (issue #3006).
 	CompleteStream(ctx context.Context, keyID string, body []byte, onText func(text string)) (string, error)
 }

@@ -261,6 +261,7 @@ function world() {
     ],
     items,
     notesModel: "",
+    answerModel: "",
     userName: "",
     words: ["MapOps", "ĐKSD"],
   }
@@ -369,6 +370,12 @@ async function fakeServer(
       created_at: string
     }[],
   }
+  const settings = () => ({
+    notes_model: w.notesModel,
+    answer_model: w.answerModel,
+    default_answer_model: "claude-subscription/claude-sonnet-5-6",
+    user_name: w.userName,
+  })
   const words = () => ({
     data: [
       ...w.words.map((word) => ({ word, from: "owner", sent: true })),
@@ -634,15 +641,22 @@ async function fakeServer(
       case "GET /me":
         return json({ id: "tok_1", name: "web", kind: "owner" })
       case "GET /meeting-settings":
-        return json({ notes_model: w.notesModel, user_name: w.userName })
+        return json(settings())
       case "PUT /meeting-settings": {
-        const body = request.postDataJSON() as { notes_model?: string; user_name?: string }
+        const body = request.postDataJSON() as {
+          notes_model?: string
+          answer_model?: string
+          user_name?: string
+        }
         w.notesModel = body.notes_model ?? w.notesModel
+        w.answerModel = body.answer_model ?? w.answerModel
         w.userName = body.user_name?.trim() ?? w.userName
-        calls.push(`${call} ${body.notes_model ?? `name ${body.user_name}`}`)
+        calls.push(
+          `${call} ${body.notes_model ?? (body.answer_model === undefined ? `name ${body.user_name}` : `answers ${body.answer_model}`)}`,
+        )
         await copilot.held
 
-        return json({ notes_model: w.notesModel, user_name: w.userName })
+        return json(settings())
       }
       case "GET /meeting-words":
         return json(words())
@@ -1026,8 +1040,8 @@ test("the Meetings page has no Actions tab", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveCount(0)
 })
 
-// Scenario: the gear on the Meetings page opens the meetings' settings, its sections the dictionary, the notes
-// model and the owner's name, out of the Settings menu (issue #1121).
+// Scenario: the gear on the Meetings page opens the meetings' settings, its sections the dictionary, the
+// models of the notes and the suggestions and the owner's name, out of the Settings menu (issue #1121).
 test("the gear opens the meeting settings", async ({ page, isMobile }) => {
   await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await fakeServer(page)
@@ -1042,6 +1056,7 @@ test("the gear opens the meeting settings", async ({ page, isMobile }) => {
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "Dictionary",
     "Notes model",
+    "Suggestions model",
     "Your name",
   ])
   expect(await fits(page)).toBe(true)
@@ -1065,6 +1080,42 @@ test("the owner picks the model that writes notes", async ({ page }) => {
   await model.click()
   await page.getByRole("option", { name: "None: notes are not written" }).click()
   await expect.poll(() => calls).toContain("PUT /meeting-settings ")
+})
+
+// Scenario: nobody picked the suggestions' model, and the page names the one that writes them (issue #3006); the owner
+// picks another, apart from the notes', and goes back to the default. One the gateway no longer serves says so.
+test("the owner picks the model that writes suggestions", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  const { calls, world: w } = await fakeServer(page)
+  await page.goto("/meetings/settings")
+
+  const section = page.getByTestId("answer-model")
+  const model = section.getByRole("combobox")
+  const notes = page.getByTestId("notes-model").getByRole("combobox")
+  await expect(model).toContainText("Default: Claude Sonnet 5.6")
+  await section.scrollIntoViewIfNeeded()
+  await shot(page, "meetings-settings-answer-default")
+
+  await model.click()
+  await page.getByRole("option", { name: /GPT-5.1/ }).click()
+  await expect.poll(() => calls).toContain("PUT /meeting-settings answers gpt-5.1")
+  await expect(page.getByText("Suggestions are written by gpt-5.1")).toBeVisible()
+  await expect(model).toContainText("GPT-5.1")
+  await expect(notes).toContainText("None: notes are not written")
+  expect(await fits(page)).toBe(true)
+  await page.reload()
+  await expect(model).toContainText("GPT-5.1")
+  await section.scrollIntoViewIfNeeded()
+  await shot(page, "meetings-settings-answer-picked")
+
+  await model.click()
+  await page.getByRole("option", { name: "Default: Claude Sonnet 5.6" }).click()
+  await expect.poll(() => calls.at(-1)).toBe("PUT /meeting-settings answers ")
+
+  w.answerModel = "codex/gpt-gone"
+  await page.reload()
+  await expect(model).toContainText("gpt-gone")
+  await expect(section).toContainText("not offered")
 })
 
 // Scenario: the owner writes what the others call them, for "What should I say?" (issue #3006). It is empty until then,
@@ -1539,6 +1590,7 @@ test.describe("recording a meeting live", () => {
     await notes.getByRole("checkbox", { name: "suppliers.md" }).click()
     await past.getByRole("checkbox", { name: "Interview: Robin Vale" }).click()
     await expect(dialog).toContainText("Some left out")
+    await expect(dialog).not.toContainText("earlier answers")
     await expect(start).toBeInViewport({ ratio: 1 })
     expect(await fits(page)).toBe(true)
     await shot(page, "record-dialog-sources")
@@ -1557,6 +1609,10 @@ test.describe("recording a meeting live", () => {
     if (isMobile) await page.getByRole("tab", { name: "Suggestions" }).click()
     await expect(page.getByText("Some left out")).toBeVisible()
     await page.getByRole("button", { name: "What suggestions read" }).click()
+    const replayed = page.getByText(/does not take back earlier answers/)
+    await expect(replayed).toBeVisible()
+    await replayed.scrollIntoViewIfNeeded()
+    await shot(page, "suggestions-sources-replayed")
     const meetings = page.getByRole("switch", { name: "Past meetings" })
     await expect(
       page.getByRole("switch", { name: "What Hypomnema remembers about you" }),

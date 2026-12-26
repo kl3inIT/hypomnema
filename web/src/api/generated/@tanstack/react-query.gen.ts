@@ -6902,7 +6902,7 @@ export const listMeetingActionsOptions = (options?: Options<ListMeetingActionsDa
 export const getMeetingSettingsQueryKey = (options?: Options<GetMeetingSettingsData>) => createQueryKey('getMeetingSettings', options);
 
 /**
- * The model that writes notes, and what the owner is called
+ * The models that write notes and suggestions, and what the owner is called
  */
 export const getMeetingSettingsOptions = (options?: Options<GetMeetingSettingsData>) => queryOptions<GetMeetingSettingsResponse, GetMeetingSettingsError, GetMeetingSettingsResponse, ReturnType<typeof getMeetingSettingsQueryKey>>({
   queryFn: async ({ queryKey, signal }) => {
@@ -6918,7 +6918,7 @@ export const getMeetingSettingsOptions = (options?: Options<GetMeetingSettingsDa
 });
 
 /**
- * Pick the model that writes notes, or say what the owner is called; only the owner
+ * Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
  */
 export const setMeetingSettingsMutation = (options?: Partial<Options<SetMeetingSettingsData>>): UseMutationOptions<SetMeetingSettingsResponse, SetMeetingSettingsError, Options<SetMeetingSettingsData>> => {
   const mutationOptions: UseMutationOptions<SetMeetingSettingsResponse, SetMeetingSettingsError, Options<SetMeetingSettingsData>> = {

@@ -8141,7 +8141,7 @@ export type MeetingPrepNote = {
 };
 
 /**
- * What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+ * What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
  */
 export type MeetingLeftOut = {
   /**
@@ -8359,6 +8359,14 @@ export type MeetingSettings = {
    */
   notes_model: string;
   /**
+   * The gateway chat model that writes the suggestions of a live meeting, from the next one asked; empty for default_answer_model.
+   */
+  answer_model: string;
+  /**
+   * The model that writes suggestions when none is picked.
+   */
+  default_answer_model: string;
+  /**
    * What the owner is called, which the suggestions of a live meeting are told; empty for none.
    */
   user_name: string;
@@ -8369,6 +8377,10 @@ export type MeetingSettings = {
  */
 export type MeetingSettingsUpdate = {
   notes_model?: string;
+  /**
+   * Empty for the default.
+   */
+  answer_model?: string;
   /**
    * Kept on one line, without angle brackets, and cut at 50 characters.
    */

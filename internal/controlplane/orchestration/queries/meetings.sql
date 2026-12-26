@@ -201,9 +201,10 @@ DELETE FROM meetings WHERE id = @id;
 SELECT * FROM meeting_settings WHERE id = 1;
 
 -- name: SetMeetingSettings :exec
-INSERT INTO meeting_settings (id, notes_model, user_name, updated_at) VALUES (1, @notes_model, @user_name, @now)
-ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, user_name = excluded.user_name,
-                               updated_at = excluded.updated_at;
+INSERT INTO meeting_settings (id, notes_model, answer_model, user_name, updated_at)
+VALUES (1, @notes_model, @answer_model, @user_name, @now)
+ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, answer_model = excluded.answer_model,
+                               user_name = excluded.user_name, updated_at = excluded.updated_at;
 
 -- name: SetMeetingLineText :execrows
 -- The owner's fix of what a line says (issue #747).

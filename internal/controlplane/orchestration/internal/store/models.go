@@ -1179,10 +1179,11 @@ type MeetingNote struct {
 }
 
 type MeetingSetting struct {
-	ID         int64
-	NotesModel string
-	UpdatedAt  int64
-	UserName   string
+	ID          int64
+	NotesModel  string
+	UpdatedAt   int64
+	UserName    string
+	AnswerModel string
 }
 
 type MeetingSpeaker struct {

@@ -1,6 +1,7 @@
 package meetings
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -132,7 +133,7 @@ func (s *Service) Ask(ctx context.Context, id string, ask Ask) (answer meetingst
 
 	a := meetingstore.Answer{
 		ID: s.cfg.Store.NewAnswerID(), Action: ask.Action, Question: ask.Question,
-		Digest: digest(subject), Through: through(subject.Lines), Model: answerModel, State: meetingstore.AnswerWriting,
+		Digest: digest(subject), Through: through(subject.Lines), Model: subject.Model, State: meetingstore.AnswerWriting,
 	}
 
 	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.answerTimeout)
@@ -188,8 +189,8 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 	}
 
 	return answerSubject{
-		Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote, LeftOut: m.LeftOut, Speakers: m.Speakers,
-		Lines: lines, Saying: saying, Earlier: earlier, recording: m.State == meetingstore.Recording,
+		Model: cmp.Or(set.AnswerModel, DefaultAnswerModel), Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote,
+		LeftOut: m.LeftOut, Speakers: m.Speakers, Lines: lines, Saying: saying, Earlier: earlier, recording: m.State == meetingstore.Recording,
 	}, nil
 }
 
@@ -225,7 +226,7 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 	written.State, written.Text = meetingstore.AnswerDone, text
 
 	if err != nil {
-		written.State, written.Failure = meetingstore.AnswerFailed, answerFailure(err)
+		written.State, written.Failure = meetingstore.AnswerFailed, answerFailure(err, subject.Model)
 
 		// What came before it failed is kept, told apart from a whole answer.
 		if strings.TrimSpace(partly) != "" {
@@ -300,9 +301,9 @@ func refusedWithPicture(err error) bool {
 var errNoAnswer = errors.New("the model answered nothing")
 
 func (s *Service) askModel(ctx context.Context, subject answerSubject, onText func(string)) (string, error) {
-	maxTokens, _ := s.cfg.Models.MaxOutput(ctx, answerModel)
+	maxTokens, _ := s.cfg.Models.MaxOutput(ctx, subject.Model)
 
-	body, err := answerRequest(maxTokens, subject)
+	body, err := answerRequest(maxTokens, s.cfg.Models.EffortFor(ctx, subject.Model, answerEffort), subject)
 	if err != nil {
 		return "", err
 	}
@@ -321,21 +322,29 @@ func (s *Service) askModel(ctx context.Context, subject answerSubject, onText fu
 	return text, err
 }
 
-// answerFailure says why an answer failed, in the words Raven says it (anthropicProvider.ts:56-66); trying again is
-// pressing the button again.
-func answerFailure(err error) string {
+// answerFailure says why an answer of a model failed, in the words Raven says it (anthropicProvider.ts:56-66); trying
+// again is pressing the button again. A model the gateway no longer serves is named with the setting, as the notes'
+// is, and no other is asked in its place, where Raven falls back to its default (types.ts, resolveCatalogModel).
+func answerFailure(err error, model string) string {
 	var answered *modelgateway.CompletionError
 
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Sprintf("The answer took longer than %d minutes. Try again.", int(answerTimeout.Minutes()))
-	case errors.Is(err, modelgateway.ErrNotFound):
-		return "The gateway serves no chat model named " + answerModel + ". Connect a Claude subscription on " +
-			"Settings → Gateway, then try again."
+	case errors.Is(err, modelgateway.ErrNotFound),
+		// No account has the model any more.
+		errors.As(err, &answered) && answered.Status == http.StatusNotFound:
+		pick := "Pick another"
+		if model == DefaultAnswerModel {
+			pick = "Connect a Claude subscription on Settings → Gateway, or pick another"
+		}
+
+		return "The gateway serves no chat model named " + model + ". " + pick +
+			" under Suggestions model in Meetings → Settings, then try again."
 	case errors.As(err, &answered) && answered.Status == http.StatusTooManyRequests:
 		return "Rate limited. Wait a moment and try again."
 	case errors.As(err, &answered) && answered.Status == statusOverloaded:
-		return "Claude is overloaded. Try again shortly."
+		return "The model is overloaded. Try again shortly."
 	default:
 		return "AI error: " + strings.TrimSuffix(err.Error(), ".") + ". Try again."
 	}

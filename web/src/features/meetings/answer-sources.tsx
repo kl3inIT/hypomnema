@@ -27,7 +27,16 @@ type Change = (next: MeetingLeftOut) => void
 // notes and their past meetings, each kind with a switch and each note and meeting with a box, all in until the owner
 // leaves one out. It is folded in the start dialog and under the prep note, and reads the names only once unfolded,
 // so nothing waits for them; without them the switches still work.
-export function AnswerSources({ value, onChange }: { value: MeetingLeftOut; onChange: Change }) {
+export function AnswerSources({
+  value,
+  onChange,
+  during = false,
+}: {
+  value: MeetingLeftOut
+  onChange: Change
+  // during says a meeting is being recorded, so that earlier answers may have used a source left out now.
+  during?: boolean
+}) {
   return (
     <Collapsible>
       <div className="rounded-lg border p-1">
@@ -42,7 +51,13 @@ export function AnswerSources({ value, onChange }: { value: MeetingLeftOut; onCh
           <span className="text-xs text-muted-foreground">{leftOutText(value)}</span>
         </div>
         <CollapsibleContent>
-          <div className="px-2 pt-2 pb-2">
+          <div className="flex flex-col gap-3 px-2 pt-2 pb-2">
+            {during && (
+              <p className="text-sm text-muted-foreground">
+                Leaving out a source does not take back earlier answers that used it: they are still
+                sent with your next questions.
+              </p>
+            )}
             <Kinds value={value} onChange={onChange} />
           </div>
         </CollapsibleContent>

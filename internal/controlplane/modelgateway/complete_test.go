@@ -198,3 +198,22 @@ func TestServerMaxOutput(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, want, got)
 }
+
+// A model is asked for the effort wanted when it has that level, else its first one; one of which none is known is
+// asked for none, so that no provider refuses it.
+func TestServerEffortFor(t *testing.T) {
+	t.Parallel()
+
+	upstream, _ := provider(t, plain(http.StatusOK, answer))
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+	ctx := t.Context()
+
+	assert.Empty(t, g.server.EffortFor(ctx, "no-such-model", "low"))
+	assert.Empty(t, g.server.EffortFor(ctx, "gpt", "low"), "none is known")
+
+	_, err := g.svc.SetAttributes(ctx, "gpt", modelgateway.Attributes{Efforts: []string{"medium", "high"}})
+	require.NoError(t, err)
+
+	assert.Equal(t, "high", g.server.EffortFor(ctx, "gpt", "high"))
+	assert.Equal(t, "medium", g.server.EffortFor(ctx, "gpt", "low"))
+}

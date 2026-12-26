@@ -8572,7 +8572,7 @@ type MeetingDetail struct {
 	// Items The decisions, then the actions, each in the notes' order.
 	Items []MeetingItem `json:"items"`
 
-	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
 	LeftOut *MeetingLeftOut `json:"left_out,omitempty"`
 	Lines   []MeetingLine   `json:"lines"`
 	Meeting Meeting         `json:"meeting"`
@@ -8624,7 +8624,7 @@ type MeetingItemUpdate struct {
 // MeetingKind How a live meeting is held; online records the microphone and a shared tab.
 type MeetingKind string
 
-// MeetingLeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+// MeetingLeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
 type MeetingLeftOut struct {
 	// AllMeetings Every past meeting, also one that ends later.
 	AllMeetings bool `json:"all_meetings"`
@@ -8644,10 +8644,10 @@ type MeetingLeftOut struct {
 
 // MeetingLeftOutChange defines model for MeetingLeftOutChange.
 type MeetingLeftOutChange struct {
-	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
 	LeftOut MeetingLeftOut `json:"left_out"`
 
-	// Was What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	// Was What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
 	Was *MeetingLeftOut `json:"was,omitempty"`
 }
 
@@ -8714,6 +8714,12 @@ type MeetingSection struct {
 
 // MeetingSettings defines model for MeetingSettings.
 type MeetingSettings struct {
+	// AnswerModel The gateway chat model that writes the suggestions of a live meeting, from the next one asked; empty for default_answer_model.
+	AnswerModel string `json:"answer_model"`
+
+	// DefaultAnswerModel The model that writes suggestions when none is picked.
+	DefaultAnswerModel string `json:"default_answer_model"`
+
 	// NotesModel The gateway chat model that writes notes; empty for none.
 	NotesModel string `json:"notes_model"`
 
@@ -8723,7 +8729,9 @@ type MeetingSettings struct {
 
 // MeetingSettingsUpdate One left out stays as it is.
 type MeetingSettingsUpdate struct {
-	NotesModel *string `json:"notes_model,omitempty"`
+	// AnswerModel Empty for the default.
+	AnswerModel *string `json:"answer_model,omitempty"`
+	NotesModel  *string `json:"notes_model,omitempty"`
 
 	// UserName Kept on one line, without angle brackets, and cut at 50 characters.
 	UserName *string `json:"user_name,omitempty"`
@@ -9246,7 +9254,7 @@ type NewLiveMeeting struct {
 	// Language An ISO 639-1 code, such as vi; absent, the provider finds it.
 	Language *string `json:"language,omitempty"`
 
-	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing. An earlier answer that used a source is sent again with later questions, also after the source is left out.
 	LeftOut *MeetingLeftOut `json:"left_out,omitempty"`
 
 	// People Who is in the meeting; they help name the speakers.
@@ -17683,19 +17691,19 @@ type ClientInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActions(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetMeetingSettings The model that writes notes, and what the owner is called
+	// GetMeetingSettings The models that write notes and suggestions, and what the owner is called
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettingsWithBody Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettings Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25690,7 +25698,7 @@ func (c *Client) ListMeetingActions(ctx context.Context, params *ListMeetingActi
 	return c.Client.Do(req)
 }
 
-// GetMeetingSettings The model that writes notes, and what the owner is called
+// GetMeetingSettings The models that write notes and suggestions, and what the owner is called
 //
 // Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -25705,7 +25713,7 @@ func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
+// SetMeetingSettingsWithBody Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type.
 //
@@ -25722,7 +25730,7 @@ func (c *Client) SetMeetingSettingsWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
+// SetMeetingSettings Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type.
 //
@@ -51363,21 +51371,21 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActionsWithResponse(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*ListMeetingActionsResponse, error)
 
-	// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
+	// GetMeetingSettingsWithResponse The models that write notes and suggestions, and what the owner is called
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettingsWithResponse Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77916,7 +77924,7 @@ func (c *ClientWithResponses) ListMeetingActionsWithResponse(ctx context.Context
 	return ParseListMeetingActionsResponse(rsp)
 }
 
-// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
+// GetMeetingSettingsWithResponse The models that write notes and suggestions, and what the owner is called
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -77929,7 +77937,7 @@ func (c *ClientWithResponses) GetMeetingSettingsWithResponse(ctx context.Context
 	return ParseGetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
+// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77942,7 +77950,7 @@ func (c *ClientWithResponses) SetMeetingSettingsWithBodyWithResponse(ctx context
 	return ParseSetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
+// SetMeetingSettingsWithResponse Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -95160,10 +95168,10 @@ type ServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(w http.ResponseWriter, r *http.Request, params ListMeetingActionsParams)
-	// GetMeetingSettings The model that writes notes, and what the owner is called
+	// GetMeetingSettings The models that write notes and suggestions, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(w http.ResponseWriter, r *http.Request)
-	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettings Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(w http.ResponseWriter, r *http.Request)
 	// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
@@ -126121,10 +126129,10 @@ type StrictServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(ctx context.Context, request ListMeetingActionsRequestObject) (ListMeetingActionsResponseObject, error)
-	// GetMeetingSettings The model that writes notes, and what the owner is called
+	// GetMeetingSettings The models that write notes and suggestions, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(ctx context.Context, request GetMeetingSettingsRequestObject) (GetMeetingSettingsResponseObject, error)
-	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
+	// SetMeetingSettings Pick the model that writes notes or suggestions, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(ctx context.Context, request SetMeetingSettingsRequestObject) (SetMeetingSettingsResponseObject, error)
 	// ListMeetingSources What the answers of a meeting being recorded may read besides the memory about the owner; only the owner

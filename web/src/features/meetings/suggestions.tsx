@@ -135,7 +135,7 @@ export function Suggestions({
       </section>
       <PrepNote {...prepNote} />
       <div className="rounded-lg bg-card">
-        <AnswerSources value={leftOut.value} onChange={leftOut.change} />
+        <AnswerSources value={leftOut.value} onChange={leftOut.change} during />
       </div>
       <ErrorAlert error={leftOut.error} />
     </div>
