@@ -304,6 +304,14 @@ async function fakeServer(
   const copilot = {
     note: "",
     refuse: false,
+    // What a save and the stream of the answers wait for, when a test holds them.
+    held: Promise.resolve(),
+    hold() {
+      let release = () => {}
+      this.held = new Promise<void>((resolve) => (release = resolve))
+
+      return release
+    },
     answers: [] as {
       id: string
       action: string
@@ -413,6 +421,7 @@ async function fakeServer(
     if (path.endsWith("/prep-note")) {
       copilot.note = (request.postDataJSON() as { prep_note: string }).prep_note
       calls.push(`${call} ${copilot.note}`)
+      await copilot.held
 
       return json({ prep_note: copilot.note })
     }
@@ -433,6 +442,7 @@ async function fakeServer(
     }
 
     if (path.endsWith("/answers/stream")) {
+      await copilot.held
       const frames = copilot.answers.map((a) => `event: answer\ndata: ${JSON.stringify(a)}\n\n`)
 
       return route.fulfill({
@@ -549,6 +559,7 @@ async function fakeServer(
         w.notesModel = body.notes_model ?? w.notesModel
         w.userName = body.user_name?.trim() ?? w.userName
         calls.push(`${call} ${body.notes_model ?? `name ${body.user_name}`}`)
+        await copilot.held
 
         return json({ notes_model: w.notesModel, user_name: w.userName })
       }
@@ -936,22 +947,23 @@ test("the Meetings page has no Actions tab", async ({ page }) => {
 
 // Scenario: the gear on the Meetings page opens the meetings' settings, its sections the dictionary, the notes
 // model and the owner's name, out of the Settings menu (issue #1121).
-test("the gear opens the meeting settings", async ({ page }) => {
+test("the gear opens the meeting settings", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await fakeServer(page)
   await page.goto("/meetings")
 
   await page.getByRole("link", { name: "Meeting settings" }).click()
   await expect(page).toHaveURL(/\/meetings\/settings$/)
   await expect(page.getByRole("heading", { name: "Meeting settings", level: 1 })).toBeVisible()
+  await expect(page.getByRole("list", { name: "Your words" })).toBeVisible()
+  await expect(page.getByTestId("notes-model").getByRole("combobox")).toBeVisible()
+  await shot(page, "meetings-settings")
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "Dictionary",
     "Notes model",
     "Your name",
   ])
-  await expect(page.getByRole("list", { name: "Your words" })).toBeVisible()
-  await expect(page.getByTestId("notes-model").getByRole("combobox")).toBeVisible()
   expect(await fits(page)).toBe(true)
-  await shot(page, "meetings-settings")
 })
 
 // Scenario: the notes model has no model yet; the owner picks one of the gateway's chat models with the one-model
@@ -999,6 +1011,34 @@ test("the owner sets their name", async ({ page, isMobile }) => {
   await name.fill("")
   await save.click()
   await expect.poll(() => calls).toContain("PUT /meeting-settings name ")
+})
+
+// Scenario: the owner goes on typing while their name is being saved: what they typed since stays, not saved yet, and
+// is saved next. A name holds 50 characters as the server counts them, a rare Han character being one.
+test("the owner types on while their name is saved", async ({ page }) => {
+  const { calls, copilot } = await fakeServer(page)
+  await page.goto("/meetings/settings")
+  const name = page.getByRole("textbox", { name: "Your name" })
+  const save = page.getByRole("button", { name: "Save" })
+
+  const release = copilot.hold()
+  await name.fill("First")
+  await save.click()
+  await expect.poll(() => calls).toContain("PUT /meeting-settings name First")
+  await name.fill("Second")
+  release()
+  await expect(page.getByText("Your name saved")).toBeVisible()
+  await expect(name).toHaveValue("Second")
+  await save.click()
+  await expect.poll(() => calls).toContain("PUT /meeting-settings name Second")
+  await expect(save).toBeDisabled()
+
+  const full = `${"a".repeat(49)}𠮷`
+  await name.fill("")
+  await name.pressSequentially(full)
+  await expect(name).toHaveValue(full)
+  await name.press("b")
+  await expect(name).toHaveValue(full)
 })
 
 // Scenario: the owner's dictionary is listed with the names added for them (a speaker, a Bot, a
@@ -1367,6 +1407,58 @@ test.describe("recording a meeting live", () => {
 
     await page.getByRole("button", { name: "End meeting" }).click()
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+  })
+
+  // Scenario: the owner turns the tablet, or resizes the window, with a prep note not saved yet: the page goes from a
+  // tab to a panel and keeps it. They save it and go on typing meanwhile: what they typed since stays too.
+  test("a prep note not saved yet is kept", async ({ page }) => {
+    const { calls, copilot } = await startWithNote(page, true, "Original")
+    const note = page.getByLabel("Prep note", { exact: true })
+    const save = page.getByRole("button", { name: "Save" })
+    await note.fill("First")
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(page.getByRole("tab", { name: "Suggestions" })).toHaveCount(0)
+    await expect(note).toHaveValue("First")
+
+    const release = copilot.hold()
+    await save.click()
+    await expect.poll(() => calls).toContainEqual(expect.stringMatching(/prep-note First$/))
+    await note.fill("Second")
+    release()
+    await expect(page.getByText("Prep note saved")).toBeVisible()
+    await expect(note).toHaveValue("Second")
+    await save.click()
+    await expect.poll(() => calls).toContainEqual(expect.stringMatching(/prep-note Second$/))
+    await expect(save).toBeDisabled()
+
+    await note.fill("𠮷".repeat(10_001))
+    await save.click()
+    await expect(page.getByText("At most 10,000 characters.")).toBeVisible()
+    await note.fill("𠮷".repeat(10_000))
+    await save.click()
+    await expect.poll(() => copilot.note.length).toBe(20_000)
+  })
+
+  // Scenario: the owner loads the page again and presses before the thread is read: the new press comes after the
+  // answer kept before it, and the button stays off while it is written.
+  test("a press before the thread is read comes last", async ({ page, isMobile }) => {
+    const { copilot, button } = await startWithNote(page, isMobile, "")
+    const entry = page.getByTestId("suggestion")
+    await button.click()
+    await expect(entry).toHaveCount(1)
+    Object.assign(copilot.answers[0]!, { state: "done", text: "“Yes, let's start.”" })
+    await expect(button).toBeEnabled()
+
+    const release = copilot.hold()
+    await page.reload()
+    if (isMobile) await page.getByRole("tab", { name: "Suggestions" }).click()
+    await button.click()
+    await expect(entry).toHaveCount(1)
+    release()
+    await expect(entry).toHaveCount(2)
+    await expect(entry.nth(0)).toContainText("let's start")
+    await expect(entry.nth(1).getByText("Writing…")).toBeAttached()
+    await expect(button).toBeDisabled()
   })
 
   // Scenario: the answer comes whole while the owner records (the picture of it), then the next ones fail (issue

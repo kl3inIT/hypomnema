@@ -115,12 +115,20 @@ describe("meetings", () => {
 })
 
 describe("putAnswer", () => {
-  const answer = (id: string, text: string) => ({
+  const answer = (id: string, text: string, created_at = "2026-12-26T10:00:00Z") => ({
     id,
     action: "what_should_i_say" as const,
     state: "writing" as const,
     text,
-    created_at: "2026-12-26T10:00:00Z",
+    created_at,
+  })
+
+  // The server's order is by time, whose fractions Go writes without their last zeros.
+  it("puts an answer read later before the ones asked after it", () => {
+    const pressed = putAnswer([], answer("b", "", "2026-12-26T10:00:05.123456Z"))
+    const all = putAnswer(pressed, answer("a", "Yes", "2026-12-26T10:00:05.1Z"))
+
+    expect(all.map((a) => a.id)).toEqual(["a", "b"])
   })
 
   it("keeps the answers in the order asked and each as it was last told", () => {
