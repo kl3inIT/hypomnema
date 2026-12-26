@@ -78,6 +78,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   request on the model's own wire, so a combo works for omp, which speaks chat completions for a bare name.
   `/v1/responses` does not serve OpenCode Free targets, so a Codex client of a combo reaches only its Go target. How a
   chain entry names one: [orchestration.md](orchestration.md).
+- **In-process calls** (`complete.go`, `complete_stream.go`): `Complete` returns a whole answer through its own walk
+  of the targets; `CompleteStream` (issue #3006) is served by the streamed chat route itself (`serveChat`), reading
+  what the route writes, so targets, breakers and the move before the first event are an HTTP client's, except that a stream that ends before
+  its first event also moves on: the caller has been told nothing yet. A stream that fails after its first event is an
+  error even when no text came. It adds no time limit to the caller's context.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
   the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
@@ -242,14 +247,14 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `-medium`, `-high` or `-xhigh` for `antigravity_subscription`), else the effort the request body asked for
   (`reasoning_effort`, `reasoning.effort`, `output_config.effort`; `effort.go`). A Messages body without
   `output_config.effort` gives it by its thinking: a budget's level (`claude.BudgetLevel`), `high` for adaptive
-  (issue #2661). `Complete()` records its body's effort too. Rows keep the full upstream id. The
+  (issue #2661). `Complete()` and `CompleteStream()` record their body's effort too. Rows keep the full upstream id. The
   Usage page groups the model breakdown by base model (`base`, `effort` on each by-model group, one group per model and
   effort in every period including 90d/12m), expands to the per-effort split, and shows a dash for no effort; filters
   still take the full id.
 - **Kind of a request (issue #2661).** `gateway_usage.request_kind`: `turn` for a client's request that may use its
   tools and a worker's reported turn, `side` for one that offers none or bars them with `tool_choice: "none"`
   (string on chat/Responses, `{"type":"none"}` on Messages; omp's titles, compaction summaries and handoffs,
-  first-use thinking probes), `internal` for `Complete()`, empty for older rows and non-chat endpoints. A check of
+  first-use thinking probes), `internal` for `Complete()` and `CompleteStream()`, empty for older rows and non-chat endpoints. A check of
   launched vs recorded effort counts `turn` rows only. A turn run with tools disabled sends no tools and reads
   `side`; the body carries nothing to tell it from a side request.
 - **A worker's effort ladder (issue #2661).** The node API puts the model's effort levels on the offer

@@ -40,6 +40,9 @@ type firstEvent struct {
 	timeout time.Duration
 	timer   *time.Timer
 
+	// unstarted is why the stream ended before any data line, nil when it did not; set by wait.
+	unstarted error
+
 	mu    sync.Mutex
 	state firstEventState
 	body  io.Closer
@@ -154,7 +157,7 @@ func (f *firstEvent) wait(resp *http.Response, err error) (*http.Response, error
 	_, read := body.body.(firstEventRead)
 	if !read && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices &&
 		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		body.Reader = untilFirstData(body.body)
+		body.Reader, f.unstarted = untilFirstData(body.body)
 	}
 
 	if !f.disarm() {
@@ -172,8 +175,9 @@ func (f *firstEvent) wait(resp *http.Response, err error) (*http.Response, error
 type firstEventRead interface{ firstEventRead() }
 
 // untilFirstData reads a stream up to and including its first data line and returns a reader of the whole stream:
-// what was read, then the rest. A read that fails before ends the returned reader with the same error.
-func untilFirstData(body io.Reader) io.Reader {
+// what was read, then the rest. A read that fails before ends the returned reader with the same error, and is returned
+// with it, io.EOF too.
+func untilFirstData(body io.Reader) (io.Reader, error) {
 	lines := bufio.NewReader(body)
 
 	var read bytes.Buffer
@@ -184,11 +188,18 @@ func untilFirstData(body io.Reader) io.Reader {
 
 		switch {
 		case err == nil && bytes.HasPrefix(line, []byte("data:")):
-			return io.MultiReader(&read, lines)
-		case errors.Is(err, io.EOF):
-			return &read
+			return io.MultiReader(&read, lines), nil
 		case err != nil:
-			return io.MultiReader(&read, failedReader{err})
+			rest := io.Reader(&read)
+			if !errors.Is(err, io.EOF) {
+				rest = io.MultiReader(&read, failedReader{err})
+			}
+
+			if bytes.HasPrefix(line, []byte("data:")) {
+				err = nil
+			}
+
+			return rest, err
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 )
@@ -48,11 +49,7 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 		return nil, fmt.Errorf("%w: an in-process completion is not streamed", ErrInvalid)
 	}
 
-	model, err := s.svc.GetModel(ctx, req.model)
-	if errors.Is(err, ErrNotFound) || (err == nil && model.Capability != CapabilityChat) {
-		return nil, fmt.Errorf("%w: the gateway does not serve a chat model named %q", ErrNotFound, req.model)
-	}
-
+	model, err := s.chatModel(ctx, req.model)
 	if err != nil {
 		return nil, err
 	}
@@ -67,14 +64,29 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 		sv.fill(&record)
 	}
 
-	record.Duration = s.svc.clock.Now().Sub(started)
-
-	if rerr := s.svc.recordUsage(context.WithoutCancel(ctx), record); rerr != nil {
-		s.logger.ErrorContext(ctx, "recording gateway usage",
-			slog.String("event", "modelgateway.usage_failed"), slog.String("error", rerr.Error()))
-	}
+	s.recordInProcess(ctx, &record, started)
 
 	return answer, err
+}
+
+// chatModel is the chat model an in-process call names.
+func (s *Server) chatModel(ctx context.Context, name string) (Model, error) {
+	model, err := s.svc.GetModel(ctx, name)
+	if errors.Is(err, ErrNotFound) || (err == nil && model.Capability != CapabilityChat) {
+		return Model{}, fmt.Errorf("%w: the gateway does not serve a chat model named %q", ErrNotFound, name)
+	}
+
+	return model, err
+}
+
+// recordInProcess keeps the record of an in-process call, also when its caller has left.
+func (s *Server) recordInProcess(ctx context.Context, record *Usage, started time.Time) {
+	record.Duration = s.svc.clock.Now().Sub(started)
+
+	if err := s.svc.recordUsage(context.WithoutCancel(ctx), *record); err != nil {
+		s.logger.ErrorContext(ctx, "recording gateway usage",
+			slog.String("event", "modelgateway.usage_failed"), slog.String("error", err.Error()))
+	}
 }
 
 // Check the provider as well as the upstream model. A compatible wire or translator

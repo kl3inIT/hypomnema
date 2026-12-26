@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 )
 
-// The caller leaving (issues #1620 and #1621): a client of an HTTP route that goes away, or a caller of Complete
-// inside the control plane, such as a listening search, that ends its call with its own deadline or cancel. A read of
+// The caller leaving (issues #1620 and #1621): a client of an HTTP route that goes away, or a caller of Complete or
+// CompleteStream inside the control plane, such as a listening search, that ends its call with its own deadline or cancel. A read of
 // the provider's answer that this ends is not the provider's failure: the account does not rest, and its failures in
 // a row are neither forgotten nor counted. Complete tries nothing more and records client_gone; a route answers and
 // records as it did before (owner, 2026-12-01). A failure the provider sent before is still its own, whenever the
@@ -28,12 +28,12 @@ import (
 
 type inProcessKey struct{}
 
-// withCaller marks ctx as that of a call of Complete.
+// withCaller marks ctx as that of a call of Complete or CompleteStream.
 func withCaller(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inProcessKey{}, true)
 }
 
-// inProcess says ctx is that of a call of Complete.
+// inProcess says ctx is that of a call of Complete or CompleteStream.
 func inProcess(ctx context.Context) bool {
 	marked, _ := ctx.Value(inProcessKey{}).(bool)
 
