@@ -8,3 +8,6 @@ func SetPublished(s *Service, f func()) { s.published = f }
 
 // SetLastWords makes a Service wait d for the tracks' last words in place of endWait.
 func SetLastWords(s *Service, d time.Duration) { s.lastWords = d }
+
+// SetAnswerTimeout makes a Service bound a suggestion by d in place of answerTimeout.
+func SetAnswerTimeout(s *Service, d time.Duration) { s.answerTimeout = d }

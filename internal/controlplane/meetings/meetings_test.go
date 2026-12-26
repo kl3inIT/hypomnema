@@ -92,6 +92,8 @@ type fakeModel struct {
 	finishReason string
 	maxOutput    map[string]int64
 	failWith     error
+	// writers are the suggestions asked, for the test to write (answers_test.go).
+	writers chan *writer
 }
 
 func (m *fakeModel) MaxOutput(_ context.Context, model string) (int64, bool) {
@@ -194,7 +196,7 @@ func newWorld(t *testing.T) *world {
 
 	w := &world{
 		orch: orch, store: orch.Meetings(), dir: filepath.Join(t.TempDir(), "meetings"), soniox: &fakeSoniox{},
-		model: &fakeModel{answer: notes}, usage: &fakeUsage{},
+		model: &fakeModel{answer: notes, writers: make(chan *writer)}, usage: &fakeUsage{},
 	}
 	w.exec = func(t *testing.T, query string) {
 		t.Helper()
@@ -219,7 +221,7 @@ func newWorld(t *testing.T) *world {
 	})
 	w.svc = w.service(t)
 
-	require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: "notes-model"}))
+	require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.SettingsUpdate{NotesModel: new("notes-model")}))
 
 	return w
 }
@@ -559,7 +561,7 @@ func TestAFailureSaysWhyAndWhereToFixIt(t *testing.T) {
 	assert.Contains(t, d.Meeting.Failure, "Settings → Gateway → Audio")
 
 	w2 := newWorld(t)
-	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.Settings{}))
+	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.SettingsUpdate{NotesModel: new("")}))
 	m = w2.upload(t, meetings.Upload{})
 	w2.svc.Work(ctx)
 
@@ -570,7 +572,7 @@ func TestAFailureSaysWhyAndWhereToFixIt(t *testing.T) {
 	assert.Equal(t, meetingstore.NotesFailed, d.Meeting.Notes.State)
 	assert.Contains(t, d.Meeting.Notes.Failure, "Settings → Meetings")
 
-	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.Settings{NotesModel: "notes-model"}))
+	require.NoError(t, w2.store.SetSettings(ctx, meetingstore.SettingsUpdate{NotesModel: new("notes-model")}))
 	w2.model.failWith = &modelgateway.CompletionError{Status: http.StatusUnauthorized, Message: "bad key"}
 	require.NoError(t, w2.svc.WriteAgain(ctx, m.ID))
 	w2.svc.Work(ctx)
@@ -698,7 +700,7 @@ func TestNotesRequestUsesModelMaxOutputWithFallback(t *testing.T) {
 
 			w := newWorld(t)
 			w.model.maxOutput = tc.maxOutput
-			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.Settings{NotesModel: tc.model}))
+			require.NoError(t, w.store.SetSettings(t.Context(), meetingstore.SettingsUpdate{NotesModel: new(tc.model)}))
 
 			_ = w.upload(t, meetings.Upload{})
 			w.svc.Work(t.Context())

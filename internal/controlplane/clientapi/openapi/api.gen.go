@@ -1791,6 +1791,45 @@ func (e McpServerStatusState) Valid() bool {
 	}
 }
 
+// Defines values for MeetingAnswerAction.
+const (
+	WhatShouldISay MeetingAnswerAction = "what_should_i_say"
+)
+
+// Valid indicates whether the value is a known member of the MeetingAnswerAction enum.
+func (e MeetingAnswerAction) Valid() bool {
+	switch e {
+	case WhatShouldISay:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MeetingAnswerState.
+const (
+	MeetingAnswerStateCutShort MeetingAnswerState = "cut_short"
+	MeetingAnswerStateDone     MeetingAnswerState = "done"
+	MeetingAnswerStateFailed   MeetingAnswerState = "failed"
+	MeetingAnswerStateWriting  MeetingAnswerState = "writing"
+)
+
+// Valid indicates whether the value is a known member of the MeetingAnswerState enum.
+func (e MeetingAnswerState) Valid() bool {
+	switch e {
+	case MeetingAnswerStateCutShort:
+		return true
+	case MeetingAnswerStateDone:
+		return true
+	case MeetingAnswerStateFailed:
+		return true
+	case MeetingAnswerStateWriting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MeetingItemKind.
 const (
 	Action   MeetingItemKind = "action"
@@ -8464,12 +8503,49 @@ type MeetingActionList struct {
 	People []string `json:"people"`
 }
 
+// MeetingAnswer defines model for MeetingAnswer.
+type MeetingAnswer struct {
+	// Action What is asked; what_should_i_say, the words the owner can say next.
+	Action    MeetingAnswerAction `json:"action"`
+	CreatedAt time.Time           `json:"created_at"`
+
+	// Failure Why it failed or was cut short.
+	Failure *string `json:"failure,omitempty"`
+	Id      string  `json:"id"`
+
+	// State Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
+	State MeetingAnswerState `json:"state"`
+
+	// Text The whole answer
+	Text string `json:"text"`
+}
+
+// MeetingAnswerAction What is asked; what_should_i_say, the words the owner can say next.
+type MeetingAnswerAction string
+
+// MeetingAnswerList defines model for MeetingAnswerList.
+type MeetingAnswerList struct {
+	Data []MeetingAnswer `json:"data"`
+}
+
+// MeetingAnswerState Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
+type MeetingAnswerState string
+
+// MeetingAsk defines model for MeetingAsk.
+type MeetingAsk struct {
+	// Action What is asked; what_should_i_say, the words the owner can say next.
+	Action MeetingAnswerAction `json:"action"`
+}
+
 // MeetingDetail defines model for MeetingDetail.
 type MeetingDetail struct {
 	// Items The decisions, then the actions, each in the notes' order.
 	Items   []MeetingItem `json:"items"`
 	Lines   []MeetingLine `json:"lines"`
 	Meeting Meeting       `json:"meeting"`
+
+	// PrepNote The owner's brief for a live meeting's suggestions; only the owner reads it.
+	PrepNote *string `json:"prep_note,omitempty"`
 
 	// Suggestions Names offered for unnamed voices, from the lines they introduced themselves in.
 	Suggestions []SpeakerSuggestion `json:"suggestions"`
@@ -8565,6 +8641,11 @@ type MeetingNotes struct {
 // MeetingNotesState Where its notes stand; waiting is for the transcript.
 type MeetingNotesState string
 
+// MeetingPrepNote defines model for MeetingPrepNote.
+type MeetingPrepNote struct {
+	PrepNote string `json:"prep_note"`
+}
+
 // MeetingSection defines model for MeetingSection.
 type MeetingSection struct {
 	Points []string `json:"points"`
@@ -8575,11 +8656,17 @@ type MeetingSection struct {
 type MeetingSettings struct {
 	// NotesModel The gateway chat model that writes notes; empty for none.
 	NotesModel string `json:"notes_model"`
+
+	// UserName What the owner is called, which the suggestions of a live meeting are told; empty for none.
+	UserName string `json:"user_name"`
 }
 
-// MeetingSettingsUpdate defines model for MeetingSettingsUpdate.
+// MeetingSettingsUpdate One left out stays as it is.
 type MeetingSettingsUpdate struct {
-	NotesModel string `json:"notes_model"`
+	NotesModel *string `json:"notes_model,omitempty"`
+
+	// UserName Kept on one line, without angle brackets, and cut at 50 characters.
+	UserName *string `json:"user_name,omitempty"`
 }
 
 // MeetingSource How the meeting came, uploaded or recorded live.
@@ -9081,6 +9168,9 @@ type NewLiveMeeting struct {
 
 	// People Who is in the meeting; they help name the speakers.
 	People *[]string `json:"people,omitempty"`
+
+	// PrepNote The owner's brief, which the suggestions asked while it is recorded follow.
+	PrepNote *string `json:"prep_note,omitempty"`
 
 	// Title Absent
 	Title *string `json:"title,omitempty"`
@@ -14270,6 +14360,9 @@ type SetMeetingWordsJSONRequestBody = MeetingWordsUpdate
 // StartLiveMeetingJSONRequestBody defines body for StartLiveMeeting for application/json ContentType.
 type StartLiveMeetingJSONRequestBody = NewLiveMeeting
 
+// AskMeetingJSONRequestBody defines body for AskMeeting for application/json ContentType.
+type AskMeetingJSONRequestBody = MeetingAsk
+
 // FixMeetingWordJSONRequestBody defines body for FixMeetingWord for application/json ContentType.
 type FixMeetingWordJSONRequestBody = MeetingWordFix
 
@@ -14278,6 +14371,9 @@ type UpdateMeetingItemJSONRequestBody = MeetingItemUpdate
 
 // SetMeetingLineSpeakerJSONRequestBody defines body for SetMeetingLineSpeaker for application/json ContentType.
 type SetMeetingLineSpeakerJSONRequestBody = SpeakerName
+
+// SetMeetingPrepNoteJSONRequestBody defines body for SetMeetingPrepNote for application/json ContentType.
+type SetMeetingPrepNoteJSONRequestBody = MeetingPrepNote
 
 // NameMeetingSpeakerJSONRequestBody defines body for NameMeetingSpeaker for application/json ContentType.
 type NameMeetingSpeakerJSONRequestBody = SpeakerName
@@ -17501,19 +17597,19 @@ type ClientInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActions(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettingsWithBody Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -17589,6 +17685,36 @@ type ClientInterface interface {
 	// Corresponds with GET /meetings/{meeting_id} (the `GetMeeting` operationId).
 	GetMeeting(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+	//
+	// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
+	ListMeetingAnswers(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
+	//
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+	AskMeetingWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	//
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+	AskMeeting(ctx context.Context, meetingId MeetingID, body AskMeetingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner
+	//
+	// Each answer comes as an `answer` frame with a MeetingAnswer as data, all of them when the stream opens, then one each time it changes, with its whole text so far, so a stream opened again needs no cursor. `ready` ({}) follows the first ones. The stream ends when the meeting is deleted. A comment line is sent every 10 seconds.
+	//
+	// Corresponds with GET /meetings/{meeting_id}/answers/stream (the `StreamMeetingAnswers` operationId).
+	StreamMeetingAnswers(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// EndLiveMeeting End a meeting being recorded; only the owner
 	//
 	// The tracks still open keep their last words (at most 20 seconds), the tracks become the meeting's recording, and the meeting is transcribed with its notes being written. Ending one that has ended answers it as it is.
@@ -17652,6 +17778,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /meetings/{meeting_id}/notes (the `WriteMeetingNotes` operationId).
 	WriteMeetingNotes(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMeetingPrepNoteWithBody Write the brief a meeting's suggestions follow, empty for none; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+	SetMeetingPrepNoteWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMeetingPrepNote Write the brief a meeting's suggestions follow, empty for none; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+	SetMeetingPrepNote(ctx context.Context, meetingId MeetingID, body SetMeetingPrepNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMeetingRecording A meeting's recording, as uploaded
 	//
@@ -25445,7 +25585,7 @@ func (c *Client) ListMeetingActions(ctx context.Context, params *ListMeetingActi
 	return c.Client.Do(req)
 }
 
-// GetMeetingSettings The model that writes notes
+// GetMeetingSettings The model that writes notes, and what the owner is called
 //
 // Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -25460,7 +25600,7 @@ func (c *Client) GetMeetingSettings(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettingsWithBody Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithBody Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type.
 //
@@ -25477,7 +25617,7 @@ func (c *Client) SetMeetingSettingsWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// SetMeetingSettings Pick the model that writes notes; only the owner
+// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type.
 //
@@ -25653,6 +25793,76 @@ func (c *Client) GetMeeting(ctx context.Context, meetingId MeetingID, reqEditors
 	return c.Client.Do(req)
 }
 
+// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+//
+// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
+func (c *Client) ListMeetingAnswers(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMeetingAnswersRequest(c.Server, meetingId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
+//
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+func (c *Client) AskMeetingWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskMeetingRequestWithBody(c.Server, meetingId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+//
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+func (c *Client) AskMeeting(ctx context.Context, meetingId MeetingID, body AskMeetingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAskMeetingRequest(c.Server, meetingId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner
+//
+// Each answer comes as an `answer` frame with a MeetingAnswer as data, all of them when the stream opens, then one each time it changes, with its whole text so far, so a stream opened again needs no cursor. `ready` ({}) follows the first ones. The stream ends when the meeting is deleted. A comment line is sent every 10 seconds.
+//
+// Corresponds with GET /meetings/{meeting_id}/answers/stream (the `StreamMeetingAnswers` operationId).
+func (c *Client) StreamMeetingAnswers(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStreamMeetingAnswersRequest(c.Server, meetingId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // EndLiveMeeting End a meeting being recorded; only the owner
 //
 // The tracks still open keep their last words (at most 20 seconds), the tracks become the meeting's recording, and the meeting is transcribed with its notes being written. Ending one that has ended answers it as it is.
@@ -25787,6 +25997,40 @@ func (c *Client) SetMeetingLineSpeaker(ctx context.Context, meetingId MeetingID,
 // Corresponds with POST /meetings/{meeting_id}/notes (the `WriteMeetingNotes` operationId).
 func (c *Client) WriteMeetingNotes(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewWriteMeetingNotesRequest(c.Server, meetingId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMeetingPrepNoteWithBody Write the brief a meeting's suggestions follow, empty for none; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+func (c *Client) SetMeetingPrepNoteWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMeetingPrepNoteRequestWithBody(c.Server, meetingId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMeetingPrepNote Write the brief a meeting's suggestions follow, empty for none; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+func (c *Client) SetMeetingPrepNote(ctx context.Context, meetingId MeetingID, body SetMeetingPrepNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMeetingPrepNoteRequest(c.Server, meetingId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41274,6 +41518,121 @@ func NewGetMeetingRequest(server string, meetingId MeetingID) (*http.Request, er
 	return req, nil
 }
 
+// NewListMeetingAnswersRequest constructs an http.Request for the ListMeetingAnswers method
+func NewListMeetingAnswersRequest(server string, meetingId MeetingID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "meeting_id", meetingId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meetings/" + pathParam0 + "/answers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAskMeetingRequest calls the generic AskMeeting builder with application/json body
+func NewAskMeetingRequest(server string, meetingId MeetingID, body AskMeetingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAskMeetingRequestWithBody(server, meetingId, "application/json", bodyReader)
+}
+
+// NewAskMeetingRequestWithBody constructs an http.Request for the AskMeeting method, with any body, and a specified content type
+func NewAskMeetingRequestWithBody(server string, meetingId MeetingID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "meeting_id", meetingId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meetings/" + pathParam0 + "/answers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewStreamMeetingAnswersRequest constructs an http.Request for the StreamMeetingAnswers method
+func NewStreamMeetingAnswersRequest(server string, meetingId MeetingID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "meeting_id", meetingId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meetings/" + pathParam0 + "/answers/stream"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewEndLiveMeetingRequest constructs an http.Request for the EndLiveMeeting method
 func NewEndLiveMeetingRequest(server string, meetingId MeetingID) (*http.Request, error) {
 	var err error
@@ -41493,6 +41852,53 @@ func NewWriteMeetingNotesRequest(server string, meetingId MeetingID) (*http.Requ
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewSetMeetingPrepNoteRequest calls the generic SetMeetingPrepNote builder with application/json body
+func NewSetMeetingPrepNoteRequest(server string, meetingId MeetingID, body SetMeetingPrepNoteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetMeetingPrepNoteRequestWithBody(server, meetingId, "application/json", bodyReader)
+}
+
+// NewSetMeetingPrepNoteRequestWithBody constructs an http.Request for the SetMeetingPrepNote method, with any body, and a specified content type
+func NewSetMeetingPrepNoteRequestWithBody(server string, meetingId MeetingID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "meeting_id", meetingId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/meetings/" + pathParam0 + "/prep-note"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -50729,21 +51135,21 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /meeting-actions (the `ListMeetingActions` operationId).
 	ListMeetingActionsWithResponse(ctx context.Context, params *ListMeetingActionsParams, reqEditors ...RequestEditorFn) (*ListMeetingActionsResponse, error)
 
-	// GetMeetingSettingsWithResponse The model that writes notes
+	// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /meeting-settings (the `GetMeetingSettings` operationId).
 	GetMeetingSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /meeting-settings (the `SetMeetingSettings` operationId).
 	SetMeetingSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingSettingsResponse, error)
 
-	// SetMeetingSettingsWithResponse Pick the model that writes notes; only the owner
+	// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50827,6 +51233,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /meetings/{meeting_id} (the `GetMeeting` operationId).
 	GetMeetingWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*GetMeetingResponse, error)
 
+	// ListMeetingAnswersWithResponse What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
+	ListMeetingAnswersWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*ListMeetingAnswersResponse, error)
+
+	// AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+	//
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+	AskMeetingWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskMeetingResponse, error)
+
+	// AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+	//
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+	AskMeetingWithResponse(ctx context.Context, meetingId MeetingID, body AskMeetingJSONRequestBody, reqEditors ...RequestEditorFn) (*AskMeetingResponse, error)
+
+	// StreamMeetingAnswersWithResponse A meeting's answers as Server-Sent Events; only the owner
+	//
+	// Each answer comes as an `answer` frame with a MeetingAnswer as data, all of them when the stream opens, then one each time it changes, with its whole text so far, so a stream opened again needs no cursor. `ready` ({}) follows the first ones. The stream ends when the meeting is deleted. A comment line is sent every 10 seconds.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /meetings/{meeting_id}/answers/stream (the `StreamMeetingAnswers` operationId).
+	StreamMeetingAnswersWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*StreamMeetingAnswersResponse, error)
+
 	// EndLiveMeetingWithResponse End a meeting being recorded; only the owner
 	//
 	// The tracks still open keep their last words (at most 20 seconds), the tracks become the meeting's recording, and the meeting is transcribed with its notes being written. Ending one that has ended answers it as it is.
@@ -50894,6 +51334,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /meetings/{meeting_id}/notes (the `WriteMeetingNotes` operationId).
 	WriteMeetingNotesWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*WriteMeetingNotesResponse, error)
+
+	// SetMeetingPrepNoteWithBodyWithResponse Write the brief a meeting's suggestions follow, empty for none; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+	SetMeetingPrepNoteWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingPrepNoteResponse, error)
+
+	// SetMeetingPrepNoteWithResponse Write the brief a meeting's suggestions follow, empty for none; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+	SetMeetingPrepNoteWithResponse(ctx context.Context, meetingId MeetingID, body SetMeetingPrepNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMeetingPrepNoteResponse, error)
 
 	// GetMeetingRecordingWithResponse A meeting's recording, as uploaded
 	//
@@ -64782,6 +65236,150 @@ func (r GetMeetingResponse) ContentType() string {
 	return ""
 }
 
+type ListMeetingAnswersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MeetingAnswerList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMeetingAnswersResponse) GetJSON200() *MeetingAnswerList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListMeetingAnswersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMeetingAnswersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMeetingAnswersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMeetingAnswersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMeetingAnswersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AskMeetingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MeetingAnswer
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *MeetingAnswer
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AskMeetingResponse) GetJSON200() *MeetingAnswer {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AskMeetingResponse) GetJSON201() *MeetingAnswer {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AskMeetingResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AskMeetingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AskMeetingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AskMeetingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AskMeetingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StreamMeetingAnswersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r StreamMeetingAnswersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StreamMeetingAnswersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StreamMeetingAnswersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StreamMeetingAnswersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StreamMeetingAnswersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type EndLiveMeetingResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -65016,6 +65614,54 @@ func (r WriteMeetingNotesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r WriteMeetingNotesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetMeetingPrepNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MeetingPrepNote
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetMeetingPrepNoteResponse) GetJSON200() *MeetingPrepNote {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetMeetingPrepNoteResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetMeetingPrepNoteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetMeetingPrepNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetMeetingPrepNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetMeetingPrepNoteResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -76925,7 +77571,7 @@ func (c *ClientWithResponses) ListMeetingActionsWithResponse(ctx context.Context
 	return ParseListMeetingActionsResponse(rsp)
 }
 
-// GetMeetingSettingsWithResponse The model that writes notes
+// GetMeetingSettingsWithResponse The model that writes notes, and what the owner is called
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -76938,7 +77584,7 @@ func (c *ClientWithResponses) GetMeetingSettingsWithResponse(ctx context.Context
 	return ParseGetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithBodyWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -76951,7 +77597,7 @@ func (c *ClientWithResponses) SetMeetingSettingsWithBodyWithResponse(ctx context
 	return ParseSetMeetingSettingsResponse(rsp)
 }
 
-// SetMeetingSettingsWithResponse Pick the model that writes notes; only the owner
+// SetMeetingSettingsWithResponse Pick the model that writes notes, or say what the owner is called; only the owner
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77095,6 +77741,64 @@ func (c *ClientWithResponses) GetMeetingWithResponse(ctx context.Context, meetin
 	return ParseGetMeetingResponse(rsp)
 }
 
+// ListMeetingAnswersWithResponse What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
+func (c *ClientWithResponses) ListMeetingAnswersWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*ListMeetingAnswersResponse, error) {
+	rsp, err := c.ListMeetingAnswers(ctx, meetingId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMeetingAnswersResponse(rsp)
+}
+
+// AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+//
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+func (c *ClientWithResponses) AskMeetingWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskMeetingResponse, error) {
+	rsp, err := c.AskMeetingWithBody(ctx, meetingId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskMeetingResponse(rsp)
+}
+
+// AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+//
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
+func (c *ClientWithResponses) AskMeetingWithResponse(ctx context.Context, meetingId MeetingID, body AskMeetingJSONRequestBody, reqEditors ...RequestEditorFn) (*AskMeetingResponse, error) {
+	rsp, err := c.AskMeeting(ctx, meetingId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAskMeetingResponse(rsp)
+}
+
+// StreamMeetingAnswersWithResponse A meeting's answers as Server-Sent Events; only the owner
+//
+// Each answer comes as an `answer` frame with a MeetingAnswer as data, all of them when the stream opens, then one each time it changes, with its whole text so far, so a stream opened again needs no cursor. `ready` ({}) follows the first ones. The stream ends when the meeting is deleted. A comment line is sent every 10 seconds.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /meetings/{meeting_id}/answers/stream (the `StreamMeetingAnswers` operationId).
+func (c *ClientWithResponses) StreamMeetingAnswersWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*StreamMeetingAnswersResponse, error) {
+	rsp, err := c.StreamMeetingAnswers(ctx, meetingId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStreamMeetingAnswersResponse(rsp)
+}
+
 // EndLiveMeetingWithResponse End a meeting being recorded; only the owner
 //
 // The tracks still open keep their last words (at most 20 seconds), the tracks become the meeting's recording, and the meeting is transcribed with its notes being written. Ending one that has ended answers it as it is.
@@ -77209,6 +77913,32 @@ func (c *ClientWithResponses) WriteMeetingNotesWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseWriteMeetingNotesResponse(rsp)
+}
+
+// SetMeetingPrepNoteWithBodyWithResponse Write the brief a meeting's suggestions follow, empty for none; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+func (c *ClientWithResponses) SetMeetingPrepNoteWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMeetingPrepNoteResponse, error) {
+	rsp, err := c.SetMeetingPrepNoteWithBody(ctx, meetingId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMeetingPrepNoteResponse(rsp)
+}
+
+// SetMeetingPrepNoteWithResponse Write the brief a meeting's suggestions follow, empty for none; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /meetings/{meeting_id}/prep-note (the `SetMeetingPrepNote` operationId).
+func (c *ClientWithResponses) SetMeetingPrepNoteWithResponse(ctx context.Context, meetingId MeetingID, body SetMeetingPrepNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMeetingPrepNoteResponse, error) {
+	rsp, err := c.SetMeetingPrepNote(ctx, meetingId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMeetingPrepNoteResponse(rsp)
 }
 
 // GetMeetingRecordingWithResponse A meeting's recording, as uploaded
@@ -88358,6 +89088,105 @@ func ParseGetMeetingResponse(rsp *http.Response) (*GetMeetingResponse, error) {
 	return response, nil
 }
 
+// ParseListMeetingAnswersResponse parses an HTTP response from a ListMeetingAnswersWithResponse call
+func ParseListMeetingAnswersResponse(rsp *http.Response) (*ListMeetingAnswersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMeetingAnswersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MeetingAnswerList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAskMeetingResponse parses an HTTP response from a AskMeetingWithResponse call
+func ParseAskMeetingResponse(rsp *http.Response) (*AskMeetingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AskMeetingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MeetingAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest MeetingAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStreamMeetingAnswersResponse parses an HTTP response from a StreamMeetingAnswersWithResponse call
+func ParseStreamMeetingAnswersResponse(rsp *http.Response) (*StreamMeetingAnswersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StreamMeetingAnswersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseEndLiveMeetingResponse parses an HTTP response from a EndLiveMeetingWithResponse call
 func ParseEndLiveMeetingResponse(rsp *http.Response) (*EndLiveMeetingResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -88510,6 +89339,39 @@ func ParseWriteMeetingNotesResponse(rsp *http.Response) (*WriteMeetingNotesRespo
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetMeetingPrepNoteResponse parses an HTTP response from a SetMeetingPrepNoteWithResponse call
+func ParseSetMeetingPrepNoteResponse(rsp *http.Response) (*SetMeetingPrepNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetMeetingPrepNoteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MeetingPrepNote
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -93848,10 +94710,10 @@ type ServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(w http.ResponseWriter, r *http.Request, params ListMeetingActionsParams)
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(w http.ResponseWriter, r *http.Request)
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(w http.ResponseWriter, r *http.Request)
 	// ListMeetingWords The words to hear right, given to every transcription
@@ -93875,6 +94737,15 @@ type ServerInterface interface {
 	// GetMeeting A meeting with its transcript, notes, decisions and actions
 	// (GET /meetings/{meeting_id})
 	GetMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
+	// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+	// (GET /meetings/{meeting_id}/answers)
+	ListMeetingAnswers(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
+	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	// (POST /meetings/{meeting_id}/answers)
+	AskMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
+	// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner
+	// (GET /meetings/{meeting_id}/answers/stream)
+	StreamMeetingAnswers(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
 	// EndLiveMeeting End a meeting being recorded; only the owner
 	// (POST /meetings/{meeting_id}/end)
 	EndLiveMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
@@ -93890,6 +94761,9 @@ type ServerInterface interface {
 	// WriteMeetingNotes Write a meeting's notes again; only the owner
 	// (POST /meetings/{meeting_id}/notes)
 	WriteMeetingNotes(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
+	// SetMeetingPrepNote Write the brief a meeting's suggestions follow, empty for none; only the owner
+	// (PUT /meetings/{meeting_id}/prep-note)
+	SetMeetingPrepNote(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
 	// GetMeetingRecording A meeting's recording, as uploaded
 	// (GET /meetings/{meeting_id}/recording)
 	GetMeetingRecording(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
@@ -102468,6 +103342,84 @@ func (siw *ServerInterfaceWrapper) GetMeeting(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListMeetingAnswers operation middleware
+func (siw *ServerInterfaceWrapper) ListMeetingAnswers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "meeting_id" -------------
+	var meetingId MeetingID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "meeting_id", r.PathValue("meeting_id"), &meetingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "meeting_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMeetingAnswers(w, r, meetingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AskMeeting operation middleware
+func (siw *ServerInterfaceWrapper) AskMeeting(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "meeting_id" -------------
+	var meetingId MeetingID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "meeting_id", r.PathValue("meeting_id"), &meetingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "meeting_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AskMeeting(w, r, meetingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamMeetingAnswers operation middleware
+func (siw *ServerInterfaceWrapper) StreamMeetingAnswers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "meeting_id" -------------
+	var meetingId MeetingID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "meeting_id", r.PathValue("meeting_id"), &meetingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "meeting_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamMeetingAnswers(w, r, meetingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EndLiveMeeting operation middleware
 func (siw *ServerInterfaceWrapper) EndLiveMeeting(w http.ResponseWriter, r *http.Request) {
 
@@ -102607,6 +103559,32 @@ func (siw *ServerInterfaceWrapper) WriteMeetingNotes(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.WriteMeetingNotes(w, r, meetingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMeetingPrepNote operation middleware
+func (siw *ServerInterfaceWrapper) SetMeetingPrepNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "meeting_id" -------------
+	var meetingId MeetingID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "meeting_id", r.PathValue("meeting_id"), &meetingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "meeting_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMeetingPrepNote(w, r, meetingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -107301,6 +108279,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/live", wrapper.StartLiveMeeting)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/tickets", wrapper.OpenMeetingTrack)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/end", wrapper.EndLiveMeeting)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/meetings/{meeting_id}/prep-note", wrapper.SetMeetingPrepNote)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings/{meeting_id}/answers", wrapper.ListMeetingAnswers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings/{meeting_id}/answers", wrapper.AskMeeting)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings/{meeting_id}/answers/stream", wrapper.StreamMeetingAnswers)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/meetings/{meeting_id}/items/{item_id}", wrapper.UpdateMeetingItem)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meeting-actions", wrapper.ListMeetingActions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meeting-settings", wrapper.GetMeetingSettings)
@@ -117715,6 +118697,167 @@ func (response GetMeetingdefaultJSONResponse) VisitGetMeetingResponse(w http.Res
 	return err
 }
 
+type ListMeetingAnswersRequestObject struct {
+	MeetingId MeetingID `json:"meeting_id"`
+}
+
+type ListMeetingAnswersResponseObject interface {
+	VisitListMeetingAnswersResponse(w http.ResponseWriter) error
+}
+
+type ListMeetingAnswers200JSONResponse MeetingAnswerList
+
+func (response ListMeetingAnswers200JSONResponse) VisitListMeetingAnswersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMeetingAnswersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListMeetingAnswersdefaultJSONResponse) VisitListMeetingAnswersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AskMeetingRequestObject struct {
+	MeetingId MeetingID `json:"meeting_id"`
+	Body      *AskMeetingJSONRequestBody
+}
+
+type AskMeetingResponseObject interface {
+	VisitAskMeetingResponse(w http.ResponseWriter) error
+}
+
+type AskMeeting200JSONResponse MeetingAnswer
+
+func (response AskMeeting200JSONResponse) VisitAskMeetingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AskMeeting201JSONResponse MeetingAnswer
+
+func (response AskMeeting201JSONResponse) VisitAskMeetingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AskMeetingdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AskMeetingdefaultJSONResponse) VisitAskMeetingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamMeetingAnswersRequestObject struct {
+	MeetingId MeetingID `json:"meeting_id"`
+}
+
+type StreamMeetingAnswersResponseObject interface {
+	VisitStreamMeetingAnswersResponse(w http.ResponseWriter) error
+}
+
+type StreamMeetingAnswers200TexteventStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response StreamMeetingAnswers200TexteventStreamResponse) VisitStreamMeetingAnswersResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamMeetingAnswersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response StreamMeetingAnswersdefaultJSONResponse) VisitStreamMeetingAnswersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EndLiveMeetingRequestObject struct {
 	MeetingId MeetingID `json:"meeting_id"`
 }
@@ -117904,6 +119047,46 @@ type WriteMeetingNotesdefaultJSONResponse struct {
 }
 
 func (response WriteMeetingNotesdefaultJSONResponse) VisitWriteMeetingNotesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMeetingPrepNoteRequestObject struct {
+	MeetingId MeetingID `json:"meeting_id"`
+	Body      *SetMeetingPrepNoteJSONRequestBody
+}
+
+type SetMeetingPrepNoteResponseObject interface {
+	VisitSetMeetingPrepNoteResponse(w http.ResponseWriter) error
+}
+
+type SetMeetingPrepNote200JSONResponse MeetingPrepNote
+
+func (response SetMeetingPrepNote200JSONResponse) VisitSetMeetingPrepNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMeetingPrepNotedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetMeetingPrepNotedefaultJSONResponse) VisitSetMeetingPrepNoteResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -124362,10 +125545,10 @@ type StrictServerInterface interface {
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(ctx context.Context, request ListMeetingActionsRequestObject) (ListMeetingActionsResponseObject, error)
-	// GetMeetingSettings The model that writes notes
+	// GetMeetingSettings The model that writes notes, and what the owner is called
 	// (GET /meeting-settings)
 	GetMeetingSettings(ctx context.Context, request GetMeetingSettingsRequestObject) (GetMeetingSettingsResponseObject, error)
-	// SetMeetingSettings Pick the model that writes notes; only the owner
+	// SetMeetingSettings Pick the model that writes notes, or say what the owner is called; only the owner
 	// (PUT /meeting-settings)
 	SetMeetingSettings(ctx context.Context, request SetMeetingSettingsRequestObject) (SetMeetingSettingsResponseObject, error)
 	// ListMeetingWords The words to hear right, given to every transcription
@@ -124389,6 +125572,15 @@ type StrictServerInterface interface {
 	// GetMeeting A meeting with its transcript, notes, decisions and actions
 	// (GET /meetings/{meeting_id})
 	GetMeeting(ctx context.Context, request GetMeetingRequestObject) (GetMeetingResponseObject, error)
+	// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+	// (GET /meetings/{meeting_id}/answers)
+	ListMeetingAnswers(ctx context.Context, request ListMeetingAnswersRequestObject) (ListMeetingAnswersResponseObject, error)
+	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	// (POST /meetings/{meeting_id}/answers)
+	AskMeeting(ctx context.Context, request AskMeetingRequestObject) (AskMeetingResponseObject, error)
+	// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner
+	// (GET /meetings/{meeting_id}/answers/stream)
+	StreamMeetingAnswers(ctx context.Context, request StreamMeetingAnswersRequestObject) (StreamMeetingAnswersResponseObject, error)
 	// EndLiveMeeting End a meeting being recorded; only the owner
 	// (POST /meetings/{meeting_id}/end)
 	EndLiveMeeting(ctx context.Context, request EndLiveMeetingRequestObject) (EndLiveMeetingResponseObject, error)
@@ -124404,6 +125596,9 @@ type StrictServerInterface interface {
 	// WriteMeetingNotes Write a meeting's notes again; only the owner
 	// (POST /meetings/{meeting_id}/notes)
 	WriteMeetingNotes(ctx context.Context, request WriteMeetingNotesRequestObject) (WriteMeetingNotesResponseObject, error)
+	// SetMeetingPrepNote Write the brief a meeting's suggestions follow, empty for none; only the owner
+	// (PUT /meetings/{meeting_id}/prep-note)
+	SetMeetingPrepNote(ctx context.Context, request SetMeetingPrepNoteRequestObject) (SetMeetingPrepNoteResponseObject, error)
 	// GetMeetingRecording A meeting's recording, as uploaded
 	// (GET /meetings/{meeting_id}/recording)
 	GetMeetingRecording(ctx context.Context, request GetMeetingRecordingRequestObject) (GetMeetingRecordingResponseObject, error)
@@ -132473,6 +133668,91 @@ func (sh *strictHandler) GetMeeting(w http.ResponseWriter, r *http.Request, meet
 	}
 }
 
+// ListMeetingAnswers operation middleware
+func (sh *strictHandler) ListMeetingAnswers(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
+	var request ListMeetingAnswersRequestObject
+
+	request.MeetingId = meetingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMeetingAnswers(ctx, request.(ListMeetingAnswersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMeetingAnswers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMeetingAnswersResponseObject); ok {
+		if err := validResponse.VisitListMeetingAnswersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AskMeeting operation middleware
+func (sh *strictHandler) AskMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
+	var request AskMeetingRequestObject
+
+	request.MeetingId = meetingId
+
+	var body AskMeetingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AskMeeting(ctx, request.(AskMeetingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AskMeeting")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AskMeetingResponseObject); ok {
+		if err := validResponse.VisitAskMeetingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamMeetingAnswers operation middleware
+func (sh *strictHandler) StreamMeetingAnswers(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
+	var request StreamMeetingAnswersRequestObject
+
+	request.MeetingId = meetingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StreamMeetingAnswers(ctx, request.(StreamMeetingAnswersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamMeetingAnswers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StreamMeetingAnswersResponseObject); ok {
+		if err := validResponse.VisitStreamMeetingAnswersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // EndLiveMeeting operation middleware
 func (sh *strictHandler) EndLiveMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
 	var request EndLiveMeetingRequestObject
@@ -132619,6 +133899,39 @@ func (sh *strictHandler) WriteMeetingNotes(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(WriteMeetingNotesResponseObject); ok {
 		if err := validResponse.VisitWriteMeetingNotesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMeetingPrepNote operation middleware
+func (sh *strictHandler) SetMeetingPrepNote(w http.ResponseWriter, r *http.Request, meetingId MeetingID) {
+	var request SetMeetingPrepNoteRequestObject
+
+	request.MeetingId = meetingId
+
+	var body SetMeetingPrepNoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetMeetingPrepNote(ctx, request.(SetMeetingPrepNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMeetingPrepNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMeetingPrepNoteResponseObject); ok {
+		if err := validResponse.VisitSetMeetingPrepNoteResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

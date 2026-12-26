@@ -144,6 +144,27 @@ func (q *Queries) EndLiveMeeting(ctx context.Context, arg EndLiveMeetingParams) 
 	return result.RowsAffected()
 }
 
+const endMeetingAnswer = `-- name: EndMeetingAnswer :exec
+UPDATE meeting_answers SET state = ?1, text = ?2, failure = ?3 WHERE id = ?4 AND state = 'writing'
+`
+
+type EndMeetingAnswerParams struct {
+	State   string
+	Text    string
+	Failure string
+	ID      string
+}
+
+func (q *Queries) EndMeetingAnswer(ctx context.Context, arg EndMeetingAnswerParams) error {
+	_, err := q.db.ExecContext(ctx, endMeetingAnswer,
+		arg.State,
+		arg.Text,
+		arg.Failure,
+		arg.ID,
+	)
+	return err
+}
+
 const failMeeting = `-- name: FailMeeting :exec
 UPDATE meetings SET state = 'failed', failure = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -160,7 +181,7 @@ func (q *Queries) FailMeeting(ctx context.Context, arg FailMeetingParams) error 
 }
 
 const getMeeting = `-- name: GetMeeting :one
-SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind, translate_to FROM meetings WHERE id = ?1
+SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind, translate_to, prep_note FROM meetings WHERE id = ?1
 `
 
 func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
@@ -187,6 +208,7 @@ func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
 		&i.Source,
 		&i.Kind,
 		&i.TranslateTo,
+		&i.PrepNote,
 	)
 	return i, err
 }
@@ -265,13 +287,18 @@ func (q *Queries) GetMeetingNotes(ctx context.Context, meetingID string) (Meetin
 }
 
 const getMeetingSettings = `-- name: GetMeetingSettings :one
-SELECT id, notes_model, updated_at FROM meeting_settings WHERE id = 1
+SELECT id, notes_model, updated_at, user_name FROM meeting_settings WHERE id = 1
 `
 
 func (q *Queries) GetMeetingSettings(ctx context.Context) (MeetingSetting, error) {
 	row := q.db.QueryRowContext(ctx, getMeetingSettings)
 	var i MeetingSetting
-	err := row.Scan(&i.ID, &i.NotesModel, &i.UpdatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.NotesModel,
+		&i.UpdatedAt,
+		&i.UserName,
+	)
 	return i, err
 }
 
@@ -293,9 +320,9 @@ func (q *Queries) HeardLiveMeeting(ctx context.Context, arg HeardLiveMeetingPara
 
 const insertLiveMeeting = `-- name: InsertLiveMeeting :execrows
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      translate_to, created_at, updated_at)
+                      translate_to, prep_note, created_at, updated_at)
 SELECT ?1, ?2, ?3, ?4, ?5, 'recording.wav', 'audio/wav', 0, 'recording', 'live', ?6,
-       ?7, ?8, ?8
+       ?7, ?8, ?9, ?9
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording')
 `
 
@@ -307,6 +334,7 @@ type InsertLiveMeetingParams struct {
 	People      string
 	Kind        string
 	TranslateTo string
+	PrepNote    string
 	Now         int64
 }
 
@@ -320,6 +348,7 @@ func (q *Queries) InsertLiveMeeting(ctx context.Context, arg InsertLiveMeetingPa
 		arg.People,
 		arg.Kind,
 		arg.TranslateTo,
+		arg.PrepNote,
 		arg.Now,
 	)
 	if err != nil {
@@ -359,6 +388,39 @@ func (q *Queries) InsertMeeting(ctx context.Context, arg InsertMeetingParams) er
 		arg.Now,
 	)
 	return err
+}
+
+const insertMeetingAnswer = `-- name: InsertMeetingAnswer :execrows
+INSERT INTO meeting_answers (id, meeting_id, action, digest, through, model, state, created_at)
+SELECT ?1, m.id, ?2, ?3, ?4, ?5, 'writing', ?6
+FROM meetings m WHERE m.id = ?7 AND m.state = 'recording'
+`
+
+type InsertMeetingAnswerParams struct {
+	ID        string
+	Action    string
+	Digest    string
+	Through   int64
+	Model     string
+	Now       int64
+	MeetingID string
+}
+
+// Only while the meeting is being recorded (issue #3006).
+func (q *Queries) InsertMeetingAnswer(ctx context.Context, arg InsertMeetingAnswerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertMeetingAnswer,
+		arg.ID,
+		arg.Action,
+		arg.Digest,
+		arg.Through,
+		arg.Model,
+		arg.Now,
+		arg.MeetingID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertMeetingItem = `-- name: InsertMeetingItem :exec
@@ -584,6 +646,45 @@ func (q *Queries) ListMeetingActions(ctx context.Context) ([]ListMeetingActionsR
 	return items, nil
 }
 
+const listMeetingAnswers = `-- name: ListMeetingAnswers :many
+SELECT id, meeting_id, "action", digest, through, model, state, text, failure, created_at FROM meeting_answers WHERE meeting_id = ?1 ORDER BY created_at, rowid
+`
+
+// In the order they were asked; rowid orders those of one millisecond.
+func (q *Queries) ListMeetingAnswers(ctx context.Context, meetingID string) ([]MeetingAnswer, error) {
+	rows, err := q.db.QueryContext(ctx, listMeetingAnswers, meetingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MeetingAnswer{}
+	for rows.Next() {
+		var i MeetingAnswer
+		if err := rows.Scan(
+			&i.ID,
+			&i.MeetingID,
+			&i.Action,
+			&i.Digest,
+			&i.Through,
+			&i.Model,
+			&i.State,
+			&i.Text,
+			&i.Failure,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMeetingItems = `-- name: ListMeetingItems :many
 SELECT id, meeting_id, kind, position, text, owner, owner_speaker, due, done, quote, line, start_ms, owner_track FROM meeting_items WHERE meeting_id = ?1 ORDER BY kind, position
 `
@@ -726,7 +827,7 @@ func (q *Queries) ListMeetingWords(ctx context.Context) ([]string, error) {
 }
 
 const listMeetings = `-- name: ListMeetings :many
-SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, m.translate_to, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
+SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, m.translate_to, m.prep_note, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action') AS actions,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action' AND i.done = 0)
            AS open_actions
@@ -765,6 +866,7 @@ type ListMeetingsRow struct {
 	Source         string
 	Kind           string
 	TranslateTo    string
+	PrepNote       string
 	NotesState     string
 	NotesSummary   string
 	NotesWrittenAt sql.NullInt64
@@ -803,6 +905,7 @@ func (q *Queries) ListMeetings(ctx context.Context, arg ListMeetingsParams) ([]L
 			&i.Source,
 			&i.Kind,
 			&i.TranslateTo,
+			&i.PrepNote,
 			&i.NotesState,
 			&i.NotesSummary,
 			&i.NotesWrittenAt,
@@ -1198,18 +1301,38 @@ func (q *Queries) SetMeetingLineText(ctx context.Context, arg SetMeetingLineText
 	return result.RowsAffected()
 }
 
+const setMeetingPrepNote = `-- name: SetMeetingPrepNote :execrows
+UPDATE meetings SET prep_note = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetMeetingPrepNoteParams struct {
+	PrepNote string
+	Now      int64
+	ID       string
+}
+
+func (q *Queries) SetMeetingPrepNote(ctx context.Context, arg SetMeetingPrepNoteParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setMeetingPrepNote, arg.PrepNote, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setMeetingSettings = `-- name: SetMeetingSettings :exec
-INSERT INTO meeting_settings (id, notes_model, updated_at) VALUES (1, ?1, ?2)
-ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, updated_at = excluded.updated_at
+INSERT INTO meeting_settings (id, notes_model, user_name, updated_at) VALUES (1, ?1, ?2, ?3)
+ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, user_name = excluded.user_name,
+                               updated_at = excluded.updated_at
 `
 
 type SetMeetingSettingsParams struct {
 	NotesModel string
+	UserName   string
 	Now        int64
 }
 
 func (q *Queries) SetMeetingSettings(ctx context.Context, arg SetMeetingSettingsParams) error {
-	_, err := q.db.ExecContext(ctx, setMeetingSettings, arg.NotesModel, arg.Now)
+	_, err := q.db.ExecContext(ctx, setMeetingSettings, arg.NotesModel, arg.UserName, arg.Now)
 	return err
 }
 

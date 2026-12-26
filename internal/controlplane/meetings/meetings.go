@@ -60,6 +60,8 @@ type Speech interface {
 type Models interface {
 	CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error)
 	MaxOutput(ctx context.Context, model string) (int64, bool)
+	// CompleteStream tells the text as it is written (issue #3006).
+	CompleteStream(ctx context.Context, keyID string, body []byte, onText func(text string)) (string, error)
 }
 
 // Usage records a meeting's calls on the gateway key they are counted on, as a Bot's are on its chat's key.
@@ -92,6 +94,15 @@ type Service struct {
 	tracks map[string]*Track
 	// closing are the live meetings ending or ended, where no track opens any more (live.go).
 	closing map[string]bool
+	// answering are the suggestions being written, by meeting; watching the pages told of them; unfinished the words
+	// each open track is hearing (answers.go).
+	answering  map[string]*answering
+	watching   map[string][]chan struct{}
+	unfinished map[string]unfinished
+	// asking lets one suggestion be asked at a time.
+	asking sync.Mutex
+	// answerTimeout bounds one, shorter in tests.
+	answerTimeout time.Duration
 	// ending lets one live meeting end at a time.
 	ending sync.Mutex
 	// published, when set, is called as a track has taken its stream; tests hold it there.
@@ -111,7 +122,8 @@ func New(cfg Config) (*Service, error) {
 	}
 
 	return &Service{cfg: cfg, working: map[string]context.CancelFunc{}, tracks: map[string]*Track{},
-		closing: map[string]bool{}, lastWords: endWait}, nil
+		closing: map[string]bool{}, lastWords: endWait, answering: map[string]*answering{},
+		watching: map[string][]chan struct{}{}, unfinished: map[string]unfinished{}, answerTimeout: answerTimeout}, nil
 }
 
 // Upload is a recording the owner sends, with what it was told about it.
@@ -271,6 +283,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		cancel()
 	}
 	s.mu.Unlock()
+
+	s.stopAnswer(id)
 
 	// A meeting deleted while it records stops recording, and its tracks' audio goes with it.
 	for _, t := range s.openTracks(id) {
@@ -724,7 +738,7 @@ func (s *Service) Settings(ctx context.Context) (meetingstore.Settings, error) {
 	return s.cfg.Store.GetSettings(ctx)
 }
 
-// SetSettings keeps what the owner set.
-func (s *Service) SetSettings(ctx context.Context, set meetingstore.Settings) error {
+// SetSettings changes the settings it is given.
+func (s *Service) SetSettings(ctx context.Context, set meetingstore.SettingsUpdate) error {
 	return s.cfg.Store.SetSettings(ctx, set)
 }

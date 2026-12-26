@@ -95,18 +95,20 @@ type Meeting struct {
 	Language string
 	// TranslateTo is the language each line of a live one is translated into beside its words; empty for none.
 	TranslateTo string
-	People      []string
-	FileName    string
-	MediaType   string
-	Size        int64
-	Duration    time.Duration
-	State       string
-	Failure     string
-	Attempts    int
-	Provider    string
-	Model       string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// PrepNote is the owner's brief for the suggestions of a live one; empty for none.
+	PrepNote  string
+	People    []string
+	FileName  string
+	MediaType string
+	Size      int64
+	Duration  time.Duration
+	State     string
+	Failure   string
+	Attempts  int
+	Provider  string
+	Model     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// Source is how it came (SourceUpload, SourceLive); Kind how a live one is held (Online, InPerson).
 	Source   string
 	Kind     string
@@ -175,6 +177,11 @@ func ownerVoice(kind, track string, named bool) bool {
 	return kind == Online && track == TrackMic && !named
 }
 
+// NewVoice is a voice of a live track that has no line yet, the position-th of its track.
+func NewVoice(kind, track string, position int) Speaker {
+	return Speaker{Track: track, Position: position, Owner: ownerVoice(kind, track, false)}
+}
+
 // Line is a line of the transcript.
 type Line struct {
 	N int
@@ -224,7 +231,17 @@ type MeetingAction struct {
 type Settings struct {
 	// NotesModel is the gateway model that writes notes; empty: none picked.
 	NotesModel string
+	// UserName is what the owner is called, for the suggestions of a live meeting; empty: not set.
+	UserName string
 }
+
+// SettingsUpdate changes the settings that are not nil.
+type SettingsUpdate struct {
+	NotesModel, UserName *string
+}
+
+// maxUserName bounds the owner's name, in characters (Raven's 50, src/main/claudeService.ts:241).
+const maxUserName = 50
 
 // Store keeps the meetings.
 type Store struct {
@@ -318,9 +335,9 @@ func (s *Store) Create(ctx context.Context, nm NewMeeting) (Meeting, error) {
 }
 
 // Get returns a meeting with its notes and voices.
-func (s *Store) Get(ctx context.Context, id string) (Meeting, error) {
-	q := s.read()
+func (s *Store) Get(ctx context.Context, id string) (Meeting, error) { return s.get(ctx, s.read(), id) }
 
+func (s *Store) get(ctx context.Context, q *store.Queries, id string) (Meeting, error) {
 	row, err := q.GetMeeting(ctx, id)
 	if err != nil {
 		return Meeting{}, storeutil.NotFound(err, "meeting", id)
@@ -386,6 +403,7 @@ func (s *Store) List(ctx context.Context, query string, limit int) ([]Meeting, e
 			FileName: r.FileName, MediaType: r.MediaType, Size: r.Size, DurationMs: r.DurationMs, State: r.State,
 			Failure: r.Failure, Attempts: r.Attempts, Provider: r.Provider, Model: r.Model, CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
+			PrepNote: r.PrepNote,
 		})
 		// When the notes were written, which moves only meeting_notes: the Thư ký finds a meeting by it (#1023).
 		m.Notes = Notes{State: r.NotesState, Summary: r.NotesSummary, WrittenAt: storeutil.OptionalMillis(r.NotesWrittenAt)}
@@ -420,7 +438,36 @@ func (s *Store) speakersOf(ctx context.Context, q *store.Queries, ids []string) 
 
 // Lines returns a meeting's transcript.
 func (s *Store) Lines(ctx context.Context, id string) ([]Line, error) {
-	rows, err := s.read().ListMeetingLines(ctx, id)
+	return linesOf(ctx, s.read(), id)
+}
+
+// GetWithLines returns a meeting and its transcript as they were at one moment, so every line's voice is among the
+// meeting's.
+func (s *Store) GetWithLines(ctx context.Context, id string) (Meeting, []Line, error) {
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Meeting{}, nil, fmt.Errorf("reading meeting %s: %w", id, err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
+	q := store.New(tx)
+
+	m, err := s.get(ctx, q, id)
+	if err != nil {
+		return Meeting{}, nil, err
+	}
+
+	lines, err := linesOf(ctx, q, id)
+	if err != nil {
+		return Meeting{}, nil, err
+	}
+
+	return m, lines, nil
+}
+
+func linesOf(ctx context.Context, q *store.Queries, id string) ([]Line, error) {
+	rows, err := q.ListMeetingLines(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("reading the transcript of meeting %s: %w", id, err)
 	}
@@ -894,16 +941,40 @@ func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 		return Settings{}, fmt.Errorf("reading the meetings' settings: %w", err)
 	}
 
-	return Settings{NotesModel: row.NotesModel}, nil
+	return Settings{NotesModel: row.NotesModel, UserName: row.UserName}, nil
 }
 
-// SetSettings keeps what the owner set.
-func (s *Store) SetSettings(ctx context.Context, set Settings) error {
+// SetSettings changes the settings it is given.
+func (s *Store) SetSettings(ctx context.Context, set SettingsUpdate) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetMeetingSettings(ctx)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading the meetings' settings: %w", err)
+		}
+
+		if set.NotesModel != nil {
+			row.NotesModel = strings.TrimSpace(*set.NotesModel)
+		}
+
+		if set.UserName != nil {
+			row.UserName = cleanUserName(*set.UserName)
+		}
+
 		return q.SetMeetingSettings(ctx, store.SetMeetingSettingsParams{
-			NotesModel: strings.TrimSpace(set.NotesModel), Now: now,
+			NotesModel: row.NotesModel, UserName: row.UserName, Now: now,
 		})
 	})
+}
+
+// cleanUserName is a name as the suggestions' instructions take it, after Project Raven
+// (src/main/claudeService.ts:239-241 at 9e8869c957a04bd1f09563863fc27eadd21e3371): on one line, trimmed, 50
+// characters. Raven leaves angle brackets in; without them the name cannot open or close a tag of the instructions.
+func cleanUserName(name string) string {
+	name = strings.NewReplacer("\n", " ", "\r", " ", "<", "", ">", "").Replace(name)
+
+	r := []rune(strings.TrimSpace(name))
+
+	return string(r[:min(len(r), maxUserName)])
 }
 
 func speakersIn(ctx context.Context, q *store.Queries, id string) ([]Speaker, error) {
@@ -1005,6 +1076,7 @@ func meetingOf(r store.Meeting) Meeting {
 		Duration: time.Duration(r.DurationMs) * time.Millisecond, State: r.State, Failure: r.Failure,
 		Attempts: int(r.Attempts), Provider: r.Provider, Model: r.Model, CreatedAt: storeutil.Millis(r.CreatedAt),
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
+		PrepNote: r.PrepNote,
 	}
 }
 

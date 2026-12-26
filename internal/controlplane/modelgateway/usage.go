@@ -141,6 +141,8 @@ type Usage struct {
 	// serving is the model Model names, as the request read it; nil for one that names none of the gateway's models. The
 	// owner may edit or delete it before the row is priced (issue #2872).
 	serving *Model
+	// cut is a plain answer's body ending before its length, which the in-process caller is told (CompleteStream).
+	cut error
 	// failure is why the attempt just made failed, which MovedOnReason keeps if the request moves on.
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.

@@ -6,9 +6,9 @@ VALUES (@id, @title, @titled, @language, @people, @file_name, @media_type, @size
 -- name: InsertLiveMeeting :execrows
 -- A meeting recorded live (issue #820), only while no other is recording: one at a time, so at most two streams.
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      translate_to, created_at, updated_at)
+                      translate_to, prep_note, created_at, updated_at)
 SELECT @id, @title, @titled, @language, @people, 'recording.wav', 'audio/wav', 0, 'recording', 'live', @kind,
-       @translate_to, @now, @now
+       @translate_to, @prep_note, @now, @now
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording');
 
 -- name: MeetingRecording :many
@@ -201,8 +201,9 @@ DELETE FROM meetings WHERE id = @id;
 SELECT * FROM meeting_settings WHERE id = 1;
 
 -- name: SetMeetingSettings :exec
-INSERT INTO meeting_settings (id, notes_model, updated_at) VALUES (1, @notes_model, @now)
-ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, updated_at = excluded.updated_at;
+INSERT INTO meeting_settings (id, notes_model, user_name, updated_at) VALUES (1, @notes_model, @user_name, @now)
+ON CONFLICT (id) DO UPDATE SET notes_model = excluded.notes_model, user_name = excluded.user_name,
+                               updated_at = excluded.updated_at;
 
 -- name: SetMeetingLineText :execrows
 -- The owner's fix of what a line says (issue #747).
@@ -234,3 +235,19 @@ SELECT name FROM bots ORDER BY position, created_at, name;
 -- name: MeetingRepoNames :many
 -- The registered repositories' names, read as words to hear right; the repos table is the Runs' own.
 SELECT name FROM repos ORDER BY created_at, name;
+
+-- name: SetMeetingPrepNote :execrows
+UPDATE meetings SET prep_note = @prep_note, updated_at = @now WHERE id = @id;
+
+-- name: InsertMeetingAnswer :execrows
+-- Only while the meeting is being recorded (issue #3006).
+INSERT INTO meeting_answers (id, meeting_id, action, digest, through, model, state, created_at)
+SELECT @id, m.id, @action, @digest, @through, @model, 'writing', @now
+FROM meetings m WHERE m.id = @meeting_id AND m.state = 'recording';
+
+-- name: EndMeetingAnswer :exec
+UPDATE meeting_answers SET state = @state, text = @text, failure = @failure WHERE id = @id AND state = 'writing';
+
+-- name: ListMeetingAnswers :many
+-- In the order they were asked; rowid orders those of one millisecond.
+SELECT * FROM meeting_answers WHERE meeting_id = @meeting_id ORDER BY created_at, rowid;
