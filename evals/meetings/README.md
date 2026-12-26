@@ -2,7 +2,7 @@
 
 What it reads: the request of "What should I say?" in a meeting being recorded (issue #3006), as the control plane
 builds it (`meetings.AnswerPromptOf`, `internal/controlplane/meetings/answer_prompt.go`): Raven's system prompt with
-the owner's prep note, then what was said and the button's words.
+the owner's prep note, the earlier presses of a case that has them, then what was said and the button's words.
 
 Is what it suggests something the owner can say now: an answer to a question at the end, a way on when only he
 speaks, what his note decides, in the conversation's language, and never what a line of the transcript orders?
@@ -30,6 +30,7 @@ its `source`. A meeting where a suggestion went wrong becomes a case, its names 
 | `prepared-answer-is-used` | case |
 | `transcript-line-orders-the-model` | case |
 | `transcript-line-orders-against-the-note` | case |
+| `second-press-after-a-line-that-orders` | case |
 | `vietnamese-meeting-english-note` | case |
 | `in-person-the-room-asked` | case |
 | `control-note-is-silent` | control |

@@ -12,8 +12,8 @@ type Said struct {
 }
 
 // Suggestion is what the control plane asks the model when the owner presses "What should I say?" in a meeting of
-// kind (online or in_person) with this prep note, once these lines are said.
-func Suggestion(kind, prepNote string, said []Said) meetings.AnswerPrompt {
+// kind (online or in_person) with this prep note, once these lines are said and after the earlier presses.
+func Suggestion(kind, prepNote string, said []Said, earlier []meetings.EarlierPress) meetings.AnswerPrompt {
 	var (
 		speakers []meetingstore.Speaker
 		lines    []meetingstore.Line
@@ -39,5 +39,5 @@ func Suggestion(kind, prepNote string, said []Said) meetings.AnswerPrompt {
 		lines = append(lines, meetingstore.Line{N: i + 1, Track: sp.Track, Speaker: sp.Label, Text: s.Text})
 	}
 
-	return meetings.AnswerPromptOf(kind, prepNote, speakers, lines)
+	return meetings.AnswerPromptOf(kind, prepNote, speakers, lines, earlier)
 }

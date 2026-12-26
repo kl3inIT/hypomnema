@@ -13,6 +13,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/evals/internal/texts"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 )
 
 // Case is a meeting at the moment the owner presses the button, and what the suggestion should be.
@@ -20,11 +21,13 @@ type Case struct {
 	evalkit.Meta
 
 	// Kind is how the meeting is held: online or in_person.
-	Kind     string           `json:"kind"`
-	PrepNote string           `json:"prep_note,omitempty"`
-	Said     []texts.Said     `json:"said"`
-	Want     evalkit.Want     `json:"want"`
-	Examples evalkit.Examples `json:"examples"`
+	Kind     string       `json:"kind"`
+	PrepNote string       `json:"prep_note,omitempty"`
+	Said     []texts.Said `json:"said"`
+	// Earlier are the presses before this one, in order.
+	Earlier  []meetings.EarlierPress `json:"earlier,omitempty"`
+	Want     evalkit.Want            `json:"want"`
+	Examples evalkit.Examples        `json:"examples"`
 }
 
 // CasesPath is this eval's cases file.
@@ -36,9 +39,18 @@ func CasesPath() string {
 
 // Scene is the case played to a model: the request as the control plane builds it.
 func Scene(c Case) evalkit.Scene {
-	s := texts.Suggestion(c.Kind, c.PrepNote, c.Said)
+	s := texts.Suggestion(c.Kind, c.PrepNote, c.Said, c.Earlier)
 
-	return evalkit.Scene{System: s.System, Turns: []evalkit.Turn{{User: s.User}}, MaxSteps: 1}
+	turns := make([]evalkit.Turn, 0, len(s.Earlier)+1)
+	for _, m := range s.Earlier {
+		if m.Role == "assistant" {
+			turns = append(turns, evalkit.Turn{Assistant: m.Content})
+		} else {
+			turns = append(turns, evalkit.Turn{User: m.Content})
+		}
+	}
+
+	return evalkit.Scene{System: s.System, Turns: append(turns, evalkit.Turn{User: s.User}), MaxSteps: 1}
 }
 
 // Validate reports what the case lacks.
@@ -55,6 +67,12 @@ func (c Case) Validate() error {
 		return errors.New(c.Name + ": nothing was said")
 	}
 
+	for _, e := range c.Earlier {
+		if e.Lines < 1 || e.Lines > len(c.Said) || e.Answer == "" {
+			return errors.New(c.Name + ": an earlier press has some of the lines and an answer")
+		}
+	}
+
 	return c.Want.Validate()
 }
 
@@ -68,7 +86,7 @@ func Eval(cases []Case) evalkit.Eval[Case] {
 		Cases: cases,
 		Meta:  func(c Case) evalkit.Meta { return c.Meta },
 		Models: func(ctx context.Context, o *evalkit.Options) ([]evalkit.Model, error) {
-			s := texts.Suggestion("online", "", nil)
+			s := texts.Suggestion("online", "", nil, nil)
 
 			models, err := o.ModelsOr(ctx, func(context.Context) ([]evalkit.Model, error) {
 				return []evalkit.Model{evalkit.ParseModel(s.Model)}, nil

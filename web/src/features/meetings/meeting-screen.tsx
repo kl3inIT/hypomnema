@@ -634,7 +634,10 @@ function Live({ detail }: { detail: MeetingDetail }) {
             <TabsTrigger value="suggestions">Suggestions</TabsTrigger>
           </TabsList>
           <TabsContent value="transcript">{transcript}</TabsContent>
-          <TabsContent value="suggestions">{suggestions}</TabsContent>
+          {/* Kept while hidden: the prep note may hold words not saved yet. */}
+          <TabsContent value="suggestions" keepMounted>
+            {suggestions}
+          </TabsContent>
         </Tabs>
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">

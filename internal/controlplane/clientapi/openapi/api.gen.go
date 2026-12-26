@@ -8544,7 +8544,7 @@ type MeetingDetail struct {
 	Lines   []MeetingLine `json:"lines"`
 	Meeting Meeting       `json:"meeting"`
 
-	// PrepNote The owner's brief for a live meeting's suggestions.
+	// PrepNote The owner's brief for a live meeting's suggestions; only the owner reads it.
 	PrepNote *string `json:"prep_note,omitempty"`
 
 	// Suggestions Names offered for unnamed voices, from the lines they introduced themselves in.

@@ -16866,7 +16866,9 @@ components:
       required: [meeting, lines, items, suggestions]
       properties:
         meeting: { $ref: "#/components/schemas/Meeting" }
-        prep_note: { type: string, description: The owner's brief for a live meeting's suggestions. }
+        prep_note:
+          type: string
+          description: The owner's brief for a live meeting's suggestions; only the owner reads it.
         lines: { type: array, items: { $ref: "#/components/schemas/MeetingLine" } }
         items:
           type: array

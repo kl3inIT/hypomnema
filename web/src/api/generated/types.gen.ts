@@ -8175,7 +8175,7 @@ export type MeetingAnswerList = {
 export type MeetingDetail = {
   meeting: Meeting;
   /**
-   * The owner's brief for a live meeting's suggestions.
+   * The owner's brief for a live meeting's suggestions; only the owner reads it.
    */
   prep_note?: string;
   lines: Array<MeetingLine>;

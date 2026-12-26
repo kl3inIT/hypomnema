@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -129,7 +130,11 @@ func (s *Server) meetingDetail(ctx context.Context, id string) (openapi.MeetingD
 	out := openapi.MeetingDetail{
 		Meeting: meetingOut(d.Meeting), Lines: make([]openapi.MeetingLine, 0, len(d.Lines)),
 		Items: make([]openapi.MeetingItem, 0, len(d.Items)), Suggestions: []openapi.SpeakerSuggestion{},
-		PrepNote: optional(d.Meeting.PrepNote),
+	}
+
+	// The owner's own, as the suggestions that follow it are.
+	if principal(ctx).Kind == bearertoken.Owner {
+		out.PrepNote = optional(d.Meeting.PrepNote)
 	}
 
 	for _, l := range d.Lines {

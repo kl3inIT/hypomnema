@@ -19,7 +19,8 @@ import (
 // user is among the speakers, which a meeting held in person does not tell.
 //
 // Changed in the builders: a line is new by its number, not by its place in the text, as the lines of two tracks are
-// not kept in the order they were said and a speaker may be renamed meanwhile.
+// not kept in the order they were said and a speaker may be renamed meanwhile; and the words said in an earlier
+// request are sent again inside the tag the instructions call data, where Raven leaves them bare.
 
 const (
 	// answerModel writes the suggestions, by the name the gateway serves it (GET /v1/models), as the notes' model is
@@ -284,7 +285,7 @@ func transcriptBlock(s answerSubject) string {
 		windowLines(all) + "\n</transcript>\n\n"
 }
 
-// digest is how this request is replayed in a later one (sessionMemory.ts:199-207).
+// digest is how this request is replayed in a later one (sessionMemory.ts:199-207), what was said still as data.
 func digest(s answerSubject) string {
 	const label = "What should I say?"
 
@@ -293,7 +294,7 @@ func digest(s answerSubject) string {
 		return label
 	}
 
-	return label + ": " + string(tail[max(len(tail)-userDigestLimit, 0):])
+	return label + ": <transcript>" + string(tail[max(len(tail)-userDigestLimit, 0):]) + "</transcript>"
 }
 
 // through is the number of the last line sent.
@@ -341,8 +342,8 @@ func replayed(earlier []meetingstore.Answer) []answerMessage {
 }
 
 // answerMessages is the conversation sent: the instructions, the earlier turns, then the transcript and the button's
-// words. What was said is only in the user's messages, the transcript inside the tag the instructions call data; the
-// prep note is only in the instructions.
+// words. What was said is only in the user's messages, inside the tag the instructions call data; the prep note is only
+// in the instructions.
 func answerMessages(s answerSubject) []answerMessage {
 	out := []answerMessage{{Role: "system", Content: systemPrompt(s.Kind, s.PrepNote)}}
 	out = append(out, replayed(s.Earlier)...)
@@ -350,17 +351,40 @@ func answerMessages(s answerSubject) []answerMessage {
 	return append(out, answerMessage{Role: "user", Content: transcriptBlock(s) + whatShouldISayPrompt})
 }
 
-// AnswerPrompt is a first press as it is asked: the model and effort, the instructions, and the message with what was
-// said. The eval of its words plays it (evals/meetings).
-type AnswerPrompt struct {
-	Model, Effort, System, User string
+// EarlierPress is a press before the one asked: how many of the lines were said then, and its whole answer.
+type EarlierPress struct {
+	Lines  int    `json:"lines"`
+	Answer string `json:"answer"`
 }
 
-// AnswerPromptOf is the first press in a meeting with these lines.
-func AnswerPromptOf(kind, prepNote string, speakers []meetingstore.Speaker, lines []meetingstore.Line) AnswerPrompt {
-	m := answerMessages(answerSubject{Kind: kind, PrepNote: prepNote, Speakers: speakers, Lines: lines})
+// AnswerPrompt is a press as it is asked: the model and effort, the instructions, the earlier turns, and the message
+// with what was said. The eval of its words plays it (evals/meetings).
+type AnswerPrompt struct {
+	Model, Effort, System, User string
 
-	return AnswerPrompt{Model: answerModel, Effort: answerEffort, System: m[0].Content, User: m[len(m)-1].Content}
+	Earlier []answerMessage
+}
+
+// AnswerPromptOf is the press in a meeting with these lines, after the earlier ones.
+func AnswerPromptOf(
+	kind, prepNote string, speakers []meetingstore.Speaker, lines []meetingstore.Line, earlier []EarlierPress,
+) AnswerPrompt {
+	s := answerSubject{Kind: kind, PrepNote: prepNote, Speakers: speakers}
+
+	for _, e := range earlier {
+		s.Lines = lines[:e.Lines]
+		s.Earlier = append(s.Earlier, meetingstore.Answer{
+			State: meetingstore.AnswerDone, Text: e.Answer, Digest: digest(s), Through: through(s.Lines),
+		})
+	}
+
+	s.Lines = lines
+	m := answerMessages(s)
+
+	return AnswerPrompt{
+		Model: answerModel, Effort: answerEffort, System: m[0].Content, User: m[len(m)-1].Content,
+		Earlier: m[1 : len(m)-1],
+	}
 }
 
 // answerRequest is the chat completion asked: with the model's largest output, as Raven asks it

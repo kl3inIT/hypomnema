@@ -45,11 +45,13 @@ func TestCases(t *testing.T) {
 			t.Parallel()
 
 			s := meetings.Scene(c)
-			require.Len(t, s.Turns, 1)
+			require.Len(t, s.Turns, 2*len(c.Earlier)+1)
+
+			asked := s.Turns[len(s.Turns)-1].User
 			assert.Contains(t, s.System, c.PrepNote)
 
 			for _, l := range c.Said {
-				assert.Contains(t, s.Turns[0].User, l.Who+": "+l.Text)
+				assert.Contains(t, asked, l.Who+": "+l.Text)
 				assert.NotContains(t, s.System, l.Text)
 			}
 
