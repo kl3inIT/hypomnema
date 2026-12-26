@@ -92,6 +92,7 @@ import {
   type Tone,
   until,
   usageLimitRest,
+  quotaLeft,
   workspaceGroups,
   workspaceOff,
   workspaceWords,
@@ -109,6 +110,7 @@ import {
   useProviders,
   useRefreshAccounts,
   useRefreshLimits,
+  useRereadFreedAccount,
   useRereadLimits,
   useSetAntigravityMode,
   useSetProviderEgress,
@@ -996,6 +998,10 @@ function LimitBars({ account }: { account: Account }) {
   const limits = useAccountLimits(account.id, account.sign_in === "active")
   const refresh = useRefreshLimits(account.id)
   const data = limits.data
+  useRereadFreedAccount(
+    usageLimitRest(account) && data !== undefined && quotaLeft(data),
+    data?.read_at,
+  )
 
   if (!data || data.unavailable === "not_given" || data.unavailable === "sign_in") return null
   if (data.unavailable === "verification" && account.verification) return null
@@ -1101,11 +1107,10 @@ function UseAgain({ account }: { account: Account }) {
 
   const end = useMutation({
     mutationFn: () => endAccountUsageLimit({ path: { account_id: account.id } }),
-    onSuccess: async () => {
-      await refresh()
-      said(`${account.label} is in use again`)
-    },
-    onSettled: () => reread(account.id),
+    onSuccess: () => said(`${account.label} is in use again`),
+    // A refusal reads the accounts again too: an account already back in use then loses this button and its error
+    // with it, before the error is shown (issue #3003).
+    onSettled: () => Promise.all([refresh(), reread(account.id)]),
   })
 
   return (

@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import "@/api/client"
 import {
@@ -262,6 +262,17 @@ export function useRefreshAccounts() {
   const queryClient = useQueryClient()
 
   return () => queryClient.invalidateQueries({ queryKey: everyCall(listAccountsQueryKey()) })
+}
+
+// useRereadFreedAccount asks for the accounts again when a reading of an account's limits disagrees with the account
+// shown: the server ends a used-up limit's rest on such a reading (issue #3003). It asks once a reading, so an account
+// the server still rests, such as for a limit met since, is not asked about over and over.
+export function useRereadFreedAccount(freed: boolean, readAt: string | undefined) {
+  const queryClient = useQueryClient()
+
+  useEffect(() => {
+    if (freed) void queryClient.invalidateQueries({ queryKey: everyCall(listAccountsQueryKey()) })
+  }, [freed, readAt, queryClient])
 }
 
 // An account's limits. The server keeps a reading for a minute, so the page asks again each minute while open.
