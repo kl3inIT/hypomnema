@@ -42,11 +42,12 @@ func (w *writer) message(t *testing.T, i int) (role, content string) {
 	m, ok := all[i].(map[string]any)
 	require.True(t, ok)
 
-	if parts, ok := m["content"].([]any); ok {
-		m["content"] = parts[0].(map[string]any)["text"] //nolint:forcetypeassert // the test fails on a panic
+	said := m["content"]
+	if parts, ok := said.([]any); ok {
+		said = parts[0].(map[string]any)["text"] //nolint:forcetypeassert // the test fails on a panic
 	}
 
-	return m["role"].(string), m["content"].(string) //nolint:forcetypeassert // as above
+	return m["role"].(string), said.(string) //nolint:forcetypeassert // as above
 }
 
 // pictures are the pictures sent, in any message, as data URLs.

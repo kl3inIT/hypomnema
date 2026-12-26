@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -218,6 +219,7 @@ func TestAPictureGoesWithTheNewestMessageAndIsKeptNowhere(t *testing.T) {
 
 		_, asked := model.message(t, -1)
 		assert.True(t, strings.HasSuffix(asked, "\n\n"+screenNote), asked)
+		assert.Len(t, model.pictures(t), 1, "reading the words leaves the request as it was sent")
 		assert.True(t, w.last(t, m.ID, ended).Picture)
 	}
 
@@ -283,6 +285,22 @@ func TestAnAnswerComesWithoutARefusedPicture(t *testing.T) {
 		model.ended <- nil
 		w.last(t, m.ID, ended)
 	})
+}
+
+// Scenario: the gateway serves no such model, so nothing is sent to a provider. The answer fails, and the thread does
+// not say a picture was sent.
+func TestAPictureThatWentNowhereIsNotSaidToBeSent(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: What is the total?")
+
+	_, model := w.ask(t, m.ID, meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)})
+	model.ended <- fmt.Errorf("%w: model", modelgateway.ErrNotFound)
+
+	got := w.last(t, m.ID, ended)
+	assert.Equal(t, meetingstore.AnswerFailed, got.State)
+	assert.False(t, got.Picture)
 }
 
 // Scenario: requests that cannot be done are refused, and nothing is asked or kept.

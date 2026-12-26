@@ -332,10 +332,14 @@ describe("a meeting recorded live", () => {
 describe("the shared tab's picture", () => {
   class FakeTrack extends EventTarget {
     readyState = "live"
+    displaySurface: string | null = "browser"
     readonly kind: "audio" | "video"
     constructor(kind: "audio" | "video") {
       super()
       this.kind = kind
+    }
+    getSettings() {
+      return this.kind === "video" ? { displaySurface: this.displaySurface ?? undefined } : {}
     }
     stop() {
       this.readyState = "ended"
@@ -359,8 +363,9 @@ describe("the shared tab's picture", () => {
       getUserMedia: mic,
     }) as unknown as MediaDevices
 
-  async function recording() {
+  async function recording(surface: string | null = "browser") {
     const tab = shared("video", "audio")
+    tab.tracks[0]!.displaySurface = surface
     const sources = await openMeetingSources(
       "online",
       media(tab.stream, () => Promise.resolve(shared("audio").stream)),
@@ -393,6 +398,25 @@ describe("the shared tab's picture", () => {
     const { recorder, tab } = await recording()
     expect(recorder.tabPicture()).toBe(tab.tracks[0])
     await recorder.pause()
+    expect(recorder.tabPicture()).toBe(tab.tracks[0])
+    recorder.dispose()
+  })
+
+  for (const surface of ["monitor", "window", null]) {
+    it(`is not kept of a shared ${surface ?? "surface the browser does not name"}, which is still heard`, async () => {
+      const { recorder, tab } = await recording(surface)
+      expect(recorder.tabPicture()).toBeUndefined()
+      expect(tab.tracks.map((t) => t.readyState)).toEqual(["ended", "live"])
+      expect(recorder.getSnapshot().phase).toBe("recording")
+      recorder.dispose()
+    })
+  }
+
+  it("is not taken while the person shares something else in the tab's place", async () => {
+    const { recorder, tab } = await recording()
+    tab.tracks[0]!.displaySurface = "window"
+    expect(recorder.tabPicture()).toBeUndefined()
+    tab.tracks[0]!.displaySurface = "browser"
     expect(recorder.tabPicture()).toBe(tab.tracks[0])
     recorder.dispose()
   })

@@ -1,10 +1,13 @@
 package clientcli
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -116,6 +119,65 @@ func TestTheOwnerAsksAQuestionFromTheTerminal(t *testing.T) {
 		_, err := w.cmd(t, append([]string{"meetings", "say", m.ID}, flags...)...)
 		require.Error(t, err, "%v", flags)
 	}
+}
+
+// heldModel answers once it is let go.
+type heldModel struct {
+	sayingModel
+
+	letGo chan struct{}
+}
+
+func (m heldModel) CompleteStream(ctx context.Context, key string, body []byte, onText func(string)) (string, error) {
+	<-m.letGo
+
+	return m.sayingModel.CompleteStream(ctx, key, body, onText)
+}
+
+// Scenario: a recap asked in another page is being written when the owner asks a question from the terminal. The
+// question is not asked, and the command says so and fails at once: the recap is not printed as its answer.
+func TestAQuestionBesideAnotherAnswerIsNotTakenForAsked(t *testing.T) {
+	t.Parallel()
+
+	var srv *clientapi.Server
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { srv = s })
+	model := heldModel{sayingModel: sayingModel{text: "This is the recap."}, letGo: make(chan struct{})}
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: sayingUsage{}, Models: model,
+	})
+	require.NoError(t, err)
+	srv.WithMeetings(work)
+
+	m, err := work.StartLive(t.Context(), meetings.LiveStart{Kind: meetingstore.Online})
+	require.NoError(t, err)
+
+	_, secret, err := w.svc.AddToken(t.Context(), "web", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	_, started, err := work.Ask(t.Context(), m.ID, meetings.Ask{Action: meetingstore.Recap})
+	require.NoError(t, err)
+	require.True(t, started)
+
+	for _, flags := range [][]string{{"--question", "Who owns the launch?"}, {"--action", "assist"}, {"--json"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+
+		var out bytes.Buffer
+
+		err = Command(ctx, w.home, append([]string{"meetings", "say", m.ID}, flags...), strings.NewReader(""), &out)
+
+		cancel()
+		require.ErrorContains(t, err, "nothing was asked", "%v", flags)
+		assert.Empty(t, out.String())
+	}
+
+	close(model.letGo)
+	require.Eventually(t, func() bool {
+		all, err := work.Answers(t.Context(), m.ID)
+
+		return err == nil && len(all) == 1 && all[0].State == meetingstore.AnswerDone
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 // Scenario: the owner asks what to say from the terminal. A whole suggestion is printed and the command succeeds; one

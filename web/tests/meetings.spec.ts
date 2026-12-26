@@ -1160,6 +1160,7 @@ const sharedTab = `navigator.mediaDevices.getDisplayMedia = async () => {
   sheet.width = 1920
   sheet.height = 1080
   const video = sheet.captureStream(5).getVideoTracks()
+  video[0].getSettings = () => ({ displaySurface: window.__surface ?? "browser" })
   const draw = () => {
     const c = sheet.getContext("2d")
     c.fillStyle = "#fff"
@@ -1489,9 +1490,10 @@ test.describe("recording a meeting live", () => {
     await expect(button).toBeDisabled()
   })
 
-  // startOnline records a meeting online with the shared tab and opens the suggestions.
-  async function startOnline(page: Page) {
+  // startOnline records a meeting online with what is shared, a tab unless said, and opens the suggestions.
+  async function startOnline(page: Page, surface = "browser") {
     await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript({ content: `window.__surface = "${surface}"` })
     await page.addInitScript({ content: sharedTab })
     const server = await fakeServer(page, { heardBy: { mic: "soniox", tab: "soniox" } })
     await page.goto("/meetings")
@@ -1677,6 +1679,31 @@ test.describe("recording a meeting live", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
     expect(await tabTracks(page)).toEqual(["audio ended", "video ended"])
+  })
+
+  // Scenario: the owner shares the whole screen with its sound, for a call in an app (#3005). It is recorded, and no
+  // picture of what else is on the screen is sent, with Assist or a typed question.
+  test("the owner shares the whole screen", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone cannot share its screen")
+    const { copilot } = await startOnline(page, "monitor")
+    const entry = page.getByTestId("suggestion")
+    const field = page.getByRole("textbox", { name: "Ask a question" })
+    await expect(field).toHaveAttribute("placeholder", "Ask about the conversation")
+    expect(await tabTracks(page)).toEqual(["audio live", "video ended"])
+
+    await page.getByRole("button", { name: "Assist", exact: true }).click()
+    await expect(entry).toHaveCount(1)
+    Object.assign(copilot.answers[0]!, { state: "done", text: "“Yes.”" })
+    await expect(entry.getByRole("button", { name: "Copy" })).toBeVisible()
+    await field.fill("Who starts?")
+    await field.press("Enter")
+    await expect(entry).toHaveCount(2)
+
+    expect(copilot.asked).toEqual([
+      { action: "assist" },
+      { action: "question", question: "Who starts?" },
+    ])
+    await expect(page.getByText("Sent with a picture")).toHaveCount(0)
   })
 
   // Scenario: the page is loaded again after a picture was sent: the thread says there was one, without the preview.

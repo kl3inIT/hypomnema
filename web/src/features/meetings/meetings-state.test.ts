@@ -10,6 +10,7 @@ import {
   listOf,
   ownWords,
   prepNoteSchema,
+  cutQuestion,
   cutUserName,
   putAnswer,
   sameName,
@@ -142,6 +143,13 @@ describe("putAnswer", () => {
       [2, ""],
     ])
   })
+})
+
+// A question's 10,000 characters are counted as the server counts them, and the spaces it takes off are not.
+it("cutQuestion keeps what the server takes", () => {
+  const most = `${"a".repeat(9_999)}𠮷`
+  expect(cutQuestion(most)).toBe(most)
+  expect(cutQuestion(`  ${most}b`)).toBe(`  ${most}`)
 })
 
 // A name pasted with spaces before it keeps its 50 characters: the server takes the spaces off, then counts.
