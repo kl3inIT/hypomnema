@@ -305,3 +305,40 @@ func TestCompleteStreamTellsNothingAfterACancel(t *testing.T) {
 	assert.Equal(t, told{"hel"}, pieces)
 	assert.Equal(t, modelgateway.OutcomeClientGone, g.lastUsage(t).Outcome)
 }
+
+// Scenario (issue #3006; review of PR #3007): a stream that ends before its first event has given the caller nothing,
+// so the next target is asked, however it ended.
+func TestCompleteStreamTriesTheNextTargetWhenAStreamEndsBeforeItsFirstEvent(t *testing.T) {
+	t.Parallel()
+
+	for name, cut := range map[string]http.HandlerFunc{
+		"closed":                 stream(),
+		"closed after a comment": stream(": keep-alive\n\n"),
+		"dropped": func(w http.ResponseWriter, r *http.Request) {
+			stream(": keep-alive\n\n")(w, r)
+			panic(http.ErrAbortHandler)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			empty, first := provider(t, cut)
+			spare, second := provider(t, stream(textChunk("other"), finishChunk, doneChunk))
+			g := newChatGateway(t, modelgateway.Config{}, empty, spare)
+
+			var pieces told
+
+			text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("gpt"), pieces.add)
+			require.NoError(t, err)
+			assert.Equal(t, "other", text)
+			assert.Equal(t, told{"other"}, pieces)
+			assert.Equal(t, 1, first.calls())
+			assert.Equal(t, 1, second.calls())
+
+			u := g.lastUsage(t)
+			assert.Equal(t, modelgateway.OutcomeOK, u.Outcome)
+			assert.Equal(t, 2, u.Attempts)
+			assert.Contains(t, u.MovedOnReason, "closed before its first event")
+		})
+	}
+}
