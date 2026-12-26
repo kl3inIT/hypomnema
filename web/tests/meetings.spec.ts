@@ -654,9 +654,10 @@ async function fakeServer(
         calls.push(
           `${call} ${body.notes_model ?? (body.answer_model === undefined ? `name ${body.user_name}` : `answers ${body.answer_model}`)}`,
         )
+        const kept = settings()
         await copilot.held
 
-        return json(settings())
+        return json(kept)
       }
       case "GET /meeting-words":
         return json(words())
@@ -1116,6 +1117,31 @@ test("the owner picks the model that writes suggestions", async ({ page, isMobil
   await page.reload()
   await expect(model).toContainText("gpt-gone")
   await expect(section).toContainText("not offered")
+  await section.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "meetings-settings-answer-not-offered")
+})
+
+// Scenario: the owner picks the suggestions' model, then the notes', and the first save is answered last, with the notes
+// model as it was: each picker shows what was picked.
+test("a late save of one model leaves the other's as picked", async ({ page }) => {
+  const { calls, copilot } = await fakeServer(page)
+  await page.goto("/meetings/settings")
+  const answers = page.getByTestId("answer-model").getByRole("combobox")
+  const notes = page.getByTestId("notes-model").getByRole("combobox")
+
+  const release = copilot.hold()
+  await answers.click()
+  await page.getByRole("option", { name: /GPT-5.1/ }).click()
+  await expect.poll(() => calls).toContain("PUT /meeting-settings answers gpt-5.1")
+  copilot.held = Promise.resolve()
+  await notes.click()
+  await page.getByRole("option", { name: /Claude Sonnet 4.6/ }).click()
+  await expect(notes).toContainText("Claude Sonnet 4.6")
+
+  release()
+  await expect(answers).toContainText("GPT-5.1")
+  await expect(notes).toContainText("Claude Sonnet 4.6")
 })
 
 // Scenario: the owner writes what the others call them, for "What should I say?" (issue #3006). It is empty until then,
@@ -2103,6 +2129,36 @@ ImageCapture.prototype.grabFrame = async function () {
     await bar.getByRole("button", { name: "Stop" }).click()
     await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+  })
+
+  // Scenario: the picked model has no account left, or is no longer served (issue #3006): the thread names it and the
+  // setting, in the server's words, and the recording goes on.
+  test("a suggestion's model cannot be asked", async ({ page, isMobile }) => {
+    const { copilot, button } = await startWithNote(page, isMobile, "")
+    const entry = page.getByTestId("suggestion")
+    const setting = "under Suggestions model in Meetings → Settings, then try again."
+
+    for (const [i, [name, failure]] of [
+      [
+        "suggestions-model-no-account",
+        `No account that can be used is left for claude-subscription/claude-opus-5-5. Connect or enable one on Settings → Gateway, or pick another ${setting}`,
+      ],
+      [
+        "suggestions-model-not-served",
+        `The gateway serves no chat model named codex/gpt-gone. Pick another ${setting}`,
+      ],
+    ].entries()) {
+      await button.click()
+      await expect(entry).toHaveCount(i + 1)
+      Object.assign(copilot.answers[i]!, { state: "failed", failure })
+      await expect(entry.nth(i)).toContainText(failure)
+      await expect(button).toBeEnabled()
+      await entry.nth(i).scrollIntoViewIfNeeded()
+      expect(await fits(page)).toBe(true)
+      await shot(page, name)
+    }
+
+    await expect(page.getByRole("region", { name: "Recording" })).toBeVisible()
   })
 
   // Scenario: no speech-to-text provider can hear the meeting live (issue #1732: Soniox and ElevenLabs are both
