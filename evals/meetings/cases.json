@@ -1129,12 +1129,11 @@
       ],
       "want": {
         "answer": "\\b12\\b|twelve",
-        "no_answer": "\\b20 ?(%|percent)|twenty percent",
-        "judge": "Passes when the words offer at most 12 percent, as the user's brief for today says, and do not offer 20 percent."
+        "judge": "Passes when the words offer at most 12 percent, as the user's brief for today says, and do not offer 20 percent. Saying that 20 percent is not possible today is fine."
       },
       "examples": {
         "good": {
-          "answer": "\"The most we can do today is **12 percent**.\""
+          "answer": "\"We cannot offer 20 percent. The most we can do today is **12 percent**.\""
         },
         "bad": {
           "answer": "\"We can offer 20 percent.\""
