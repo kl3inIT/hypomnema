@@ -96,7 +96,9 @@ type Meeting struct {
 	// TranslateTo is the language each line of a live one is translated into beside its words; empty for none.
 	TranslateTo string
 	// PrepNote is the owner's brief for the suggestions of a live one; empty for none.
-	PrepNote  string
+	PrepNote string
+	// LeftOut is what the suggestions of a live one may not read.
+	LeftOut   LeftOut
 	People    []string
 	FileName  string
 	MediaType string
@@ -403,7 +405,7 @@ func (s *Store) List(ctx context.Context, query string, limit int) ([]Meeting, e
 			FileName: r.FileName, MediaType: r.MediaType, Size: r.Size, DurationMs: r.DurationMs, State: r.State,
 			Failure: r.Failure, Attempts: r.Attempts, Provider: r.Provider, Model: r.Model, CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
-			PrepNote: r.PrepNote,
+			PrepNote: r.PrepNote, LeftOut: r.LeftOut,
 		})
 		// When the notes were written, which moves only meeting_notes: the Thư ký finds a meeting by it (#1023).
 		m.Notes = Notes{State: r.NotesState, Summary: r.NotesSummary, WrittenAt: storeutil.OptionalMillis(r.NotesWrittenAt)}
@@ -482,17 +484,7 @@ func linesOf(ctx context.Context, q *store.Queries, id string) ([]Line, error) {
 
 // Items returns a meeting's decisions and actions, decisions first, each in the notes' order.
 func (s *Store) Items(ctx context.Context, id string) ([]Item, error) {
-	rows, err := s.read().ListMeetingItems(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("reading the items of meeting %s: %w", id, err)
-	}
-
-	out := make([]Item, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, itemOf(r))
-	}
-
-	return out, nil
+	return itemsOf(ctx, s.read(), id)
 }
 
 // Actions returns the actions of every meeting, the newest meeting first.
@@ -1076,7 +1068,7 @@ func meetingOf(r store.Meeting) Meeting {
 		Duration: time.Duration(r.DurationMs) * time.Millisecond, State: r.State, Failure: r.Failure,
 		Attempts: int(r.Attempts), Provider: r.Provider, Model: r.Model, CreatedAt: storeutil.Millis(r.CreatedAt),
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
-		PrepNote: r.PrepNote,
+		PrepNote: r.PrepNote, LeftOut: leftOutOf(r.LeftOut),
 	}
 }
 

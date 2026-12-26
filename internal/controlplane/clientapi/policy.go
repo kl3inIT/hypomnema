@@ -482,6 +482,8 @@ var policies = map[string]policy{
 	"EndLiveMeeting":   {scope: scopeOwner, long: true},
 	// The suggestions of a meeting being recorded (issue #3006): the owner's own, as his chats are.
 	"SetMeetingPrepNote":   {scope: scopeOwner},
+	"SetMeetingLeftOut":    {scope: scopeOwner},
+	"ListMeetingSources":   {scope: scopeOwner},
 	"ListMeetingAnswers":   {scope: scopeOwner},
 	"AskMeeting":           {scope: scopeOwner},
 	"StreamMeetingAnswers": {scope: scopeOwner, long: true},

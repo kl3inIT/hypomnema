@@ -46,6 +46,33 @@ func (q *Queries) ClaimNotes(ctx context.Context, arg ClaimNotesParams) (int64, 
 	return result.RowsAffected()
 }
 
+const countMeetingPassages = `-- name: CountMeetingPassages :one
+SELECT count(*) FROM answer_passages WHERE meeting_id = ?1
+`
+
+func (q *Queries) CountMeetingPassages(ctx context.Context, meetingID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMeetingPassages, meetingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countNotePassages = `-- name: CountNotePassages :one
+SELECT count(*) FROM answer_passages WHERE note_bot = ?1 AND note_path = ?2
+`
+
+type CountNotePassagesParams struct {
+	Bot  sql.NullString
+	Path sql.NullString
+}
+
+func (q *Queries) CountNotePassages(ctx context.Context, arg CountNotePassagesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNotePassages, arg.Bot, arg.Path)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteMeeting = `-- name: DeleteMeeting :execrows
 DELETE FROM meetings WHERE id = ?1
 `
@@ -108,6 +135,29 @@ WHERE meeting_speakers.meeting_id = ?1
 // Voices left with no line and owning no action, after a line or a voice was given to another.
 func (q *Queries) DeleteSilentSpeakers(ctx context.Context, meetingID string) error {
 	_, err := q.db.ExecContext(ctx, deleteSilentSpeakers, meetingID)
+	return err
+}
+
+const deleteStaleMeetingPassages = `-- name: DeleteStaleMeetingPassages :exec
+DELETE FROM answer_passages WHERE meeting_id = ?1 AND stale = 1
+`
+
+func (q *Queries) DeleteStaleMeetingPassages(ctx context.Context, meetingID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleMeetingPassages, meetingID)
+	return err
+}
+
+const deleteStaleNotePassages = `-- name: DeleteStaleNotePassages :exec
+DELETE FROM answer_passages WHERE note_bot = ?1 AND note_path = ?2 AND stale = 1
+`
+
+type DeleteStaleNotePassagesParams struct {
+	Bot  sql.NullString
+	Path sql.NullString
+}
+
+func (q *Queries) DeleteStaleNotePassages(ctx context.Context, arg DeleteStaleNotePassagesParams) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleNotePassages, arg.Bot, arg.Path)
 	return err
 }
 
@@ -184,7 +234,7 @@ func (q *Queries) FailMeeting(ctx context.Context, arg FailMeetingParams) error 
 }
 
 const getMeeting = `-- name: GetMeeting :one
-SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind, translate_to, prep_note FROM meetings WHERE id = ?1
+SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind, translate_to, prep_note, left_out FROM meetings WHERE id = ?1
 `
 
 func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
@@ -212,6 +262,7 @@ func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
 		&i.Kind,
 		&i.TranslateTo,
 		&i.PrepNote,
+		&i.LeftOut,
 	)
 	return i, err
 }
@@ -321,11 +372,32 @@ func (q *Queries) HeardLiveMeeting(ctx context.Context, arg HeardLiveMeetingPara
 	return err
 }
 
+const insertAnswerPassage = `-- name: InsertAnswerPassage :exec
+INSERT INTO answer_passages (meeting_id, note_bot, note_path, text) VALUES (?1, ?2, ?3, ?4)
+`
+
+type InsertAnswerPassageParams struct {
+	MeetingID sql.NullString
+	NoteBot   sql.NullString
+	NotePath  sql.NullString
+	Text      string
+}
+
+func (q *Queries) InsertAnswerPassage(ctx context.Context, arg InsertAnswerPassageParams) error {
+	_, err := q.db.ExecContext(ctx, insertAnswerPassage,
+		arg.MeetingID,
+		arg.NoteBot,
+		arg.NotePath,
+		arg.Text,
+	)
+	return err
+}
+
 const insertLiveMeeting = `-- name: InsertLiveMeeting :execrows
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      translate_to, prep_note, created_at, updated_at)
+                      translate_to, prep_note, left_out, created_at, updated_at)
 SELECT ?1, ?2, ?3, ?4, ?5, 'recording.wav', 'audio/wav', 0, 'recording', 'live', ?6,
-       ?7, ?8, ?9, ?9
+       ?7, ?8, ?9, ?10, ?10
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording')
 `
 
@@ -338,6 +410,7 @@ type InsertLiveMeetingParams struct {
 	Kind        string
 	TranslateTo string
 	PrepNote    string
+	LeftOut     string
 	Now         int64
 }
 
@@ -352,6 +425,7 @@ func (q *Queries) InsertLiveMeeting(ctx context.Context, arg InsertLiveMeetingPa
 		arg.Kind,
 		arg.TranslateTo,
 		arg.PrepNote,
+		arg.LeftOut,
 		arg.Now,
 	)
 	if err != nil {
@@ -576,6 +650,73 @@ func (q *Queries) LastMeetingLine(ctx context.Context, arg LastMeetingLineParams
 	var i LastMeetingLineRow
 	err := row.Scan(&i.N, &i.TrackEndMs)
 	return i, err
+}
+
+const listAnswerMeetings = `-- name: ListAnswerMeetings :many
+SELECT id, title, created_at FROM meetings WHERE state = 'transcribed' ORDER BY created_at DESC, id DESC
+`
+
+type ListAnswerMeetingsRow struct {
+	ID        string
+	Title     string
+	CreatedAt int64
+}
+
+// The past meetings an answer may read, the newest first: each that has ended and was heard.
+func (q *Queries) ListAnswerMeetings(ctx context.Context) ([]ListAnswerMeetingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAnswerMeetings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAnswerMeetingsRow{}
+	for rows.Next() {
+		var i ListAnswerMeetingsRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAnswerNotes = `-- name: ListAnswerNotes :many
+SELECT path, updated_at FROM memory_notes WHERE kind = 'bot' AND name = ?1 ORDER BY path
+`
+
+type ListAnswerNotesRow struct {
+	Path      string
+	UpdatedAt int64
+}
+
+// The notes an answer may read (issue #3006), read here with the meetings; the memory_notes table is the memories' own.
+func (q *Queries) ListAnswerNotes(ctx context.Context, bot string) ([]ListAnswerNotesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAnswerNotes, bot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAnswerNotesRow{}
+	for rows.Next() {
+		var i ListAnswerNotesRow
+		if err := rows.Scan(&i.Path, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMeetingActions = `-- name: ListMeetingActions :many
@@ -837,7 +978,7 @@ func (q *Queries) ListMeetingWords(ctx context.Context) ([]string, error) {
 }
 
 const listMeetings = `-- name: ListMeetings :many
-SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, m.translate_to, m.prep_note, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
+SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, m.translate_to, m.prep_note, m.left_out, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action') AS actions,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action' AND i.done = 0)
            AS open_actions
@@ -877,6 +1018,7 @@ type ListMeetingsRow struct {
 	Kind           string
 	TranslateTo    string
 	PrepNote       string
+	LeftOut        string
 	NotesState     string
 	NotesSummary   string
 	NotesWrittenAt sql.NullInt64
@@ -916,6 +1058,7 @@ func (q *Queries) ListMeetings(ctx context.Context, arg ListMeetingsParams) ([]L
 			&i.Kind,
 			&i.TranslateTo,
 			&i.PrepNote,
+			&i.LeftOut,
 			&i.NotesState,
 			&i.NotesSummary,
 			&i.NotesWrittenAt,
@@ -925,6 +1068,75 @@ func (q *Queries) ListMeetings(ctx context.Context, arg ListMeetingsParams) ([]L
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMeetingsToIndex = `-- name: ListMeetingsToIndex :many
+SELECT m.id FROM meetings m
+WHERE m.state = 'transcribed'
+  AND m.id NOT IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM answer_passages p WHERE p.meeting_id = m.id AND p.stale = 0)
+ORDER BY m.created_at DESC, m.id DESC
+`
+
+// The past meetings whose passages are to be written, but those left out (a JSON array of ids), the newest first.
+func (q *Queries) ListMeetingsToIndex(ctx context.Context, leftOut string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMeetingsToIndex, leftOut)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotesToIndex = `-- name: ListNotesToIndex :many
+SELECT n.path FROM memory_notes n
+WHERE n.kind = 'bot' AND n.name = ?1
+  AND n.path NOT IN (SELECT value FROM json_each(CAST(?2 AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM answer_passages p WHERE p.note_bot = n.name AND p.note_path = n.path AND p.stale = 0)
+ORDER BY n.path
+`
+
+type ListNotesToIndexParams struct {
+	Bot     string
+	LeftOut string
+}
+
+// The notes whose passages are to be written, but those left out (a JSON array of paths).
+func (q *Queries) ListNotesToIndex(ctx context.Context, arg ListNotesToIndexParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listNotesToIndex, arg.Bot, arg.LeftOut)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1275,12 +1487,94 @@ func (q *Queries) SaveNotes(ctx context.Context, arg SaveNotesParams) error {
 	return err
 }
 
-const setMeetingAnswerPictured = `-- name: SetMeetingAnswerPictured :exec
-UPDATE meeting_answers SET picture = 1 WHERE id = ?1 AND state = 'writing'
+const searchAnswerPassages = `-- name: SearchAnswerPassages :many
+SELECT p.meeting_id, p.note_path, m.title, m.created_at,
+       CAST(highlight(answer_passages_fts, 0, CAST(?1 AS TEXT), CAST(?2 AS TEXT)) AS TEXT) AS marked
+FROM answer_passages_fts
+JOIN answer_passages p ON p.id = answer_passages_fts.rowid
+LEFT JOIN meetings m ON m.id = p.meeting_id
+WHERE answer_passages_fts = CAST(?3 AS TEXT)
+  AND p.stale = 0
+  AND ((p.note_bot = ?4 AND CAST(?5 AS INTEGER) = 0
+        AND p.note_path NOT IN (SELECT value FROM json_each(CAST(?6 AS TEXT))))
+    OR (m.state = 'transcribed' AND CAST(?7 AS INTEGER) = 0
+        AND m.id NOT IN (SELECT value FROM json_each(CAST(?8 AS TEXT)))))
+ORDER BY bm25(answer_passages_fts), p.id
+LIMIT ?9
 `
 
-func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, id)
+type SearchAnswerPassagesParams struct {
+	Open        string
+	Close       string
+	Match       string
+	Bot         sql.NullString
+	AllNotes    int64
+	Notes       string
+	AllMeetings int64
+	Meetings    string
+	Lim         int64
+}
+
+type SearchAnswerPassagesRow struct {
+	MeetingID sql.NullString
+	NotePath  sql.NullString
+	Title     sql.NullString
+	CreatedAt sql.NullInt64
+	Marked    string
+}
+
+// The passages the FTS5 query @match finds, the best first by BM25, with its words marked: of the Bot's notes unless
+// @all_notes leaves them out, and of past meetings unless @all_meetings does, but those left out alone (JSON arrays).
+func (q *Queries) SearchAnswerPassages(ctx context.Context, arg SearchAnswerPassagesParams) ([]SearchAnswerPassagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchAnswerPassages,
+		arg.Open,
+		arg.Close,
+		arg.Match,
+		arg.Bot,
+		arg.AllNotes,
+		arg.Notes,
+		arg.AllMeetings,
+		arg.Meetings,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchAnswerPassagesRow{}
+	for rows.Next() {
+		var i SearchAnswerPassagesRow
+		if err := rows.Scan(
+			&i.MeetingID,
+			&i.NotePath,
+			&i.Title,
+			&i.CreatedAt,
+			&i.Marked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setMeetingAnswerPictured = `-- name: SetMeetingAnswerPictured :exec
+UPDATE meeting_answers SET picture = ?1 WHERE id = ?2 AND state = 'writing'
+`
+
+type SetMeetingAnswerPicturedParams struct {
+	Picture int64
+	ID      string
+}
+
+func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, arg SetMeetingAnswerPicturedParams) error {
+	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, arg.Picture, arg.ID)
 	return err
 }
 
@@ -1295,6 +1589,24 @@ type SetMeetingItemDoneParams struct {
 
 func (q *Queries) SetMeetingItemDone(ctx context.Context, arg SetMeetingItemDoneParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setMeetingItemDone, arg.Done, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setMeetingLeftOut = `-- name: SetMeetingLeftOut :execrows
+UPDATE meetings SET left_out = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetMeetingLeftOutParams struct {
+	LeftOut string
+	Now     int64
+	ID      string
+}
+
+func (q *Queries) SetMeetingLeftOut(ctx context.Context, arg SetMeetingLeftOutParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setMeetingLeftOut, arg.LeftOut, arg.Now, arg.ID)
 	if err != nil {
 		return 0, err
 	}

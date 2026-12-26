@@ -679,6 +679,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// notes model, in the background, both counted on the meetings' gateway key.
 	meetingWork, err := meetings.New(meetings.Config{
 		Dir: cfg.MeetingsDir, Store: svc.Meetings(), Speech: media.voice, Models: gatewayServer, Usage: gw.gateway,
+		Memories: svc.Memories(), NotesOf: orchestration.DefaultBotID, Zone: ownerZone,
 		Wake: svc.Subscribe, Logger: logger,
 	})
 	if err != nil {

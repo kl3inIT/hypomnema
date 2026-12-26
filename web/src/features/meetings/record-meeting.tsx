@@ -8,6 +8,7 @@ import { z } from "zod"
 import "@/api/client"
 import { listMeetingsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { startLiveMeeting } from "@/api/generated/sdk.gen"
+import type { MeetingLeftOut } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -47,13 +48,21 @@ import { Textarea } from "@/components/ui/textarea"
 import { TextField } from "@/components/text-field"
 import { everyCall } from "@/lib/query-keys"
 
+import { AnswerSources } from "./answer-sources"
 import { captureSupport, openMeetingSources, sourceError } from "./meeting-capture"
 import { startRecording } from "./meeting-session"
-import { languages, listOf, prepNoteSchema, translationLanguage } from "./meetings-state"
+import {
+  anyLeftOut,
+  languages,
+  listOf,
+  nothingLeftOut,
+  prepNoteSchema,
+  translationLanguage,
+} from "./meetings-state"
 
 // RecordMeeting is the "Record" button beside "Upload recording" and its dialog (issue #820), after MemoryOS's
 // new-meeting-dialog.tsx: how the meeting is held, online (the microphone and a shared tab) or in person (the
-// microphone only), its language, whether each line is translated and the note its suggestions follow (issue #3006), and behind "More details" the title and the people, as the upload asks them.
+// microphone only), its language, whether each line is translated, the note its suggestions follow and what they read (issue #3006), and behind "More details" the title and the people, as the upload asks them.
 // Starting asks for the tab first, while the click still counts as the person's (Nojoin's order), then the
 // microphone, then the meeting is made and its page opens with the recording bar. A tab's sound can only be shared
 // from Chromium on a desktop, so elsewhere the dialog offers In person only and says why.
@@ -63,6 +72,7 @@ const schema = z.object({
   language: z.string(),
   translate: z.boolean(),
   prepNote: prepNoteSchema,
+  leftOut: z.custom<MeetingLeftOut>(),
   title: z.string().max(200, "At most 200 characters."),
   people: z.string(),
 })
@@ -101,6 +111,7 @@ function Body({ onDone }: { onDone: () => void }) {
       language: "auto",
       translate: false,
       prepNote: "",
+      leftOut: nothingLeftOut,
       title: "",
       people: "",
     },
@@ -133,6 +144,7 @@ function Body({ onDone }: { onDone: () => void }) {
               ...(value.language !== "auto" ? { language: value.language } : {}),
               ...(value.translate ? { translate_to: translationLanguage } : {}),
               ...(value.prepNote.trim() ? { prep_note: value.prepNote.trim() } : {}),
+              ...(anyLeftOut(value.leftOut) ? { left_out: value.leftOut } : {}),
               ...(value.title.trim() ? { title: value.title.trim() } : {}),
               ...(people.length ? { people } : {}),
             },
@@ -269,6 +281,9 @@ function Body({ onDone }: { onDone: () => void }) {
                   <FieldError errors={field.state.meta.errors} />
                 </Field>
               )}
+            </form.Field>
+            <form.Field name="leftOut">
+              {(field) => <AnswerSources value={field.state.value} onChange={field.handleChange} />}
             </form.Field>
             <Collapsible>
               <div className="rounded-lg border p-1">

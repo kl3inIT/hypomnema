@@ -16,7 +16,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 )
 
 // sayingModel writes a suggestion's text, then ends it with err.
@@ -123,7 +125,7 @@ func TestTheOwnerAsksAQuestionFromTheTerminal(t *testing.T) {
 	}
 }
 
-// heldModel answers once it is let go.
+// heldModel answers once it is let go, unless its call ends first.
 type heldModel struct {
 	sayingModel
 
@@ -131,9 +133,35 @@ type heldModel struct {
 }
 
 func (m heldModel) CompleteStream(ctx context.Context, key string, body []byte, onText func(string)) (string, error) {
-	<-m.letGo
+	select {
+	case <-m.letGo:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 
 	return m.sayingModel.CompleteStream(ctx, key, body, onText)
+}
+
+// The model held in a test is let go with its call, so that a test which fails first leaves nothing waiting.
+func TestTheHeldModelEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan error, 1)
+
+	go func() {
+		_, err := heldModel{letGo: make(chan struct{})}.CompleteStream(ctx, "", nil, nil)
+		left <- err
+	}()
+
+	cancel()
+
+	select {
+	case err := <-left:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model is still held")
+	}
 }
 
 // Scenario: a recap asked in another page is being written when the owner asks a question from the terminal. The
@@ -230,4 +258,75 @@ func TestTheOwnerAsksWhatToSayFromTheTerminal(t *testing.T) {
 			assert.Equal(t, tc.printed, out)
 		})
 	}
+}
+
+// Scenario (issue #3006): the owner lists what a meeting's suggestions may read, leaves some out by flag and puts it
+// back in with none. A name that is not there is refused and changes nothing.
+func TestTheOwnerLeavesSourcesOutFromTheTerminal(t *testing.T) {
+	t.Parallel()
+
+	var srv *clientapi.Server
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { srv = s })
+	ctx := t.Context()
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: sayingUsage{}, Models: sayingModel{},
+		NotesOf: orchestration.DefaultBotID,
+	})
+	require.NoError(t, err)
+	srv.WithMeetings(work)
+
+	_, err = w.svc.Memories().WriteNote(ctx, memorystore.BotDir(orchestration.DefaultBotID), "/memories/falcon.md", "Hi.")
+	require.NoError(t, err)
+
+	past, err := work.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.Online, Title: "Kickoff"})
+	require.NoError(t, err)
+	_, err = w.svc.Meetings().EndLive(ctx, past.ID, meetingstore.Ended{})
+	require.NoError(t, err)
+	m, err := work.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.Online, Title: "Now"})
+	require.NoError(t, err)
+
+	_, secret, err := w.svc.AddToken(ctx, "web", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	out, err := w.cmd(t, "meetings", "sources")
+	require.NoError(t, err)
+	assert.Contains(t, out, "  falcon.md\n")
+	assert.Contains(t, out, past.ID)
+	assert.NotContains(t, out, m.ID, "not the meeting being held")
+
+	for _, c := range []struct {
+		flags []string
+		want  meetingstore.LeftOut
+		says  string
+	}{
+		{[]string{"--memory"}, meetingstore.LeftOut{Memory: true}, "what Hypomnema remembers about you"},
+		{[]string{"--all-notes", "--all-meetings"}, meetingstore.LeftOut{AllNotes: true, AllMeetings: true},
+			"every note, every past meeting"},
+		{[]string{"--notes", "falcon.md", "--meetings", past.ID},
+			meetingstore.LeftOut{Notes: []string{"falcon.md"}, Meetings: []string{past.ID}}, "falcon.md, " + past.ID},
+		{nil, meetingstore.LeftOut{}, "reads your memory, notes and past meetings"},
+	} {
+		out, err = w.cmd(t, append([]string{"meetings", "leave-out", m.ID}, c.flags...)...)
+		require.NoError(t, err, "%v", c.flags)
+		assert.Contains(t, out, c.says)
+
+		kept, err := w.svc.Meetings().Get(ctx, m.ID)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, kept.LeftOut)
+
+		shown, err := w.cmd(t, "meetings", "show", m.ID)
+		require.NoError(t, err)
+		assert.Equal(t, c.flags != nil, strings.Contains(shown, "do not read: "+c.says), shown)
+	}
+
+	for flag, name := range map[string]string{"--notes": "typo.md", "--meetings": "mtg_typo"} {
+		_, err = w.cmd(t, "meetings", "leave-out", m.ID, flag, name)
+		require.ErrorContains(t, err, name)
+	}
+
+	kept, err := w.svc.Meetings().Get(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, meetingstore.LeftOut{}, kept.LeftOut)
 }

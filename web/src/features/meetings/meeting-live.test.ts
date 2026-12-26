@@ -435,6 +435,50 @@ describe("the shared tab's picture", () => {
     })
   }
 
+  // The meeting is stopped while a stream's sound is still being set up: what is set up after that is let go at once,
+  // sound and picture, and so is a stream whose turn had not come.
+  for (const late of ["mic", "tab"] as const) {
+    it(`stops when the meeting stops while the ${late}'s sound is being set up`, async () => {
+      const mic = shared("audio")
+      const tab = shared("video", "audio")
+      let ready: (() => void) | undefined
+      const opened: string[] = []
+      const recorder = new MeetingRecorder({
+        meetingId: "mtg_1",
+        issueTicket: (track) => {
+          opened.push(track)
+
+          return Promise.resolve("ticket")
+        },
+        onLine: () => undefined,
+        onTranslation: () => undefined,
+        openSocket: () => Promise.reject(new MeetingStreamError("ended")),
+        capture: async (stream) => {
+          if (stream === (late === "mic" ? mic : tab).stream)
+            await new Promise<void>((resolve) => (ready = resolve))
+
+          return { stop: () => stream.getTracks().forEach((t) => t.stop()) }
+        },
+      })
+      const started = recorder.start([
+        { track: "mic", stream: mic.stream, offsetMs: 0 },
+        { track: "tab", stream: tab.stream, offsetMs: 0 },
+      ])
+      await vi.waitFor(() => expect(ready).toBeDefined())
+      await recorder.stop()
+      ready!()
+      await started
+
+      expect([...mic.tracks, ...tab.tracks].map((t) => t.readyState)).toEqual([
+        "ended",
+        "ended",
+        "ended",
+      ])
+      expect(recorder.getSnapshot().phase).toBe("stopped")
+      expect(opened).toEqual([])
+    })
+  }
+
   it("stops when the tab has no sound or the microphone does not open", async () => {
     const silent = shared("video")
     await expect(

@@ -34,6 +34,66 @@ func (s *Server) SetMeetingPrepNote(ctx context.Context, req openapi.SetMeetingP
 	return openapi.SetMeetingPrepNote200JSONResponse{PrepNote: kept}, nil
 }
 
+// ListMeetingSources lists what the owner can leave out of a meeting's suggestions.
+func (s *Server) ListMeetingSources(ctx context.Context, _ openapi.ListMeetingSourcesRequestObject,
+) (openapi.ListMeetingSourcesResponseObject, error) {
+	if s.meetings == nil {
+		return nil, errNoMeetings
+	}
+
+	notes, past, err := s.meetings.Sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := openapi.MeetingSources{
+		Notes:    make([]openapi.MeetingSourceNote, 0, len(notes)),
+		Meetings: make([]openapi.MeetingSourceMeeting, 0, len(past)),
+	}
+	for _, n := range notes {
+		out.Notes = append(out.Notes, openapi.MeetingSourceNote{Path: n.Note, UpdatedAt: n.At})
+	}
+
+	for _, m := range past {
+		out.Meetings = append(out.Meetings, openapi.MeetingSourceMeeting{Id: m.Meeting, Title: m.Title, CreatedAt: m.At})
+	}
+
+	return openapi.ListMeetingSources200JSONResponse(out), nil
+}
+
+// SetMeetingLeftOut keeps what the owner leaves out of a meeting's suggestions.
+func (s *Server) SetMeetingLeftOut(ctx context.Context, req openapi.SetMeetingLeftOutRequestObject,
+) (openapi.SetMeetingLeftOutResponseObject, error) {
+	if s.meetings == nil {
+		return nil, errNoMeetings
+	}
+
+	var was *meetingstore.LeftOut
+	if req.Body.Was != nil {
+		was = new(leftOutIn(*req.Body.Was))
+	}
+
+	kept, err := s.meetings.SetLeftOut(ctx, req.MeetingId, leftOutIn(req.Body.LeftOut), was)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.SetMeetingLeftOut200JSONResponse(leftOutOut(kept)), nil
+}
+
+func leftOutIn(l openapi.MeetingLeftOut) meetingstore.LeftOut {
+	return meetingstore.LeftOut{
+		Memory: l.Memory, AllNotes: l.AllNotes, AllMeetings: l.AllMeetings, Notes: l.Notes, Meetings: l.Meetings,
+	}
+}
+
+func leftOutOut(l meetingstore.LeftOut) openapi.MeetingLeftOut {
+	return openapi.MeetingLeftOut{
+		Memory: l.Memory, AllNotes: l.AllNotes, AllMeetings: l.AllMeetings,
+		Notes: append([]string{}, l.Notes...), Meetings: append([]string{}, l.Meetings...),
+	}
+}
+
 // AskMeeting presses a button of the thread or asks a question.
 func (s *Server) AskMeeting(ctx context.Context, req openapi.AskMeetingRequestObject,
 ) (openapi.AskMeetingResponseObject, error) {

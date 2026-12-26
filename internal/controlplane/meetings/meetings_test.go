@@ -40,7 +40,7 @@ type fakeSoniox struct {
 	jobs int
 }
 
-func (f *fakeSoniox) serve(t *testing.T) *httptest.Server {
+func (f *fakeSoniox) serve(t testing.TB) *httptest.Server {
 	t.Helper()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +182,7 @@ type world struct {
 	logger *slog.Logger
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t testing.TB) *world {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -229,11 +229,12 @@ func newWorld(t *testing.T) *world {
 }
 
 // service is a Service over the world's store and folder, as the control plane makes one each time it starts.
-func (w *world) service(t *testing.T) *meetings.Service {
+func (w *world) service(t testing.TB) *meetings.Service {
 	t.Helper()
 
 	svc, err := meetings.New(meetings.Config{
 		Dir: w.dir, Store: w.store, Speech: w.speech, Models: w.model, Usage: w.usage, Logger: w.logger,
+		Memories: w.orch.Memories(), NotesOf: orchestration.DefaultBotID,
 	})
 	require.NoError(t, err)
 

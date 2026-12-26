@@ -54,6 +54,13 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.System, c.PrepNote)
 			assert.Contains(t, s.System, c.UserName)
 
+			for _, d := range c.Documents {
+				assert.Contains(t, asked, d.Text)
+				assert.NotContains(t, s.System, d.Text)
+			}
+
+			assert.Contains(t, asked, c.Memory)
+
 			for _, l := range c.Said {
 				assert.Contains(t, asked, l.Who+": "+l.Text)
 				assert.NotContains(t, s.System, l.Text)

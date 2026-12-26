@@ -287,6 +287,40 @@ function silence() {
   return Buffer.concat([head, data])
 }
 
+type LeftOut = {
+  memory: boolean
+  all_notes: boolean
+  all_meetings: boolean
+  notes: string[]
+  meetings: string[]
+}
+
+const nothingOut: LeftOut = {
+  memory: false,
+  all_notes: false,
+  all_meetings: false,
+  notes: [],
+  meetings: [],
+}
+
+// madeUpSources is what the suggestions may read: a made-up person's notes and past meetings.
+const madeUpSources = {
+  notes: ["context/owner.md", "projects/falcon.md", "projects/website.md", "suppliers.md"].map(
+    (path) => ({ path, updated_at: "2026-12-01T09:00:00Z" }),
+  ),
+  meetings: [
+    [
+      "mtg_p1",
+      "Falcon launch planning with the design team and the agency",
+      "2026-12-18T09:00:00Z",
+    ],
+    ["mtg_p2", "Budget review", "2026-12-11T09:00:00Z"],
+    ["mtg_p3", "Interview: Robin Vale", "2026-12-04T09:00:00Z"],
+    ["mtg_p4", "Supplier call", "2026-11-27T09:00:00Z"],
+    ["mtg_p5", "Kickoff", "2026-11-20T09:00:00Z"],
+  ].map(([id, title, created_at]) => ({ id, title, created_at })),
+}
+
 // more.stopWith makes each track's socket end at its first audio with that error, as the server ends a track whose
 // provider cannot hear it.
 // heardBy is the provider that hears each track of a meeting recorded live, which translates it when that is Soniox
@@ -303,6 +337,11 @@ async function fakeServer(
   // tells the answers as they are, then ends, and the page opens it again.
   const copilot = {
     note: "",
+    // What the suggestions may not read, as kept; whether saving it fails; and whether the names are answered, fail or
+    // never come.
+    leftOut: undefined as LeftOut | undefined,
+    refuseLeftOut: false,
+    sources: "ok" as "ok" | "fail" | "slow",
     refuse: false,
     // What a save and the stream of the answers wait for, when a test holds them.
     held: Promise.resolve(),
@@ -314,6 +353,8 @@ async function fakeServer(
     },
     // The bodies of the requests asked, pictures and all.
     asked: [] as { action: string; question?: string; picture?: string }[],
+    // What was left out when each was asked: the server reads the choice as it is then.
+    askedWithout: [] as (LeftOut | undefined)[],
     // Whether the next request is answered the answer being written, as one asked in another page.
     crossed: false,
     answers: [] as {
@@ -344,6 +385,7 @@ async function fakeServer(
     return {
       meeting: m,
       ...(m.source === "live" && copilot.note ? { prep_note: copilot.note } : {}),
+      ...(m.source === "live" && copilot.leftOut ? { left_out: copilot.leftOut } : {}),
       lines: id === "mtg_weekly" ? lines : (live.get(id) ?? []),
       items: id === "mtg_weekly" ? w.items : [],
       suggestions:
@@ -400,8 +442,10 @@ async function fakeServer(
         people?: string[]
         translate_to?: string
         prep_note?: string
+        left_out?: LeftOut
       }
       copilot.note = body.prep_note ?? ""
+      copilot.leftOut = body.left_out
       const translated = body.translate_to ? ` to ${body.translate_to}` : ""
       calls.push(
         `${call} ${body.kind} ${body.language ?? "auto"} ${(body.people ?? []).join(",")}${translated}`,
@@ -425,6 +469,29 @@ async function fakeServer(
       return json(made, 201)
     }
 
+    if (call === "GET /meeting-sources") {
+      calls.push(call)
+      if (copilot.sources === "slow") return
+      if (copilot.sources === "fail")
+        return json({ code: "internal", message: "The database is busy." }, 500)
+
+      return json(madeUpSources)
+    }
+
+    if (path.endsWith("/left-out")) {
+      const { left_out: body, was } = request.postDataJSON() as { left_out: LeftOut; was: LeftOut }
+      calls.push(`${call} ${JSON.stringify(body)}`)
+      await copilot.held
+      if (copilot.refuseLeftOut)
+        return json({ code: "internal", message: "The database is busy." }, 500)
+      const kept = copilot.leftOut ?? nothingOut
+      if (JSON.stringify(was) !== JSON.stringify(kept))
+        return json({ code: "conflict", message: "What is left out was changed elsewhere." }, 409)
+      copilot.leftOut = body
+
+      return json(body)
+    }
+
     if (path.endsWith("/prep-note")) {
       copilot.note = (request.postDataJSON() as { prep_note: string }).prep_note
       calls.push(`${call} ${copilot.note}`)
@@ -437,6 +504,7 @@ async function fakeServer(
       const body = request.postDataJSON() as (typeof copilot.asked)[number]
       calls.push(`${call} ${body.action}`)
       copilot.asked.push(body)
+      copilot.askedWithout.push(copilot.leftOut)
       if (copilot.crossed) return json(copilot.answers.at(-1), 200)
       if (copilot.refuse) return json({ code: "internal", message: "The database is busy." }, 500)
       const answer = {
@@ -1445,6 +1513,178 @@ test.describe("recording a meeting live", () => {
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
   })
 
+  // Scenario: before the call the owner sees what the suggestions may read, all of it in, and leaves out the memory, a
+  // note and a meeting (issue #3006); Start recording stays in reach. Beside the prep note they see the same choice
+  // while it records and leave out every past meeting: the next press waits until that is kept.
+  test("the owner leaves out what the suggestions read", async ({ page, isMobile }) => {
+    await page.setViewportSize(
+      isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    )
+    const { calls, copilot } = await fakeServer(page)
+    await page.goto("/meetings")
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    const start = dialog.getByRole("button", { name: "Start recording" })
+    await dialog.getByRole("radio", { name: /In person/ }).check()
+    await expect(dialog).toContainText("All of it")
+    expect(calls).not.toContain("GET /meeting-sources")
+
+    await dialog.getByRole("button", { name: "What suggestions read" }).click()
+    const notes = dialog.getByRole("list", { name: "Notes" })
+    const past = dialog.getByRole("list", { name: "Past meetings" })
+    await expect(notes.getByRole("checkbox", { checked: true })).toHaveCount(4)
+    await expect(past.getByRole("checkbox", { checked: true })).toHaveCount(5)
+
+    await dialog.getByRole("switch", { name: "What Hypomnema remembers about you" }).click()
+    await notes.getByRole("checkbox", { name: "suppliers.md" }).click()
+    await past.getByRole("checkbox", { name: "Interview: Robin Vale" }).click()
+    await expect(dialog).toContainText("Some left out")
+    await expect(start).toBeInViewport({ ratio: 1 })
+    expect(await fits(page)).toBe(true)
+    await shot(page, "record-dialog-sources")
+
+    await start.click()
+    await expect(page.getByRole("region", { name: "Recording" })).toBeVisible()
+    const chosen = {
+      memory: true,
+      all_notes: false,
+      all_meetings: false,
+      notes: ["suppliers.md"],
+      meetings: ["mtg_p3"],
+    }
+    expect(copilot.leftOut).toEqual(chosen)
+
+    if (isMobile) await page.getByRole("tab", { name: "Suggestions" }).click()
+    await expect(page.getByText("Some left out")).toBeVisible()
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const meetings = page.getByRole("switch", { name: "Past meetings" })
+    await expect(
+      page.getByRole("switch", { name: "What Hypomnema remembers about you" }),
+    ).not.toBeChecked()
+    await expect(page.getByRole("checkbox", { name: "suppliers.md" })).not.toBeChecked()
+    await expect(page.getByRole("checkbox", { name: "Interview: Robin Vale" })).not.toBeChecked()
+    await meetings.scrollIntoViewIfNeeded()
+    expect(await fits(page)).toBe(true)
+    await shot(page, "suggestions-sources")
+
+    const release = copilot.hold()
+    await meetings.click()
+    await expect(meetings).not.toBeChecked()
+    await expect(page.getByRole("list", { name: "Past meetings" })).toHaveCount(0)
+    await page.getByRole("button", { name: "What should I say?" }).click()
+    await expect.poll(() => calls.filter((c) => c.includes("/left-out"))).toHaveLength(1)
+    expect(copilot.asked).toHaveLength(0)
+    release()
+    await expect.poll(() => copilot.asked).toHaveLength(1)
+    expect(copilot.leftOut).toEqual({ ...chosen, all_meetings: true })
+
+    Object.assign(copilot.answers[0]!, {
+      state: "done",
+      text: "“We set 40,000 euros aside for Falcon in the plan, so there is room for the agency.”",
+    })
+    await expect(page.getByTestId("suggestion")).toContainText("40,000 euros")
+    await expect(meetings).not.toBeChecked()
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    await page.getByTestId("suggestion").scrollIntoViewIfNeeded()
+    await shot(page, "suggestions-from-a-note")
+  })
+
+  // Scenario: the names of the notes and meetings do not come, or come too late: the owner starts the meeting all the
+  // same, and can still leave out a kind whole.
+  for (const sources of ["fail", "slow"] as const) {
+    test(`a meeting starts when its sources ${sources}`, async ({ page }) => {
+      const { copilot } = await fakeServer(page)
+      copilot.sources = sources
+      await page.goto("/meetings")
+      await page.getByRole("button", { name: "Record" }).first().click()
+      const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+      await dialog.getByRole("radio", { name: /In person/ }).check()
+      await dialog.getByRole("button", { name: "What suggestions read" }).click()
+      await dialog.getByRole("switch", { name: "Notes" }).click()
+      await dialog.getByRole("button", { name: "Start recording" }).click()
+      await expect(page.getByRole("region", { name: "Recording" })).toBeVisible()
+      expect(copilot.leftOut).toMatchObject({ all_notes: true, memory: false })
+    })
+  }
+
+  // Scenario: what the owner leaves out while it records is not kept: a press made meanwhile asks nothing, as it would
+  // read what they left out, and the switch goes back to what is kept.
+  test("a press asks nothing when what is left out was not kept", async ({ page, isMobile }) => {
+    const { copilot, button } = await startWithNote(page, isMobile, "")
+    copilot.refuseLeftOut = true
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const memory = page.getByRole("switch", { name: "What Hypomnema remembers about you" })
+    const release = copilot.hold()
+    await memory.click()
+    await expect(memory).not.toBeChecked()
+    await button.click()
+    release()
+    await expect(memory).toBeChecked()
+    await expect(page.getByText("The database is busy.").first()).toBeVisible()
+    expect(copilot.asked).toHaveLength(0)
+
+    await button.click()
+    await expect.poll(() => copilot.asked).toHaveLength(1)
+  })
+
+  // Scenario: the owner leaves something out and presses, then leaves more out while the first is still being saved: the
+  // press waits for that one too, and asks nothing when it is not kept.
+  for (const later of ["kept", "refused"] as const) {
+    test(`a press waits for what is left out after it, ${later}`, async ({ page, isMobile }) => {
+      const { calls, copilot, button } = await startWithNote(page, isMobile, "")
+      const saves = () => calls.filter((c) => c.includes("/left-out"))
+      await page.getByRole("button", { name: "What suggestions read" }).click()
+      const memory = page.getByRole("switch", { name: "What Hypomnema remembers about you" })
+
+      const releaseFirst = copilot.hold()
+      await page.getByRole("switch", { name: "Notes" }).click()
+      await expect.poll(saves).toHaveLength(1)
+      await button.click()
+      const releaseLater = copilot.hold()
+      await memory.click()
+      releaseFirst()
+      await expect.poll(saves).toHaveLength(2)
+      copilot.refuseLeftOut = later === "refused"
+      releaseLater()
+
+      if (later === "refused") {
+        await expect(memory).toBeChecked()
+        await expect(button).toBeEnabled()
+        expect(copilot.asked).toHaveLength(0)
+      } else {
+        await expect.poll(() => copilot.askedWithout).toHaveLength(1)
+        expect(copilot.askedWithout[0]).toEqual({ ...nothingOut, all_notes: true, memory: true })
+      }
+    })
+  }
+
+  // Scenario: two pages show the meeting. The other one leaves a note out while this one, which has not read that yet,
+  // leaves out the past meetings: the note stays out, this page says so and asks nothing, and shows what is kept, from
+  // which the owner chooses again.
+  test("two pages leave sources out at once", async ({ page, isMobile }) => {
+    const { calls, copilot, button } = await startWithNote(page, isMobile, "")
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const past = page.getByRole("switch", { name: "Past meetings" })
+    const other = { ...nothingOut, notes: ["suppliers.md"] }
+
+    const release = copilot.hold()
+    await past.click()
+    await expect.poll(() => calls.filter((c) => c.includes("/left-out"))).toHaveLength(1)
+    copilot.leftOut = other
+    await button.click()
+    release()
+    await expect(page.getByRole("checkbox", { name: "suppliers.md" })).not.toBeChecked()
+    await expect(past).toBeChecked()
+    await expect(page.getByText("changed elsewhere").first()).toBeVisible()
+    await expect(button).toBeEnabled()
+    expect(copilot.leftOut).toEqual(other)
+    expect(copilot.asked).toHaveLength(0)
+
+    await past.click()
+    await button.click()
+    await expect.poll(() => copilot.askedWithout).toEqual([{ ...other, all_meetings: true }])
+  })
+
   // Scenario: the owner turns the tablet, or resizes the window, with a prep note not saved yet: the page goes from a
   // tab to a panel and keeps it. They save it and go on typing meanwhile: what they typed since stays too.
   test("a prep note not saved yet is kept", async ({ page }) => {
@@ -1704,6 +1944,39 @@ test.describe("recording a meeting live", () => {
       { action: "question", question: "Who starts?" },
     ])
     await expect(page.getByText("Sent with a picture")).toHaveCount(0)
+  })
+
+  // Scenario: the owner leaves the memory out and presses Assist; the save fails, and the switch is back, before the
+  // tab's picture is taken: the press asks nothing, as they pressed with the memory out.
+  test("a press with a picture asks nothing when what is left out was not kept", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "a phone cannot share a tab")
+    await page.addInitScript({
+      content: `const grab = ImageCapture.prototype.grabFrame
+ImageCapture.prototype.grabFrame = async function () {
+  await new Promise((resolve) => (window.__takePicture = resolve))
+  return grab.call(this)
+}`,
+    })
+    const { copilot } = await startOnline(page)
+    copilot.refuseLeftOut = true
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const memory = page.getByRole("switch", { name: "What Hypomnema remembers about you" })
+    const assist = page.getByRole("button", { name: "Assist", exact: true })
+
+    const release = copilot.hold()
+    await memory.click()
+    await assist.click()
+    release()
+    await expect(memory).toBeChecked()
+    await page.evaluate("window.__takePicture()")
+    await expect(assist).toBeEnabled()
+    expect(copilot.asked).toHaveLength(0)
+
+    await page.getByRole("button", { name: "What should I say?" }).click()
+    await expect.poll(() => copilot.asked).toHaveLength(1)
   })
 
   // Scenario: the page is loaded again after a picture was sent: the thread says there was one, without the preview.

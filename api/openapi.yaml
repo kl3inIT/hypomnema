@@ -6596,6 +6596,35 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Meeting" }
         default: { $ref: "#/components/responses/Error" }
+  /meeting-sources:
+    get:
+      operationId: ListMeetingSources
+      summary: What the answers of a meeting being recorded may read besides the memory about the owner; only the owner
+      responses:
+        "200":
+          description: The main Bot's notes, by path, and the past meetings, the newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingSources" }
+        default: { $ref: "#/components/responses/Error" }
+  /meetings/{meeting_id}/left-out:
+    parameters:
+      - $ref: "#/components/parameters/MeetingID"
+    put:
+      operationId: SetMeetingLeftOut
+      summary: Say what a meeting's answers may not read, in place of what was said before; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeetingLeftOutChange" }
+      responses:
+        "200":
+          description: What is left out, as kept; the next answer follows it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingLeftOut" }
+        default: { $ref: "#/components/responses/Error" }
   /meetings/{meeting_id}/prep-note:
     parameters:
       - $ref: "#/components/parameters/MeetingID"
@@ -16697,6 +16726,7 @@ components:
           type: string
           description: The owner's brief, which the suggestions asked while it is recorded follow.
           maxLength: 10000
+        left_out: { $ref: "#/components/schemas/MeetingLeftOut" }
     MeetingTrackRequest:
       type: object
       required: [track]
@@ -16833,6 +16863,55 @@ components:
       additionalProperties: false
       properties:
         prep_note: { type: string, maxLength: 10000 }
+    MeetingLeftOut:
+      type: object
+      description: >-
+        What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting
+        made later is read unless its whole kind is out, and a name that is gone does nothing.
+      required: [memory, all_notes, all_meetings, notes, meetings]
+      additionalProperties: false
+      properties:
+        memory: { type: boolean, description: The memory about the owner. }
+        all_notes: { type: boolean, description: "Every note, also one written later." }
+        all_meetings: { type: boolean, description: "Every past meeting, also one that ends later." }
+        notes:
+          type: array
+          description: Notes left out alone, by path.
+          maxItems: 2000
+          items: { type: string, minLength: 1, maxLength: 200 }
+        meetings:
+          type: array
+          description: Past meetings left out alone, by id.
+          maxItems: 2000
+          items: { type: string, minLength: 1, maxLength: 200 }
+    MeetingLeftOutChange:
+      type: object
+      required: [left_out]
+      additionalProperties: false
+      properties:
+        left_out: { $ref: "#/components/schemas/MeetingLeftOut" }
+        was:
+          $ref: "#/components/schemas/MeetingLeftOut"
+          description: The choice read and changed; another kept meanwhile is a conflict. Absent, whatever is kept is replaced.
+    MeetingSources:
+      type: object
+      required: [notes, meetings]
+      properties:
+        notes: { type: array, items: { $ref: "#/components/schemas/MeetingSourceNote" } }
+        meetings: { type: array, items: { $ref: "#/components/schemas/MeetingSourceMeeting" } }
+    MeetingSourceNote:
+      type: object
+      required: [path, updated_at]
+      properties:
+        path: { type: string, description: "Its path in the Bot's memory, such as projects/site.md." }
+        updated_at: { type: string, format: date-time }
+    MeetingSourceMeeting:
+      type: object
+      required: [id, title, created_at]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        created_at: { type: string, format: date-time }
     MeetingAnswerAction:
       type: string
       description: >-
@@ -16886,6 +16965,7 @@ components:
         prep_note:
           type: string
           description: The owner's brief for a live meeting's suggestions; only the owner reads it.
+        left_out: { $ref: "#/components/schemas/MeetingLeftOut" }
         lines: { type: array, items: { $ref: "#/components/schemas/MeetingLine" } }
         items:
           type: array

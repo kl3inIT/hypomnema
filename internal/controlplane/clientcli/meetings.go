@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,6 +111,10 @@ func printMeeting(e *env, d *openapi.MeetingDetail, lines bool) {
 
 	if note := val(d.PrepNote); note != "" {
 		e.printf("\nPrep note:\n%s\n", note)
+	}
+
+	if out := leftOutText(val(d.LeftOut)); out != "" {
+		e.printf("\nIts suggestions do not read: %s\n", out)
 	}
 
 	if len(m.Speakers) > 0 {
@@ -613,6 +618,110 @@ func meetingsPrep(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+func meetingsSources(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	sources, err := meetingSources(ctx, e)
+	if err != nil {
+		return err
+	}
+
+	return e.print(fs, sources, func() {
+		e.printf("What Hypomnema remembers about you\n\nNotes:\n")
+
+		for _, n := range sources.Notes {
+			e.printf("  %s\n", n.Path)
+		}
+
+		e.printf("\nPast meetings:\n")
+
+		for _, m := range sources.Meetings {
+			e.printf("  %s  %s  %s\n", m.Id, m.CreatedAt.Local().Format("2006-01-02"), m.Title)
+		}
+	})
+}
+
+func meetingSources(ctx context.Context, e *env) (*openapi.MeetingSources, error) {
+	resp, err := e.api.ListMeetingSourcesWithResponse(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing the notes and past meetings: %w", err)
+	}
+
+	if resp.JSON200 == nil {
+		return nil, apiError("listing the notes and past meetings", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return resp.JSON200, nil
+}
+
+// meetingsLeaveOut keeps exactly what its flags name as left out. A note or a meeting that is not there is refused, so
+// that a name typed wrong is not taken for one left out.
+func meetingsLeaveOut(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id := fs.Arg(0)
+	left := openapi.MeetingLeftOut{
+		Memory: boolean(fs, "memory"), AllNotes: boolean(fs, "all-notes"), AllMeetings: boolean(fs, "all-meetings"),
+		Notes:    append([]string{}, val(commaList(str(fs, "notes")))...),
+		Meetings: append([]string{}, val(commaList(str(fs, "meetings")))...),
+	}
+
+	if len(left.Notes)+len(left.Meetings) > 0 {
+		sources, err := meetingSources(ctx, e)
+		if err != nil {
+			return err
+		}
+
+		for _, path := range left.Notes {
+			if !slices.ContainsFunc(sources.Notes, func(n openapi.MeetingSourceNote) bool { return n.Path == path }) {
+				return fmt.Errorf("there is no note %s; `hypomnema meetings sources` lists them", path)
+			}
+		}
+
+		for _, past := range left.Meetings {
+			if !slices.ContainsFunc(sources.Meetings, func(m openapi.MeetingSourceMeeting) bool { return m.Id == past }) {
+				return fmt.Errorf("there is no past meeting %s; `hypomnema meetings sources` lists them", past)
+			}
+		}
+	}
+
+	resp, err := e.api.SetMeetingLeftOutWithResponse(ctx, id, openapi.MeetingLeftOutChange{LeftOut: left})
+	if err != nil {
+		return fmt.Errorf("leaving sources out of %s: %w", id, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("leaving sources out of "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.print(fs, resp.JSON200, func() {
+		if out := leftOutText(*resp.JSON200); out != "" {
+			e.printf("The next suggestion of %s does not read: %s\n", id, out)
+		} else {
+			e.printf("The next suggestion of %s reads your memory, notes and past meetings.\n", id)
+		}
+	})
+}
+
+// leftOutText names what is left out; empty for nothing.
+func leftOutText(l openapi.MeetingLeftOut) string {
+	var out []string
+
+	if l.Memory {
+		out = append(out, "what Hypomnema remembers about you")
+	}
+
+	if l.AllNotes {
+		out = append(out, "every note")
+	} else {
+		out = append(out, l.Notes...)
+	}
+
+	if l.AllMeetings {
+		out = append(out, "every past meeting")
+	} else {
+		out = append(out, l.Meetings...)
+	}
+
+	return strings.Join(out, ", ")
+}
+
 func meetingsAnswers(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	list, err := answersOf(ctx, e, fs.Arg(0))
 	if err != nil {
@@ -877,6 +986,24 @@ func meetingsCommands() []command {
 			name: "meetings prep", args: "<meeting_id> <note>", min: 2, max: 2,
 			summary: "write the brief the suggestions of a meeting being recorded follow; \"\" for none (owner)",
 			flags:   jsonFlag, run: meetingsPrep,
+		},
+		{
+			name:    "meetings sources",
+			summary: "the notes and past meetings the suggestions of a meeting may read, for leave-out (owner)",
+			flags:   jsonFlag, run: meetingsSources,
+		},
+		{
+			name: "meetings leave-out", args: "<meeting_id>", min: 1, max: 1,
+			summary: "say what a meeting's suggestions may not read; no flag puts everything back in (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("memory", false, "leave out what Hypomnema remembers about you")
+				fs.Bool("all-notes", false, "leave out every note")
+				fs.Bool("all-meetings", false, "leave out every past meeting")
+				fs.String("notes", "", "leave out these notes, by path, separated by commas")
+				fs.String("meetings", "", "leave out these past meetings, by id, separated by commas")
+				jsonFlag(fs)
+			},
+			run: meetingsLeaveOut,
 		},
 		{
 			name: "meetings say", args: "<meeting_id>", min: 1, max: 1, long: true,

@@ -31,6 +31,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/speech"
 )
@@ -78,6 +79,12 @@ type Config struct {
 	Speech Speech
 	Models Models
 	Usage  Usage
+	// Memories has the memory about the owner, which the answers read; nil: none.
+	Memories *memorystore.Store
+	// NotesOf is the Bot whose notes the answers read, the main one, by id.
+	NotesOf string
+	// Zone is the owner's, where a past meeting has its day; nil: UTC.
+	Zone *time.Location
 	// Wake is signaled after a commit, so that an upload or a "write again" is taken up at once; nil: each minute.
 	Wake   func(ctx context.Context) <-chan struct{}
 	Logger *slog.Logger
@@ -103,6 +110,8 @@ type Service struct {
 	asking sync.Mutex
 	// answerTimeout bounds one, shorter in tests.
 	answerTimeout time.Duration
+	// sourcesTimeout bounds reading what it is sent besides the call, longer or shorter in tests.
+	sourcesTimeout time.Duration
 	// ending lets one live meeting end at a time.
 	ending sync.Mutex
 	// published, when set, is called as a track has taken its stream; tests hold it there.
@@ -119,13 +128,18 @@ func New(cfg Config) (*Service, error) {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 
+	if cfg.Zone == nil {
+		cfg.Zone = time.UTC
+	}
+
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("making the recordings' folder: %w", err)
 	}
 
 	return &Service{cfg: cfg, working: map[string]context.CancelFunc{}, tracks: map[string]*Track{},
 		closing: map[string]bool{}, lastWords: endWait, answering: map[string]*answering{},
-		watching: map[string][]chan struct{}{}, unfinished: map[string]unfinished{}, answerTimeout: answerTimeout}, nil
+		watching: map[string][]chan struct{}{}, unfinished: map[string]unfinished{}, answerTimeout: answerTimeout,
+		sourcesTimeout: sourcesTimeout}, nil
 }
 
 // Upload is a recording the owner sends, with what it was told about it.
@@ -347,6 +361,12 @@ func (s *Service) Run(ctx context.Context) {
 
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
+
+	// Beside the work, which does not wait for it.
+	var indexing sync.WaitGroup
+
+	indexing.Go(func() { s.indexSources(ctx) })
+	defer indexing.Wait()
 
 	for {
 		s.Work(ctx)

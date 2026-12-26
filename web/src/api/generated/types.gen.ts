@@ -7963,6 +7963,7 @@ export type NewLiveMeeting = {
    * The owner's brief, which the suggestions asked while it is recorded follow.
    */
   prep_note?: string;
+  left_out?: MeetingLeftOut;
 };
 
 export type MeetingTrackRequest = {
@@ -8140,6 +8141,56 @@ export type MeetingPrepNote = {
 };
 
 /**
+ * What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+ */
+export type MeetingLeftOut = {
+  /**
+   * The memory about the owner.
+   */
+  memory: boolean;
+  /**
+   * Every note, also one written later.
+   */
+  all_notes: boolean;
+  /**
+   * Every past meeting, also one that ends later.
+   */
+  all_meetings: boolean;
+  /**
+   * Notes left out alone, by path.
+   */
+  notes: Array<string>;
+  /**
+   * Past meetings left out alone, by id.
+   */
+  meetings: Array<string>;
+};
+
+export type MeetingLeftOutChange = {
+  left_out: MeetingLeftOut;
+  was?: MeetingLeftOut;
+};
+
+export type MeetingSources = {
+  notes: Array<MeetingSourceNote>;
+  meetings: Array<MeetingSourceMeeting>;
+};
+
+export type MeetingSourceNote = {
+  /**
+   * Its path in the Bot's memory, such as projects/site.md.
+   */
+  path: string;
+  updated_at: string;
+};
+
+export type MeetingSourceMeeting = {
+  id: string;
+  title: string;
+  created_at: string;
+};
+
+/**
  * What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next; follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer; question is what the owner typed.
  */
 export type MeetingAnswerAction = 'assist' | 'what_should_i_say' | 'follow_up' | 'recap' | 'tell_me_more' | 'question';
@@ -8198,6 +8249,7 @@ export type MeetingDetail = {
    * The owner's brief for a live meeting's suggestions; only the owner reads it.
    */
   prep_note?: string;
+  left_out?: MeetingLeftOut;
   lines: Array<MeetingLine>;
   /**
    * The decisions, then the actions, each in the notes' order.
@@ -19041,6 +19093,58 @@ export type EndLiveMeetingResponses = {
 };
 
 export type EndLiveMeetingResponse = EndLiveMeetingResponses[keyof EndLiveMeetingResponses];
+
+export type ListMeetingSourcesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/meeting-sources';
+};
+
+export type ListMeetingSourcesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListMeetingSourcesError = ListMeetingSourcesErrors[keyof ListMeetingSourcesErrors];
+
+export type ListMeetingSourcesResponses = {
+  /**
+   * The main Bot's notes, by path, and the past meetings, the newest first.
+   */
+  200: MeetingSources;
+};
+
+export type ListMeetingSourcesResponse = ListMeetingSourcesResponses[keyof ListMeetingSourcesResponses];
+
+export type SetMeetingLeftOutData = {
+  body: MeetingLeftOutChange;
+  path: {
+    meeting_id: string;
+  };
+  query?: never;
+  url: '/meetings/{meeting_id}/left-out';
+};
+
+export type SetMeetingLeftOutErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetMeetingLeftOutError = SetMeetingLeftOutErrors[keyof SetMeetingLeftOutErrors];
+
+export type SetMeetingLeftOutResponses = {
+  /**
+   * What is left out, as kept; the next answer follows it.
+   */
+  200: MeetingLeftOut;
+};
+
+export type SetMeetingLeftOutResponse = SetMeetingLeftOutResponses[keyof SetMeetingLeftOutResponses];
 
 export type SetMeetingPrepNoteData = {
   body: MeetingPrepNote;
