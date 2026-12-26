@@ -54,6 +54,22 @@ func databases(t *testing.T, o selfupdate.Options) []string {
 	return out
 }
 
+// databaseFiles counts the databases the backups hold, half-written backups included.
+func databaseFiles(t *testing.T, o selfupdate.Options) int {
+	t.Helper()
+
+	n := 0
+
+	for _, folder := range []string{"predeploy-*", ".predeploy-*.part"} {
+		found, err := filepath.Glob(filepath.Join(o.Home, "data", folder, "hypomnema.db"))
+		require.NoError(t, err)
+
+		n += len(found)
+	}
+
+	return n
+}
+
 // installing is an update of o that migrates the database to migrated and then finds /readyz answering status.
 func installing(t *testing.T, o selfupdate.Options, migrated string, status int) (selfupdate.Options, string) {
 	t.Helper()
@@ -116,7 +132,7 @@ func TestACopyThatFailsLeavesTheOldOneWhole(t *testing.T) {
 
 // killedDuringMigrate runs an update of o in a process that dies while it migrates, as a kill or a restart of the
 // server leaves it: no deferred step and no rollback run.
-func killedDuringMigrate(t *testing.T, o selfupdate.Options) {
+func killedDuringMigrate(t *testing.T, o selfupdate.Options, env ...string) {
 	t.Helper()
 
 	from := filepath.Join(o.State, "hypomnema-next")
@@ -125,6 +141,7 @@ func killedDuringMigrate(t *testing.T, o selfupdate.Options) {
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUpdateKilledHelper$") //nolint:gosec // itself
 	cmd.Env = append(os.Environ(), "HY_KILLED_HOME="+o.Home, "HY_KILLED_STATE="+o.State, "HY_KILLED_FROM="+from,
 		"HY_KILLED_USER="+o.User)
+	cmd.Env = append(cmd.Env, env...)
 
 	var exit *exec.ExitError
 	require.ErrorAs(t, cmd.Run(), &exit)
@@ -154,6 +171,10 @@ func TestUpdateKilledHelper(t *testing.T) {
 		}
 
 		return nil
+	}
+
+	if os.Getenv("HY_KILLED_NO_LINK") != "" {
+		o = selfupdate.WithLink(o, func(*os.Root, string, string) error { return syscall.EIO })
 	}
 
 	require.NoError(t, selfupdate.Install(t.Context(), o, os.Getenv("HY_KILLED_FROM")))
@@ -341,8 +362,9 @@ func TestARollbackThatMovesItsCopyKeepsTheEarlierOne(t *testing.T) {
 	assert.Equal(t, []string{goodDatabase}, databases(t, o))
 }
 
-// Scenario: the rollback puts the database back but cannot link a deleted track into the music folder again. The
-// copy that holds its only file is not removed, however many updates follow, and the first that can link it does.
+// Scenario: the rollback puts the database back but cannot link a deleted track into the music folder again, and
+// keeps failing to. The track's only file stays however many updates follow, while the copies of the database stay
+// one after an update that works and two after one that is killed; the first update that can link it does.
 func TestMusicARollbackCouldNotPutBackIsNotLost(t *testing.T) {
 	t.Parallel()
 
@@ -369,6 +391,7 @@ func TestMusicARollbackCouldNotPutBackIsNotLost(t *testing.T) {
 	}
 
 	require.ErrorContains(t, selfupdate.Install(t.Context(), o, from), "putting the videos' music back")
+	require.Equal(t, 1, databaseFiles(t, o))
 
 	held := func() int {
 		found, err := filepath.Glob(filepath.Join(o.Home, "data", "predeploy-*", "videos-music", "mus_a.mp3"))
@@ -377,19 +400,81 @@ func TestMusicARollbackCouldNotPutBackIsNotLost(t *testing.T) {
 		return len(found)
 	}
 
-	// The music folder is empty, so these copies' own backup needs no link.
-	for range 2 {
+	update := func() {
+		// The music folder is empty, so this update's own copy needs no link.
 		next, from := installing(t, o, "the new database", http.StatusNoContent)
 		require.NoError(t, selfupdate.Install(t.Context(), next, from))
-		require.Positive(t, held(), "the only file of the track is kept")
 	}
 
-	broken.Store(false)
+	for range 2 {
+		update()
+		require.Positive(t, held(), "the only file of the track is kept")
+		require.Equal(t, 1, databaseFiles(t, o))
+	}
 
-	next, from := installing(t, o, "the new database", http.StatusNoContent)
-	require.NoError(t, selfupdate.Install(t.Context(), next, from))
+	killedDuringMigrate(t, o, "HY_KILLED_NO_LINK=1")
+	require.Positive(t, held())
+	require.Equal(t, 2, databaseFiles(t, o))
+
+	update()
+	require.Positive(t, held())
+	require.Equal(t, 1, databaseFiles(t, o))
+
+	broken.Store(false)
+	update()
 
 	assert.Equal(t, "a track", read(t, live))
 	names, _ := backups(t, o)
 	assert.Len(t, names, 1, "%v", names)
+}
+
+// Scenario: the rollback has room for the database but not for its WAL, and moves the WAL into place. The copy that
+// gave it up no longer counts as one: the earlier copy stays.
+func TestACopyThatGaveUpItsWALIsNotTheOneKept(t *testing.T) {
+	t.Parallel()
+
+	o, from := installing(t, installed(t), halfDatabase, http.StatusServiceUnavailable)
+	write(t, filepath.Join(o.Home, "data", "hypomnema.db-wal"), "the old WAL")
+	earlier := filepath.Join(o.Home, "data", "predeploy-old-0")
+	require.NoError(t, os.MkdirAll(earlier, 0o700))
+	write(t, filepath.Join(earlier, "hypomnema.db"), "the earlier database")
+
+	var copied atomic.Int64
+
+	full := selfupdate.WithCopyData(o, func(dst io.Writer, src io.Reader) (int64, error) {
+		// The backup's database and WAL, then the rollback's database; its WAL finds no room.
+		if copied.Add(1) <= 3 {
+			return io.Copy(dst, src)
+		}
+
+		return 0, syscall.ENOSPC
+	})
+
+	require.ErrorContains(t, selfupdate.Install(t.Context(), full, from), "did not become ready")
+	require.Equal(t, goodDatabase, read(t, filepath.Join(o.Home, "data", "hypomnema.db")))
+	require.Equal(t, "the old WAL", read(t, filepath.Join(o.Home, "data", "hypomnema.db-wal")))
+
+	kept, err := filepath.Glob(filepath.Join(o.Home, "data", "predeploy-*", "hypomnema.db"))
+	require.NoError(t, err)
+	require.Len(t, kept, 1)
+	assert.Equal(t, "the earlier database", read(t, kept[0]))
+}
+
+// Scenario: updates killed while they copied left half-written backups. They go before the next one is written, also
+// when that one fails: they never pile up beside the copy there is.
+func TestHalfWrittenBackupsDoNotPileUp(t *testing.T) {
+	t.Parallel()
+
+	o, from := installing(t, installed(t), "the new database", http.StatusNoContent)
+
+	for _, name := range []string{"predeploy-old-0", ".predeploy-old-1.part", ".predeploy-old-2.part"} {
+		dir := filepath.Join(o.Home, "data", name)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		write(t, filepath.Join(dir, "hypomnema.db"), "a database")
+	}
+
+	o = selfupdate.WithCopyData(o, func(io.Writer, io.Reader) (int64, error) { return 0, syscall.ENOSPC })
+
+	require.ErrorIs(t, selfupdate.Install(t.Context(), o, from), syscall.ENOSPC)
+	assert.Equal(t, map[string]string{"predeploy-old-0": "a database"}, copies(t, o))
 }
