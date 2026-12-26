@@ -42,9 +42,15 @@ class NoTabAudioError extends Error {
   }
 }
 
-// pickMeetingTab asks to share the meeting's tab with its sound, taken as it is (silent-notetaker). Its picture stays
-// in the same stream, drawn nowhere, for the frame an answer may be asked with (meeting-picture.ts): whatever stops the
-// sound's tracks stops it too.
+// showsTab says a shared picture is a tab's. A person may share the whole screen or a window for its sound, or change to
+// one later (surfaceSwitching); what else is on it is never sent.
+export function showsTab(track: MediaStreamTrack) {
+  return track.getSettings().displaySurface === "browser"
+}
+
+// pickMeetingTab asks to share the meeting's tab with its sound, taken as it is (silent-notetaker). A tab's picture
+// stays in the same stream, drawn nowhere, for the frame an answer may be asked with (meeting-picture.ts): whatever
+// stops the sound's tracks stops it too. Any other picture is stopped at once.
 async function pickMeetingTab(media: MediaDevices = navigator.mediaDevices) {
   let shared: MediaStream
   try {
@@ -63,6 +69,8 @@ async function pickMeetingTab(media: MediaDevices = navigator.mediaDevices) {
     for (const track of shared.getTracks()) track.stop()
     throw new NoTabAudioError()
   }
+
+  for (const track of shared.getVideoTracks()) if (!showsTab(track)) track.stop()
 
   return shared
 }

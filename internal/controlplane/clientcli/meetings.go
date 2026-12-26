@@ -696,16 +696,16 @@ func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return fmt.Errorf("asking in %s: %w", id, err)
 	}
 
-	asked := resp.JSON201
-	if asked == nil {
-		asked = resp.JSON200
+	// Another answer is being written, maybe to something else asked in another page: it is not this one's.
+	if resp.JSON200 != nil {
+		return fmt.Errorf("another answer is being written in %s, so nothing was asked; try again when it has ended", id)
 	}
 
-	if asked == nil {
+	if resp.JSON201 == nil {
 		return apiError("asking in "+id, resp.StatusCode(), resp.JSONDefault)
 	}
 
-	a := *asked
+	a := *resp.JSON201
 
 	for a.State == openapi.MeetingAnswerStateWriting {
 		select {

@@ -220,6 +220,11 @@ func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubj
 	if err != nil {
 		written.State, written.Failure = meetingstore.AnswerFailed, answerFailure(err)
 
+		// The gateway has no such model, so the picture went to no provider.
+		if errors.Is(err, modelgateway.ErrNotFound) {
+			written.Picture = false
+		}
+
 		// What came before it failed is kept, told apart from a whole answer.
 		if strings.TrimSpace(partly) != "" {
 			written.State, written.Text = meetingstore.AnswerCutShort, partly

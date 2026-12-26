@@ -32,7 +32,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { copyText } from "@/features/browser/copy-text"
 import Markdown from "@/features/chat/markdown"
 
-import { maxQuestion, prepNoteSchema, pressed } from "./meetings-state"
+import { cutQuestion, prepNoteSchema, pressed } from "./meetings-state"
 import type { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 
 // The thread beside a meeting being recorded (issue #3006), following Project Raven's overlay
@@ -177,8 +177,7 @@ function AskField({
           }
           autoComplete="off"
           value={question}
-          maxLength={maxQuestion}
-          onChange={(e) => setQuestion(e.target.value)}
+          onChange={(e) => setQuestion(cutQuestion(e.target.value))}
           onKeyDown={(e) => {
             if (e.key !== "Enter") return
             // Enter that ends an input method's word is not the owner's.

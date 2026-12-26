@@ -322,13 +322,19 @@ export const prepNoteSchema = z
 // cutUserName cuts the owner's name where the server does: 50 characters (Unicode code points, which an input's
 // maxLength does not count) after the spaces before it. The spaces after it stay, as the next word is still typed.
 export function cutUserName(name: string) {
-  const start = name.length - name.trimStart().length
-
-  return name.slice(0, start) + [...name.slice(start)].slice(0, 50).join("")
+  return cutAfterSpaces(name, 50)
 }
 
-// maxQuestion is the longest question the server takes, in characters as it counts them.
-export const maxQuestion = 10_000
+// cutQuestion cuts a question where the server does, as cutUserName: 10,000 characters.
+export function cutQuestion(question: string) {
+  return cutAfterSpaces(question, 10_000)
+}
+
+function cutAfterSpaces(text: string, most: number) {
+  const start = text.length - text.trimStart().length
+
+  return text.slice(0, start) + [...text.slice(start)].slice(0, most).join("")
+}
 
 // pressed is what is shown as the press: a question's words, a button by its name in Raven (getActionLabel).
 export function pressed(answer: Pick<MeetingAnswer, "action" | "question">) {
