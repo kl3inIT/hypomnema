@@ -279,7 +279,8 @@ func TestSavingAPrepNoteAnswersWhatWasSaved(t *testing.T) {
 	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{Kind: openapi.Online})
 	require.NoError(t, err)
 
-	note, err := owner.SetMeetingPrepNoteWithResponse(ctx, started.JSON201.Id, openapi.MeetingPrepNote{PrepNote: " Mine. "})
+	note, err := owner.SetMeetingPrepNoteWithResponse(ctx, started.JSON201.Id,
+		openapi.MeetingPrepNote{PrepNote: " Mine. "})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
 	assert.Equal(t, "Mine.", note.JSON200.PrepNote)

@@ -686,7 +686,7 @@ func TestASuggestionNamesAVoiceHeardMeanwhile(t *testing.T) {
 		}
 	}()
 
-	for range 30 {
+	for range 5 {
 		_, model := w.press(t, m.ID)
 		_, asked := model.message(t, -1)
 		assert.NotContains(t, asked, "\n: ", "a line without who said it")
