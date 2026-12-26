@@ -1227,6 +1227,7 @@ test("using an account again that now rests for another cause shows that cause",
   )
   const back = await backRow(page)
   await expect(back.getByTestId("use-again")).toBeVisible()
+  await shot(page, "models-use-again-rate-limited-before")
 
   server.account = {
     ...server.account,
@@ -1237,6 +1238,37 @@ test("using an account again that now rests for another cause shows that cause",
 
   await expect(back.getByTitle("Too many requests")).toContainText("Rate limited")
   await expect(back.getByTestId("use-again")).toHaveCount(0)
+  await shot(page, "models-use-again-rate-limited-after")
+})
+
+// Scenario (issue #3003): ChatGPT deactivated the account's workspace after the page read it: the refusal stays, and
+// the card says why the account is off.
+test("using an account again whose workspace was deactivated says so", async ({ page }) => {
+  const server = await restingCodex(page)
+  await page.route("**/api/v1/accounts/acc_back/limits/back", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: "conflict", message: "conflict: the account's workspace is deactivated" },
+    }),
+  )
+  const back = await backRow(page)
+  await expect(back.getByTestId("use-again")).toBeVisible()
+  await shot(page, "models-use-again-workspace-before")
+
+  server.account = {
+    ...server.account,
+    status: "disabled",
+    off_code: "workspace_deactivated",
+    off_reason: "deactivated_workspace",
+    off_at: iso(Date.now()),
+    workspace: "ws-team",
+  }
+  await back.getByRole("button", { name: "Use back again now" }).click()
+
+  const group = (await card(page, "Codex")).getByTestId("workspace-group")
+  await expect(group).toContainText("Workspace deactivated by OpenAI")
+  await expect(page.getByTestId("use-again")).toHaveCount(0)
+  await shot(page, "models-use-again-workspace-after")
 })
 
 // Scenario: the owner opens Models from Settings. Each subscription shows whether it serves now and, open, its
