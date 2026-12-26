@@ -319,10 +319,34 @@ export const prepNoteSchema = z
     `At most ${maxPrepNote.toLocaleString("en")} characters.`,
   )
 
-// cutUserName cuts the owner's name where the server does, at 50 characters (Unicode code points, which an input's
-// maxLength does not count).
+// cutUserName cuts the owner's name where the server does: 50 characters (Unicode code points, which an input's
+// maxLength does not count) after the spaces before it. The spaces after it stay, as the next word is still typed.
 export function cutUserName(name: string) {
-  return [...name].slice(0, 50).join("")
+  return cutAfterSpaces(name, 50)
+}
+
+// cutQuestion cuts a question where the server does, as cutUserName: 10,000 characters.
+export function cutQuestion(question: string) {
+  return cutAfterSpaces(question, 10_000)
+}
+
+function cutAfterSpaces(text: string, most: number) {
+  const start = text.length - text.trimStart().length
+
+  return text.slice(0, start) + [...text.slice(start)].slice(0, most).join("")
+}
+
+// pressed is what is shown as the press: a question's words, a button by its name in Raven (getActionLabel).
+export function pressed(answer: Pick<MeetingAnswer, "action" | "question">) {
+  return answer.action === "question" ? (answer.question ?? "") : pressNames[answer.action]
+}
+
+const pressNames: Record<Exclude<MeetingAnswer["action"], "question">, string> = {
+  assist: "Assist",
+  what_should_i_say: "What should I say?",
+  follow_up: "Follow-up",
+  recap: "Recap",
+  tell_me_more: "Tell me more",
 }
 
 // putAnswer keeps an answer the stream or a press told, in place of what was told of it before, in the server's order: as
@@ -332,5 +356,5 @@ export function putAnswer(all: MeetingAnswer[], answer: MeetingAnswer): MeetingA
     ? all.map((a) => (a.id === answer.id ? answer : a))
     : [...all, answer]
 
-  return next.toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  return next.toSorted((a, b) => a.n - b.n)
 }

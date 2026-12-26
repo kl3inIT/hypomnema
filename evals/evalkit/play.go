@@ -12,7 +12,9 @@ import (
 // Turn is one step of a case's transcript so far: what a person wrote, what the model said, or a tool it called
 // with what the tool answered. Cases write the turns a real Run or chat had, up to the point the eval asks about.
 type Turn struct {
-	User      string         `json:"user,omitempty"`
+	User string `json:"user,omitempty"`
+	// Image is a picture sent with User, as a data URL.
+	Image     string         `json:"image,omitempty"`
 	Assistant string         `json:"assistant,omitempty"`
 	Tool      string         `json:"tool,omitempty"`
 	Args      map[string]any `json:"args,omitempty"`
@@ -101,7 +103,7 @@ func History(system string, turns []Turn) []Message {
 	for i, t := range turns {
 		switch {
 		case t.User != "":
-			out = append(out, Message{Role: "user", Content: t.User})
+			out = append(out, Message{Role: "user", Content: t.User, Image: t.Image})
 		case t.Tool != "":
 			id := fmt.Sprintf("call_h%d", i)
 			args, err := json.Marshal(orEmpty(t.Args))

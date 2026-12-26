@@ -145,13 +145,15 @@ func (q *Queries) EndLiveMeeting(ctx context.Context, arg EndLiveMeetingParams) 
 }
 
 const endMeetingAnswer = `-- name: EndMeetingAnswer :exec
-UPDATE meeting_answers SET state = ?1, text = ?2, failure = ?3 WHERE id = ?4 AND state = 'writing'
+UPDATE meeting_answers SET state = ?1, text = ?2, failure = ?3, picture = ?4
+WHERE id = ?5 AND state = 'writing'
 `
 
 type EndMeetingAnswerParams struct {
 	State   string
 	Text    string
 	Failure string
+	Picture int64
 	ID      string
 }
 
@@ -160,6 +162,7 @@ func (q *Queries) EndMeetingAnswer(ctx context.Context, arg EndMeetingAnswerPara
 		arg.State,
 		arg.Text,
 		arg.Failure,
+		arg.Picture,
 		arg.ID,
 	)
 	return err
@@ -390,15 +393,19 @@ func (q *Queries) InsertMeeting(ctx context.Context, arg InsertMeetingParams) er
 	return err
 }
 
-const insertMeetingAnswer = `-- name: InsertMeetingAnswer :execrows
-INSERT INTO meeting_answers (id, meeting_id, action, digest, through, model, state, created_at)
-SELECT ?1, m.id, ?2, ?3, ?4, ?5, 'writing', ?6
-FROM meetings m WHERE m.id = ?7 AND m.state = 'recording'
+const insertMeetingAnswer = `-- name: InsertMeetingAnswer :one
+INSERT INTO meeting_answers (id, meeting_id, n, action, question, picture, digest, through, model, state, created_at)
+SELECT ?1, m.id, (SELECT coalesce(max(a.n), 0) + 1 FROM meeting_answers a WHERE a.meeting_id = m.id), ?2,
+       ?3, ?4, ?5, ?6, ?7, 'writing', ?8
+FROM meetings m WHERE m.id = ?9 AND m.state = 'recording'
+RETURNING n
 `
 
 type InsertMeetingAnswerParams struct {
 	ID        string
 	Action    string
+	Question  string
+	Picture   int64
 	Digest    string
 	Through   int64
 	Model     string
@@ -406,21 +413,22 @@ type InsertMeetingAnswerParams struct {
 	MeetingID string
 }
 
-// Only while the meeting is being recorded (issue #3006).
+// Only while the meeting is being recorded (issue #3006); it takes the meeting's next number.
 func (q *Queries) InsertMeetingAnswer(ctx context.Context, arg InsertMeetingAnswerParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertMeetingAnswer,
+	row := q.db.QueryRowContext(ctx, insertMeetingAnswer,
 		arg.ID,
 		arg.Action,
+		arg.Question,
+		arg.Picture,
 		arg.Digest,
 		arg.Through,
 		arg.Model,
 		arg.Now,
 		arg.MeetingID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	var n int64
+	err := row.Scan(&n)
+	return n, err
 }
 
 const insertMeetingItem = `-- name: InsertMeetingItem :exec
@@ -647,10 +655,9 @@ func (q *Queries) ListMeetingActions(ctx context.Context) ([]ListMeetingActionsR
 }
 
 const listMeetingAnswers = `-- name: ListMeetingAnswers :many
-SELECT id, meeting_id, "action", digest, through, model, state, text, failure, created_at FROM meeting_answers WHERE meeting_id = ?1 ORDER BY created_at, rowid
+SELECT id, meeting_id, n, "action", question, picture, digest, through, model, state, text, failure, created_at FROM meeting_answers WHERE meeting_id = ?1 ORDER BY n
 `
 
-// In the order they were asked; rowid orders those of one millisecond.
 func (q *Queries) ListMeetingAnswers(ctx context.Context, meetingID string) ([]MeetingAnswer, error) {
 	rows, err := q.db.QueryContext(ctx, listMeetingAnswers, meetingID)
 	if err != nil {
@@ -663,7 +670,10 @@ func (q *Queries) ListMeetingAnswers(ctx context.Context, meetingID string) ([]M
 		if err := rows.Scan(
 			&i.ID,
 			&i.MeetingID,
+			&i.N,
 			&i.Action,
+			&i.Question,
+			&i.Picture,
 			&i.Digest,
 			&i.Through,
 			&i.Model,
@@ -1262,6 +1272,15 @@ func (q *Queries) SaveNotes(ctx context.Context, arg SaveNotesParams) error {
 		arg.Now,
 		arg.MeetingID,
 	)
+	return err
+}
+
+const setMeetingAnswerPictured = `-- name: SetMeetingAnswerPictured :exec
+UPDATE meeting_answers SET picture = 1 WHERE id = ?1 AND state = 'writing'
+`
+
+func (q *Queries) SetMeetingAnswerPictured(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setMeetingAnswerPictured, id)
 	return err
 }
 

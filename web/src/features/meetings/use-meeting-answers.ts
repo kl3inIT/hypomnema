@@ -1,27 +1,30 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 
 import "@/api/client"
 import {
-  askMeetingMutation,
   getMeetingQueryKey,
   setMeetingPrepNoteMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
-import { streamMeetingAnswers } from "@/api/generated/sdk.gen"
-import type { MeetingAnswer, MeetingDetail } from "@/api/generated/types.gen"
+import { askMeeting, streamMeetingAnswers } from "@/api/generated/sdk.gen"
+import type { MeetingAnswer, MeetingAsk, MeetingDetail } from "@/api/generated/types.gen"
 import { toast } from "@/components/ui/toast"
 import { checkSession } from "@/features/auth/session"
 import { createReconnectBackoff, isAuthFailure, waitForReconnect } from "@/lib/reconnect-backoff"
 
+import { takePicture } from "./meeting-picture"
 import { putAnswer } from "./meetings-state"
 import { useSavedText } from "./use-saved-text"
 
 // useMeetingAnswers follows what the owner asked in a meeting being recorded (issue #3006) from GET
 // /meetings/{id}/answers/stream, the way useChatStream follows a chat: each frame is an answer with its whole text so
-// far, all of them when the stream opens, so one opened again after a drop or a reload misses nothing.
-export function useMeetingAnswers(id: string) {
+// far, all of them when the stream opens, so one opened again after a drop or a reload misses nothing. picture is the shared
+// tab's, of a meeting recorded in this page: one frame of it goes with Assist and a typed question (Raven's
+// handleAssist and handleSend), and its preview stays in this page.
+export function useMeetingAnswers(id: string, picture: () => MediaStreamTrack | undefined) {
   const [answers, setAnswers] = useState<MeetingAnswer[]>([])
   const [ready, setReady] = useState(false)
+  const [previews, setPreviews] = useState<Record<string, string>>({})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -70,15 +73,29 @@ export function useMeetingAnswers(id: string) {
     return () => controller.abort()
   }, [id])
 
-  // The press's own answer shows at once; what the stream told of it meanwhile is newer and stays.
-  const asked = useCallback(
-    (answer: MeetingAnswer) =>
-      setAnswers((all) => (all.some((a) => a.id === answer.id) ? all : putAnswer(all, answer))),
-    [],
-  )
-  const ask = useMutation({ ...askMeetingMutation(), onSuccess: asked })
+  const ask = useMutation({
+    mutationFn: async (asked: Pick<MeetingAsk, "action" | "question">) => {
+      const taken =
+        asked.action === "assist" || asked.action === "question"
+          ? await takePicture(picture())
+          : undefined
+      const { data, response } = await askMeeting({
+        path: { meeting_id: id },
+        body: { ...asked, ...(taken && { picture: taken.data }) },
+        throwOnError: true,
+      })
 
-  return { answers, ready, ask }
+      // Not started: another answer was being written, also one asked in another page, and it is the one told.
+      return { answer: data, started: response.status === 201, preview: taken?.preview }
+    },
+    onSuccess: ({ answer, started, preview }) => {
+      // The press's own answer shows at once; what the stream told of it meanwhile is newer and stays.
+      setAnswers((all) => (all.some((a) => a.id === answer.id) ? all : putAnswer(all, answer)))
+      if (started && preview) setPreviews((all) => ({ ...all, [answer.id]: preview }))
+    },
+  })
+
+  return { answers, ready, previews, ask }
 }
 
 // usePrepNote is the form of a meeting's prep note, held by the page so that a tab or a change of width that takes the

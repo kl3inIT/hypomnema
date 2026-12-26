@@ -312,9 +312,16 @@ async function fakeServer(
 
       return release
     },
+    // The bodies of the requests asked, pictures and all.
+    asked: [] as { action: string; question?: string; picture?: string }[],
+    // Whether the next request is answered the answer being written, as one asked in another page.
+    crossed: false,
     answers: [] as {
       id: string
+      n: number
       action: string
+      question?: string
+      picture: boolean
       state: string
       text: string
       failure?: string
@@ -427,11 +434,17 @@ async function fakeServer(
     }
 
     if (request.method() === "POST" && path.endsWith("/answers")) {
-      calls.push(`${call} ${(request.postDataJSON() as { action: string }).action}`)
+      const body = request.postDataJSON() as (typeof copilot.asked)[number]
+      calls.push(`${call} ${body.action}`)
+      copilot.asked.push(body)
+      if (copilot.crossed) return json(copilot.answers.at(-1), 200)
       if (copilot.refuse) return json({ code: "internal", message: "The database is busy." }, 500)
       const answer = {
         id: `mta_${copilot.answers.length + 1}`,
-        action: "what_should_i_say",
+        n: copilot.answers.length + 1,
+        action: body.action,
+        question: body.question,
+        picture: body.picture !== undefined,
         state: "writing",
         text: "",
         created_at: new Date().toISOString(),
@@ -1143,9 +1156,32 @@ const sharedTab = `navigator.mediaDevices.getDisplayMedia = async () => {
   const out = context.createMediaStreamDestination()
   tone.connect(out)
   tone.start()
-  const video = document.createElement("canvas").captureStream(1).getVideoTracks()
-  return new MediaStream([...video, ...out.stream.getAudioTracks()])
+  const sheet = document.createElement("canvas")
+  sheet.width = 1920
+  sheet.height = 1080
+  const video = sheet.captureStream(5).getVideoTracks()
+  video[0].getSettings = () => ({ displaySurface: window.__surface ?? "browser" })
+  const draw = () => {
+    const c = sheet.getContext("2d")
+    c.fillStyle = "#fff"
+    c.fillRect(0, 0, 1920, 1080)
+    c.fillStyle = "#1a3a6b"
+    c.fillRect(0, 0, 1920, 150)
+    c.font = "64px sans-serif"
+    c.fillStyle = "#fff"
+    c.fillText("Support tickets by month", 60, 98)
+    c.fillStyle = "#222"
+    ;["January    412 opened    61 left", "February    377 opened    47 left", "March    529 opened    108 left"]
+      .forEach((row, i) => c.fillText(row, 60, 300 + i * 130))
+  }
+  draw()
+  setInterval(draw, 100)
+  window.__tab = new MediaStream([...video, ...out.stream.getAudioTracks()])
+  return window.__tab
 }`
+// tabTracks is where each track of the shared tab stands, the picture's first.
+const tabTracks = (page: Page) =>
+  page.evaluate("window.__tab.getTracks().map((t) => t.kind + ' ' + t.readyState).sort()")
 
 // Chromium's fake microphone beeps for 20 ms every half second, which lights the microphone's meter for the one 100 ms
 // chunk the beep falls in. A locator check, polled about once a second, can land between beeps every time, so the page
@@ -1350,7 +1386,7 @@ test.describe("recording a meeting live", () => {
     const { calls, copilot, button } = await startWithNote(page, isMobile, "We ship on the 14th.")
     const thread = page.getByRole("log", { name: "Suggestions so far" })
     const entry = page.getByTestId("suggestion")
-    await expect(thread).toContainText("Press the button for words you can say next.")
+    await expect(thread).toContainText("Press a button or ask a question.")
     await expect(page.getByLabel("Prep note", { exact: true })).toHaveValue("We ship on the 14th.")
     if (!isMobile) await expect(page.getByRole("list", { name: "Live transcript" })).toBeVisible()
     expect(await fits(page)).toBe(true)
@@ -1454,6 +1490,238 @@ test.describe("recording a meeting live", () => {
     await expect(button).toBeDisabled()
   })
 
+  // startOnline records a meeting online with what is shared, a tab unless said, and opens the suggestions.
+  async function startOnline(page: Page, surface = "browser") {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript({ content: `window.__surface = "${surface}"` })
+    await page.addInitScript({ content: sharedTab })
+    const server = await fakeServer(page, { heardBy: { mic: "soniox", tab: "soniox" } })
+    await page.goto("/meetings")
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await expect(dialog).toContainText("Assist and typed questions send a picture of the tab.")
+    await shot(page, "record-dialog-online")
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+    await expect(page.getByTestId("transcript-line")).toHaveCount(2)
+
+    return server
+  }
+
+  // Scenario: the owner uses the rest of the thread (issue #3006): each button is asked as itself and shows by its
+  // name, Tell me more is under a whole answer and off while another is written, a typed question shows by its words.
+  // Without a shared tab no picture is taken.
+  test("the owner presses every button and asks a question", async ({ page, isMobile }) => {
+    const { copilot } = await startWithNote(page, isMobile, "We ship on the 14th.")
+    const entry = page.getByTestId("suggestion")
+    const answer = async (text: string) => {
+      const n = copilot.answers.length - 1
+      Object.assign(copilot.answers[n]!, { state: "done", text })
+      await expect(entry.nth(n).getByRole("button", { name: "Copy" })).toBeVisible()
+    }
+
+    await expect(page.getByText("Loading…")).toHaveCount(0)
+    await shot(page, "thread-before")
+    for (const [button, shown, text] of [
+      [
+        "Assist",
+        "Assist",
+        "**Answer the open question:** nobody has said who starts. Say: “I can take the first point.”",
+      ],
+      [
+        "Follow-up questions",
+        "Follow-up",
+        "- “Which open point blocks the launch?”\n- “Who signs off the pricing page?”\n- “Is the 14th still safe?”",
+      ],
+      [
+        "Recap",
+        "Recap",
+        "- **Ý chính:** bắt đầu rà soát ra mắt; trang giá là phần duy nhất còn lại.\n- **Việc cần làm:** chưa ai nhận.\n- **Câu hỏi mở:** ai viết ghi chú phát hành?",
+      ],
+    ] as const) {
+      await page.getByRole("button", { name: button, exact: true }).click()
+      await expect(entry.last()).toContainText(shown)
+      await expect(entry.last().getByText("Writing…")).toBeAttached()
+      await answer(text)
+      await shot(page, `thread-${shown.toLowerCase()}`)
+    }
+
+    const more = page.getByRole("button", { name: "Tell me more" })
+    await expect(more).toHaveCount(3)
+    await more.last().click()
+    await expect(entry).toHaveCount(4)
+    await expect(entry.last()).toContainText("Tell me more")
+    await expect(more).toHaveCount(3)
+    for (const one of await more.all()) await expect(one).toBeDisabled()
+    await answer("The pricing page waits for legal, so ask for a date, not only a name.")
+    await shot(page, "thread-tell-me-more")
+
+    const field = page.getByRole("textbox", { name: "Ask a question" })
+    await expect(field).toHaveAttribute("placeholder", "Ask about the conversation")
+    await field.fill("  Ai viết ghi chú phát hành? ")
+    await field.press("Enter")
+    await expect(field).toHaveValue("")
+    await expect(entry.last()).toContainText("Ai viết ghi chú phát hành?")
+    await answer("Chưa ai nhận. Bạn có thể đề nghị **Kai**.")
+    await expect(page.getByText("Sent with a picture")).toHaveCount(0)
+    expect(copilot.asked).toEqual([
+      { action: "assist" },
+      { action: "follow_up" },
+      { action: "recap" },
+      { action: "tell_me_more" },
+      { action: "question", question: "Ai viết ghi chú phát hành?" },
+    ])
+    expect(await fits(page)).toBe(true)
+    await shot(page, "thread-question")
+  })
+
+  // Scenario: the keys of the field (issue #3006): Enter on an empty field sends nothing, an input method's Enter ends
+  // its word, Ctrl with Enter is Assist and leaves what is typed, and nothing is sent while an answer is written. The
+  // words come back when the server refuses them or another page's answer is being written.
+  test("the owner types a question", async ({ page, isMobile }) => {
+    const { copilot } = await startWithNote(page, isMobile, "")
+    const field = page.getByRole("textbox", { name: "Ask a question" })
+    const send = page.getByRole("button", { name: "Send" })
+    const entry = page.getByTestId("suggestion")
+    const whole = () => Object.assign(copilot.answers.at(-1)!, { state: "done", text: "Yes." })
+
+    await field.press("Enter")
+    await field.fill("   ")
+    await field.press("Enter")
+    await expect(send).toBeDisabled()
+    await field.fill("Ai")
+    await field.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+    expect(copilot.asked).toEqual([])
+
+    await field.press("Control+Enter")
+    await expect(entry).toHaveCount(1)
+    await expect(entry).toContainText("Assist")
+    await expect(field).toHaveValue("Ai")
+    await field.press("Enter")
+    await field.press("Control+Enter")
+    expect(copilot.asked).toEqual([{ action: "assist" }])
+    whole()
+    await expect(send).toBeEnabled()
+
+    copilot.refuse = true
+    await send.click()
+    await expect(page.getByText("The database is busy.")).toBeVisible()
+    await expect(field).toHaveValue("Ai")
+    copilot.refuse = false
+
+    // Another page asked meanwhile: its answer is told, and these words were not asked.
+    copilot.crossed = true
+    await send.click()
+    await expect(field).toHaveValue("Ai")
+    await expect(entry).toHaveCount(1)
+    copilot.crossed = false
+
+    await send.click()
+    await expect(entry).toHaveCount(2)
+    await expect(field).toHaveValue("")
+  })
+
+  // Scenario: online, Assist and a typed question send one picture of the shared tab each, no other button does (issue
+  // #3006). The thread says so with a small preview, which another load of the page no longer has. A model that reads
+  // no picture is answered without it, and the thread then says nothing of one. Stopping the meeting stops the tab's
+  // picture with its sound.
+  test("the owner asks with a picture of the tab", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone cannot share a tab")
+    const { copilot } = await startOnline(page)
+    const entry = page.getByTestId("suggestion")
+    const field = page.getByRole("textbox", { name: "Ask a question" })
+    const sent = page.getByRole("button", { name: "Sent with a picture of the tab" })
+    const whole = async (text: string) => {
+      const n = copilot.answers.length - 1
+      Object.assign(copilot.answers[n]!, { state: "done", text })
+      await expect(entry.nth(n).getByRole("button", { name: "Copy" })).toBeVisible()
+    }
+
+    await expect(field).toHaveAttribute("placeholder", "Ask about your screen or conversation")
+    await page.getByRole("button", { name: "What should I say?" }).click()
+    await expect(entry).toHaveCount(1)
+    await whole("“Yes, let's start.”")
+
+    await field.fill("How many tickets were left in March?")
+    await field.press("Enter")
+    await expect(entry).toHaveCount(2)
+    await whole("**108** were left at the end of March.")
+    await expect(sent).toHaveCount(1)
+    await sent.hover()
+    const preview = page.getByRole("img", { name: "The tab as it was sent" })
+    await expect(preview).toBeVisible()
+    expect(
+      await preview.evaluate((i: { naturalWidth: number; naturalHeight: number }) => [
+        i.naturalWidth,
+        i.naturalHeight,
+      ]),
+    ).toEqual([320, 180])
+    await shot(page, "thread-picture")
+
+    await page.getByRole("button", { name: "Assist", exact: true }).click()
+    await expect(sent).toHaveCount(2)
+    copilot.answers[2]!.picture = false
+    await whole("“Shall we look at March first?”")
+    await expect(sent).toHaveCount(1)
+
+    expect(copilot.asked.map((a) => [a.action, a.picture !== undefined])).toEqual([
+      ["what_should_i_say", false],
+      ["question", true],
+      ["assist", true],
+    ])
+    const size = await page.evaluate(
+      `(async () => { const i = new Image(); i.src = "data:image/jpeg;base64,${copilot.asked[1]!.picture}"; await i.decode(); return [i.width, i.height] })()`,
+    )
+    expect(size).toEqual([1920, 1080])
+    expect(await tabTracks(page)).toEqual(["audio live", "video live"])
+
+    const bar = page.getByRole("region", { name: "Recording" })
+    await bar.getByRole("button", { name: "Stop" }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
+    await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+    expect(await tabTracks(page)).toEqual(["audio ended", "video ended"])
+  })
+
+  // Scenario: the owner shares the whole screen with its sound, for a call in an app (#3005). It is recorded, and no
+  // picture of what else is on the screen is sent, with Assist or a typed question.
+  test("the owner shares the whole screen", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone cannot share its screen")
+    const { copilot } = await startOnline(page, "monitor")
+    const entry = page.getByTestId("suggestion")
+    const field = page.getByRole("textbox", { name: "Ask a question" })
+    await expect(field).toHaveAttribute("placeholder", "Ask about the conversation")
+    expect(await tabTracks(page)).toEqual(["audio live", "video ended"])
+
+    await page.getByRole("button", { name: "Assist", exact: true }).click()
+    await expect(entry).toHaveCount(1)
+    Object.assign(copilot.answers[0]!, { state: "done", text: "“Yes.”" })
+    await expect(entry.getByRole("button", { name: "Copy" })).toBeVisible()
+    await field.fill("Who starts?")
+    await field.press("Enter")
+    await expect(entry).toHaveCount(2)
+
+    expect(copilot.asked).toEqual([
+      { action: "assist" },
+      { action: "question", question: "Who starts?" },
+    ])
+    await expect(page.getByText("Sent with a picture")).toHaveCount(0)
+  })
+
+  // Scenario: the page is loaded again after a picture was sent: the thread says there was one, without the preview.
+  test("a page loaded again has no preview", async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone cannot share a tab")
+    const { copilot } = await startOnline(page)
+    await page.getByRole("button", { name: "Assist", exact: true }).click()
+    await expect(page.getByTestId("suggestion")).toHaveCount(1)
+    Object.assign(copilot.answers[0]!, { state: "done", text: "“Yes.”" })
+    page.on("dialog", (d) => void d.accept())
+    await page.reload()
+
+    await expect(page.getByTestId("suggestion")).toContainText("Sent with a picture of the tab")
+    await expect(page.getByRole("button", { name: "Sent with a picture of the tab" })).toHaveCount(
+      0,
+    )
+  })
+
   // Scenario: the answer comes whole while the owner records (the picture of it), then the next ones fail (issue
   // #3006): one says why and has no text, one ended early keeps what came and says it is not whole, neither can be
   // copied, and the button works again after each. A press the server refuses says so and leaves nothing in the
@@ -1478,7 +1746,7 @@ test.describe("recording a meeting live", () => {
       state: "failed",
       failure: "Rate limited. Wait a moment and try again.",
     })
-    await expect(entry.nth(1)).toContainText("No suggestion")
+    await expect(entry.nth(1)).toContainText("No answer")
     await expect(entry.nth(1)).toContainText("Rate limited. Wait a moment and try again.")
     await expect(entry.nth(1).getByRole("button", { name: "Copy" })).toHaveCount(0)
     await shot(page, "suggestions-failed")
@@ -1491,7 +1759,7 @@ test.describe("recording a meeting live", () => {
       failure: "AI error: the model's answer ended early. Try again.",
     })
     await expect(entry.nth(2)).toContainText("Before we")
-    await expect(entry.nth(2)).toContainText("This suggestion is not whole")
+    await expect(entry.nth(2)).toContainText("This answer is not whole")
     await expect(entry.nth(2).getByRole("button", { name: "Copy" })).toHaveCount(0)
     await shot(page, "suggestions-cut-short")
 

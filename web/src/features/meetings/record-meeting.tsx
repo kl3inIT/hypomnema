@@ -183,7 +183,7 @@ function Body({ onDone }: { onDone: () => void }) {
                           <FieldTitle>Online</FieldTitle>
                           <FieldDescription>
                             {sharesTabs
-                              ? "Your microphone and the call's tab, shared with its sound."
+                              ? "Your microphone and the call's tab, shared with its sound. Assist and typed questions send a picture of the tab."
                               : "A tab's sound can be shared only from Chrome or Edge on a computer."}
                           </FieldDescription>
                         </FieldContent>
@@ -263,8 +263,8 @@ function Body({ onDone }: { onDone: () => void }) {
                     onChange={(e) => field.handleChange(e.target.value)}
                   />
                   <FieldDescription>
-                    What to say, what to avoid, answers you prepared. “What should I say?” follows
-                    it during the meeting.
+                    What to say, what to avoid, answers you prepared. The suggestions follow it
+                    during the meeting.
                   </FieldDescription>
                   <FieldError errors={field.state.meta.errors} />
                 </Field>

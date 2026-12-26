@@ -56,7 +56,8 @@ Each adapted file names its source.
   apps/web/src/components/chat/ThreadDetailsUsage.tsx and apps/web/src/lib/contextWindow.ts (MIT, Copyright (c) 2026
   T3 Tools Inc.).
 - The suggestions beside a meeting being recorded (`src/features/meetings/suggestions.tsx`, issue #3006) follow Project
-  Raven's src/renderer/src/components/overlay/OverlayWindow.tsx
+  Raven's src/renderer/src/components/overlay/OverlayWindow.tsx, and the picture of the shared tab sent with one
+  (`src/features/meetings/meeting-picture.ts`) its src/main/claudeService.ts
   (https://github.com/Laxcorp-Research/project-raven at `9e8869c957a04bd1f09563863fc27eadd21e3371`), MIT, Copyright
   (c) 2026 Laxcorp Software Design - FZCO; the license is in third_party/raven/NOTICE.
 - The grouping of the work in flight into what needs the owner, what works and what is done

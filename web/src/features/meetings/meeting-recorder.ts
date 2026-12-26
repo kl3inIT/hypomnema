@@ -1,6 +1,7 @@
 import type { MeetingLine, MeetingLiveTrack } from "@/api/generated/types.gen"
 
 import { startStreamCapture, type AudioCapture } from "./audio-capture"
+import { showsTab } from "./meeting-capture"
 import {
   MeetingStreamError,
   openMeetingSocket,
@@ -122,6 +123,13 @@ export class MeetingRecorder {
   }
 
   getSnapshot = () => this.snapshot
+
+  // tabPicture is the shared tab's picture, while a tab is what is shared.
+  tabPicture = () =>
+    this.pipes
+      .find((pipe) => pipe.track === "tab")
+      ?.stream.getVideoTracks()
+      .find((track) => track.readyState === "live" && showsTab(track))
 
   // start records every track from offsetMs, the meeting's time where it goes on.
   async start(sources: { track: MeetingLiveTrack; stream: MediaStream; offsetMs: number }[]) {
@@ -353,12 +361,14 @@ export class MeetingRecorder {
     socket.close()
   }
 
-  // watchEnd notices the person stopped sharing the tab: its socket ends with its last words, the microphone goes on.
+  // watchEnd notices the person stopped sharing the tab: its picture is let go and its socket ends with its last words,
+  // the microphone goes on.
   private watchEnd(pipe: Pipe) {
     if (pipe.track !== "tab") return
     for (const track of pipe.stream.getAudioTracks()) {
       track.addEventListener("ended", () => {
         pipe.ended = true
+        for (const video of pipe.stream.getVideoTracks()) video.stop()
         void this.closeSocket(pipe).then(() => this.publish())
         this.publish()
       })

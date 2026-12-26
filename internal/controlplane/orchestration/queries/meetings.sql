@@ -239,15 +239,20 @@ SELECT name FROM repos ORDER BY created_at, name;
 -- name: SetMeetingPrepNote :execrows
 UPDATE meetings SET prep_note = @prep_note, updated_at = @now WHERE id = @id;
 
--- name: InsertMeetingAnswer :execrows
--- Only while the meeting is being recorded (issue #3006).
-INSERT INTO meeting_answers (id, meeting_id, action, digest, through, model, state, created_at)
-SELECT @id, m.id, @action, @digest, @through, @model, 'writing', @now
-FROM meetings m WHERE m.id = @meeting_id AND m.state = 'recording';
+-- name: InsertMeetingAnswer :one
+-- Only while the meeting is being recorded (issue #3006); it takes the meeting's next number.
+INSERT INTO meeting_answers (id, meeting_id, n, action, question, picture, digest, through, model, state, created_at)
+SELECT @id, m.id, (SELECT coalesce(max(a.n), 0) + 1 FROM meeting_answers a WHERE a.meeting_id = m.id), @action,
+       @question, @picture, @digest, @through, @model, 'writing', @now
+FROM meetings m WHERE m.id = @meeting_id AND m.state = 'recording'
+RETURNING n;
+
+-- name: SetMeetingAnswerPictured :exec
+UPDATE meeting_answers SET picture = 1 WHERE id = @id AND state = 'writing';
 
 -- name: EndMeetingAnswer :exec
-UPDATE meeting_answers SET state = @state, text = @text, failure = @failure WHERE id = @id AND state = 'writing';
+UPDATE meeting_answers SET state = @state, text = @text, failure = @failure, picture = @picture
+WHERE id = @id AND state = 'writing';
 
 -- name: ListMeetingAnswers :many
--- In the order they were asked; rowid orders those of one millisecond.
-SELECT * FROM meeting_answers WHERE meeting_id = @meeting_id ORDER BY created_at, rowid;
+SELECT * FROM meeting_answers WHERE meeting_id = @meeting_id ORDER BY n;

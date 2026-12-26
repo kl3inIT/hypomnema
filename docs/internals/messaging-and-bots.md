@@ -229,15 +229,23 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `speech/live_translate.go` finds its line, also after the line was kept or the stream reopened. The translation is a
   column of its own (`meeting_lines.translation`) that only the live page shows; the notes and every other reader use
   `text`. A provider that refuses to translate is asked again without it, and the recording goes on.
-  "What should I say?" (`answers.go`, `answer_prompt.go`, after Project Raven) asks a model for words the owner can say
-  now, from the original words of the last 300 lines, the unfinished ones and the prep note (`meetings.prep_note`).
-  The note is in the instructions, with the owner's name when it is set (`meeting_settings.user_name`); the transcript
-  is only in the message, as data. One suggestion is written at a time in a meeting, whoever pressed; it belongs to
-  the meeting, not to the page or the request, so closing the page or ending the meeting does not stop it, and
-  deleting the meeting does. A row of `meeting_answers` is `writing` until it is `done`, `cut_short` (some words, not
-  all) or `failed` (none); one still `writing` that this process does not write is shown as cut short. Only a `done`
-  one is sent again with the next request. The page reads them from `GET /meetings/{id}/answers/stream`, each frame
-  the whole text so far.
+  Beside it is a thread (`answers.go`, `answer_prompt.go`, after Project Raven): Assist, "What should I say?",
+  Follow-up questions, Recap, Tell me more under a whole answer, and a typed question. Each asks a model from the
+  original words of the last 300 lines, the unfinished ones and the prep note (`meetings.prep_note`). The note is in
+  the instructions, with the owner's name when it is set (`meeting_settings.user_name`); what was said, what was typed
+  and what the screen shows are only in the message, as data. An answer follows the conversation's language, a typed
+  question's its own, and a recap is in Vietnamese. One answer is written at a time in a meeting, whoever pressed what;
+  it belongs to the meeting, not to the page or the request, so closing the page or ending the meeting does not stop
+  it, and deleting the meeting does. A row of `meeting_answers` has its number `n` in the meeting, the thread's order,
+  and is `writing` until it is `done`, `cut_short` (some words, not all) or `failed` (none); one still `writing` that
+  this process does not write is shown as cut short. Only a `done` one is sent again with a later request. The page
+  reads them from `GET /meetings/{id}/answers/stream`, each frame the whole text so far.
+  Online, Assist and a typed question send one frame of the shared tab, taken at the press
+  (`web/src/features/meetings/meeting-picture.ts`); no other button does. The tab's video track therefore stays live
+  in the sound's own stream, drawn nowhere, and stops with it. The picture goes to the model and is kept nowhere: the
+  row has only `picture`, the preview is the page's that pressed, and of a request with a picture the gateway records,
+  logs and returns no word of the provider (`CompleteStream`), as a refusal can quote what it was sent. Refused with
+  the picture (400, 404, 413, 415, 422), it is asked once more without it, and `picture` becomes 0.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
 - **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a

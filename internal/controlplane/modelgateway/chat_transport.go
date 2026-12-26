@@ -1,10 +1,12 @@
 package modelgateway
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"syscall"
 )
@@ -18,11 +20,33 @@ type chatTransportError struct {
 
 func (e *chatTransportError) Unwrap() error { return e.error }
 
+type givenKey struct{}
+
+// WithGiven has given called each time a chat request of ctx is given to a provider: a connection to it is held and the
+// request is about to be written there. A model nobody serves, an account that rests and a provider that cannot be
+// reached are given nothing.
+func WithGiven(ctx context.Context, given func()) context.Context {
+	return context.WithValue(ctx, givenKey{}, given)
+}
+
+// Given calls what WithGiven asked for, for a stand-in of the gateway in tests.
+func Given(ctx context.Context) {
+	if given, ok := ctx.Value(givenKey{}).(func()); ok {
+		given()
+	}
+}
+
 // doChatHTTP classifies errors at the provider HTTP boundary, where request
 // building, credential lookup and response conversion cannot produce them.
 // It also strips the gateway-internal clientBodyHeader so an external provider
 // cannot spoof a gateway-rewritten refusal body (issue #1671).
 func doChatHTTP(client *http.Client, req *http.Request) (*http.Response, error) {
+	if given, ok := req.Context().Value(givenKey{}).(func()); ok {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { given() },
+		}))
+	}
+
 	resp, err := client.Do(req)
 	if resp != nil {
 		resp.Header.Del(clientBodyHeader)

@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 )
 
-// The suggestions of a meeting being recorded (issue #3006, meetings.Service.Ask): the brief they follow, the press
-// that asks one, and the answers told as they are written, over the Server-Sent Events a chat is told over
+// The answers of a meeting being recorded (issue #3006, meetings.Service.Ask): the brief they follow, the press or
+// question that asks one, and the answers told as they are written, over the Server-Sent Events a chat is told over
 // (streamChat).
 
 // SetMeetingPrepNote keeps the brief a meeting's suggestions follow.
@@ -33,14 +34,15 @@ func (s *Server) SetMeetingPrepNote(ctx context.Context, req openapi.SetMeetingP
 	return openapi.SetMeetingPrepNote200JSONResponse{PrepNote: kept}, nil
 }
 
-// AskMeeting asks for a suggestion.
+// AskMeeting presses a button of the thread or asks a question.
 func (s *Server) AskMeeting(ctx context.Context, req openapi.AskMeetingRequestObject,
 ) (openapi.AskMeetingResponseObject, error) {
 	if s.meetings == nil {
 		return nil, errNoMeetings
 	}
 
-	a, started, err := s.meetings.Ask(ctx, req.MeetingId, string(req.Body.Action))
+	ask := meetings.Ask{Action: string(req.Body.Action), Question: val(req.Body.Question), Picture: val(req.Body.Picture)}
+	a, started, err := s.meetings.Ask(ctx, req.MeetingId, ask)
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +76,9 @@ func (s *Server) ListMeetingAnswers(ctx context.Context, req openapi.ListMeeting
 
 func meetingAnswerOut(a meetingstore.Answer) openapi.MeetingAnswer {
 	return openapi.MeetingAnswer{
-		Id: a.ID, Action: openapi.MeetingAnswerAction(a.Action), State: openapi.MeetingAnswerState(a.State),
-		Text: a.Text, Failure: optional(a.Failure), CreatedAt: a.CreatedAt,
+		Id: a.ID, N: a.N, Action: openapi.MeetingAnswerAction(a.Action), Question: optional(a.Question),
+		Picture: a.Picture, State: openapi.MeetingAnswerState(a.State), Text: a.Text,
+		Failure: optional(a.Failure), CreatedAt: a.CreatedAt,
 	}
 }
 
@@ -120,10 +123,12 @@ func (s *Server) streamMeetingAnswers(ctx context.Context, w http.ResponseWriter
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	// What this stream sent of each answer: its state and how much of its text, which only grows.
+	// What this stream sent of each answer: its state, whether with a picture, and how much of its text, which only
+	// grows.
 	type seen struct {
-		state string
-		text  int
+		state   string
+		picture bool
+		text    int
 	}
 
 	sent := map[string]seen{}
@@ -140,7 +145,7 @@ func (s *Server) streamMeetingAnswers(ctx context.Context, w http.ResponseWriter
 		}
 
 		for _, a := range all {
-			now := seen{state: a.State, text: len(a.Text)}
+			now := seen{state: a.State, picture: a.Picture, text: len(a.Text)}
 			if was, ok := sent[a.ID]; ok && was == now {
 				continue
 			}

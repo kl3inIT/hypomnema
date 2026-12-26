@@ -2,6 +2,7 @@ package meetings
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,12 +10,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 )
 
-// The suggestions of a meeting being recorded (issue #3006), as Project Raven answers its "What should I say?"
+// The answers of a meeting being recorded (issue #3006), as Project Raven answers its buttons and a typed question
 // (src/main/claudeService.ts:395-646; the request is answer_prompt.go): one answer at a time for a meeting, told as it
 // is written, kept with the meeting. Unlike Raven's, which lives in one window, an answer is the meeting's: it is
 // written apart from the request that asked it, so a page that closes or loads again finds it, and every page open on
@@ -37,11 +39,76 @@ func (s *Service) SetPrepNote(ctx context.Context, id, note string) (string, err
 	return s.cfg.Store.SetPrepNote(ctx, id, note)
 }
 
-// Ask asks for a suggestion while a meeting is recorded and answers it as it starts being written. While one is being
-// written no other is asked: that one is answered, and started is false (Raven's isProcessing, claudeService.ts:404).
-func (s *Service) Ask(ctx context.Context, id, action string) (answer meetingstore.Answer, started bool, err error) {
-	if action != meetingstore.WhatShouldISay {
-		return meetingstore.Answer{}, false, fmt.Errorf("%w: a suggestion is %s", ErrInvalid, meetingstore.WhatShouldISay)
+// MaxPicture bounds the picture of a request, in bytes: 5 MB in base64, the least any of Claude's platforms takes
+// (https://platform.claude.com/docs/en/build-with-claude/vision, 2026-12-26).
+const MaxPicture = 3_750_000
+
+// Ask is what the owner asks: a button, or meetingstore.Question with its words, and with Assist or a question the
+// shared tab as it is now, when there is one.
+type Ask struct {
+	Action, Question string
+	Picture          []byte
+}
+
+// picture is an image the model can be sent. Its bytes go to the model and nowhere else.
+type picture struct {
+	mediaType string
+	data      []byte
+}
+
+func (p *picture) dataURL() string {
+	return "data:" + p.mediaType + ";base64," + base64.StdEncoding.EncodeToString(p.data)
+}
+
+// pictureOf reads an image's type from its bytes, one of those Claude reads; nil for no bytes.
+func pictureOf(data []byte) (*picture, error) {
+	if len(data) == 0 {
+		return nil, nil //nolint:nilnil // no picture is not an error.
+	}
+
+	if len(data) > MaxPicture {
+		return nil, fmt.Errorf("%w: a picture is at most %d bytes", ErrInvalid, MaxPicture)
+	}
+
+	switch t := http.DetectContentType(data); t {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return &picture{mediaType: t, data: data}, nil
+	default:
+		return nil, fmt.Errorf("%w: a picture is a PNG, JPEG, WebP or GIF image", ErrInvalid)
+	}
+}
+
+// clean checks what is asked and trims a question.
+func (a Ask) clean() (Ask, *picture, error) {
+	a.Question = strings.TrimSpace(a.Question)
+
+	_, button := buttons[a.Action]
+
+	switch asks := a.Action == meetingstore.Question; {
+	case !asks && !button:
+		return a, nil, fmt.Errorf("%w: nothing is asked by that name", ErrInvalid)
+	case asks && a.Question == "":
+		return a, nil, fmt.Errorf("%w: the question is empty", ErrInvalid)
+	case !asks && a.Question != "":
+		return a, nil, fmt.Errorf("%w: only a question has words", ErrInvalid)
+	case utf8.RuneCountInString(a.Question) > meetingstore.MaxQuestion:
+		return a, nil, fmt.Errorf("%w: a question is at most %d characters", ErrInvalid, meetingstore.MaxQuestion)
+	case len(a.Picture) > 0 && !asks && a.Action != meetingstore.Assist:
+		return a, nil, fmt.Errorf("%w: a picture goes only with Assist or a question", ErrInvalid)
+	}
+
+	pic, err := pictureOf(a.Picture)
+
+	return a, pic, err
+}
+
+// Ask asks for an answer while a meeting is recorded and returns it as it starts being written. While one is being
+// written no other is asked, whatever it asks: that one is returned, and started is false (Raven's isProcessing,
+// claudeService.ts:404).
+func (s *Service) Ask(ctx context.Context, id string, ask Ask) (answer meetingstore.Answer, started bool, err error) {
+	ask, pic, err := ask.clean()
+	if err != nil {
+		return meetingstore.Answer{}, false, err
 	}
 
 	s.asking.Lock()
@@ -56,9 +123,16 @@ func (s *Service) Ask(ctx context.Context, id, action string) (answer meetingsto
 		return meetingstore.Answer{}, false, err
 	}
 
+	subject.Action, subject.Question, subject.Picture = ask.Action, ask.Question, pic
+
+	// Raven has the button only under a whole answer (OverlayWindow.tsx:1248).
+	if ask.Action == meetingstore.TellMeMore && subject.recording && len(replayed(subject.Earlier)) == 0 {
+		return meetingstore.Answer{}, false, fmt.Errorf("%w: there is no answer yet to tell more about", ErrInvalid)
+	}
+
 	a := meetingstore.Answer{
-		ID: s.cfg.Store.NewAnswerID(), Action: action, Digest: digest(subject), Through: through(subject.Lines),
-		Model: answerModel, State: meetingstore.AnswerWriting, CreatedAt: time.Now(),
+		ID: s.cfg.Store.NewAnswerID(), Action: ask.Action, Question: ask.Question,
+		Digest: digest(subject), Through: through(subject.Lines), Model: answerModel, State: meetingstore.AnswerWriting,
 	}
 
 	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.answerTimeout)
@@ -68,25 +142,31 @@ func (s *Service) Ask(ctx context.Context, id, action string) (answer meetingsto
 	s.answering[id] = &answering{answer: a, cancel: cancel}
 	s.mu.Unlock()
 
-	if err := s.cfg.Store.StartAnswer(ctx, id, a); err != nil {
+	if a, err = s.cfg.Store.StartAnswer(ctx, id, a); err != nil {
 		cancel()
 		s.answered(id)
 
 		return meetingstore.Answer{}, false, err
 	}
 
+	s.mu.Lock()
+	if w := s.answering[id]; w != nil {
+		w.answer = a
+	}
+	s.mu.Unlock()
+
 	s.tellAnswers(id)
 
 	go func() {
 		defer cancel()
 
-		s.writeAnswer(writing, id, a, subject)
+		s.writeAnswer(writing, id, subject)
 	}()
 
 	return a, true, nil
 }
 
-// answerSubject reads what a suggestion is asked from: the lines kept in their own words, never their translation,
+// answerSubject reads what an answer is asked from: the lines kept in their own words, never their translation,
 // and the unfinished words of each track.
 func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, error) {
 	// Before the lines: words kept in between are then sent twice, not lost.
@@ -109,44 +189,110 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 
 	return answerSubject{
 		Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote, Speakers: m.Speakers,
-		Lines: lines, Saying: saying, Earlier: earlier,
+		Lines: lines, Saying: saying, Earlier: earlier, recording: m.State == meetingstore.Recording,
 	}, nil
 }
 
 // writeAnswer has the model write an answer and keeps how it ended.
-func (s *Service) writeAnswer(ctx context.Context, id string, a meetingstore.Answer, subject answerSubject) {
-	text, err := s.askModel(ctx, subject, func(piece string) {
-		s.mu.Lock()
-		if w := s.answering[id]; w != nil {
-			w.answer.Text += piece
-		}
-		s.mu.Unlock()
-
-		s.tellAnswers(id)
-	})
-
-	state, failure := meetingstore.AnswerDone, ""
-
-	if err != nil {
-		state, failure = meetingstore.AnswerFailed, answerFailure(err)
-
-		// What came before it failed is kept, told apart from a whole answer.
-		if written, ok := s.beingWritten(id); ok && strings.TrimSpace(written.Text) != "" {
-			state, text = meetingstore.AnswerCutShort, written.Text
-		}
-
-		s.cfg.Logger.WarnContext(ctx, "a suggestion was not written whole",
-			slog.String("event", "meetings.answer_failed"), slog.String("meeting_id", id), slog.String("state", state),
-			slog.String("reason", failure))
+func (s *Service) writeAnswer(ctx context.Context, id string, subject answerSubject) {
+	asking := ctx
+	if subject.Picture != nil {
+		asking = modelgateway.WithGiven(ctx, func() { s.pictureGiven(ctx, id) })
 	}
 
-	if err := s.cfg.Store.EndAnswer(context.WithoutCancel(ctx), a.ID, state, text, failure); err != nil {
-		s.failed(context.WithoutCancel(ctx), "keeping a suggestion", id, err)
+	text, err := s.askModel(asking, subject, func(piece string) {
+		s.writing(id, func(a *meetingstore.Answer) { a.Text += piece })
+	})
+
+	// A model that reads no picture, or not this one, is asked once more without it, as Hermes does and the gateway's
+	// Messages route after it (modelgateway omitRefusedImages): the thread then says of none.
+	if subject.Picture != nil && refusedWithPicture(err) {
+		s.cfg.Logger.InfoContext(ctx, "a picture was refused; asking again without it",
+			slog.String("event", "meetings.picture_refused"), slog.String("meeting_id", id))
+
+		subject.Picture = nil
+		s.writing(id, func(a *meetingstore.Answer) { a.Picture = false })
+
+		text, err = s.askModel(ctx, subject, func(piece string) {
+			s.writing(id, func(a *meetingstore.Answer) { a.Text += piece })
+		})
+	}
+
+	written, _ := s.beingWritten(id)
+	partly := written.Text
+	written.State, written.Text = meetingstore.AnswerDone, text
+
+	if err != nil {
+		written.State, written.Failure = meetingstore.AnswerFailed, answerFailure(err)
+
+		// What came before it failed is kept, told apart from a whole answer.
+		if strings.TrimSpace(partly) != "" {
+			written.State, written.Text = meetingstore.AnswerCutShort, partly
+		}
+
+		s.cfg.Logger.WarnContext(ctx, "an answer was not written whole",
+			slog.String("event", "meetings.answer_failed"), slog.String("meeting_id", id),
+			slog.String("state", written.State), slog.String("reason", written.Failure))
+	}
+
+	// A reader who finds it ended may ask at once: a press waits until this one is let go (issue #3015).
+	s.asking.Lock()
+
+	if err := s.cfg.Store.EndAnswer(context.WithoutCancel(ctx), written); err != nil {
+		s.failed(context.WithoutCancel(ctx), "keeping an answer", id, err)
+	}
+
+	if s.kept != nil {
+		s.kept()
 	}
 
 	// After it is kept, so that a reader finds it in one place or the other.
 	s.answered(id)
+	s.asking.Unlock()
 	s.tellAnswers(id)
+}
+
+// writing changes the answer being written and tells the pages.
+func (s *Service) writing(id string, change func(*meetingstore.Answer)) {
+	s.mu.Lock()
+	if w := s.answering[id]; w != nil {
+		change(&w.answer)
+	}
+	s.mu.Unlock()
+
+	s.tellAnswers(id)
+}
+
+// pictureGiven says in the thread that a picture was sent, as a provider is given it, and keeps that at once: an answer
+// the control plane is stopped in says so too.
+func (s *Service) pictureGiven(ctx context.Context, id string) {
+	answer, ok := s.beingWritten(id)
+	if !ok || answer.Picture {
+		return
+	}
+
+	s.writing(id, func(a *meetingstore.Answer) { a.Picture = true })
+
+	if err := s.cfg.Store.AnswerPictured(context.WithoutCancel(ctx), answer.ID); err != nil {
+		s.failed(ctx, "keeping that a picture was sent", id, err)
+	}
+}
+
+// refusedWithPicture says a provider refused a request with a picture in a way the picture can be the reason of: its
+// model reads none, or this one is not to its liking. Nothing of an answer was told.
+func refusedWithPicture(err error) bool {
+	refused, ok := errors.AsType[*modelgateway.CompletionError](err)
+	if !ok {
+		return false
+	}
+
+	switch refused.Status {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
 }
 
 var errNoAnswer = errors.New("the model answered nothing")
@@ -173,7 +319,7 @@ func (s *Service) askModel(ctx context.Context, subject answerSubject, onText fu
 	return text, err
 }
 
-// answerFailure says why a suggestion failed, in the words Raven says it (anthropicProvider.ts:56-66); trying again is
+// answerFailure says why an answer failed, in the words Raven says it (anthropicProvider.ts:56-66); trying again is
 // pressing the button again.
 func answerFailure(err error) string {
 	var answered *modelgateway.CompletionError
@@ -222,7 +368,7 @@ func (s *Service) Answers(ctx context.Context, id string) ([]meetingstore.Answer
 		switch {
 		case all[i].State != meetingstore.AnswerWriting:
 		case ok && running.ID == all[i].ID:
-			all[i].Text = running.Text
+			all[i].Text, all[i].Picture = running.Text, running.Picture
 		default:
 			all[i].State, all[i].Failure = meetingstore.AnswerCutShort, answerStopped
 		}
@@ -231,7 +377,7 @@ func (s *Service) Answers(ctx context.Context, id string) ([]meetingstore.Answer
 	return all, nil
 }
 
-// withWritten puts the text so far into the answer being written; false when another is kept as being written.
+// withWritten puts what is told so far into the answer being written; false when another is kept as being written.
 func (s *Service) withWritten(id string, all []meetingstore.Answer) bool {
 	running, ok := s.beingWritten(id)
 	whole := true
@@ -240,7 +386,7 @@ func (s *Service) withWritten(id string, all []meetingstore.Answer) bool {
 		switch {
 		case all[i].State != meetingstore.AnswerWriting:
 		case ok && running.ID == all[i].ID:
-			all[i].Text = running.Text
+			all[i].Text, all[i].Picture = running.Text, running.Picture
 		default:
 			whole = false
 		}

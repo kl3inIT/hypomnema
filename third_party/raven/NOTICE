@@ -5,11 +5,14 @@ Source: https://github.com/Laxcorp-Research/project-raven at
 
 What is taken from it here: the suggestions of a meeting recorded live (issue
 #3006). internal/controlplane/meetings/answer_prompt.go holds the system prompt
-and the words of "What should I say?" of src/main/claudeService.ts, and the
+and the buttons' words of src/main/claudeService.ts, and the
 request's builders of src/main/services/ai/sessionMemory.ts,
 src/main/services/ai/types.ts and src/main/constants.ts, in Go. Each change is
 said where it is made. web/src/features/meetings/suggestions.tsx follows the
-thread of src/renderer/src/components/overlay/OverlayWindow.tsx.
+thread, the buttons and the field of
+src/renderer/src/components/overlay/OverlayWindow.tsx, and
+web/src/features/meetings/meeting-picture.ts the picture of the screen of
+src/main/claudeService.ts.
 
 MIT License
 

@@ -1793,13 +1793,28 @@ func (e McpServerStatusState) Valid() bool {
 
 // Defines values for MeetingAnswerAction.
 const (
-	WhatShouldISay MeetingAnswerAction = "what_should_i_say"
+	MeetingAnswerActionAssist         MeetingAnswerAction = "assist"
+	MeetingAnswerActionFollowUp       MeetingAnswerAction = "follow_up"
+	MeetingAnswerActionQuestion       MeetingAnswerAction = "question"
+	MeetingAnswerActionRecap          MeetingAnswerAction = "recap"
+	MeetingAnswerActionTellMeMore     MeetingAnswerAction = "tell_me_more"
+	MeetingAnswerActionWhatShouldISay MeetingAnswerAction = "what_should_i_say"
 )
 
 // Valid indicates whether the value is a known member of the MeetingAnswerAction enum.
 func (e MeetingAnswerAction) Valid() bool {
 	switch e {
-	case WhatShouldISay:
+	case MeetingAnswerActionAssist:
+		return true
+	case MeetingAnswerActionFollowUp:
+		return true
+	case MeetingAnswerActionQuestion:
+		return true
+	case MeetingAnswerActionRecap:
+		return true
+	case MeetingAnswerActionTellMeMore:
+		return true
+	case MeetingAnswerActionWhatShouldISay:
 		return true
 	default:
 		return false
@@ -8505,13 +8520,22 @@ type MeetingActionList struct {
 
 // MeetingAnswer defines model for MeetingAnswer.
 type MeetingAnswer struct {
-	// Action What is asked; what_should_i_say, the words the owner can say next.
+	// Action What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next; follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer; question is what the owner typed.
 	Action    MeetingAnswerAction `json:"action"`
 	CreatedAt time.Time           `json:"created_at"`
 
 	// Failure Why it failed or was cut short.
 	Failure *string `json:"failure,omitempty"`
 	Id      string  `json:"id"`
+
+	// N Its number in the meeting, from 1: the order of the thread.
+	N int `json:"n"`
+
+	// Picture Whether the answer was written with a picture of the shared tab, which is not kept.
+	Picture bool `json:"picture"`
+
+	// Question What was typed.
+	Question *string `json:"question,omitempty"`
 
 	// State Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
 	State MeetingAnswerState `json:"state"`
@@ -8520,7 +8544,7 @@ type MeetingAnswer struct {
 	Text string `json:"text"`
 }
 
-// MeetingAnswerAction What is asked; what_should_i_say, the words the owner can say next.
+// MeetingAnswerAction What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next; follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer; question is what the owner typed.
 type MeetingAnswerAction string
 
 // MeetingAnswerList defines model for MeetingAnswerList.
@@ -8533,8 +8557,14 @@ type MeetingAnswerState string
 
 // MeetingAsk defines model for MeetingAsk.
 type MeetingAsk struct {
-	// Action What is asked; what_should_i_say, the words the owner can say next.
+	// Action What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next; follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer; question is what the owner typed.
 	Action MeetingAnswerAction `json:"action"`
+
+	// Picture The shared tab as it is now, with assist or question: a PNG, JPEG, WebP or GIF image in base64.
+	Picture *[]byte `json:"picture,omitempty"`
+
+	// Question What was typed; with question and only with it.
+	Question *string `json:"question,omitempty"`
 }
 
 // MeetingDetail defines model for MeetingDetail.
@@ -17690,18 +17720,18 @@ type ClientInterface interface {
 	// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
 	ListMeetingAnswers(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeetingWithBody Press a button of a recorded meeting's thread or ask a question; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
 	AskMeetingWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeeting Press a button of a recorded meeting's thread or ask a question; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25808,9 +25838,9 @@ func (c *Client) ListMeetingAnswers(ctx context.Context, meetingId MeetingID, re
 	return c.Client.Do(req)
 }
 
-// AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
+// AskMeetingWithBody Press a button of a recorded meeting's thread or ask a question; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes any type of body and a specified content type.
 //
@@ -25827,9 +25857,9 @@ func (c *Client) AskMeetingWithBody(ctx context.Context, meetingId MeetingID, co
 	return c.Client.Do(req)
 }
 
-// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+// AskMeeting Press a button of a recorded meeting's thread or ask a question; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -51240,18 +51270,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /meetings/{meeting_id}/answers (the `ListMeetingAnswers` operationId).
 	ListMeetingAnswersWithResponse(ctx context.Context, meetingId MeetingID, reqEditors ...RequestEditorFn) (*ListMeetingAnswersResponse, error)
 
-	// AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeetingWithBodyWithResponse Press a button of a recorded meeting's thread or ask a question; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /meetings/{meeting_id}/answers (the `AskMeeting` operationId).
 	AskMeetingWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AskMeetingResponse, error)
 
-	// AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeetingWithResponse Press a button of a recorded meeting's thread or ask a question; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+	// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77754,9 +77784,9 @@ func (c *ClientWithResponses) ListMeetingAnswersWithResponse(ctx context.Context
 	return ParseListMeetingAnswersResponse(rsp)
 }
 
-// AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+// AskMeetingWithBodyWithResponse Press a button of a recorded meeting's thread or ask a question; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77769,9 +77799,9 @@ func (c *ClientWithResponses) AskMeetingWithBodyWithResponse(ctx context.Context
 	return ParseAskMeetingResponse(rsp)
 }
 
-// AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
+// AskMeetingWithResponse Press a button of a recorded meeting's thread or ask a question; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+// A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept. The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -94740,7 +94770,7 @@ type ServerInterface interface {
 	// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
 	// (GET /meetings/{meeting_id}/answers)
 	ListMeetingAnswers(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
-	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeeting Press a button of a recorded meeting's thread or ask a question; only the owner
 	// (POST /meetings/{meeting_id}/answers)
 	AskMeeting(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
 	// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner
@@ -125575,7 +125605,7 @@ type StrictServerInterface interface {
 	// ListMeetingAnswers What the owner asked while a meeting was recorded, with the answers, in order; only the owner
 	// (GET /meetings/{meeting_id}/answers)
 	ListMeetingAnswers(ctx context.Context, request ListMeetingAnswersRequestObject) (ListMeetingAnswersResponseObject, error)
-	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
+	// AskMeeting Press a button of a recorded meeting's thread or ask a question; only the owner
 	// (POST /meetings/{meeting_id}/answers)
 	AskMeeting(ctx context.Context, request AskMeetingRequestObject) (AskMeetingResponseObject, error)
 	// StreamMeetingAnswers A meeting's answers as Server-Sent Events; only the owner

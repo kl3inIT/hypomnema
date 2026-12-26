@@ -8140,9 +8140,9 @@ export type MeetingPrepNote = {
 };
 
 /**
- * What is asked; what_should_i_say, the words the owner can say next.
+ * What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next; follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer; question is what the owner typed.
  */
-export type MeetingAnswerAction = 'what_should_i_say';
+export type MeetingAnswerAction = 'assist' | 'what_should_i_say' | 'follow_up' | 'recap' | 'tell_me_more' | 'question';
 
 /**
  * Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
@@ -8151,11 +8151,31 @@ export type MeetingAnswerState = 'writing' | 'done' | 'cut_short' | 'failed';
 
 export type MeetingAsk = {
   action: MeetingAnswerAction;
+  /**
+   * What was typed; with question and only with it.
+   */
+  question?: string;
+  /**
+   * The shared tab as it is now, with assist or question: a PNG, JPEG, WebP or GIF image in base64.
+   */
+  picture?: string;
 };
 
 export type MeetingAnswer = {
   id: string;
+  /**
+   * Its number in the meeting, from 1: the order of the thread.
+   */
+  n: number;
   action: MeetingAnswerAction;
+  /**
+   * What was typed.
+   */
+  question?: string;
+  /**
+   * Whether the answer was written with a picture of the shared tab, which is not kept.
+   */
+  picture: boolean;
   state: MeetingAnswerState;
   /**
    * The whole answer

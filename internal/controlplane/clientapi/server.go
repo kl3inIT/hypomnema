@@ -479,6 +479,10 @@ func (s *Server) Register(mux *http.ServeMux) error {
 
 	contract := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := bodyLimit(r)
+		if asksMeeting(r) && s.isOwner(r) {
+			limit = maxAskBody
+		}
+
 		if limit > maxBodyBytes {
 			// A file (a recording, a skill's archive, an artifact's files) takes longer to arrive than the server's
 			// read timeout, counted from the request's start, and its answer is written after it: both deadlines are
@@ -500,6 +504,10 @@ func (s *Server) Register(mux *http.ServeMux) error {
 // maxAttachmentBody bounds a script run's file as its launcher gives it (AttachRoutineFile): the file in base64 and
 // the rest of the request.
 const maxAttachmentBody = (routinestore.MaxAttachmentBytes+2)/3*4 + 64<<10
+
+// maxAskBody bounds what is asked in a meeting (AskMeeting): its picture in base64 and the rest of the request. Only
+// the owner is given it.
+const maxAskBody = (meetings.MaxPicture+2)/3*4 + 64<<10
 
 // bodyLimit is what a request's body may hold: a skill's archive
 // (skillpack.MaxArchive) and an artifact's files (artifactpack.MaxBody) are
@@ -535,6 +543,19 @@ func bodyLimit(r *http.Request) int64 {
 	}
 
 	return maxBodyBytes
+}
+
+// asksMeeting says a request is AskMeeting's.
+func asksMeeting(r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, BasePath+"/meetings/") &&
+		strings.HasSuffix(r.URL.Path, "/answers")
+}
+
+// isOwner says a request is the owner's, before its body is read; authorize still decides what it may do.
+func (s *Server) isOwner(r *http.Request) bool {
+	tok, _, err := s.authenticate(r.Context(), r)
+
+	return err == nil && tok.Kind == bearertoken.Owner
 }
 
 // authenticate returns who makes a request: the user of its session cookie,

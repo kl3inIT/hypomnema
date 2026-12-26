@@ -1,9 +1,13 @@
 package clientcli
 
 import (
+	"bytes"
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +31,9 @@ func (sayingModel) CompleteWithOptionalSchema(context.Context, string, []byte) (
 
 func (sayingModel) MaxOutput(context.Context, string) (int64, bool) { return 0, false }
 
-func (m sayingModel) CompleteStream(_ context.Context, _ string, _ []byte, onText func(string)) (string, error) {
+func (m sayingModel) CompleteStream(ctx context.Context, _ string, _ []byte, onText func(string)) (string, error) {
+	modelgateway.Given(ctx)
+
 	if m.text != "" {
 		onText(m.text)
 	}
@@ -39,6 +45,142 @@ type sayingUsage struct{}
 
 func (sayingUsage) MeetingsKey(context.Context) (string, error)                   { return "gwk_x", nil }
 func (sayingUsage) RecordAudioCall(context.Context, modelgateway.AudioCall) error { return nil }
+
+// askingModel keeps the last request it answers.
+type askingModel struct {
+	sayingModel
+
+	last *string
+}
+
+func (m askingModel) CompleteStream(ctx context.Context, key string, body []byte, onText func(string)) (string, error) {
+	*m.last = string(body)
+
+	return m.sayingModel.CompleteStream(ctx, key, body, onText)
+}
+
+// Scenario: the owner presses the other buttons from the terminal, and asks a question with a picture of the screen.
+// Each reaches the model as itself, and the list says what was asked and that a picture was sent. A question with a
+// button, a button there is none of, a picture with a button that takes none and a file that is not there are refused.
+func TestTheOwnerAsksAQuestionFromTheTerminal(t *testing.T) {
+	t.Parallel()
+
+	var (
+		srv  *clientapi.Server
+		last string
+	)
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { srv = s })
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: sayingUsage{},
+		Models: askingModel{sayingModel: sayingModel{text: "Fine."}, last: &last},
+	})
+	require.NoError(t, err)
+	srv.WithMeetings(work)
+
+	m, err := work.StartLive(t.Context(), meetings.LiveStart{Kind: meetingstore.Online})
+	require.NoError(t, err)
+
+	_, secret, err := w.svc.AddToken(t.Context(), "web", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	screen := filepath.Join(t.TempDir(), "screen.gif")
+	require.NoError(t, os.WriteFile(screen, []byte("GIF89a\x01\x00\x01\x00"), 0o600))
+
+	for _, c := range []struct {
+		flags []string
+		asks  string
+	}{
+		{[]string{"--action", "assist", "--picture", screen}, "data:image/gif;base64,"},
+		{[]string{"--action", "follow-up"}, "Suggest 2-3 follow-up questions"},
+		{[]string{"--action", "recap"}, "Produce a concise recap"},
+		{[]string{"--action", "tell-me-more"}, "Expand on your most recent response"},
+		{[]string{"--question", "Who is it?", "--picture", screen}, "USER QUESTION: Who is it?"},
+	} {
+		out, err := w.cmd(t, append([]string{"meetings", "say", m.ID}, c.flags...)...)
+		require.NoError(t, err, "%v", c.flags)
+		assert.Equal(t, "Fine.\n", out)
+		assert.Contains(t, last, c.asks)
+	}
+
+	out, err := w.cmd(t, "meetings", "answers", m.ID)
+	require.NoError(t, err)
+
+	for _, line := range []string{
+		"  Assist  (with a picture of the tab)\n", "  Follow-up\n", "  Recap\n", "  Tell me more\n",
+		"  Who is it?  (with a picture of the tab)\n",
+	} {
+		assert.Contains(t, out, line)
+	}
+
+	for _, flags := range [][]string{
+		{"--action", "recap", "--question", "Why?"}, {"--action", "sources"}, {"--question", " "},
+		{"--action", "recap", "--picture", screen}, {"--action", "assist", "--picture", screen + ".none"},
+	} {
+		_, err := w.cmd(t, append([]string{"meetings", "say", m.ID}, flags...)...)
+		require.Error(t, err, "%v", flags)
+	}
+}
+
+// heldModel answers once it is let go.
+type heldModel struct {
+	sayingModel
+
+	letGo chan struct{}
+}
+
+func (m heldModel) CompleteStream(ctx context.Context, key string, body []byte, onText func(string)) (string, error) {
+	<-m.letGo
+
+	return m.sayingModel.CompleteStream(ctx, key, body, onText)
+}
+
+// Scenario: a recap asked in another page is being written when the owner asks a question from the terminal. The
+// question is not asked, and the command says so and fails at once: the recap is not printed as its answer.
+func TestAQuestionBesideAnotherAnswerIsNotTakenForAsked(t *testing.T) {
+	t.Parallel()
+
+	var srv *clientapi.Server
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { srv = s })
+	model := heldModel{sayingModel: sayingModel{text: "This is the recap."}, letGo: make(chan struct{})}
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Usage: sayingUsage{}, Models: model,
+	})
+	require.NoError(t, err)
+	srv.WithMeetings(work)
+
+	m, err := work.StartLive(t.Context(), meetings.LiveStart{Kind: meetingstore.Online})
+	require.NoError(t, err)
+
+	_, secret, err := w.svc.AddToken(t.Context(), "web", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	_, started, err := work.Ask(t.Context(), m.ID, meetings.Ask{Action: meetingstore.Recap})
+	require.NoError(t, err)
+	require.True(t, started)
+
+	for _, flags := range [][]string{{"--question", "Who owns the launch?"}, {"--action", "assist"}, {"--json"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+
+		var out bytes.Buffer
+
+		err = Command(ctx, w.home, append([]string{"meetings", "say", m.ID}, flags...), strings.NewReader(""), &out)
+
+		cancel()
+		require.ErrorContains(t, err, "nothing was asked", "%v", flags)
+		assert.Empty(t, out.String())
+	}
+
+	close(model.letGo)
+	require.Eventually(t, func() bool {
+		all, err := work.Answers(t.Context(), m.ID)
+
+		return err == nil && len(all) == 1 && all[0].State == meetingstore.AnswerDone
+	}, 10*time.Second, 10*time.Millisecond)
+}
 
 // Scenario: the owner asks what to say from the terminal. A whole suggestion is printed and the command succeeds; one
 // that failed or was cut short is printed with why, and the command fails, so a script does not take it for one to say.

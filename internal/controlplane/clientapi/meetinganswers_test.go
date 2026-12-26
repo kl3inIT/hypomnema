@@ -2,6 +2,7 @@ package clientapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -165,7 +166,7 @@ func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
 	require.Equal(t, http.StatusOK, settings.StatusCode(), string(settings.Body))
 	assert.Equal(t, openapi.MeetingSettings{NotesModel: "m", UserName: "bDan"}, *settings.JSON200)
 
-	ask := openapi.MeetingAsk{Action: openapi.WhatShouldISay}
+	ask := openapi.MeetingAsk{Action: openapi.MeetingAnswerActionWhatShouldISay}
 
 	refused, err := pi.AskMeetingWithResponse(ctx, id, ask)
 	require.NoError(t, err)
@@ -284,4 +285,103 @@ func TestSavingAPrepNoteAnswersWhatWasSaved(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
 	assert.Equal(t, "Mine.", note.JSON200.PrepNote)
+}
+
+// refusingModel reads no picture: it refuses a request that has one, once let, and answers the others.
+type refusingModel struct {
+	noModel
+
+	refuse chan struct{}
+}
+
+func (m refusingModel) CompleteStream(ctx context.Context, _ string, body []byte, onText func(string)) (string, error) {
+	modelgateway.Given(ctx)
+
+	if bytes.Contains(body, []byte("image_url")) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-m.refuse:
+			return "", &modelgateway.CompletionError{Status: http.StatusBadRequest, Message: "no pictures"}
+		}
+	}
+
+	onText("Fine.")
+
+	return "Fine.", nil
+}
+
+// Scenario (issue #3006): the owner asks a question with a picture of the shared tab as large as a page may send, more
+// than any other request of a page. Its words come back with it, and that a picture was sent. Its model reads none, so
+// the answer comes without it, and the stream says so. A picture over the bound, one that is not an image and a
+// question over its length are refused without a word of what was sent.
+func TestTheOwnerAsksWithAPicture(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	model := refusingModel{refuse: make(chan struct{})}
+
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Models: model, Usage: noUsage{},
+	})
+	require.NoError(t, err)
+	w.srv.WithMeetings(work)
+
+	_, secret, err := w.svc.AddToken(ctx, "web", bearertoken.Owner)
+	require.NoError(t, err)
+
+	owner := w.client(secret)
+	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{Kind: openapi.Online})
+	require.NoError(t, err)
+
+	id := started.JSON201.Id
+	picture := func(size int) *[]byte { return new(append([]byte("\xff\xd8\xff"), make([]byte, size-3)...)) }
+	long := strings.Repeat("SECRET", 2000)
+
+	for name, ask := range map[string]openapi.MeetingAsk{
+		"over the bound": {Action: openapi.MeetingAnswerActionAssist, Picture: picture(meetings.MaxPicture + 3)},
+		"not an image":   {Action: openapi.MeetingAnswerActionAssist, Picture: new([]byte("SECRET"))},
+		"too long":       {Action: openapi.MeetingAnswerActionQuestion, Question: &long},
+	} {
+		refused, err := owner.AskMeetingWithResponse(ctx, id, ask)
+		require.NoError(t, err, name)
+		assert.Equal(t, http.StatusBadRequest, refused.StatusCode(), name)
+		assert.NotContains(t, string(refused.Body), "SECRET", name)
+		assert.Less(t, len(refused.Body), 1000, name)
+	}
+
+	// Only the owner may send that much: anybody else's is read no further than another request's.
+	big := openapi.MeetingAsk{Action: openapi.MeetingAnswerActionAssist, Picture: picture(maxBodyBytes / 4 * 3)}
+
+	_, coordinator, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	for _, other := range []string{"nobody", coordinator} {
+		refused, err := w.client(other).AskMeetingWithResponse(ctx, id, big)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, refused.StatusCode())
+
+		refused, err = w.client(other).AskMeetingWithResponse(ctx, id, openapi.MeetingAsk{Action: big.Action})
+		require.NoError(t, err)
+		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, refused.StatusCode())
+	}
+
+	page, _ := w.answersOf(ctx, t, secret, id)
+	readUntil(t, page, func(f answerFrame) bool { return f.event == "ready" })
+
+	asked, err := owner.AskMeetingWithResponse(ctx, id, openapi.MeetingAsk{
+		Action: openapi.MeetingAnswerActionQuestion, Question: ptr(" Who is it? "), Picture: picture(meetings.MaxPicture),
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, asked.StatusCode(), string(asked.Body))
+	assert.Equal(t, "Who is it?", *asked.JSON201.Question)
+	assert.Equal(t, 1, asked.JSON201.N)
+
+	readUntil(t, page, func(f answerFrame) bool { return f.N == 1 && f.Picture })
+	close(model.refuse)
+
+	done := readUntil(t, page, func(f answerFrame) bool { return f.State == openapi.MeetingAnswerStateDone })
+	assert.Equal(t, "Fine.", done.Text)
+	assert.False(t, done.Picture, "the thread does not say there was one")
 }

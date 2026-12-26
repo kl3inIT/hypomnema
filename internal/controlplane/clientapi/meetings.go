@@ -45,7 +45,7 @@ type Meetings interface {
 	End(ctx context.Context, id string) (meetingstore.Meeting, error)
 	// The suggestions while one is recorded (issue #3006, meetinganswers.go).
 	SetPrepNote(ctx context.Context, id, note string) (string, error)
-	Ask(ctx context.Context, id, action string) (answer meetingstore.Answer, started bool, err error)
+	Ask(ctx context.Context, id string, ask meetings.Ask) (answer meetingstore.Answer, started bool, err error)
 	Answers(ctx context.Context, id string) ([]meetingstore.Answer, error)
 	WatchAnswers(id string) (changed <-chan struct{}, stop func())
 }

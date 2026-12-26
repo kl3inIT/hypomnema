@@ -107,6 +107,8 @@ type Service struct {
 	ending sync.Mutex
 	// published, when set, is called as a track has taken its stream; tests hold it there.
 	published func()
+	// kept, when set, is called as an answer's end has been kept, before another may be asked; tests hold it there.
+	kept func()
 	// lastWords bounds how long ending waits for the tracks' last words: endWait, shorter in tests.
 	lastWords time.Duration
 }

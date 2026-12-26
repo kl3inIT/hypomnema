@@ -6629,8 +6629,10 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     post:
       operationId: AskMeeting
-      summary: Ask for a suggestion while a meeting is recorded; only the owner
+      summary: Press a button of a recorded meeting's thread or ask a question; only the owner
       description: >-
+        A button (assist, what_should_i_say, follow_up, recap, tell_me_more) or a typed question, over what was said so
+        far. With assist or a question a picture of the shared tab may be sent: it goes to the model and is not kept.
         The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream
         tells it as it is written. One is written at a time for a meeting: asking while one is, also after the
         meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
@@ -16833,8 +16835,11 @@ components:
         prep_note: { type: string, maxLength: 10000 }
     MeetingAnswerAction:
       type: string
-      description: What is asked; what_should_i_say, the words the owner can say next.
-      enum: [what_should_i_say]
+      description: >-
+        What is asked. assist answers or advances the moment; what_should_i_say is the words the owner can say next;
+        follow_up, questions they can ask; recap, what was said so far; tell_me_more expands the newest whole answer;
+        question is what the owner typed.
+      enum: [assist, what_should_i_say, follow_up, recap, tell_me_more, question]
     MeetingAnswerState:
       type: string
       description: >-
@@ -16846,12 +16851,24 @@ components:
       additionalProperties: false
       properties:
         action: { $ref: "#/components/schemas/MeetingAnswerAction" }
+        question: { type: string, maxLength: 10000, description: What was typed; with question and only with it. }
+        picture:
+          type: string
+          format: byte
+          maxLength: 5000000
+          description: >-
+            The shared tab as it is now, with assist or question: a PNG, JPEG, WebP or GIF image in base64.
     MeetingAnswer:
       type: object
-      required: [id, action, state, text, created_at]
+      required: [id, n, action, picture, state, text, created_at]
       properties:
         id: { type: string }
+        n: { type: integer, description: "Its number in the meeting, from 1: the order of the thread." }
         action: { $ref: "#/components/schemas/MeetingAnswerAction" }
+        question: { type: string, description: What was typed. }
+        picture:
+          type: boolean
+          description: Whether the answer was written with a picture of the shared tab, which is not kept.
         state: { $ref: "#/components/schemas/MeetingAnswerState" }
         text: { type: string, description: The whole answer, or what came of it. }
         failure: { type: string, description: Why it failed or was cut short. }

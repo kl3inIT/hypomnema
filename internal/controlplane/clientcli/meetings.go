@@ -2,6 +2,7 @@ package clientcli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -587,7 +588,7 @@ func meetingsFix(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
-// The suggestions while a meeting is recorded (issue #3006), as the live page's panel has them.
+// The answers while a meeting is recorded (issue #3006), as the live page's panel has them.
 
 func meetingsPrep(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	id := fs.Arg(0)
@@ -624,10 +625,28 @@ func meetingsAnswers(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 
 		for _, a := range list {
-			e.printf("%s  What should I say?\n", a.CreatedAt.Local().Format("15:04:05"))
+			e.printf("%s  %s\n", a.CreatedAt.Local().Format("15:04:05"), pressed(a))
 			printAnswer(e, a)
 		}
 	})
+}
+
+// pressed is what was asked, as the live page shows it.
+func pressed(a openapi.MeetingAnswer) string {
+	asked := map[openapi.MeetingAnswerAction]string{
+		openapi.MeetingAnswerActionAssist:         "Assist",
+		openapi.MeetingAnswerActionWhatShouldISay: "What should I say?",
+		openapi.MeetingAnswerActionFollowUp:       "Follow-up",
+		openapi.MeetingAnswerActionRecap:          "Recap",
+		openapi.MeetingAnswerActionTellMeMore:     "Tell me more",
+		openapi.MeetingAnswerActionQuestion:       val(a.Question),
+	}[a.Action]
+
+	if a.Picture {
+		return asked + "  (with a picture of the tab)"
+	}
+
+	return asked
 }
 
 func answersOf(ctx context.Context, e *env, id string) ([]openapi.MeetingAnswer, error) {
@@ -662,26 +681,31 @@ func printAnswer(e *env, a openapi.MeetingAnswer) {
 // answerPoll is how often meetings say reads the answer it waits for.
 const answerPoll = 500 * time.Millisecond
 
-// meetingsSay asks for a suggestion and reads it again until it has ended, as followVideo does a video (video.go). One
-// that is not whole is printed and fails the command.
+// meetingsSay presses a button of the thread or asks a question, and reads the answer again until it has ended, as
+// followVideo does a video (video.go). One that is not whole is printed and fails the command.
 func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	id := fs.Arg(0)
 
-	resp, err := e.api.AskMeetingWithResponse(ctx, id, openapi.MeetingAsk{Action: openapi.WhatShouldISay})
+	ask, err := askOf(fs)
 	if err != nil {
-		return fmt.Errorf("asking what to say in %s: %w", id, err)
+		return err
 	}
 
-	asked := resp.JSON201
-	if asked == nil {
-		asked = resp.JSON200
+	resp, err := e.api.AskMeetingWithResponse(ctx, id, ask)
+	if err != nil {
+		return fmt.Errorf("asking in %s: %w", id, err)
 	}
 
-	if asked == nil {
-		return apiError("asking what to say in "+id, resp.StatusCode(), resp.JSONDefault)
+	// Another answer is being written, maybe to something else asked in another page: it is not this one's.
+	if resp.JSON200 != nil {
+		return fmt.Errorf("another answer is being written in %s, so nothing was asked; try again when it has ended", id)
 	}
 
-	a := *asked
+	if resp.JSON201 == nil {
+		return apiError("asking in "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	a := *resp.JSON201
 
 	for a.State == openapi.MeetingAnswerStateWriting {
 		select {
@@ -708,13 +732,37 @@ func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	switch a.State {
 	case openapi.MeetingAnswerStateFailed:
-		return fmt.Errorf("suggestion %s failed", a.Id)
+		return fmt.Errorf("answer %s failed", a.Id)
 	case openapi.MeetingAnswerStateCutShort:
-		return fmt.Errorf("suggestion %s was cut short", a.Id)
+		return fmt.Errorf("answer %s was cut short", a.Id)
 	case openapi.MeetingAnswerStateDone, openapi.MeetingAnswerStateWriting:
 	}
 
 	return nil
+}
+
+// askOf reads what is asked from the flags: --question asks it, else --action, else what to say.
+func askOf(fs *flag.FlagSet) (openapi.MeetingAsk, error) {
+	ask := openapi.MeetingAsk{Action: openapi.MeetingAnswerAction(strings.ReplaceAll(str(fs, "action"), "-", "_"))}
+
+	if isSet(fs, "question") {
+		if isSet(fs, "action") {
+			return ask, errors.New("give --question or --action, not both")
+		}
+
+		ask.Action, ask.Question = openapi.MeetingAnswerActionQuestion, new(str(fs, "question"))
+	}
+
+	if path := str(fs, "picture"); path != "" {
+		data, err := os.ReadFile(path) //nolint:gosec // the caller names the picture it wants sent
+		if err != nil {
+			return ask, fmt.Errorf("reading the picture: %w", err)
+		}
+
+		ask.Picture = &data
+	}
+
+	return ask, nil
 }
 
 func isSet(fs *flag.FlagSet, name string) bool {
@@ -832,7 +880,14 @@ func meetingsCommands() []command {
 		},
 		{
 			name: "meetings say", args: "<meeting_id>", min: 1, max: 1, long: true,
-			summary: "ask what to say next in a meeting being recorded (owner)", flags: jsonFlag, run: meetingsSay,
+			summary: "ask what to say next in a meeting being recorded, or what a flag names (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("action", "what-should-i-say", "assist, what-should-i-say, follow-up, recap or tell-me-more")
+				fs.String("question", "", "ask this instead")
+				fs.String("picture", "", "with assist or a question, an image of the screen to send; it is not kept")
+				jsonFlag(fs)
+			},
+			run: meetingsSay,
 		},
 		{
 			name: "meetings answers", args: "<meeting_id>", min: 1, max: 1,

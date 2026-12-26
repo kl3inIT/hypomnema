@@ -18,6 +18,9 @@ const finishLength = "length"
 // fails or stops short is an error, a *CompletionError unless the caller's context ended it, whatever text was
 // already told. No time limit is added to ctx's. onText runs on the caller's goroutine and holds back the provider's
 // stream while it runs.
+//
+// A provider can quote what it was sent when it refuses it. Of a request with a picture, no word of the provider is
+// recorded, logged or returned: the error keeps the status (issue #3006), as a benchmark key's records do (#2008).
 func (s *Server) CompleteStream(
 	ctx context.Context, keyID string, body []byte, onText func(text string),
 ) (string, error) {
@@ -46,6 +49,11 @@ func (s *Server) CompleteStream(
 	account := &served{}
 	callCtx := context.WithValue(withCaller(ctx), servedKey{}, account)
 
+	pictured := req.hasPicture()
+	if pictured {
+		callCtx, record.omitErrorText = context.WithValue(callCtx, omitErrorTextKey{}, true), true
+	}
+
 	r, err := http.NewRequestWithContext(callCtx, http.MethodPost, "/v1/chat/completions", nil)
 	if err != nil {
 		return "", fmt.Errorf("building an in-process request: %w", err)
@@ -60,6 +68,10 @@ func (s *Server) CompleteStream(
 
 	account.fill(&record)
 	s.recordInProcess(callCtx, &record, started)
+
+	if pictured && record.Error != "" {
+		record.Error = "a request with a picture failed"
+	}
 
 	switch record.Outcome {
 	case OutcomeOK:
@@ -81,6 +93,34 @@ func (s *Server) CompleteStream(
 	default:
 		return "", &CompletionError{Status: client.status, Message: record.Error}
 	}
+}
+
+// hasPicture says a message of the request has an image part.
+func (r chatRequest) hasPicture() bool {
+	var messages []struct {
+		Content json.RawMessage `json:"content"`
+	}
+
+	if json.Unmarshal(r.fields["messages"], &messages) != nil {
+		return false
+	}
+
+	for _, m := range messages {
+		var parts []struct {
+			Type string `json:"type"`
+		}
+
+		// Content that is a text is no list.
+		_ = json.Unmarshal(m.Content, &parts)
+
+		for _, p := range parts {
+			if p.Type == "image_url" {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // streamed is the request asking for a stream.

@@ -2,6 +2,8 @@ package meetingstore
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,8 +17,15 @@ import (
 // The prep note of a meeting recorded live and what its owner asked while it ran, each with its answer (issue #3006):
 // Raven's mode text and its thread (project-raven src/main/claudeService.ts), kept with the meeting.
 
-// WhatShouldISay asks for the words the owner can say next.
-const WhatShouldISay = "what_should_i_say"
+// What is asked: the buttons, and a question the owner typed.
+const (
+	Assist         = "assist"
+	WhatShouldISay = "what_should_i_say"
+	FollowUp       = "follow_up"
+	Recap          = "recap"
+	TellMeMore     = "tell_me_more"
+	Question       = "question"
+)
 
 // Where an answer stands: being written, whole, ended before it was whole with what came of it kept, or failed with
 // nothing of it.
@@ -27,13 +36,22 @@ const (
 	AnswerFailed   = "failed"
 )
 
-// MaxPrepNote bounds a prep note, in characters.
-const MaxPrepNote = 10_000
+// MaxPrepNote and MaxQuestion bound a prep note and a typed question, in characters.
+const (
+	MaxPrepNote = 10_000
+	MaxQuestion = 10_000
+)
 
-// Answer is one press of a suggestion's button and what the model answered.
+// Answer is one press of a button, or a typed question, and what the model answered.
 type Answer struct {
-	ID     string
+	ID string
+	// N is its number in the meeting, from 1: the order of the thread.
+	N      int
 	Action string
+	// Question is what the owner typed, of a Question.
+	Question string
+	// Picture says a picture of the shared tab went with it. Nothing else of the picture is kept.
+	Picture bool
 	// Digest is how the request is replayed to the model in a later one.
 	Digest string
 	// Through is the number of the last line the request was sent, 0 for none.
@@ -84,32 +102,49 @@ func (s *Store) SetPrepNote(ctx context.Context, id, note string) (string, error
 // NewAnswerID is the id of an answer about to be asked.
 func (s *Store) NewAnswerID() string { return s.newID("mta") }
 
-// StartAnswer keeps a request whose answer is being written; refused once the meeting is no longer recording.
-func (s *Store) StartAnswer(ctx context.Context, meetingID string, a Answer) error {
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+// StartAnswer keeps a request whose answer is being written and returns it with its number and time; refused once the
+// meeting is no longer recording.
+func (s *Store) StartAnswer(ctx context.Context, meetingID string, a Answer) (Answer, error) {
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.InsertMeetingAnswer(ctx, store.InsertMeetingAnswerParams{
-			ID: a.ID, MeetingID: meetingID, Action: a.Action, Digest: a.Digest, Through: int64(a.Through),
-			Model: a.Model, Now: now,
+			ID: a.ID, MeetingID: meetingID, Action: a.Action, Question: a.Question, Picture: flag(a.Picture),
+			Digest: a.Digest, Through: int64(a.Through), Model: a.Model, Now: now,
 		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: meeting %s is not recording", storeerr.ErrConflict, meetingID)
+		}
+
 		if err != nil {
 			return fmt.Errorf("storing a request of meeting %s: %w", meetingID, err)
 		}
 
-		if n == 0 {
-			return fmt.Errorf("%w: meeting %s is not recording", storeerr.ErrConflict, meetingID)
+		a.N, a.State, a.CreatedAt = int(n), AnswerWriting, storeutil.Millis(now)
+
+		return nil
+	})
+
+	return a, err
+}
+
+// AnswerPictured keeps that a picture was sent for an answer being written.
+func (s *Store) AnswerPictured(ctx context.Context, id string) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := q.SetMeetingAnswerPictured(ctx, id); err != nil {
+			return fmt.Errorf("storing that answer %s has a picture: %w", id, err)
 		}
 
 		return nil
 	})
 }
 
-// EndAnswer keeps how an answer ended, once; one deleted with its meeting keeps nothing.
-func (s *Store) EndAnswer(ctx context.Context, id, state, text, failure string) error {
+// EndAnswer keeps how an answer ended, its State, Text, Failure and Picture, once; one deleted with its meeting keeps
+// nothing.
+func (s *Store) EndAnswer(ctx context.Context, a Answer) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		if err := q.EndMeetingAnswer(ctx, store.EndMeetingAnswerParams{
-			State: state, Text: text, Failure: clip(failure, 2000), ID: id,
+			State: a.State, Text: a.Text, Failure: clip(a.Failure, 2000), Picture: flag(a.Picture), ID: a.ID,
 		}); err != nil {
-			return fmt.Errorf("storing answer %s: %w", id, err)
+			return fmt.Errorf("storing answer %s: %w", a.ID, err)
 		}
 
 		return nil
@@ -132,7 +167,8 @@ func (s *Store) Answers(ctx context.Context, meetingID string) ([]Answer, error)
 	out := make([]Answer, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Answer{
-			ID: r.ID, Action: r.Action, Digest: r.Digest, Through: int(r.Through), Model: r.Model, State: r.State,
+			ID: r.ID, N: int(r.N), Action: r.Action, Question: r.Question, Picture: r.Picture == 1,
+			Digest: r.Digest, Through: int(r.Through), Model: r.Model, State: r.State,
 			Text: r.Text, Failure: r.Failure, CreatedAt: storeutil.Millis(r.CreatedAt),
 		})
 	}

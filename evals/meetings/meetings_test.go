@@ -44,10 +44,13 @@ func TestCases(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 
-			s := meetings.Scene(c)
+			s, err := meetings.Scene(c)
+			require.NoError(t, err)
 			require.Len(t, s.Turns, 2*len(c.Earlier)+1)
 
 			asked := s.Turns[len(s.Turns)-1].User
+			assert.Contains(t, asked, c.Question)
+			assert.Equal(t, c.Picture != "", s.Turns[len(s.Turns)-1].Image != "")
 			assert.Contains(t, s.System, c.PrepNote)
 			assert.Contains(t, s.System, c.UserName)
 
@@ -66,7 +69,7 @@ func TestCases(t *testing.T) {
 	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
 }
 
-// TestLive runs the eval on the suggestions' model through the gateway (skipped without -live).
+// TestLive runs the eval on the answers' model through the gateway (skipped without -live).
 //
 //	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/meetings -run TestLive -count=1 \
 //	  -args -live [-model <provider>/<model>,...] [-case <name>,...] [-samples 2] [-out f] [-baseline f]

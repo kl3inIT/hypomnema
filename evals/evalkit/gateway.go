@@ -99,6 +99,25 @@ type Message struct {
 	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID       string          `json:"tool_call_id,omitempty"`
 	Name             string          `json:"name,omitempty"`
+	// Image is a picture sent after the content, as a data URL.
+	Image string `json:"-"`
+}
+
+// MarshalJSON writes the message, its content as a text and an image part when it has a picture.
+func (m Message) MarshalJSON() ([]byte, error) {
+	type plain Message
+	if m.Image == "" {
+		return json.Marshal(plain(m))
+	}
+
+	return json.Marshal(struct {
+		plain
+
+		Content []any `json:"content"`
+	}{plain(m), []any{
+		map[string]any{"type": "text", "text": m.Content},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": m.Image}},
+	}})
 }
 
 // ToolCall is a model's call of a tool, as the chat completion gives it.

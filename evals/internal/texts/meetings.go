@@ -11,9 +11,9 @@ type Said struct {
 	Text string `json:"text"`
 }
 
-// Suggestion is what the control plane asks the model when the owner presses "What should I say?" as p has it,
-// once these lines are said.
-func Suggestion(p meetings.Press, said []Said) meetings.AnswerPrompt {
+// MeetingAnswer is what the control plane asks the model when the owner presses a button or asks a question as p has
+// it, once these lines are said.
+func MeetingAnswer(p meetings.Press, said []Said) (meetings.AnswerPrompt, error) {
 	var (
 		speakers []meetingstore.Speaker
 		lines    []meetingstore.Line

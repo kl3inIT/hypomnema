@@ -1110,7 +1110,10 @@ type Meeting struct {
 type MeetingAnswer struct {
 	ID        string
 	MeetingID string
+	N         int64
 	Action    string
+	Question  string
+	Picture   int64
 	Digest    string
 	Through   int64
 	Model     string

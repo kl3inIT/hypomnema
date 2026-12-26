@@ -609,11 +609,21 @@ function Live({ detail }: { detail: MeetingDetail }) {
   const active = useActiveMeeting()
   const recorder = active?.meetingId === detail.meeting.id ? active.recorder : undefined
   const previews = useRecorderValue(recorder, (s) => s.previews)
-  const feed = useMeetingAnswers(detail.meeting.id)
+  const feed = useMeetingAnswers(detail.meeting.id, () => recorder?.tabPicture())
   const prepNote = usePrepNote(detail.meeting.id, detail.prep_note ?? "")
   const phone = useIsMobile()
   const transcript = <LiveTranscript detail={detail} previews={previews} />
-  const suggestions = <Suggestions meetingId={detail.meeting.id} prepNote={prepNote} feed={feed} />
+  const [question, setQuestion] = useState("")
+  const seesTab = useRecorderValue(recorder, () => recorder?.tabPicture() !== undefined)
+  const suggestions = (
+    <Suggestions
+      prepNote={prepNote}
+      feed={feed}
+      question={question}
+      setQuestion={setQuestion}
+      seesTab={seesTab}
+    />
+  )
 
   return (
     <>
