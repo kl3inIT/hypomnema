@@ -146,7 +146,10 @@ func TestUpdateKilledHelper(t *testing.T) {
 	}
 	o.Run = func(_ context.Context, name string, _ ...string) error {
 		if name == "runuser" {
-			write(t, filepath.Join(home, "data", "hypomnema.db"), halfDatabase)
+			// Through a root: the folder's name came in the environment.
+			data, err := os.OpenRoot(filepath.Join(home, "data"))
+			require.NoError(t, err)
+			require.NoError(t, data.WriteFile("hypomnema.db", []byte(halfDatabase), 0o600))
 			os.Exit(7)
 		}
 
@@ -154,6 +157,12 @@ func TestUpdateKilledHelper(t *testing.T) {
 	}
 
 	require.NoError(t, selfupdate.Install(t.Context(), o, os.Getenv("HY_KILLED_FROM")))
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+
+	return err == nil
 }
 
 // Scenario: the update is killed during the migration and the same release is tried again. The copy from before the
@@ -176,8 +185,8 @@ func TestTheCopyBeforeAKilledUpdateIsKept(t *testing.T) {
 
 			names, _ := backups(t, o)
 			for _, n := range names {
-				if data, err := os.ReadFile(filepath.Join(o.Home, "data", n, "hypomnema.db")); err == nil {
-					require.Equal(t, goodDatabase, string(data))
+				if db := filepath.Join(o.Home, "data", n, "hypomnema.db"); exists(db) {
+					require.Equal(t, goodDatabase, read(t, db))
 
 					first = n
 				}

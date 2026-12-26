@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 )
@@ -223,11 +222,11 @@ func emptyHeld(held *os.Root) {
 	}
 }
 
-// pruneBackups removes all but the newest keep `predeploy-*` folders of the data folder root, by when they were
-// made, and the `.predeploy-*.part` folders a backup that stopped half-written left, through the root: an entry that
-// is not a folder (a symlink put there) is no backup, and is never followed. It runs once an update's backup is
-// published, whatever the update's outcome. A music file's bytes go with the last backup that links it.
-func pruneBackups(root *os.Root, keep int) error {
+// pruneBackups removes the `predeploy-*` folders of the data folder root that keep does not name, and the
+// `.predeploy-*.part` folders a backup that stopped half-written left, through the root: an entry that is not a folder
+// (a symlink put there) is no backup, and is never followed. A music file's bytes go with the last backup that links
+// it.
+func pruneBackups(root *os.Root, keep ...string) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
@@ -240,15 +239,7 @@ func pruneBackups(root *os.Root, keep int) error {
 		return err
 	}
 
-	type backup struct {
-		name string
-		at   time.Time
-	}
-
-	var (
-		found []backup
-		errs  []error
-	)
+	var errs []error
 
 	for _, e := range entries {
 		name := e.Name()
@@ -256,19 +247,11 @@ func pruneBackups(root *os.Root, keep int) error {
 		switch {
 		case strings.HasPrefix(name, ".predeploy-") && strings.HasSuffix(name, partSuffix):
 			errs = append(errs, root.RemoveAll(name))
-		case strings.HasPrefix(name, "predeploy-"):
+		case strings.HasPrefix(name, "predeploy-") && !slices.Contains(keep, name):
 			info, err := root.Lstat(name)
 			if err == nil && info.IsDir() {
-				found = append(found, backup{name: name, at: info.ModTime()})
+				errs = append(errs, root.RemoveAll(name))
 			}
-		}
-	}
-
-	if len(found) > keep {
-		slices.SortFunc(found, func(a, b backup) int { return b.at.Compare(a.at) })
-
-		for _, b := range found[keep:] {
-			errs = append(errs, root.RemoveAll(b.name))
 		}
 	}
 

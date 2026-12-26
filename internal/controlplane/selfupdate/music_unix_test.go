@@ -744,10 +744,10 @@ func addLibraryTrack(t *testing.T, o selfupdate.Options, exec func(string, ...an
 // PR2.5 end to end through the updater, with the control plane's database and library:
 //   - a track uploaded after an update's backup is gone from the database the rollback puts back, and the next
 //     start's sweep unlinks its file;
-//   - restoring an older pair the updater made (its database, and its music's files the live folder lacks linked
-//     back, the live folder left in place) brings back its tracks as the same files, and the next start's sweep
-//     unlinks the newer track, still in the live folder, whose bytes stay in the newer backup.
-func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
+//   - restoring the pair the updater kept (its database, and its music's files the live folder lacks linked back,
+//     the live folder left in place) brings back its tracks as the same files, and the next start's sweep unlinks
+//     a track added since.
+func TestTheKeptPairComesBackThroughTheUpdater(t *testing.T) {
 	t.Parallel()
 
 	o := installed(t)
@@ -772,16 +772,11 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	o.Ready = ready(t, http.StatusNoContent)
 	require.NoError(t, selfupdate.Install(t.Context(), o, from))
 
-	older, _ := backups(t, o)
-	require.Len(t, older, 1)
-
 	withLibrary(t, data, func(_ *videos.Service, exec func(string, ...any)) {
 		addLibraryTrack(t, o, exec, second, "the second track")
 	})
 
 	// The second update does not become ready: a track uploaded after its backup is not in the database put back.
-	time.Sleep(1100 * time.Millisecond) // a backup is named by the second.
-
 	o.Ready = ready(t, http.StatusServiceUnavailable)
 	o.ReadyWithin = time.Second
 	o.Run = func(_ context.Context, name string, _ ...string) error {
@@ -804,14 +799,15 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(musicDir(o), late+".mp3"), "the sweep unlinks the late track")
 
 	names, _ := backups(t, o)
-	require.Len(t, names, 2)
+	require.Len(t, names, 1)
+	kept := filepath.Join(data, names[0])
 
-	newer := names[0]
-	if newer == older[0] {
-		newer = names[1]
-	}
+	newer := platform.NewID("mus")
+	withLibrary(t, data, func(_ *videos.Service, exec func(string, ...any)) {
+		addLibraryTrack(t, o, exec, newer, "a newer track")
+	})
 
-	// The first track's file is gone from the live folder, which holds the second's. The owner restores the older
+	// The first track's file is gone from the live folder, which holds the newer's. The owner restores the kept
 	// pair, the control plane stopped: its database, and its music's files the live folder lacks linked back, the
 	// live folder left in place, so what is unlinked after is the sweep's doing.
 	require.NoError(t, os.Remove(filepath.Join(musicDir(o), first+".mp3")))
@@ -820,29 +816,28 @@ func TestAnOlderPairComesBackThroughTheUpdater(t *testing.T) {
 	restore := exec.CommandContext(t.Context(), "sh", "-ec", `cd "$1"
 cp "$2/hypomnema.db" hypomnema.db && rm -f hypomnema.db-wal hypomnema.db-shm
 for f in "$2"/videos-music/*; do [ -e "videos/music/${f##*/}" ] || ln "$f" videos/music/; done`,
-		"sh", data, older[0])
+		"sh", data, kept)
 	out, err := restore.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
-	require.FileExists(t, filepath.Join(musicDir(o), second+".mp3"), "the newer track's file is there before the sweep")
+	require.FileExists(t, filepath.Join(musicDir(o), newer+".mp3"), "the newer track's file is there before the sweep")
 	require.True(t, sameFile(t, filepath.Join(musicDir(o), first+".mp3"),
-		filepath.Join(data, older[0], "videos-music", first+".mp3")), "the restore brings the first track's file back")
+		filepath.Join(kept, "videos-music", first+".mp3")), "the restore brings the first track's file back")
 
 	withLibrary(t, data, func(svc *videos.Service, _ func(string, ...any)) {
 		lib, err := svc.Music(t.Context())
 		require.NoError(t, err)
-		require.Len(t, lib.Tracks, 1, "the older pair's library")
-		assert.Equal(t, first, lib.Tracks[0].ID)
-		assert.False(t, lib.Tracks[0].Missing)
+		require.Len(t, lib.Tracks, 2, "the kept pair's library")
+
+		for _, tr := range lib.Tracks {
+			assert.NotEqual(t, newer, tr.ID)
+			assert.False(t, tr.Missing)
+		}
 	})
 
-	assert.NoFileExists(t, filepath.Join(musicDir(o), second+".mp3"), "the sweep unlinks the newer track")
-	assert.Equal(t, "the second track", read(t, filepath.Join(data, newer, "videos-music", second+".mp3")),
-		"its bytes stay in the newer backup")
+	assert.NoFileExists(t, filepath.Join(musicDir(o), newer+".mp3"), "the sweep unlinks the newer track")
 	assert.True(t, sameFile(t, filepath.Join(musicDir(o), first+".mp3"),
-		filepath.Join(data, older[0], "videos-music", first+".mp3")), "the same file as the backups'")
-	assert.True(t, sameFile(t, filepath.Join(data, older[0], "videos-music", first+".mp3"),
-		filepath.Join(data, newer, "videos-music", first+".mp3")), "one inode across backups")
+		filepath.Join(kept, "videos-music", first+".mp3")), "the same file as the backup's")
 }
 
 // Scenario (review round 3 of #1049): the new release does not become ready and the disk has no room for a second
