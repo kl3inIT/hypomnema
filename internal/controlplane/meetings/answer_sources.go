@@ -14,8 +14,8 @@ import (
 // What an answer reads besides the call (issue #3006): the memory about the owner, and passages of their notes and
 // past meetings. Adapted from Project Raven (https://github.com/Laxcorp-Research/project-raven at
 // 9e8869c957a04bd1f09563863fc27eadd21e3371, MIT License, Copyright (c) 2026 Laxcorp Software Design - FZCO;
-// third_party/raven/NOTICE): chunkText and retrieveRelevantChunks of src/main/services/ragService.ts (87-104 and
-// 238-280), formatTranscript of src/main/services/sessionIndexService.ts, and the query and the passages' words of
+// third_party/raven/NOTICE): chunkText and retrieveRelevantChunks of src/main/services/ragService.ts (89-105 and
+// 259-292), formatTranscript of src/main/services/sessionIndexService.ts, and the query and the passages' words of
 // src/main/claudeService.ts:456-505.
 //
 // Changed: the passages are found by the words they share with the query and not by an embedding, so a passage that
