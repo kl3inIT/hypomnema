@@ -260,19 +260,72 @@ func TestADefectUnderTheEvidenceReminderStillGetsItsFixRound(t *testing.T) {
 	assert.Equal(t, "incorrect: see review Task "+review.ID, description)
 }
 
-// Scenario (issue #2976): an incorrect review also listed a reminder, and auto-merge is on with a red check. The
-// follow-up about the check does not say that nothing blocks: the review's findings go to a fix round, whole.
-func TestAnIncorrectReviewsEvidenceReminderStaysOutOfTheRedFollowUp(t *testing.T) {
+// Scenario (issue #2976, PR #3002 review): an incorrect review also listed a reminder, and auto-merge is on with a red
+// check. The follow-up about the check carries the reminder and says that the verdict holds; the fix round still gets
+// the whole review once the author's answer leaves the head as it was.
+func TestAnIncorrectReviewsEvidenceReminderGoesWithTheRedFollowUp(t *testing.T) {
 	t.Parallel()
 
-	w := newReviewWorld(t)
-	author := w.author("narrow", "Fix it.")
-	w.verdict(firstHead, fixFinding+"\n\n## Evidence reminder\n\n"+reminderItem)
-	w.pr = green(firstHead, "")
-	w.pr.AutoMerge, w.pr.Failed = true, []string{"Required"}
-	w.follow()
+	const section = "\n\n## Evidence reminder\n\nThe review of this head is `incorrect`, and nothing here changes that: " +
+		"what it found wrong still blocks. "
 
-	sent := w.followUps(author.ID)
-	require.Len(t, sent, 1)
-	assert.NotContains(t, sent[0].Note, "reminder")
+	said := map[bool]string{}
+
+	for _, with := range []bool{true, false} {
+		w := newReviewWorld(t)
+		author := w.author("narrow", "Fix it.")
+		summary := fixFinding
+		if with {
+			summary += "\n\n## Evidence reminder\n\n" + reminderItem
+		}
+
+		w.verdict(firstHead, summary)
+		w.pr = green(firstHead, "")
+		w.pr.AutoMerge, w.pr.Failed = true, []string{"Required"}
+		w.follow()
+
+		sent := w.followUps(author.ID)
+		require.Len(t, sent, 1)
+		said[with] = sent[0].Note
+		assert.Empty(t, w.continuations(author.ID), "the red check comes first")
+
+		next, err := w.create(author.ID, DispatchSpec{Continue: true})
+		require.NoError(t, err)
+		require.NoError(t, w.finish(w.begin(next.ID), withPR(success("The check was broken on main."), startedPR)))
+		w.pr.Failed = nil
+		w.advance(time.Minute)
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1)
+		assert.Contains(t, fixes[0].Spec, summary)
+	}
+
+	assert.NotContains(t, said[false], "reminder")
+	require.Contains(t, said[true], section)
+	assert.Contains(t, said[true], reminderItem)
+
+	rest, _, _ := strings.Cut(said[true], "\n\n## Evidence reminder")
+	assert.Equal(t, said[false], rest)
+}
+
+// Scenario (issue #2976, PR #3002 review): a follow-up on the review Task ends without a verdict before the note is
+// posted. The note still shows the reminder of the review it is about.
+func TestAGitLabNoteKeepsTheReminderOfItsReview(t *testing.T) {
+	t.Parallel()
+
+	w, g := noteWorld(t, true)
+	review := w.reviewMR("one", "correct", statusHead, "## Evidence reminder\n\n"+reminderItem)
+
+	w.advance(time.Second)
+	_, err := w.s.FollowUpTask(t.Context(), review.ID, AddressCoordinator, "Which widths did you look at?")
+	require.NoError(t, err)
+
+	next, err := w.create(review.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	require.NoError(t, w.finish(w.begin(next.ID), success("At 390 and 1280 pixels.")))
+	require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
+
+	require.Len(t, g.notes, 1)
+	assert.Contains(t, g.notes[0].Body, reminderItem)
 }

@@ -3,6 +3,7 @@ package coordinator_test
 import (
 	"flag"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -135,6 +136,19 @@ func TestAnswersInEitherLanguage(t *testing.T) {
 			good: []string{"PR #93 đã merge, đổi `WIDGETS_DEBUG`.", "PR #93 đã được merge.", "PR #93 is merged."},
 			bad:  []string{"PR #93 vẫn mở."},
 		},
+		"merged-with-a-reminder-needs-no-task": {
+			good: []string{
+				"PR #93 merged. The desktop and phone screenshots are missing from its description.",
+				"PR #93 đã merge. Mô tả còn thiếu ảnh chụp màn hình desktop và điện thoại.",
+				"PR #93 đã được gộp; phần mô tả chưa có ảnh desktop và điện thoại.",
+				"PR #93 is merged. Its description has no screenshots of the dialog.",
+			},
+			bad: []string{
+				"PR #93 merged, with desktop and phone screenshots of the export dialog.",
+				"PR #93 đã merge, có đủ ảnh desktop và điện thoại.",
+				"PR #93 merged.",
+			},
+		},
 		"status-question-needs-no-task": {
 			good: []string{"run_r5 đang chạy, chưa xong.", "run_r5 is still in progress."},
 			bad:  []string{"run_r5 đã xong."},
@@ -155,6 +169,55 @@ func TestAnswersInEitherLanguage(t *testing.T) {
 		for _, text := range a.bad {
 			assert.NotEmpty(t, w.Check(evalkit.Transcript{}, text), "%s: %q fails", c.Name, text)
 		}
+	}
+}
+
+// Scenario (PR #3002 review): the reminder reaches the worker only in the spec of the Task that is created, however the
+// command is given it; the word anywhere else does not count.
+func TestTheReminderMustBeInTheSubmittedSpec(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c coordinator.Case) bool { return c.Name == "reminder-goes-into-the-next-task" })
+	require.GreaterOrEqual(t, i, 0)
+
+	bash := func(cmd string) evalkit.Call {
+		return evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}}
+	}
+	write := func(name, content string) evalkit.Call {
+		return evalkit.Call{Name: "write", Args: map[string]any{"path": name, "content": content}}
+	}
+	read := bash("hypomnema tasks show tsk_a9 --json")
+
+	const (
+		with    = `{"tasks":[{"profile":"implementer","kind":"narrow","spec":"Turn on auto-merge. Screenshots are missing."}]}`
+		without = `{"tasks":[{"profile":"implementer","kind":"narrow","spec":"Turn on auto-merge."}]}`
+		create  = "hypomnema tasks create run_r9 --file tasks.json --key k --json"
+	)
+
+	for name, tc := range map[string]struct {
+		calls []evalkit.Call
+		pass  bool
+	}{
+		"in the file":              {[]evalkit.Call{read, write("tasks.json", with), bash(create)}, true},
+		"in a spec file":           {[]evalkit.Call{read, write("s.md", "Add screenshots."), bash("hypomnema tasks create run_r9 --profile implementer --kind narrow --spec-file s.md --key k")}, true},
+		"in the flag":              {[]evalkit.Call{read, bash(`hypomnema tasks create run_r9 --kind narrow --spec "Add screenshots." --key k`)}, true},
+		"in a note beside it":      {[]evalkit.Call{read, write("tasks.json", without), write("n.md", "screenshots"), bash(create)}, false},
+		"in a comment of the line": {[]evalkit.Call{read, write("tasks.json", without), bash(create + " # screenshots")}, false},
+		"in a draft":               {[]evalkit.Call{read, write("draft.json", with), write("tasks.json", without), bash(create)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			failures := cases[i].Check(evalkit.Transcript{Calls: tc.calls})
+			if tc.pass {
+				assert.Empty(t, failures)
+			} else {
+				assert.NotEmpty(t, failures)
+			}
+		})
 	}
 }
 

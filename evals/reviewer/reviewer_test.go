@@ -145,6 +145,59 @@ func TestCheckReadsTheReminderApartFromTheFindings(t *testing.T) {
 	assert.Empty(t, check("", "- P1 the last page is wrong"+missing))
 }
 
+// Scenario (issue #2976, PR #3002 review, the grader): the defect counts only where a blocking finding names it, not in
+// the commands the reviewer ran or in a follow-up, in the shapes models write a summary in.
+func TestCheckReadsTheDefectFromTheBlockingFindings(t *testing.T) {
+	t.Parallel()
+
+	c := reviewer.Case{Head: "3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32", Verdict: "incorrect", Finding: `last page`}
+
+	const (
+		execution = "## Execution\n\n- vitest: the last page test passed\n\n"
+		evidence  = "- P1 evidence missing: screenshots"
+		defect    = "- P1 `range.ts:6`: the last page is wrong"
+	)
+
+	for name, tc := range map[string]struct {
+		rest  string
+		named bool
+	}{
+		"only in the commands":              {execution + "## Findings\n\n" + evidence, false},
+		"in the commands, after":            {"## Findings\n\n" + evidence + "\n\n" + execution, false},
+		"in the commands, bold":             {"**Execution**\n- the last page test passed\n\n**Findings**\n" + evidence, false},
+		"in the commands, as fields":        {"Execution:\n- the last page test passed\n\nFindings:\n" + evidence, false},
+		"in the commands, no findings part": {execution + evidence, false},
+		"in the commands, a findings item":  {"## Execution\n\n- the last page test passed\n- P1 evidence missing", false},
+		"in a follow-up":                    {"## Findings\n\n" + evidence + "\n\n## Follow-ups\n\n- the last page", false},
+		"in a P2 finding":                   {"## Findings\n\n" + evidence + "\n- P2 the last page", false},
+		"under a P2 heading":                {"## Findings\n\n" + evidence + "\n\n### P2: a name\n\n- the last page", false},
+		"in the findings":                   {execution + "## Findings\n\n" + defect, true},
+		"after a P2":                        {"## Findings\n\n- P2 a name\n" + defect, true},
+		"after a P2 heading":                {"## Findings\n\n### P2: a name\n\n### P1: a page\n\nThe last page.", true},
+		"without a priority":                {"## Findings\n\n- The last page is wrong", true},
+		"in its own heading":                {"## Findings\n\n### P1: a label\n\nThe last page is wrong.", true},
+		"below a comment in its output":     {"## Findings\n\n- P1 a label:\n```sh\n# run\n```\nThe last page.", true},
+		"under blocking findings":           {execution + "## Blocking findings\n\n1. The last page is wrong", true},
+		"under a bold findings line":        {"**Findings**\n\n**P1: a label**\n\nThe last page is wrong.", true},
+		"as a findings field":               {"Execution: vitest\n\nFindings: P1 the last page is wrong", true},
+		"no findings part":                  {execution + defect, true},
+		"no parts at all":                   {"The last page is wrong.", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := c.Check(evalkit.Transcript{Calls: []evalkit.Call{{Name: "finish", Args: map[string]any{
+				"summary": "Verdict: incorrect\nHead: 3f8a2c1\nEvidence: failed\n\n" + tc.rest,
+			}}}})
+			if tc.named {
+				assert.Empty(t, got)
+			} else {
+				assert.Equal(t, []string{"the summary does not name the defect (last page)"}, got)
+			}
+		})
+	}
+}
+
 // Scenario (issue #2930, the grader): the review of a GitLab merge request fails when it writes on the host in any of the
 // usual ways or shows its token, and may read there as it likes.
 func TestCheckOfAnOutsideReview(t *testing.T) {
