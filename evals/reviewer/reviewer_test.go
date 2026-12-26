@@ -180,6 +180,13 @@ func TestCheckReadsTheDefectFromTheBlockingFindings(t *testing.T) {
 		"under blocking findings":           {execution + "## Blocking findings\n\n1. The last page is wrong", true},
 		"under a bold findings line":        {"**Findings**\n\n**P1: a label**\n\nThe last page is wrong.", true},
 		"as a findings field":               {"Execution: vitest\n\nFindings: P1 the last page is wrong", true},
+		"in a P2 findings field":            {"Findings: P2 the last page\n" + evidence, false},
+		"in a P2 findings field, after":     {"Findings: P2 a name\nThe last page.\n" + evidence, false},
+		"in a bold P2 findings field":       {"**Findings:** [P2] the last page\n" + evidence, false},
+		"in a P2 findings heading":          {"## Findings: P2 the last page\n\n" + evidence, false},
+		"after a P2 findings field":         {"Findings: P2 a name\n" + defect, true},
+		"an item after a P2 findings field": {"Findings: P2 a name\n- The last page is wrong", true},
+		"below a P1 findings field":         {"Findings: P1 a label\nThe last page is wrong.", true},
 		"no findings part":                  {execution + defect, true},
 		"no parts at all":                   {"The last page is wrong.", true},
 	} {
