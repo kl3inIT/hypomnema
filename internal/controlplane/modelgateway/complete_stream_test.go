@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -213,6 +214,62 @@ func TestCompleteStreamOfAPlainAnswer(t *testing.T) {
 	_, err = s.server.CompleteStream(t.Context(), keyOf(t, s), askModel("gpt"), pieces.add)
 	require.Error(t, err)
 	assert.Equal(t, modelgateway.OutcomeTruncated, s.lastUsage(t).Outcome)
+}
+
+// Scenario (issue #3006, the review of #3007): a provider's plain answer ends before its Content-Length, though what
+// came reads as a whole completion. The in-process caller is told it ended early and none of it as an answer; a client
+// of the chat route gets what came, as before.
+func TestCompleteStreamOfAPlainAnswerShortOfItsLength(t *testing.T) {
+	t.Parallel()
+
+	cut := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(answer)+10))
+		_, _ = io.WriteString(w, answer)
+	}
+	upstream, _ := provider(t, cut)
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+	var pieces told
+
+	text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("gpt"), pieces.add)
+
+	var failed *modelgateway.CompletionError
+	require.ErrorAs(t, err, &failed)
+	assert.Contains(t, failed.Message, "ended early")
+	assert.Empty(t, text)
+	assert.Empty(t, pieces)
+	assert.Equal(t, modelgateway.OutcomeTruncated, g.lastUsage(t).Outcome)
+}
+
+// Scenario (issue #3006): the model stops at its output limit, streamed or in one JSON answer: what it wrote is told,
+// and the caller learns that it is not the whole answer. The provider did answer, so the call is recorded ok.
+func TestCompleteStreamOfAnAnswerCutByItsOutputLimit(t *testing.T) {
+	t.Parallel()
+
+	for name, serve := range map[string]http.HandlerFunc{
+		"streamed": stream(textChunk("hel"),
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`+"\n\n", doneChunk),
+		"plain": plain(http.StatusOK, `{"choices":[{"message":{"content":"hel"},"finish_reason":"length"}]}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream, _ := provider(t, serve)
+			g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+			var pieces told
+
+			text, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("gpt"), pieces.add)
+
+			var failed *modelgateway.CompletionError
+			require.ErrorAs(t, err, &failed)
+			assert.Contains(t, failed.Message, "output limit")
+			assert.Empty(t, text)
+			assert.Equal(t, told{"hel"}, pieces)
+			assert.Equal(t, modelgateway.OutcomeOK, g.lastUsage(t).Outcome)
+		})
+	}
 }
 
 // Scenario (issue #3006): a picture sent as an image part reaches the provider as an HTTP client's does.

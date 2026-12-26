@@ -55,6 +55,10 @@ Each adapted file names its source.
   card, with the tones, the tick at auto-compaction and the token counts of t3code's
   apps/web/src/components/chat/ThreadDetailsUsage.tsx and apps/web/src/lib/contextWindow.ts (MIT, Copyright (c) 2026
   T3 Tools Inc.).
+- The suggestions beside a meeting being recorded (`src/features/meetings/suggestions.tsx`, issue #3006) follow Project
+  Raven's src/renderer/src/components/overlay/OverlayWindow.tsx
+  (https://github.com/Laxcorp-Research/project-raven at `9e8869c957a04bd1f09563863fc27eadd21e3371`), MIT, Copyright
+  (c) 2026 Laxcorp Software Design - FZCO; the license is in third_party/raven/NOTICE.
 - The grouping of the work in flight into what needs the owner, what works and what is done
   (`src/features/work/work-state.ts`) is adapted from Orca (https://github.com/stablyai/orca,
   src/renderer/src/components/dashboard), MIT.

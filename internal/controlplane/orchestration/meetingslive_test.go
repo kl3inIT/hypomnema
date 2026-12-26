@@ -89,9 +89,10 @@ func TestTheLiveMeetingsMigrationKeepsUploadedMeetings(t *testing.T) {
 	}
 }
 
-// Scenario: the translations' migration on a database with a meeting recorded before it (issue #3006): the meeting and
-// its line are read as before, without a translation; going back drops only what it added.
-func TestTheTranslationsMigrationOnlyAdds(t *testing.T) {
+// Scenario: the migrations of the translations and of the suggestions on a database with a meeting recorded before them
+// (issue #3006): the meeting and its line are read as before, without a translation, a prep note or an answer; going
+// back drops only what they added.
+func TestTheTranslationsAndSuggestionsMigrationsOnlyAdd(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -113,8 +114,7 @@ func TestTheTranslationsMigrationOnlyAdds(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	_, err := p.UpTo(ctx, version)
-	require.NoError(t, err)
+	require.NoError(t, Migrate(ctx, db))
 
 	m := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" }).Meetings()
 
@@ -122,6 +122,11 @@ func TestTheTranslationsMigrationOnlyAdds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Weekly", got.Title)
 	assert.Empty(t, got.TranslateTo)
+	assert.Empty(t, got.PrepNote)
+
+	answers, err := m.Answers(ctx, "mtg_old")
+	require.NoError(t, err)
+	assert.Empty(t, answers)
 
 	lines, err := m.Lines(ctx, "mtg_old")
 	require.NoError(t, err)

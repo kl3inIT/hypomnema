@@ -201,7 +201,7 @@ func relayCooling(w http.ResponseWriter, resp *http.Response) {
 	if retry := resp.Header.Get("Retry-After"); retry != "" {
 		w.Header().Set("Retry-After", retry)
 	}
-	copyBody(w, resp, resp.Header.Get("Content-Type"), maxErrorBytes)
+	_, _ = copyBody(w, resp, resp.Header.Get("Content-Type"), maxErrorBytes)
 }
 
 // accountsCooling is the gateway's 429 in OpenAI's shape when every account of a provider rests: the wait, and why

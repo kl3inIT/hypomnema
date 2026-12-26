@@ -1003,13 +1003,16 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, req chatRequest, 
 			w.Header().Set("Retry-After", retry)
 		}
 
-		recordRefusal(r.Context(), record, copyBody(w, resp, contentType, maxErrorBytes), len(req.raw))
+		body, _ := copyBody(w, resp, contentType, maxErrorBytes)
+		recordRefusal(r.Context(), record, body, len(req.raw))
 	case req.stream && strings.HasPrefix(contentType, "text/event-stream"):
 		s.relayStream(w, r, req, resp, record)
 	default:
 		// A plain answer, also when a stream was asked for and the provider
 		// sent JSON instead.
-		body := copyBody(w, resp, contentType, maxResponseBytes)
+		var body []byte
+
+		body, record.cut = copyBody(w, resp, contentType, maxResponseBytes)
 
 		var answer struct {
 			Usage json.RawMessage `json:"usage"`
@@ -1026,9 +1029,10 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, req chatRequest, 
 
 // copyBody writes a provider's status and body to the client, up to limit
 // bytes, and returns the provider's body, which the usage row reads, also when
-// the client is told another (forClient).
-func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, limit int64) []byte {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+// the client is told another (forClient). The error is the provider's body ending
+// early; what came of it is written and returned all the same.
+func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 
 	shown, own := forClient(resp, body)
 	if contentType == "" || own {
@@ -1044,7 +1048,7 @@ func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, li
 	// served as application/json, not a page.
 	_, _ = w.Write(shown) //nolint:gosec // G705: an API's JSON body, never HTML
 
-	return body
+	return body, err
 }
 
 // clientBodyHeader names the header of a provider's refusal, inside the gateway, that holds the body its client is

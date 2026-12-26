@@ -6596,6 +6596,78 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Meeting" }
         default: { $ref: "#/components/responses/Error" }
+  /meetings/{meeting_id}/prep-note:
+    parameters:
+      - $ref: "#/components/parameters/MeetingID"
+    put:
+      operationId: SetMeetingPrepNote
+      summary: Write the brief a meeting's suggestions follow, empty for none; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeetingPrepNote" }
+      responses:
+        "200":
+          description: The prep note as kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingPrepNote" }
+        default: { $ref: "#/components/responses/Error" }
+  /meetings/{meeting_id}/answers:
+    parameters:
+      - $ref: "#/components/parameters/MeetingID"
+    get:
+      operationId: ListMeetingAnswers
+      summary: What the owner asked while a meeting was recorded, with the answers, in order; only the owner
+      responses:
+        "200":
+          description: The answers, the one being written with its text so far.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingAnswerList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: AskMeeting
+      summary: Ask for a suggestion while a meeting is recorded; only the owner
+      description: >-
+        The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream
+        tells it as it is written. One is written at a time for a meeting: asking while one is, also after the
+        meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeetingAsk" }
+      responses:
+        "200":
+          description: The answer already being written; nothing new was asked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingAnswer" }
+        "201":
+          description: The answer, being written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingAnswer" }
+        default: { $ref: "#/components/responses/Error" }
+  /meetings/{meeting_id}/answers/stream:
+    parameters:
+      - $ref: "#/components/parameters/MeetingID"
+    get:
+      operationId: StreamMeetingAnswers
+      summary: A meeting's answers as Server-Sent Events; only the owner
+      description: >-
+        Each answer comes as an `answer` frame with a MeetingAnswer as data, all of them when the stream opens, then
+        one each time it changes, with its whole text so far, so a stream opened again needs no cursor. `ready` ({})
+        follows the first ones. The stream ends when the meeting is deleted. A comment line is sent every 10 seconds.
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
   /meetings/{meeting_id}/items/{item_id}:
     parameters:
       - $ref: "#/components/parameters/MeetingID"
@@ -6641,7 +6713,7 @@ paths:
   /meeting-settings:
     get:
       operationId: GetMeetingSettings
-      summary: The model that writes notes
+      summary: The model that writes notes, and what the owner is called
       responses:
         "200":
           description: The settings.
@@ -6651,7 +6723,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     put:
       operationId: SetMeetingSettings
-      summary: Pick the model that writes notes; only the owner
+      summary: Pick the model that writes notes, or say what the owner is called; only the owner
       requestBody:
         required: true
         content:
@@ -16619,6 +16691,10 @@ components:
             An ISO 639-1 code each line is translated into as it is heard, when the provider that hears it can;
             absent, no translation.
           pattern: "^[a-z]{2}$"
+        prep_note:
+          type: string
+          description: The owner's brief, which the suggestions asked while it is recorded follow.
+          maxLength: 10000
     MeetingTrackRequest:
       type: object
       required: [track]
@@ -16749,11 +16825,50 @@ components:
         label: { type: string }
         name: { type: string, description: The name the voice called itself. }
         line: { type: integer, description: The line it said it in. }
+    MeetingPrepNote:
+      type: object
+      required: [prep_note]
+      additionalProperties: false
+      properties:
+        prep_note: { type: string, maxLength: 10000 }
+    MeetingAnswerAction:
+      type: string
+      description: What is asked; what_should_i_say, the words the owner can say next.
+      enum: [what_should_i_say]
+    MeetingAnswerState:
+      type: string
+      description: >-
+        Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
+      enum: [writing, done, cut_short, failed]
+    MeetingAsk:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { $ref: "#/components/schemas/MeetingAnswerAction" }
+    MeetingAnswer:
+      type: object
+      required: [id, action, state, text, created_at]
+      properties:
+        id: { type: string }
+        action: { $ref: "#/components/schemas/MeetingAnswerAction" }
+        state: { $ref: "#/components/schemas/MeetingAnswerState" }
+        text: { type: string, description: The whole answer, or what came of it. }
+        failure: { type: string, description: Why it failed or was cut short. }
+        created_at: { type: string, format: date-time }
+    MeetingAnswerList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/MeetingAnswer" } }
     MeetingDetail:
       type: object
       required: [meeting, lines, items, suggestions]
       properties:
         meeting: { $ref: "#/components/schemas/Meeting" }
+        prep_note:
+          type: string
+          description: The owner's brief for a live meeting's suggestions; only the owner reads it.
         lines: { type: array, items: { $ref: "#/components/schemas/MeetingLine" } }
         items:
           type: array
@@ -16849,15 +16964,22 @@ components:
           items: { type: string, minLength: 1, maxLength: 100 }
     MeetingSettings:
       type: object
-      required: [notes_model]
+      required: [notes_model, user_name]
       properties:
         notes_model: { type: string, description: The gateway chat model that writes notes; empty for none. }
+        user_name:
+          type: string
+          description: What the owner is called, which the suggestions of a live meeting are told; empty for none.
     MeetingSettingsUpdate:
       type: object
-      required: [notes_model]
+      description: One left out stays as it is.
       additionalProperties: false
       properties:
         notes_model: { type: string, maxLength: 100 }
+        user_name:
+          type: string
+          maxLength: 50
+          description: Kept on one line, without angle brackets, and cut at 50 characters.
     TodoState:
       type: string
       description: >-

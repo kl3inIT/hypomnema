@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
@@ -55,7 +56,9 @@ import {
 import { RecordingBar } from "./recording-bar"
 import { SpeakerBadge } from "./speaker-badge"
 import { SpeakerPicker } from "./speaker-picker"
+import { Suggestions } from "./suggestions"
 import { WordFix } from "./word-fix"
+import { useMeetingAnswers, usePrepNote } from "./use-meeting-answers"
 import {
   recordingUrl,
   useMarkDone,
@@ -77,7 +80,12 @@ export function MeetingScreen({ id, line }: { id: string; line?: number }) {
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader title={<Crumbs here={d?.meeting.title ?? "Meeting"} />} />
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-10 sm:px-5">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 pt-2">
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-4 pt-2",
+            d?.meeting.state === "recording" ? "max-w-6xl" : "max-w-4xl",
+          )}
+        >
           {meeting.error ? (
             <Empty>
               <EmptyHeader>
@@ -595,11 +603,17 @@ function turnsOf(lines: MeetingDetail["lines"]) {
 
 // Live is a meeting being recorded (issue #820): in the tab that records it, the recording bar over the lines as they
 // are kept and what is being said; elsewhere, or after the recording stopped by itself, why, and Resume recording or
-// End (no reference ends a meeting by itself; MemoryOS closes only an idle track).
+// End (no reference ends a meeting by itself; MemoryOS closes only an idle track). The suggestions are beside the
+// lines, on a phone behind a tab (issue #3006).
 function Live({ detail }: { detail: MeetingDetail }) {
   const active = useActiveMeeting()
   const recorder = active?.meetingId === detail.meeting.id ? active.recorder : undefined
   const previews = useRecorderValue(recorder, (s) => s.previews)
+  const feed = useMeetingAnswers(detail.meeting.id)
+  const prepNote = usePrepNote(detail.meeting.id, detail.prep_note ?? "")
+  const phone = useIsMobile()
+  const transcript = <LiveTranscript detail={detail} previews={previews} />
+  const suggestions = <Suggestions meetingId={detail.meeting.id} prepNote={prepNote} feed={feed} />
 
   return (
     <>
@@ -612,7 +626,21 @@ function Live({ detail }: { detail: MeetingDetail }) {
       ) : (
         <NotRecordingHere meeting={detail.meeting} />
       )}
-      <LiveTranscript detail={detail} previews={previews} />
+      {phone ? (
+        <Tabs defaultValue="transcript">
+          <TabsList variant="line">
+            <TabsTrigger value="transcript">Transcript</TabsTrigger>
+            <TabsTrigger value="suggestions">Suggestions</TabsTrigger>
+          </TabsList>
+          <TabsContent value="transcript">{transcript}</TabsContent>
+          <TabsContent value="suggestions">{suggestions}</TabsContent>
+        </Tabs>
+      ) : (
+        <div className="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
+          {transcript}
+          <div className="sticky top-28">{suggestions}</div>
+        </div>
+      )}
     </>
   )
 }

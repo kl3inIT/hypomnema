@@ -12,6 +12,7 @@ one folder per eval, a runner, cases as data, a README with what it costs, and g
 | `reviewertruth` | the same reviewer text, on real merged pull requests of this repository labeled by their history (issue #2586) | the `reviewer` role's routed models | [reviewertruth](reviewertruth/README.md) |
 | `coordinator` | the coordinator guide (the `hypomnema-coordinator` skill and its references) | the main Bot's model and fallbacks | [coordinator](coordinator/README.md) |
 | `bot` | the Bot prompt: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), the main Bot's own part (its instructions and memory as `hypomnema bots prompt --json` gives them, read at run time and rendered by the checkout's `clientcli.FormatBotPrompt`; a stand-in persona in CI), and the tool descriptions the control plane lists | the main Bot's model and fallbacks | [bot](bot/README.md) |
+| `meetings` | the request of "What should I say?" in a meeting being recorded (`internal/controlplane/meetings/answer_prompt.go`) | the model and effort the suggestions are asked of | [meetings](meetings/README.md) |
 | `triage` | the secretary's triage prompt | Claude Code, against the in-process control plane | `internal/controlplane/secretary/eval` |
 | `claudecompact` | Claude Code's own auto-compaction window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) on one long task, not a text | the real `claude -p` through the gateway | [claudecompact](claudecompact/README.md) |
 

@@ -117,7 +117,7 @@ func (s *Server) StartLiveMeeting(ctx context.Context, req openapi.StartLiveMeet
 
 	m, err := s.meetings.StartLive(ctx, meetings.LiveStart{
 		Kind: string(req.Body.Kind), Title: val(req.Body.Title), Language: val(req.Body.Language),
-		People: val(req.Body.People), TranslateTo: val(req.Body.TranslateTo),
+		People: val(req.Body.People), TranslateTo: val(req.Body.TranslateTo), PrepNote: val(req.Body.PrepNote),
 	})
 	if err != nil {
 		return nil, err
