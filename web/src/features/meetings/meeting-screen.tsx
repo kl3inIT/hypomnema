@@ -610,7 +610,7 @@ function Live({ detail }: { detail: MeetingDetail }) {
   const recorder = active?.meetingId === detail.meeting.id ? active.recorder : undefined
   const previews = useRecorderValue(recorder, (s) => s.previews)
   const leftOut = useLeftOut(detail.meeting.id, detail.left_out)
-  const feed = useMeetingAnswers(detail.meeting.id, () => recorder?.tabPicture(), leftOut.saved)
+  const feed = useMeetingAnswers(detail.meeting.id, () => recorder?.tabPicture(), leftOut.pressed)
   const prepNote = usePrepNote(detail.meeting.id, detail.prep_note ?? "")
   const phone = useIsMobile()
   const transcript = <LiveTranscript detail={detail} previews={previews} />

@@ -28,7 +28,7 @@ func IndexSources(ctx context.Context, s *Service) { s.indexSources(ctx) }
 
 // Passages are the texts found for a question.
 func Passages(ctx context.Context, s *Service, question string, left meetingstore.LeftOut) ([]string, error) {
-	found, err := s.passages(ctx, answerSubject{Question: question, LeftOut: left})
+	found, _, err := s.passages(ctx, answerSubject{Question: question, LeftOut: left})
 
 	texts := make([]string, 0, len(found))
 	for _, r := range found {

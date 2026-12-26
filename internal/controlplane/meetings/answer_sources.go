@@ -154,39 +154,44 @@ func (s *Service) references(ctx context.Context, id string, subject answerSubje
 		}
 	}
 
-	passages, err := s.passages(ctx, subject)
+	passages, none, err := s.passages(ctx, subject)
 	if err != nil {
 		s.withoutSources(ctx, "passages", id, err)
+	} else if none != "" {
+		s.cfg.Logger.InfoContext(ctx, "an answer is asked without passages",
+			slog.String("event", "meetings.no_passages"), slog.String("meeting_id", id), slog.String("reason", none))
 	}
 
 	return append(out, passages...)
 }
 
-// passages are the best of the notes and past meetings, at most passagesMost and passagesMostWords words.
-func (s *Service) passages(ctx context.Context, subject answerSubject) ([]reference, error) {
+// passages are the best of the notes and past meetings, at most passagesMost and passagesMostWords words. none says why
+// there are none, unless the owner left them all out.
+func (s *Service) passages(ctx context.Context, subject answerSubject) (out []reference, none string, err error) {
 	left := subject.LeftOut
 	if left.AllNotes && left.AllMeetings {
-		return nil, nil
+		return nil, "", nil
 	}
 
 	query := sourceQuery(subject)
 	if strings.TrimSpace(query) == "" {
-		return nil, nil
+		return nil, "nothing to search by was asked or said", nil
 	}
 
 	if err := s.cfg.Store.IndexPassages(ctx, s.cfg.NotesOf, left, sourceCut); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	found, err := s.cfg.Store.SearchPassages(ctx, s.cfg.NotesOf, query, left, passagesMost)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	var (
-		out   []reference
-		words int
-	)
+	if len(found) == 0 {
+		return nil, "nothing kept shares enough words with it", nil
+	}
+
+	words := 0
 
 	for _, p := range found {
 		n := len(strings.Fields(p.Text))
@@ -204,7 +209,7 @@ func (s *Service) passages(ctx context.Context, subject answerSubject) ([]refere
 		out = append(out, r)
 	}
 
-	return out, nil
+	return out, "", nil
 }
 
 func (s *Service) withoutSources(ctx context.Context, what, id string, err error) {
@@ -260,7 +265,9 @@ func (s *Service) Sources(ctx context.Context) (notes, meetings []meetingstore.S
 	return s.cfg.Store.Sources(ctx, s.cfg.NotesOf)
 }
 
-// SetLeftOut keeps what the owner leaves out of a meeting's answers; the next one follows it.
-func (s *Service) SetLeftOut(ctx context.Context, id string, l meetingstore.LeftOut) (meetingstore.LeftOut, error) {
-	return s.cfg.Store.SetLeftOut(ctx, id, l)
+// SetLeftOut keeps what the owner leaves out of a meeting's answers, chosen from was unless it is nil; the next one
+// follows it.
+func (s *Service) SetLeftOut(ctx context.Context, id string, l meetingstore.LeftOut, was *meetingstore.LeftOut,
+) (meetingstore.LeftOut, error) {
+	return s.cfg.Store.SetLeftOut(ctx, id, l, was)
 }

@@ -27,11 +27,12 @@ import { useSavedText } from "./use-saved-text"
 // far, all of them when the stream opens, so one opened again after a drop or a reload misses nothing. picture is the shared
 // tab's, of a meeting recorded in this page: one frame of it goes with Assist and a typed question (Raven's
 // handleAssist and handleSend), and its preview stays in this page.
-// saved is settled once what the owner left out is kept: a press waits for it, and asks nothing when it was not kept.
+// pressed is called at a press; what it returns settles once what the owner left out by then, and since, is kept, and
+// fails when some of it was not: the press then asks nothing.
 export function useMeetingAnswers(
   id: string,
   picture: () => MediaStreamTrack | undefined,
-  saved: () => Promise<unknown>,
+  pressed: () => () => Promise<void>,
 ) {
   const [answers, setAnswers] = useState<MeetingAnswer[]>([])
   const [ready, setReady] = useState(false)
@@ -86,6 +87,7 @@ export function useMeetingAnswers(
 
   const ask = useMutation({
     mutationFn: async (asked: Pick<MeetingAsk, "action" | "question">) => {
+      const saved = pressed()
       const taken =
         asked.action === "assist" || asked.action === "question"
           ? await takePicture(picture())
@@ -133,18 +135,24 @@ export function usePrepNote(id: string, note: string) {
 }
 
 // useLeftOut is what a meeting's suggestions may not read, kept as each box is changed: one save after another, and
-// what was chosen last shows meanwhile. One that fails is told, and the boxes show what is kept.
+// what was chosen last shows meanwhile. One that fails is told, and the boxes show what is kept; so does one made from a
+// choice that another page, or a failed save before it, left not kept.
 export function useLeftOut(id: string, kept: MeetingLeftOut = nothingLeftOut) {
   const queryClient = useQueryClient()
   const queryKey = getMeetingQueryKey({ path: { meeting_id: id } })
   const [chosen, setChosen] = useState<MeetingLeftOut>()
   const saving = useRef<Promise<unknown>>(Promise.resolve())
+  // failed counts the saves that failed, and shown those of them the boxes no longer show as chosen.
+  const failed = useRef({ count: 0, shown: 0, error: undefined as unknown })
   const set = useMutation({ ...setMeetingLeftOutMutation(), scope: { id: `left-out-${id}` } })
 
   function change(next: MeetingLeftOut) {
     setChosen(next)
 
-    const save = set.mutateAsync({ path: { meeting_id: id }, body: next })
+    const save = set.mutateAsync({
+      path: { meeting_id: id },
+      body: { left_out: next, was: chosen ?? kept },
+    })
     saving.current = save
 
     const settled = async () => {
@@ -152,13 +160,35 @@ export function useLeftOut(id: string, kept: MeetingLeftOut = nothingLeftOut) {
       if (saving.current !== save) return
       saving.current = Promise.resolve()
       setChosen(undefined)
+      failed.current.shown = failed.current.count
     }
-    void save.then((now) => {
-      queryClient.setQueryData<MeetingDetail>(queryKey, (d) => (d ? { ...d, left_out: now } : d))
+    void save.then(
+      (now) => {
+        queryClient.setQueryData<MeetingDetail>(queryKey, (d) => (d ? { ...d, left_out: now } : d))
 
-      return settled()
-    }, settled)
+        return settled()
+      },
+      (error: unknown) => {
+        failed.current.count++
+        failed.current.error = error
+
+        return settled()
+      },
+    )
   }
 
-  return { value: chosen ?? kept, change, error: set.error, saved: () => saving.current }
+  function pressed() {
+    const { shown } = failed.current
+
+    return async () => {
+      let last: Promise<unknown> | undefined
+      while (last !== saving.current) {
+        last = saving.current
+        await last
+      }
+      if (failed.current.count > shown) throw failed.current.error
+    }
+  }
+
+  return { value: chosen ?? kept, change, error: set.error, pressed }
 }

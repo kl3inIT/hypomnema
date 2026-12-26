@@ -681,7 +681,7 @@ func meetingsLeaveOut(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	}
 
-	resp, err := e.api.SetMeetingLeftOutWithResponse(ctx, id, left)
+	resp, err := e.api.SetMeetingLeftOutWithResponse(ctx, id, openapi.MeetingLeftOutChange{LeftOut: left})
 	if err != nil {
 		return fmt.Errorf("leaving sources out of %s: %w", id, err)
 	}

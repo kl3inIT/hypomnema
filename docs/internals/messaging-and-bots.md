@@ -248,7 +248,8 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `meetingstore.IndexPassages` writes them again at a start of the control plane and before a search. No trigger is on
   what a recording writes. The words are matched as written, so an English question rarely finds a Vietnamese passage.
   What the owner leaves out of a meeting (`meetings.left_out`: a kind, or notes and meetings by name) is not read; a
-  source made later is read unless its kind is out. Reading all this is bounded at one second, and a failure costs the
+  source made later is read unless its kind is out. The page sends the choice it changed (`was`), and one kept meanwhile
+  by another page is a conflict; a press waits until the choice shown is kept, and asks nothing when it is not. Reading all this is bounded at one second, and a failure costs the
   passages, not the answer.
   Online, Assist and a typed question send one frame of the shared tab, taken at the press
   (`web/src/features/meetings/meeting-picture.ts`); no other button does. The tab's video track therefore stays live

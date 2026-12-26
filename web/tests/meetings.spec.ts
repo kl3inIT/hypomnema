@@ -479,14 +479,13 @@ async function fakeServer(
     }
 
     if (path.endsWith("/left-out")) {
-      const sent = request.postDataJSON() as { left_out: LeftOut; was?: LeftOut }
-      const body = sent.left_out ?? sent
+      const { left_out: body, was } = request.postDataJSON() as { left_out: LeftOut; was: LeftOut }
       calls.push(`${call} ${JSON.stringify(body)}`)
       await copilot.held
       if (copilot.refuseLeftOut)
         return json({ code: "internal", message: "The database is busy." }, 500)
       const kept = copilot.leftOut ?? nothingOut
-      if (sent.was && JSON.stringify(sent.was) !== JSON.stringify(kept))
+      if (JSON.stringify(was) !== JSON.stringify(kept))
         return json({ code: "conflict", message: "What is left out was changed elsewhere." }, 409)
       copilot.leftOut = body
 

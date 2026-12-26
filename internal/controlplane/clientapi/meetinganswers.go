@@ -68,7 +68,12 @@ func (s *Server) SetMeetingLeftOut(ctx context.Context, req openapi.SetMeetingLe
 		return nil, errNoMeetings
 	}
 
-	kept, err := s.meetings.SetLeftOut(ctx, req.MeetingId, leftOutIn(*req.Body))
+	var was *meetingstore.LeftOut
+	if req.Body.Was != nil {
+		was = new(leftOutIn(*req.Body.Was))
+	}
+
+	kept, err := s.meetings.SetLeftOut(ctx, req.MeetingId, leftOutIn(req.Body.LeftOut), was)
 	if err != nil {
 		return nil, err
 	}

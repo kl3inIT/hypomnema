@@ -439,14 +439,27 @@ func TestTheOwnerLeavesSourcesOutOfAMeeting(t *testing.T) {
 	assert.Equal(t, left, *got.JSON200.LeftOut)
 
 	all := openapi.MeetingLeftOut{Memory: true, AllNotes: true, AllMeetings: true, Notes: []string{}, Meetings: []string{}}
-	set, err := owner.SetMeetingLeftOutWithResponse(ctx, id, all)
+	set, err := owner.SetMeetingLeftOutWithResponse(ctx, id, openapi.MeetingLeftOutChange{LeftOut: all, Was: &left})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
 	assert.Equal(t, all, *set.JSON200)
 
-	gone, err := owner.SetMeetingLeftOutWithResponse(ctx, "mtg_gone", all)
+	// Another page changes the choice it read before: refused, and what is kept stays.
+	stale, err := owner.SetMeetingLeftOutWithResponse(ctx, id, openapi.MeetingLeftOutChange{
+		LeftOut: openapi.MeetingLeftOut{Notes: []string{}, Meetings: []string{past.ID}}, Was: &left,
+	})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, gone.StatusCode())
+	assert.Equal(t, http.StatusConflict, stale.StatusCode())
+
+	got, err = owner.GetMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, all, *got.JSON200.LeftOut)
+
+	for _, was := range []*openapi.MeetingLeftOut{nil, &all} {
+		gone, err := owner.SetMeetingLeftOutWithResponse(ctx, "mtg_gone", openapi.MeetingLeftOutChange{LeftOut: all, Was: was})
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusNotFound, gone.StatusCode())
+	}
 
 	seen, err := pi.GetMeetingWithResponse(ctx, id)
 	require.NoError(t, err)
@@ -456,7 +469,7 @@ func TestTheOwnerLeavesSourcesOutOfAMeeting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, refusedList.StatusCode())
 
-	refused, err := pi.SetMeetingLeftOutWithResponse(ctx, id, all)
+	refused, err := pi.SetMeetingLeftOutWithResponse(ctx, id, openapi.MeetingLeftOutChange{LeftOut: all})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
 }

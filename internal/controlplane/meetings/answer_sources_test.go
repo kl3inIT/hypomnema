@@ -260,11 +260,11 @@ func TestWhatIsLeftOutIsNotRead(t *testing.T) {
 			check(m.ID)
 
 			// Chosen while it runs: first nothing is left out, then the same again.
-			_, err := w.svc.SetLeftOut(t.Context(), m.ID, meetingstore.LeftOut{})
+			_, err := w.svc.SetLeftOut(t.Context(), m.ID, meetingstore.LeftOut{}, nil)
 			require.NoError(t, err)
 			assert.Contains(t, w.documents(t, m.ID, budget), memory)
 
-			kept, err := w.svc.SetLeftOut(t.Context(), m.ID, left)
+			kept, err := w.svc.SetLeftOut(t.Context(), m.ID, left, nil)
 			require.NoError(t, err)
 			assert.Equal(t, left, kept)
 			check(m.ID)

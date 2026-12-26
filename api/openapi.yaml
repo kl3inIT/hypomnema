@@ -6617,7 +6617,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/MeetingLeftOut" }
+            schema: { $ref: "#/components/schemas/MeetingLeftOutChange" }
       responses:
         "200":
           description: What is left out, as kept; the next answer follows it.
@@ -16884,6 +16884,15 @@ components:
           description: Past meetings left out alone, by id.
           maxItems: 2000
           items: { type: string, minLength: 1, maxLength: 200 }
+    MeetingLeftOutChange:
+      type: object
+      required: [left_out]
+      additionalProperties: false
+      properties:
+        left_out: { $ref: "#/components/schemas/MeetingLeftOut" }
+        was:
+          $ref: "#/components/schemas/MeetingLeftOut"
+          description: The choice read and changed; another kept meanwhile is a conflict. Absent, whatever is kept is replaced.
     MeetingSources:
       type: object
       required: [notes, meetings]

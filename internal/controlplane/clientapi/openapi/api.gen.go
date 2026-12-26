@@ -8642,6 +8642,15 @@ type MeetingLeftOut struct {
 	Notes []string `json:"notes"`
 }
 
+// MeetingLeftOutChange defines model for MeetingLeftOutChange.
+type MeetingLeftOutChange struct {
+	// LeftOut What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	LeftOut MeetingLeftOut `json:"left_out"`
+
+	// Was What a meeting's answers may not read; only the owner reads it. It names what is out, so a note or a meeting made later is read unless its whole kind is out, and a name that is gone does nothing.
+	Was *MeetingLeftOut `json:"was,omitempty"`
+}
+
 // MeetingLine defines model for MeetingLine.
 type MeetingLine struct {
 	EndMs int64 `json:"end_ms"`
@@ -14444,7 +14453,7 @@ type FixMeetingWordJSONRequestBody = MeetingWordFix
 type UpdateMeetingItemJSONRequestBody = MeetingItemUpdate
 
 // SetMeetingLeftOutJSONRequestBody defines body for SetMeetingLeftOut for application/json ContentType.
-type SetMeetingLeftOutJSONRequestBody = MeetingLeftOut
+type SetMeetingLeftOutJSONRequestBody = MeetingLeftOutChange
 
 // SetMeetingLineSpeakerJSONRequestBody defines body for SetMeetingLineSpeaker for application/json ContentType.
 type SetMeetingLineSpeakerJSONRequestBody = SpeakerName

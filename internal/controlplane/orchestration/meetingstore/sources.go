@@ -70,14 +70,38 @@ func leftOutOf(raw string) LeftOut {
 	return l
 }
 
-// SetLeftOut keeps what is left out of a meeting's answers and returns it as kept.
-func (s *Store) SetLeftOut(ctx context.Context, id string, l LeftOut) (LeftOut, error) {
+// SetLeftOut keeps what is left out of a meeting's answers and returns it as kept. was is the choice it was made from,
+// nil to replace any: when another is kept by now, made in another page, it is a conflict and nothing is changed.
+func (s *Store) SetLeftOut(ctx context.Context, id string, l LeftOut, was *LeftOut) (LeftOut, error) {
 	raw, err := l.encode()
 	if err != nil {
 		return LeftOut{}, err
 	}
 
+	var from string
+	if was != nil {
+		if from, err = was.encode(); err != nil {
+			return LeftOut{}, err
+		}
+	}
+
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		if was != nil {
+			m, err := q.GetMeeting(ctx, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: meeting %s", storeerr.ErrNotFound, id)
+			}
+
+			if err != nil {
+				return fmt.Errorf("reading what is left out of meeting %s: %w", id, err)
+			}
+
+			if m.LeftOut != from {
+				return fmt.Errorf("%w: what is left out was changed elsewhere; look at it and choose again",
+					storeerr.ErrConflict)
+			}
+		}
+
 		n, err := q.SetMeetingLeftOut(ctx, store.SetMeetingLeftOutParams{LeftOut: raw, Now: now, ID: id})
 		if err != nil {
 			return fmt.Errorf("storing what is left out of meeting %s: %w", id, err)

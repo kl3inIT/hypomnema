@@ -8166,6 +8166,11 @@ export type MeetingLeftOut = {
   meetings: Array<string>;
 };
 
+export type MeetingLeftOutChange = {
+  left_out: MeetingLeftOut;
+  was?: MeetingLeftOut;
+};
+
 export type MeetingSources = {
   notes: Array<MeetingSourceNote>;
   meetings: Array<MeetingSourceMeeting>;
@@ -19115,7 +19120,7 @@ export type ListMeetingSourcesResponses = {
 export type ListMeetingSourcesResponse = ListMeetingSourcesResponses[keyof ListMeetingSourcesResponses];
 
 export type SetMeetingLeftOutData = {
-  body: MeetingLeftOut;
+  body: MeetingLeftOutChange;
   path: {
     meeting_id: string;
   };
