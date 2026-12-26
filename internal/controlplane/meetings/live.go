@@ -263,7 +263,7 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 		},
 		Translates: l.Translates,
 		Preview: func(speaker, text, translation string) {
-			s.heardUnfinished(id, track, speaker, text)
+			s.heardUnfinished(t, speaker, text)
 
 			if l.Preview != nil {
 				l.Preview(speaker, text, translation)

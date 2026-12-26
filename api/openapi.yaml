@@ -6632,8 +6632,8 @@ paths:
       summary: Ask for a suggestion while a meeting is recorded; only the owner
       description: >-
         The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream
-        tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has
-        ended.
+        tells it as it is written. One is written at a time for a meeting: asking while one is, also after the
+        meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
       requestBody:
         required: true
         content:

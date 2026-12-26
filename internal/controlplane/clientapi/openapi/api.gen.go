@@ -17692,7 +17692,7 @@ type ClientInterface interface {
 
 	// AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -17701,7 +17701,7 @@ type ClientInterface interface {
 
 	// AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25810,7 +25810,7 @@ func (c *Client) ListMeetingAnswers(ctx context.Context, meetingId MeetingID, re
 
 // AskMeetingWithBody Ask for a suggestion while a meeting is recorded; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes any type of body and a specified content type.
 //
@@ -25829,7 +25829,7 @@ func (c *Client) AskMeetingWithBody(ctx context.Context, meetingId MeetingID, co
 
 // AskMeeting Ask for a suggestion while a meeting is recorded; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -51242,7 +51242,7 @@ type ClientWithResponsesInterface interface {
 
 	// AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -51251,7 +51251,7 @@ type ClientWithResponsesInterface interface {
 
 	// AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
 	//
-	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+	// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77756,7 +77756,7 @@ func (c *ClientWithResponses) ListMeetingAnswersWithResponse(ctx context.Context
 
 // AskMeetingWithBodyWithResponse Ask for a suggestion while a meeting is recorded; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77771,7 +77771,7 @@ func (c *ClientWithResponses) AskMeetingWithBodyWithResponse(ctx context.Context
 
 // AskMeetingWithResponse Ask for a suggestion while a meeting is recorded; only the owner
 //
-// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+// The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

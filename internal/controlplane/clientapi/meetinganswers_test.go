@@ -255,7 +255,7 @@ type savedMeanwhile struct {
 }
 
 func (m savedMeanwhile) Get(ctx context.Context, id string) (meetings.Detail, error) {
-	if err := m.store.SetPrepNote(ctx, id, "Another page's."); err != nil {
+	if _, err := m.store.SetPrepNote(ctx, id, "Another page's."); err != nil {
 		return meetings.Detail{}, err
 	}
 

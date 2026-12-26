@@ -223,7 +223,9 @@ func TestASuggestionIsToldAsItIsWritten(t *testing.T) {
 	assert.Empty(t, done.Failure)
 
 	// The owner changes the brief, two lines are said, and the button is pressed again.
-	require.NoError(t, w.svc.SetPrepNote(ctx, m.ID, "Ask about the price."))
+	kept, err := w.svc.SetPrepNote(ctx, m.ID, " Ask about the price.\n")
+	require.NoError(t, err)
+	assert.Equal(t, "Ask about the price.", kept)
 	w.say(t, m.ID, "mic: On the 14th.", "tab: Great.")
 
 	_, model = w.press(t, m.ID)
@@ -639,10 +641,14 @@ func TestASuggestionIsRefused(t *testing.T) {
 	_, _, err = w.svc.Ask(ctx, "mtg_none", meetingstore.WhatShouldISay)
 	require.ErrorIs(t, err, orchestration.ErrNotFound)
 
-	require.ErrorIs(t, w.svc.SetPrepNote(ctx, "mtg_none", "x"), orchestration.ErrNotFound)
-	require.ErrorIs(t, w.svc.SetPrepNote(ctx, m.ID, strings.Repeat("ă", meetingstore.MaxPrepNote+1)), meetings.ErrInvalid)
-	require.NoError(t, w.svc.SetPrepNote(ctx, m.ID, strings.Repeat("ă", meetingstore.MaxPrepNote)))
-	require.NoError(t, w.svc.SetPrepNote(ctx, m.ID, ""))
+	_, err = w.svc.SetPrepNote(ctx, "mtg_none", "x")
+	require.ErrorIs(t, err, orchestration.ErrNotFound)
+	_, err = w.svc.SetPrepNote(ctx, m.ID, strings.Repeat("ă", meetingstore.MaxPrepNote+1))
+	require.ErrorIs(t, err, meetings.ErrInvalid)
+	_, err = w.svc.SetPrepNote(ctx, m.ID, strings.Repeat("ă", meetingstore.MaxPrepNote))
+	require.NoError(t, err)
+	_, err = w.svc.SetPrepNote(ctx, m.ID, "")
+	require.NoError(t, err)
 
 	uploaded := w.upload(t, meetings.Upload{})
 	_, _, err = w.svc.Ask(ctx, uploaded.ID, meetingstore.WhatShouldISay)

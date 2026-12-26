@@ -31,8 +31,9 @@ type answering struct {
 	cancel context.CancelFunc
 }
 
-// SetPrepNote keeps the owner's brief for a meeting's suggestions; the next one follows it.
-func (s *Service) SetPrepNote(ctx context.Context, id, note string) error {
+// SetPrepNote keeps the owner's brief for a meeting's suggestions; the next one follows it. It returns the
+// brief as kept.
+func (s *Service) SetPrepNote(ctx context.Context, id, note string) (string, error) {
 	return s.cfg.Store.SetPrepNote(ctx, id, note)
 }
 
@@ -88,15 +89,10 @@ func (s *Service) Ask(ctx context.Context, id, action string) (answer meetingsto
 // answerSubject reads what a suggestion is asked from: the lines kept in their own words, never their translation,
 // and the unfinished words of each track.
 func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, error) {
-	m, err := s.cfg.Store.Get(ctx, id)
-	if err != nil {
-		return answerSubject{}, err
-	}
-
 	// Before the lines: words kept in between are then sent twice, not lost.
 	saying := s.saying(id)
 
-	lines, err := s.cfg.Store.Lines(ctx, id)
+	m, lines, err := s.cfg.Store.GetWithLines(ctx, id)
 	if err != nil {
 		return answerSubject{}, err
 	}
@@ -315,18 +311,24 @@ func (s *Service) tellAnswers(id string) {
 	}
 }
 
-// heardUnfinished keeps the words a track is hearing and has not kept yet, for a suggestion asked meanwhile.
-func (s *Service) heardUnfinished(id, track, speaker, text string) {
+// heardUnfinished keeps the words a track is hearing and has not kept yet, for a suggestion asked meanwhile. Words told
+// after the track was let go (forget) are dropped.
+func (s *Service) heardUnfinished(t *Track, speaker, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	key := trackKey(t.id, t.track)
+	if s.tracks[key] != t {
+		return
+	}
+
 	if strings.TrimSpace(text) == "" {
-		delete(s.unfinished, trackKey(id, track))
+		delete(s.unfinished, key)
 
 		return
 	}
 
-	s.unfinished[trackKey(id, track)] = unfinished{Track: track, Speaker: speaker, Text: text}
+	s.unfinished[key] = unfinished{Track: t.track, Speaker: speaker, Text: text}
 }
 
 // saying are the unfinished words of a meeting's tracks, the other side's first, as Raven has them.

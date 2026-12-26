@@ -335,9 +335,9 @@ func (s *Store) Create(ctx context.Context, nm NewMeeting) (Meeting, error) {
 }
 
 // Get returns a meeting with its notes and voices.
-func (s *Store) Get(ctx context.Context, id string) (Meeting, error) {
-	q := s.read()
+func (s *Store) Get(ctx context.Context, id string) (Meeting, error) { return s.get(ctx, s.read(), id) }
 
+func (s *Store) get(ctx context.Context, q *store.Queries, id string) (Meeting, error) {
 	row, err := q.GetMeeting(ctx, id)
 	if err != nil {
 		return Meeting{}, storeutil.NotFound(err, "meeting", id)
@@ -438,7 +438,36 @@ func (s *Store) speakersOf(ctx context.Context, q *store.Queries, ids []string) 
 
 // Lines returns a meeting's transcript.
 func (s *Store) Lines(ctx context.Context, id string) ([]Line, error) {
-	rows, err := s.read().ListMeetingLines(ctx, id)
+	return linesOf(ctx, s.read(), id)
+}
+
+// GetWithLines returns a meeting and its transcript as they were at one moment, so every line's voice is among the
+// meeting's.
+func (s *Store) GetWithLines(ctx context.Context, id string) (Meeting, []Line, error) {
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Meeting{}, nil, fmt.Errorf("reading meeting %s: %w", id, err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
+	q := store.New(tx)
+
+	m, err := s.get(ctx, q, id)
+	if err != nil {
+		return Meeting{}, nil, err
+	}
+
+	lines, err := linesOf(ctx, q, id)
+	if err != nil {
+		return Meeting{}, nil, err
+	}
+
+	return m, lines, nil
+}
+
+func linesOf(ctx context.Context, q *store.Queries, id string) ([]Line, error) {
+	rows, err := q.ListMeetingLines(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("reading the transcript of meeting %s: %w", id, err)
 	}

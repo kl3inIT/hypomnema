@@ -4118,7 +4118,7 @@ export const listMeetingAnswers = <ThrowOnError extends boolean = true>(options:
 /**
  * Ask for a suggestion while a meeting is recorded; only the owner
  *
- * The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting. Refused (conflict) once the meeting has ended.
+ * The answer is written in the background, whether or not the caller stays: GET /meetings/{id}/answers/stream tells it as it is written. One is written at a time for a meeting: asking while one is, also after the meeting has ended, is answered that one. Otherwise refused (conflict) once the meeting has ended.
  */
 export const askMeeting = <ThrowOnError extends boolean = true>(options: Options<AskMeetingData, ThrowOnError>): RequestResult<AskMeetingResponses, AskMeetingErrors, ThrowOnError> => (options.client ?? client).post<AskMeetingResponses, AskMeetingErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

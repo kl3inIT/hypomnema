@@ -321,7 +321,7 @@ func through(lines []meetingstore.Line) int {
 
 // replayed are the earlier turns sent again (sessionMemory.ts:264-301): the latest, a request as its digest, and an
 // answer only when it is whole, as Raven keeps no other (claudeService.ts:568-580). They begin with a request and end
-// with an answer (types.ts:213-214).
+// with an answer (types.ts:215-216).
 func replayed(earlier []meetingstore.Answer) []answerMessage {
 	var out []answerMessage
 

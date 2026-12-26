@@ -662,7 +662,8 @@ func printAnswer(e *env, a openapi.MeetingAnswer) {
 // answerPoll is how often meetings say reads the answer it waits for.
 const answerPoll = 500 * time.Millisecond
 
-// meetingsSay asks for a suggestion and waits for the whole of it.
+// meetingsSay asks for a suggestion and reads it again until it has ended, as followVideo does a video (video.go). One
+// that is not whole is printed and fails the command.
 func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	id := fs.Arg(0)
 
@@ -701,7 +702,19 @@ func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	}
 
-	return e.print(fs, a, func() { printAnswer(e, a) })
+	if err := e.print(fs, a, func() { printAnswer(e, a) }); err != nil {
+		return err
+	}
+
+	switch a.State {
+	case openapi.MeetingAnswerStateFailed:
+		return fmt.Errorf("suggestion %s failed", a.Id)
+	case openapi.MeetingAnswerStateCutShort:
+		return fmt.Errorf("suggestion %s was cut short", a.Id)
+	case openapi.MeetingAnswerStateDone, openapi.MeetingAnswerStateWriting:
+	}
+
+	return nil
 }
 
 func isSet(fs *flag.FlagSet, name string) bool {

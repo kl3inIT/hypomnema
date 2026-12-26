@@ -25,16 +25,12 @@ func (s *Server) SetMeetingPrepNote(ctx context.Context, req openapi.SetMeetingP
 		return nil, errNoMeetings
 	}
 
-	if err := s.meetings.SetPrepNote(ctx, req.MeetingId, req.Body.PrepNote); err != nil {
-		return nil, err
-	}
-
-	d, err := s.meetings.Get(ctx, req.MeetingId)
+	kept, err := s.meetings.SetPrepNote(ctx, req.MeetingId, req.Body.PrepNote)
 	if err != nil {
 		return nil, err
 	}
 
-	return openapi.SetMeetingPrepNote200JSONResponse{PrepNote: d.Meeting.PrepNote}, nil
+	return openapi.SetMeetingPrepNote200JSONResponse{PrepNote: kept}, nil
 }
 
 // AskMeeting asks for a suggestion.

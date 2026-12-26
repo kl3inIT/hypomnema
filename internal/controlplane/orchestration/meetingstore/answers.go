@@ -55,14 +55,14 @@ func cleanPrepNote(note string) (string, error) {
 	return note, nil
 }
 
-// SetPrepNote keeps a meeting's prep note; empty for none.
-func (s *Store) SetPrepNote(ctx context.Context, id, note string) error {
+// SetPrepNote keeps a meeting's prep note, empty for none, and returns it as kept.
+func (s *Store) SetPrepNote(ctx context.Context, id, note string) (string, error) {
 	note, err := cleanPrepNote(note)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.SetMeetingPrepNote(ctx, store.SetMeetingPrepNoteParams{PrepNote: note, Now: now, ID: id})
 		if err != nil {
 			return fmt.Errorf("storing the prep note of meeting %s: %w", id, err)
@@ -74,6 +74,11 @@ func (s *Store) SetPrepNote(ctx context.Context, id, note string) error {
 
 		return nil
 	})
+	if err != nil {
+		return "", err
+	}
+
+	return note, nil
 }
 
 // NewAnswerID is the id of an answer about to be asked.
