@@ -136,6 +136,28 @@ func (m heldModel) CompleteStream(ctx context.Context, key string, body []byte, 
 	return m.sayingModel.CompleteStream(ctx, key, body, onText)
 }
 
+// The model held in a test is let go with its call, so that a test which fails first leaves nothing waiting.
+func TestTheHeldModelEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan error, 1)
+
+	go func() {
+		_, err := heldModel{letGo: make(chan struct{})}.CompleteStream(ctx, "", nil, nil)
+		left <- err
+	}()
+
+	cancel()
+
+	select {
+	case err := <-left:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model is still held")
+	}
+}
+
 // Scenario: a recap asked in another page is being written when the owner asks a question from the terminal. The
 // question is not asked, and the command says so and fails at once: the recap is not printed as its answer.
 func TestAQuestionBesideAnotherAnswerIsNotTakenForAsked(t *testing.T) {

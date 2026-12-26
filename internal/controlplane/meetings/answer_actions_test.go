@@ -325,6 +325,28 @@ func TestAPictureIsSaidToBeSentOnceAProviderWasGivenIt(t *testing.T) {
 	}
 }
 
+// Scenario: a picture was refused, and the control plane is stopped while the answer is written without it. The thread
+// does not say that a picture was sent.
+func TestARefusedPictureIsNotSaidToBeSentAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: What is the total?")
+
+	_, model := w.ask(t, m.ID, meetings.Ask{Action: meetingstore.Assist, Picture: picture(t)})
+	w.last(t, m.ID, func(a meetingstore.Answer) bool { return a.Picture })
+	model.ended <- &modelgateway.CompletionError{Status: http.StatusBadRequest}
+
+	model = w.asked(t)
+	w.svc = w.service(t)
+
+	stopped := w.last(t, m.ID, ended)
+	assert.Equal(t, meetingstore.AnswerCutShort, stopped.State)
+	assert.False(t, stopped.Picture)
+
+	model.ended <- errors.New("stopped")
+}
+
 // Scenario (issue #3015): the owner sees an answer ended and presses at once, before the one who wrote it has let the
 // meeting go. The press waits for that and starts.
 func TestAPressRightAfterAnAnswerEndedStarts(t *testing.T) {
