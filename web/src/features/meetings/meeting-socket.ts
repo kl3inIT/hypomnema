@@ -2,7 +2,7 @@ import type { MeetingLine, MeetingLiveTrack } from "@/api/generated/types.gen"
 
 // The WebSocket one track of a meeting is recorded on (issue #820), adapted from MemoryOS's meeting-socket.ts: it
 // opens with a ticket, sends PCM16 24 kHz mono in binary frames and one {"type":"end"}, and hears ready, preview,
-// line (kept), finished and error {code}.
+// line (kept), finished and error {code}; of a meeting that is translated (issue #3006) also heard and translation.
 
 const openTimeoutMs = 8_000
 // finishTimeoutMs bounds the wait for the last words after the end (MemoryOS's FINISH_TIMEOUT_MS).
@@ -40,8 +40,12 @@ export type MeetingSocketOptions = {
   track: MeetingLiveTrack
   offsetMs: number
   ticket: string
-  onPreview: (speaker: string, text: string) => void
+  onPreview: (speaker: string, text: string, translation?: string) => void
   onLine: (line: MeetingLine) => void
+  // onTranslation is the whole translation of a line kept before.
+  onTranslation: (n: number, text: string) => void
+  // onHeard says who hears the track, and whether they translate it.
+  onHeard: (provider: string, translates: boolean) => void
   // onFailure is a server's error or a close that was not asked for, while recording.
   onFailure: (error: MeetingStreamError) => void
   location?: Pick<Location, "origin" | "protocol">
@@ -143,12 +147,26 @@ export function openMeetingSocket(options: MeetingSocketOptions): Promise<Meetin
           return
         case "preview":
           if (typeof message.speaker === "string" && typeof message.text === "string")
-            options.onPreview(message.speaker, message.text)
+            options.onPreview(
+              message.speaker,
+              message.text,
+              typeof message.translation === "string" ? message.translation : undefined,
+            )
 
           return
         case "line":
           if (message.line && typeof message.line === "object")
             options.onLine(message.line as MeetingLine)
+
+          return
+        case "translation":
+          if (typeof message.n === "number" && typeof message.text === "string")
+            options.onTranslation(message.n, message.text)
+
+          return
+        case "heard":
+          if (typeof message.provider === "string")
+            options.onHeard(message.provider, message.translates === true)
 
           return
         case "finished":

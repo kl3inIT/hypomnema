@@ -91,20 +91,22 @@ type Meeting struct {
 	ID    string
 	Title string
 	// Titled: the owner gave the title; otherwise the notes write one.
-	Titled    bool
-	Language  string
-	People    []string
-	FileName  string
-	MediaType string
-	Size      int64
-	Duration  time.Duration
-	State     string
-	Failure   string
-	Attempts  int
-	Provider  string
-	Model     string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Titled   bool
+	Language string
+	// TranslateTo is the language each line of a live one is translated into beside its words; empty for none.
+	TranslateTo string
+	People      []string
+	FileName    string
+	MediaType   string
+	Size        int64
+	Duration    time.Duration
+	State       string
+	Failure     string
+	Attempts    int
+	Provider    string
+	Model       string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 	// Source is how it came (SourceUpload, SourceLive); Kind how a live one is held (Online, InPerson).
 	Source   string
 	Kind     string
@@ -183,6 +185,8 @@ type Line struct {
 	Speaker string
 	Heard   string
 	Text    string
+	// Translation is Text translated, for a meeting that is (Meeting.TranslateTo); only shown, never read for Text.
+	Translation string
 }
 
 // Item is a decision or an action of the notes.
@@ -381,7 +385,7 @@ func (s *Store) List(ctx context.Context, query string, limit int) ([]Meeting, e
 			ID: r.ID, Title: r.Title, Titled: r.Titled, Language: r.Language, People: r.People, Terms: r.Terms,
 			FileName: r.FileName, MediaType: r.MediaType, Size: r.Size, DurationMs: r.DurationMs, State: r.State,
 			Failure: r.Failure, Attempts: r.Attempts, Provider: r.Provider, Model: r.Model, CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt, Source: r.Source, Kind: r.Kind,
+			UpdatedAt: r.UpdatedAt, Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
 		})
 		// When the notes were written, which moves only meeting_notes: the Thư ký finds a meeting by it (#1023).
 		m.Notes = Notes{State: r.NotesState, Summary: r.NotesSummary, WrittenAt: storeutil.OptionalMillis(r.NotesWrittenAt)}
@@ -547,6 +551,8 @@ type HeardLine struct {
 	// Speaker is the provider's label; empty when it told none.
 	Speaker string
 	Text    string
+	// Translation is Text translated, as far as it came with the line (Translate keeps the rest).
+	Translation string
 }
 
 // noSpeaker labels the lines of a provider that told no speaker.
@@ -1000,7 +1006,7 @@ func meetingOf(r store.Meeting) Meeting {
 		FileName: r.FileName, MediaType: r.MediaType, Size: r.Size,
 		Duration: time.Duration(r.DurationMs) * time.Millisecond, State: r.State, Failure: r.Failure,
 		Attempts: int(r.Attempts), Provider: r.Provider, Model: r.Model, CreatedAt: storeutil.Millis(r.CreatedAt),
-		UpdatedAt: storeutil.Millis(r.UpdatedAt), Source: r.Source, Kind: r.Kind,
+		UpdatedAt: storeutil.Millis(r.UpdatedAt), Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
 	}
 }
 
@@ -1018,6 +1024,7 @@ func lineOf(r store.MeetingLine) Line {
 	return Line{
 		N: int(r.N), Track: r.Track, Start: time.Duration(r.StartMs) * time.Millisecond,
 		End: time.Duration(r.EndMs) * time.Millisecond, Speaker: r.Speaker, Heard: r.Heard, Text: r.Text,
+		Translation: r.Translation,
 	}
 }
 

@@ -22,6 +22,8 @@ type NewLive struct {
 	Title    string
 	Language string
 	People   []string
+	// TranslateTo is the language each line is translated into; empty for none.
+	TranslateTo string
 }
 
 // CreateLive records a meeting that starts recording; refused while another is recording, so that one meeting is
@@ -57,7 +59,7 @@ func (s *Store) CreateLive(ctx context.Context, nl NewLive) (Meeting, error) {
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.InsertLiveMeeting(ctx, store.InsertLiveMeetingParams{
 			ID: id, Title: title, Titled: flag(titled), Language: nl.Language, People: string(peopleJSON),
-			Kind: nl.Kind, Now: now,
+			Kind: nl.Kind, TranslateTo: nl.TranslateTo, Now: now,
 		})
 		if err != nil {
 			return fmt.Errorf("storing meeting %s: %w", id, err)
@@ -143,12 +145,13 @@ func (s *Store) AppendLine(ctx context.Context, id, track string, h HeardLine) (
 
 		line = Line{
 			N: int(last.N) + 1, Track: track, Start: max(h.Start, 0), End: max(h.End, h.Start, 0),
-			Speaker: label, Heard: h.Speaker, Text: text,
+			Speaker: label, Heard: h.Speaker, Text: text, Translation: h.Translation,
 		}
 
 		if err := q.InsertMeetingLine(ctx, store.InsertMeetingLineParams{
 			MeetingID: id, N: int64(line.N), Track: track, StartMs: line.Start.Milliseconds(),
 			EndMs: line.End.Milliseconds(), Speaker: label, Heard: h.Speaker, Text: text,
+			Translation: h.Translation,
 		}); err != nil {
 			return fmt.Errorf("storing a line of meeting %s: %w", id, err)
 		}
@@ -157,6 +160,20 @@ func (s *Store) AppendLine(ctx context.Context, id, track string, h HeardLine) (
 	})
 
 	return line, err
+}
+
+// Translate keeps the translation of a line kept before it all came; a line that is gone keeps none.
+func (s *Store) Translate(ctx context.Context, id string, n int, translation string) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		err := q.TranslateMeetingLine(ctx, store.TranslateMeetingLineParams{
+			Translation: translation, MeetingID: id, N: int64(n),
+		})
+		if err != nil {
+			return fmt.Errorf("storing a line's translation of meeting %s: %w", id, err)
+		}
+
+		return nil
+	})
 }
 
 // Ended is what a live meeting's end keeps: its recording and who heard it, when no stream said who did (Heard).

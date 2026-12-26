@@ -20,11 +20,11 @@ import { cn } from "@/lib/utils"
 
 import type { MeetingRecorder } from "./meeting-recorder"
 import { endMeeting, useRecorderValue } from "./meeting-session"
-import { clock } from "./meetings-state"
+import { clock, providerName } from "./meetings-state"
 
 // RecordingBar is the live controls over a meeting being recorded (issue #820), adapted from MemoryOS's
 // recording-bar.tsx without its bookmark: the time recorded, a level meter a track, a warning when the shared tab has
-// been silent for 20 seconds (Nojoin) or is no longer shared, Mute mic (issue #1155, MemoryOS's bar: the microphone
+// been silent for 20 seconds (Nojoin) or is no longer shared, or who hears it does not translate it (issue #3006), Mute mic (issue #1155, MemoryOS's bar: the microphone
 // alone stops, its meter shows as paused, the tab records on), Pause and Resume beside Stop (issue #1153, MemoryOS's
 // bar and Meetily's RecordingControls.tsx), and Stop, asked first, paused or not, after which the bar says the last
 // words are being kept until every track is finished. The clock and each meter follow the recorder
@@ -44,6 +44,9 @@ export function RecordingBar({
   const quiet = useRecorderValue(recorder, (s) => s.tracks.some((t) => t.quiet))
   const tabEnded = useRecorderValue(recorder, (s) => s.tracks.some((t) => t.ended))
   const micMuted = useRecorderValue(recorder, (s) => s.micMuted)
+  const untranslatedBy = useRecorderValue(recorder, (s) =>
+    [...new Set(s.tracks.flatMap((t) => t.untranslatedBy ?? []))].map(providerName).join(" and "),
+  )
   const saving = phase === "stopping"
   const paused = phase === "paused"
   const state = saving
@@ -135,6 +138,12 @@ export function RecordingBar({
           {tabEnded
             ? "The tab is no longer shared; only your microphone is recorded."
             : "The meeting tab has been silent for 20 seconds. Was its sound shared?"}
+        </output>
+      )}
+      {untranslatedBy && !saving && (
+        <output className="flex items-center gap-1.5 text-xs text-needs-you">
+          <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+          {untranslatedBy} hears this meeting without translating it. Its lines have no translation.
         </output>
       )}
     </section>

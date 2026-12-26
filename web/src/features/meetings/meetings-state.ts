@@ -255,6 +255,10 @@ export const languages = [
   { code: "es", name: "Spanish" },
 ]
 
+// translationLanguage is what a meeting recorded live is translated into: the owner reads Vietnamese, as the Thư ký
+// writes to them (internal/controlplane/secretary/prompts/triage.md; issue #3006). The server takes any language.
+export const translationLanguage = "vi"
+
 // listOf reads a list the owner typed, separated by commas or new lines.
 export function listOf(text: string) {
   return text

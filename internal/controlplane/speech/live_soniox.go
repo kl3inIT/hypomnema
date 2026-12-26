@@ -22,7 +22,9 @@ import (
 //     websocket-api#ending-the-stream; MemoryOS's empty binary frame is an empty chunk now);
 //   - final tokens grouped into a segment that ends at a speaker change or an <end> endpoint; the non-final ones and
 //     the segment being built are the preview; a final token that ends at or before the last segment given is a
-//     replay's, and dropped.
+//     replay's, and dropped;
+//   - a translation, when asked, as one-way translation into its language; its tokens, told by their
+//     translation_status, are no words of the original and go to live_translate.go (issue #3006).
 
 // SonioxRealtimeModel is the realtime model the meetings stream to, the realtime sibling of SonioxSTTModel: Soniox's
 // newest (docs.soniox.com /stt/models: stt-rt-v5 is removed on 2026-12-15; pipecat services/soniox/stt.py:122
@@ -30,7 +32,7 @@ import (
 const SonioxRealtimeModel = "stt-rt-v6"
 
 // sonioxRealtime is Soniox's realtime protocol.
-type sonioxRealtime struct{}
+type sonioxRealtime struct{ translates bool }
 
 // sonioxDial opens one realtime stream with a key.
 func (s *Service) sonioxDial(ctx context.Context, r route, req LiveRequest) (opened, error) {
@@ -66,6 +68,11 @@ func (s *Service) sonioxDial(ctx context.Context, r route, req LiveRequest) (ope
 		start["context"] = map[string]any{"terms": req.Terms}
 	}
 
+	translates := req.TranslateTo != ""
+	if translates {
+		start["translation"] = map[string]any{"type": "one_way", "target_language": req.TranslateTo}
+	}
+
 	body, err := json.Marshal(start)
 	if err == nil {
 		err = conn.Write(ctx, websocket.MessageText, body)
@@ -77,7 +84,7 @@ func (s *Service) sonioxDial(ctx context.Context, r route, req LiveRequest) (ope
 		return opened{}, fmt.Errorf("starting the stream: %w", err)
 	}
 
-	return opened{conn: conn, proto: sonioxRealtime{}, route: r}, nil
+	return opened{conn: conn, proto: sonioxRealtime{translates: translates}, route: r, translates: translates}, nil
 }
 
 func (sonioxRealtime) audio(pcm []byte) (websocket.MessageType, []byte) {
@@ -95,10 +102,11 @@ type liveToken struct {
 	EndMs   int64  `json:"end_ms"`
 	IsFinal bool   `json:"is_final"`
 	Speaker any    `json:"speaker"`
+	Status  string `json:"translation_status"`
 }
 
 // message reads one message of Soniox; false when the stream is done with.
-func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte) bool {
+func (r sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte) bool {
 	var m struct {
 		Tokens    []liveToken `json:"tokens"`
 		Finished  bool        `json:"finished"`
@@ -113,8 +121,13 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 	}
 
 	if m.ErrorCode != nil {
+		var cause error
+		if code, ok := m.ErrorCode.(float64); ok && r.translates && code == http.StatusBadRequest {
+			cause = errTranslationRefused
+		}
+
 		// The code and type say what to fix; the provider's own words may carry the account's details.
-		l.failed(ctx, gen, fmt.Sprintf("the provider's error %v %s", m.ErrorCode, m.ErrorType), nil)
+		l.failed(ctx, gen, fmt.Sprintf("the provider's error %v %s", m.ErrorCode, m.ErrorType), cause)
 
 		return false
 	}
@@ -129,16 +142,33 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 	var (
 		pending        strings.Builder
 		pendingSpeaker string
+		unfinal        []liveToken
 	)
 
 	for _, t := range m.Tokens {
 		if t.Text == "<end>" {
 			l.flush()
 
+			if r.translates {
+				l.translations.ended()
+			}
+
 			continue
 		}
 
 		if t.Text == "" || t.Text == "<fin>" {
+			continue
+		}
+
+		if r.translates && !t.IsFinal {
+			unfinal = append(unfinal, t)
+		}
+
+		if r.translates && t.Status == statusTranslation {
+			if t.IsFinal {
+				l.translations.translated(t.Text, speakerOf(t.Speaker))
+			}
+
 			continue
 		}
 
@@ -159,6 +189,10 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 
 		// A replay hears again the end of what was given: none of it is given twice.
 		if l.replayed(t.Text, start, end) {
+			if r.translates {
+				l.translations.heardAgain(start, end, l.base, t.Status)
+			}
+
 			continue
 		}
 
@@ -171,6 +205,10 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 		}
 
 		l.current.add(t.Text, start, end)
+
+		if r.translates {
+			l.translations.said(speaker, start, t.Status)
+		}
 	}
 
 	speaker := pendingSpeaker
@@ -180,7 +218,15 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 		speaker, text = l.current.speaker, l.current.text.String()+text
 	}
 
-	l.preview(speaker, text)
+	translation := ""
+
+	if r.translates {
+		l.tellTranslated()
+
+		translation = l.translations.preview(unfinal)
+	}
+
+	l.preview(speaker, text, translation)
 
 	if m.Finished {
 		l.flush()

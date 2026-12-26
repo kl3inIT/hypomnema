@@ -407,6 +407,8 @@ type Segment struct {
 	Text       string
 	// Speaker is the provider's label for who said it; empty when speakers were not asked.
 	Speaker string
+	// Translation is Text translated, as far as it came by then; empty unless one was asked (LiveRequest).
+	Translation string
 }
 
 // Word is one word said, with when.

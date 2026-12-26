@@ -48,6 +48,8 @@ type LiveStart struct {
 	Title    string
 	Language string
 	People   []string
+	// TranslateTo is the language each line is translated into as it is heard, when the provider can; empty for none.
+	TranslateTo string
 }
 
 // StartLive records a meeting that starts recording now; refused while another is recording.
@@ -58,8 +60,13 @@ func (s *Service) StartLive(ctx context.Context, ls LiveStart) (meetingstore.Mee
 			ErrInvalid)
 	}
 
+	if ls.TranslateTo != "" && !languagePattern.MatchString(ls.TranslateTo) {
+		return meetingstore.Meeting{}, fmt.Errorf("%w: the language to translate to is a two-letter ISO 639-1 code, "+
+			"such as vi", ErrInvalid)
+	}
+
 	return s.cfg.Store.CreateLive(ctx, meetingstore.NewLive{
-		Kind: ls.Kind, Title: ls.Title, Language: ls.Language, People: ls.People,
+		Kind: ls.Kind, Title: ls.Title, Language: ls.Language, People: ls.People, TranslateTo: ls.TranslateTo,
 	})
 }
 
@@ -86,9 +93,13 @@ func (s *Service) Recordable(ctx context.Context, id, track string) (meetingstor
 // TrackListener is told what a track hears, one call at a time.
 type TrackListener struct {
 	// Preview is what is being said and is not final yet; empty when nothing is.
-	Preview func(speaker, text string)
+	Preview func(speaker, text, translation string)
 	// Line is a line kept.
 	Line func(meetingstore.Line)
+	// Translated is the whole translation of a line already kept, when more of it came since.
+	Translated func(n int, translation string)
+	// Translates says, for a meeting to be translated, who hears the track and whether they translate it.
+	Translates func(provider string, translates bool)
 	// Failed: the track ended on its own; err says why (speech.ErrFailed, speech.ErrBehind, ErrNotRecording…).
 	Failed func(err error)
 }
@@ -219,8 +230,13 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 	// The track outlives the request that opened it only as long as its socket; what it keeps is not cut short.
 	kept := context.WithoutCancel(ctx)
 
+	// numbers are the lines kept of the stream's segments, in order: a translation still coming names its segment.
+	// The listener's calls come one at a time.
+	var numbers []int
+
 	return s.cfg.Speech.Live(ctx, speech.LiveRequest{
 		Language: m.Language, Speakers: diarize, Terms: words, Offset: offset, After: after,
+		TranslateTo: m.TranslateTo,
 	}, speech.LiveListener{
 		Opened: func(provider, model string) {
 			// The meeting says which provider heard it (issue #1732): the one its tracks last streamed to.
@@ -229,11 +245,15 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 					slog.String("meeting_id", id), slog.String("error", err.Error()))
 			}
 		},
-		Preview: l.Preview,
+		Translates: l.Translates,
+		Preview:    l.Preview,
 		Segment: func(seg speech.Segment) {
 			line, err := s.cfg.Store.AppendLine(kept, id, track, meetingstore.HeardLine{
 				Start: seg.Start, End: seg.End, Speaker: seg.Speaker, Text: seg.Text,
+				Translation: seg.Translation,
 			})
+			numbers = append(numbers, line.N)
+
 			if err != nil {
 				// The meeting was deleted or ended meanwhile: nothing more is kept.
 				go t.fail(kept, ErrNotRecording)
@@ -243,6 +263,25 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 
 			if l.Line != nil {
 				l.Line(line)
+			}
+		},
+		Translated: func(n int, translation string) {
+			line := numbers[n-1]
+			if line == 0 {
+				return
+			}
+
+			// Only the translation is lost when it cannot be kept: the recording goes on.
+			if err := s.cfg.Store.Translate(kept, id, line, translation); err != nil {
+				s.cfg.Logger.WarnContext(kept, "keeping a line's translation",
+					slog.String("event", "meetings.translation_failed"), slog.String("meeting_id", id),
+					slog.String("error", err.Error()))
+
+				return
+			}
+
+			if l.Translated != nil {
+				l.Translated(line, translation)
 			}
 		},
 		Failed: func(err error) { go t.fail(kept, err) },

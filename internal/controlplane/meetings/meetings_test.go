@@ -3,6 +3,7 @@ package meetings_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -164,6 +165,7 @@ const notes = `{
 }`
 
 type world struct {
+	db     *sql.DB
 	orch   *orchestration.Service
 	svc    *meetings.Service
 	store  *meetingstore.Store
@@ -190,7 +192,7 @@ func newWorld(t *testing.T) *world {
 	})
 
 	w := &world{
-		orch: orch, store: orch.Meetings(), dir: filepath.Join(t.TempDir(), "meetings"), soniox: &fakeSoniox{},
+		db: db, orch: orch, store: orch.Meetings(), dir: filepath.Join(t.TempDir(), "meetings"), soniox: &fakeSoniox{},
 		model: &fakeModel{answer: notes}, usage: &fakeUsage{},
 	}
 	srv := w.soniox.serve(t)

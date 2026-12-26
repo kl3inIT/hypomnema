@@ -28,7 +28,8 @@ import (
 // "Recording a track"): the owner asks a ticket for a track with an authorized request, as a terminal's is asked
 // (terminal.go), then opens a WebSocket the ticket names. The browser sends PCM16 24 kHz mono in binary frames and one
 // {"type":"end"}; the control plane relays the audio to the speech provider, so the provider's key never reaches the
-// browser, and answers ready, preview, line, finished and error {code}. It pings the socket every 20 seconds, as a
+// browser, and answers ready, preview, line, heard and translation (of a
+// meeting that is translated, issue #3006), finished and error {code}. It pings the socket every 20 seconds, as a
 // proxy reads an idle upstream as a dead one, and ends a track that sends no audio for 60 seconds.
 
 const (
@@ -116,7 +117,7 @@ func (s *Server) StartLiveMeeting(ctx context.Context, req openapi.StartLiveMeet
 
 	m, err := s.meetings.StartLive(ctx, meetings.LiveStart{
 		Kind: string(req.Body.Kind), Title: val(req.Body.Title), Language: val(req.Body.Language),
-		People: val(req.Body.People),
+		People: val(req.Body.People), TranslateTo: val(req.Body.TranslateTo),
 	})
 	if err != nil {
 		return nil, err
@@ -254,9 +255,22 @@ func (s *Server) meetingSocket(w http.ResponseWriter, r *http.Request) {
 
 	track, err := s.meetings.OpenTrack(ctx, ticket.meetingID, ticket.track, time.Duration(offsetMs)*time.Millisecond,
 		meetings.TrackListener{
-			Preview: func(speaker, text string) {
+			Preview: func(speaker, text, translation string) {
+				m := map[string]any{"type": "preview", "track": ticket.track, "speaker": speaker, "text": text}
+				if translation != "" {
+					m["translation"] = translation
+				}
+
+				sock.send(ctx, m)
+			},
+			Translated: func(n int, translation string) {
 				sock.send(ctx, map[string]any{
-					"type": "preview", "track": ticket.track, "speaker": speaker, "text": text,
+					"type": "translation", "track": ticket.track, "n": n, "text": translation,
+				})
+			},
+			Translates: func(provider string, translates bool) {
+				sock.send(ctx, map[string]any{
+					"type": "heard", "track": ticket.track, "provider": provider, "translates": translates,
 				})
 			},
 			Line: func(l meetingstore.Line) {

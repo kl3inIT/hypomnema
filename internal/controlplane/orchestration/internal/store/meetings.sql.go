@@ -160,7 +160,7 @@ func (q *Queries) FailMeeting(ctx context.Context, arg FailMeetingParams) error 
 }
 
 const getMeeting = `-- name: GetMeeting :one
-SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind FROM meetings WHERE id = ?1
+SELECT id, title, titled, language, people, terms, file_name, media_type, size, duration_ms, state, failure, attempts, provider, model, created_at, updated_at, source, kind, translate_to FROM meetings WHERE id = ?1
 `
 
 func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
@@ -186,6 +186,7 @@ func (q *Queries) GetMeeting(ctx context.Context, id string) (Meeting, error) {
 		&i.UpdatedAt,
 		&i.Source,
 		&i.Kind,
+		&i.TranslateTo,
 	)
 	return i, err
 }
@@ -216,7 +217,7 @@ func (q *Queries) GetMeetingItem(ctx context.Context, id string) (MeetingItem, e
 }
 
 const getMeetingLine = `-- name: GetMeetingLine :one
-SELECT meeting_id, n, track, start_ms, end_ms, speaker, heard, text FROM meeting_lines WHERE meeting_id = ?1 AND n = ?2
+SELECT meeting_id, n, track, start_ms, end_ms, speaker, heard, text, translation FROM meeting_lines WHERE meeting_id = ?1 AND n = ?2
 `
 
 type GetMeetingLineParams struct {
@@ -236,6 +237,7 @@ func (q *Queries) GetMeetingLine(ctx context.Context, arg GetMeetingLineParams) 
 		&i.Speaker,
 		&i.Heard,
 		&i.Text,
+		&i.Translation,
 	)
 	return i, err
 }
@@ -291,20 +293,21 @@ func (q *Queries) HeardLiveMeeting(ctx context.Context, arg HeardLiveMeetingPara
 
 const insertLiveMeeting = `-- name: InsertLiveMeeting :execrows
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      created_at, updated_at)
-SELECT ?1, ?2, ?3, ?4, ?5, 'recording.wav', 'audio/wav', 0, 'recording', 'live', ?6, ?7,
-       ?7
+                      translate_to, created_at, updated_at)
+SELECT ?1, ?2, ?3, ?4, ?5, 'recording.wav', 'audio/wav', 0, 'recording', 'live', ?6,
+       ?7, ?8, ?8
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording')
 `
 
 type InsertLiveMeetingParams struct {
-	ID       string
-	Title    string
-	Titled   int64
-	Language string
-	People   string
-	Kind     string
-	Now      int64
+	ID          string
+	Title       string
+	Titled      int64
+	Language    string
+	People      string
+	Kind        string
+	TranslateTo string
+	Now         int64
 }
 
 // A meeting recorded live (issue #820), only while no other is recording: one at a time, so at most two streams.
@@ -316,6 +319,7 @@ func (q *Queries) InsertLiveMeeting(ctx context.Context, arg InsertLiveMeetingPa
 		arg.Language,
 		arg.People,
 		arg.Kind,
+		arg.TranslateTo,
 		arg.Now,
 	)
 	if err != nil {
@@ -398,19 +402,20 @@ func (q *Queries) InsertMeetingItem(ctx context.Context, arg InsertMeetingItemPa
 }
 
 const insertMeetingLine = `-- name: InsertMeetingLine :exec
-INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text, translation)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 `
 
 type InsertMeetingLineParams struct {
-	MeetingID string
-	N         int64
-	Track     string
-	StartMs   int64
-	EndMs     int64
-	Speaker   string
-	Heard     string
-	Text      string
+	MeetingID   string
+	N           int64
+	Track       string
+	StartMs     int64
+	EndMs       int64
+	Speaker     string
+	Heard       string
+	Text        string
+	Translation string
 }
 
 func (q *Queries) InsertMeetingLine(ctx context.Context, arg InsertMeetingLineParams) error {
@@ -423,6 +428,7 @@ func (q *Queries) InsertMeetingLine(ctx context.Context, arg InsertMeetingLinePa
 		arg.Speaker,
 		arg.Heard,
 		arg.Text,
+		arg.Translation,
 	)
 	return err
 }
@@ -622,7 +628,7 @@ func (q *Queries) ListMeetingItems(ctx context.Context, meetingID string) ([]Mee
 }
 
 const listMeetingLines = `-- name: ListMeetingLines :many
-SELECT meeting_id, n, track, start_ms, end_ms, speaker, heard, text FROM meeting_lines WHERE meeting_id = ?1 ORDER BY start_ms, n
+SELECT meeting_id, n, track, start_ms, end_ms, speaker, heard, text, translation FROM meeting_lines WHERE meeting_id = ?1 ORDER BY start_ms, n
 `
 
 // By when they were said: the tracks of a live meeting append their lines out of n's order (issue #820).
@@ -644,6 +650,7 @@ func (q *Queries) ListMeetingLines(ctx context.Context, meetingID string) ([]Mee
 			&i.Speaker,
 			&i.Heard,
 			&i.Text,
+			&i.Translation,
 		); err != nil {
 			return nil, err
 		}
@@ -721,7 +728,7 @@ func (q *Queries) ListMeetingWords(ctx context.Context) ([]string, error) {
 }
 
 const listMeetings = `-- name: ListMeetings :many
-SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
+SELECT m.id, m.title, m.titled, m.language, m.people, m.terms, m.file_name, m.media_type, m.size, m.duration_ms, m.state, m.failure, m.attempts, m.provider, m.model, m.created_at, m.updated_at, m.source, m.kind, m.translate_to, n.state AS notes_state, n.summary AS notes_summary, n.written_at AS notes_written_at,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action') AS actions,
        (SELECT count(*) FROM meeting_items i WHERE i.meeting_id = m.id AND i.kind = 'action' AND i.done = 0)
            AS open_actions
@@ -759,6 +766,7 @@ type ListMeetingsRow struct {
 	UpdatedAt      int64
 	Source         string
 	Kind           string
+	TranslateTo    string
 	NotesState     string
 	NotesSummary   string
 	NotesWrittenAt sql.NullInt64
@@ -796,6 +804,7 @@ func (q *Queries) ListMeetings(ctx context.Context, arg ListMeetingsParams) ([]L
 			&i.UpdatedAt,
 			&i.Source,
 			&i.Kind,
+			&i.TranslateTo,
 			&i.NotesState,
 			&i.NotesSummary,
 			&i.NotesWrittenAt,
@@ -1281,6 +1290,22 @@ func (q *Queries) TranscribedMeeting(ctx context.Context, arg TranscribedMeeting
 		arg.Now,
 		arg.ID,
 	)
+	return err
+}
+
+const translateMeetingLine = `-- name: TranslateMeetingLine :exec
+UPDATE meeting_lines SET translation = ?1 WHERE meeting_id = ?2 AND n = ?3
+`
+
+type TranslateMeetingLineParams struct {
+	Translation string
+	MeetingID   string
+	N           int64
+}
+
+// A line's translation may still come after the line was kept (issue #3006).
+func (q *Queries) TranslateMeetingLine(ctx context.Context, arg TranslateMeetingLineParams) error {
+	_, err := q.db.ExecContext(ctx, translateMeetingLine, arg.Translation, arg.MeetingID, arg.N)
 	return err
 }
 

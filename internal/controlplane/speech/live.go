@@ -50,6 +50,8 @@ const (
 	liveKeepaliveAfter = 5 * time.Second
 	liveFinishTimeout  = 15 * time.Second
 	liveWriteTimeout   = 10 * time.Second
+	// liveReasonWait bounds how long a failed write waits for the reader to find why the provider closed the stream.
+	liveReasonWait = time.Second
 	// LiveMaxBehind bounds the audio waiting to be sent to the provider: a stream that falls further behind ends
 	// (issue #820, review finding 9).
 	LiveMaxBehind = 30 * time.Second
@@ -65,6 +67,9 @@ var liveBackoff = []time.Duration{
 // ErrBehind says the provider took the audio slower than it came, past LiveMaxBehind.
 var ErrBehind = errors.New("the speech provider fell behind the audio")
 
+// errTranslationRefused says the provider refused a stream that asked for a translation.
+var errTranslationRefused = errors.New("the speech provider refused the translation")
+
 // LiveRequest is how a track is to be heard.
 type LiveRequest struct {
 	// Language is an ISO-639-1 hint; empty: the provider finds it.
@@ -77,16 +82,24 @@ type LiveRequest struct {
 	// After is where the last line kept of this track ends, or negative for none: a final word that ends at or
 	// before it is not given again.
 	After time.Duration
+	// TranslateTo is the ISO-639-1 language each segment is translated into beside its own words, by a provider that
+	// translates; empty: none.
+	TranslateTo string
 }
 
 // LiveListener is told what the stream hears. Its calls come one at a time, in order.
 type LiveListener struct {
 	// Opened is told who hears the track each time a stream opens: the first, and each new one after a failure.
 	Opened func(provider, model string)
-	// Preview is the speech not yet final, which replaces the one before; empty when there is none.
-	Preview func(speaker, text string)
+	// Translates is told, when a translation was asked, whether the provider that hears the stream gives one.
+	Translates func(provider string, translates bool)
+	// Preview is the speech not yet final and its translation so far, which replaces the one before; empty when
+	// there is none.
+	Preview func(speaker, text, translation string)
 	// Segment is a stretch one voice said, final.
 	Segment func(Segment)
+	// Translated is the whole translation of a segment already given, the nth from 1, when more of it came since.
+	Translated func(n int, text string)
 	// Failed: the provider failed after every new stream was tried, or fell behind.
 	Failed func(err error)
 }
@@ -145,8 +158,14 @@ type Live struct {
 	lastEnd  time.Duration
 	// lastBy is the provider that heard the last segment given, lastWords its words; empty for none, or one kept
 	// before the stream.
-	lastBy       string
-	lastWords    []heardWord
+	lastBy    string
+	lastWords []heardWord
+	// translations is nil when no translation is asked; refused: the provider refused to give one, and is not asked
+	// again.
+	translations *translations
+	refused      bool
+	// reading is closed once the stream translated now has been read to its end; nil for one that is not.
+	reading      chan struct{}
 	finishing    bool
 	ended        bool
 	reconnecting bool
@@ -204,6 +223,8 @@ type opened struct {
 	route route
 	// provider and model hear it.
 	provider, model string
+	// translates: it was asked for a translation, and gives one.
+	translates bool
 }
 
 // Live opens a realtime stream for one track with the first provider that answers, in the speech-to-text order.
@@ -214,6 +235,10 @@ func (s *Service) Live(ctx context.Context, req LiveRequest, listener LiveListen
 		eventWake: make(chan struct{}, 1), eventsDone: make(chan struct{}), lastSend: s.now(),
 	}
 
+	if req.TranslateTo != "" {
+		l.translations = newTranslations()
+	}
+
 	stream, err := l.dial(ctx, "")
 	if err != nil {
 		return nil, err
@@ -221,6 +246,7 @@ func (s *Service) Live(ctx context.Context, req LiveRequest, listener LiveListen
 
 	l.mu.Lock()
 	l.use(stream)
+	reading := l.reading
 	l.mu.Unlock()
 
 	// The stream lives until it is finished or closed, past the request that opened it.
@@ -228,7 +254,7 @@ func (s *Service) Live(ctx context.Context, req LiveRequest, listener LiveListen
 
 	go l.dispatch()
 	go l.write(streaming)
-	go l.read(streaming, stream.conn, stream.proto, 0)
+	go l.read(streaming, stream.conn, stream.proto, 0, reading)
 
 	return l, nil
 }
@@ -304,6 +330,14 @@ func lastOf(heard []liveHeard, provider, model string) int {
 func (l *Live) dial(ctx context.Context, first string) (opened, error) {
 	var out opened
 
+	req := l.req
+
+	l.mu.Lock()
+	if l.refused {
+		req.TranslateTo = ""
+	}
+	l.mu.Unlock()
+
 	err := l.svc.eachFrom(ctx, KindLive, "", "", false, first, func(ctx context.Context, r route) error {
 		var (
 			stream opened
@@ -311,9 +345,9 @@ func (l *Live) dial(ctx context.Context, first string) (opened, error) {
 		)
 
 		if r.key.Provider == ProviderSoniox {
-			stream, err = l.svc.sonioxDial(ctx, r, l.req)
+			stream, err = l.svc.sonioxDial(ctx, r, req)
 		} else {
-			stream, err = l.svc.elevenLabsDial(ctx, r, l.req)
+			stream, err = l.svc.elevenLabsDial(ctx, r, req)
 		}
 
 		out = stream
@@ -333,6 +367,11 @@ func (l *Live) dial(ctx context.Context, first string) (opened, error) {
 func (l *Live) use(s opened) {
 	l.conn, l.proto, l.route = s.conn, s.proto, s.route
 	l.provider, l.model = s.provider, s.model
+	l.reading = nil
+
+	if s.translates {
+		l.reading = make(chan struct{})
+	}
 
 	if lastOf(l.usage, s.provider, s.model) < 0 {
 		l.usage = append(l.usage, liveHeard{provider: s.provider, model: s.model})
@@ -345,6 +384,14 @@ func (l *Live) use(s opened) {
 			l.listener.Opened(s.provider, s.model)
 		}
 	})
+
+	if l.translations != nil {
+		l.emit(func() {
+			if l.listener.Translates != nil {
+				l.listener.Translates(s.provider, s.translates)
+			}
+		})
+	}
 }
 
 // Append gives the stream audio, PCM16 24 kHz mono. It is refused once the stream ends, and with ErrBehind when the
@@ -504,7 +551,7 @@ func (l *Live) write(ctx context.Context) {
 		for {
 			l.mu.Lock()
 
-			conn, proto, gen := l.conn, l.proto, l.generation
+			conn, proto, gen, reading := l.conn, l.proto, l.generation, l.reading
 			if conn == nil {
 				l.mu.Unlock()
 
@@ -555,6 +602,16 @@ func (l *Live) write(ctx context.Context) {
 			cancel()
 
 			if err != nil {
+				if reading != nil {
+					// The provider may have refused the translation and closed: that is read first, or the stream
+					// would be taken for broken, and what waits for it lost when it is finishing.
+					select {
+					case <-reading:
+					case <-l.stop:
+					case <-time.After(liveReasonWait):
+					}
+				}
+
 				l.failed(ctx, gen, cmpOr(message, "sending audio")+" failed", nil)
 			}
 		}
@@ -574,7 +631,11 @@ func (l *Live) heard(f liveFrame) {
 }
 
 // read reads one stream's messages until it closes.
-func (l *Live) read(ctx context.Context, conn *websocket.Conn, proto realtime, gen int) {
+func (l *Live) read(ctx context.Context, conn *websocket.Conn, proto realtime, gen int, reading chan struct{}) {
+	if reading != nil {
+		defer close(reading)
+	}
+
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -614,10 +675,11 @@ func (l *Live) failed(ctx context.Context, gen int, reason string, cause error) 
 		return
 	}
 
-	if cause != nil {
+	if cause != nil && !errors.Is(cause, errTranslationRefused) {
 		l.svc.failed(l.route, cause)
 	}
 
+	untranslated := errors.Is(cause, errTranslationRefused)
 	broken := l.conn
 	l.conn = nil
 	l.generation++
@@ -628,13 +690,26 @@ func (l *Live) failed(ctx context.Context, gen int, reason string, cause error) 
 
 	l.replay, l.replayBytes = nil, 0
 	l.flush()
+
+	if l.translations != nil {
+		l.translations.broken()
+	}
+
 	l.emit(func() {
 		if l.listener.Preview != nil {
-			l.listener.Preview("", "")
+			l.listener.Preview("", "", "")
 		}
 	})
 
 	switch {
+	case untranslated:
+		// Nothing was heard yet, and nothing is wrong but the translation: the stream is asked again at once, also when
+		// it is finishing, and it is no failure of the hearing.
+		next := l.generation
+		l.refused, l.ended, l.reconnecting = true, false, true
+		l.svc.cfg.Logger.WarnContext(ctx, "a live translation was refused; hearing goes on without it",
+			slog.String("event", "speech.live_translation_refused"), slog.String("provider", l.provider))
+		l.retry = time.AfterFunc(0, func() { l.reconnect(ctx, next) })
 	case l.finishing:
 		l.closeFinished()
 	case l.attempt >= len(l.backoff):
@@ -730,7 +805,7 @@ func (l *Live) reconnect(base context.Context, gen int) {
 	l.base = l.req.Offset + bytesToDuration(l.sent-int64(l.queued+l.replayBytes))
 	l.signal(l.wake)
 
-	go l.read(base, stream.conn, stream.proto, gen)
+	go l.read(base, stream.conn, stream.proto, gen, l.reading)
 }
 
 // retain keeps a frame sent among the last liveReplay of audio. The caller holds l.mu.
@@ -791,12 +866,20 @@ func (l *Live) flush() {
 
 	text := strings.TrimSpace(seg.text.String())
 	if text == "" {
+		if l.translations != nil {
+			l.translations.drop()
+		}
+
 		return
 	}
 
 	l.lastEnd = max(l.lastEnd, seg.end)
 	l.lastBy, l.lastWords = l.provider, seg.words
 	out := Segment{Start: seg.start, End: seg.end, Text: text, Speaker: seg.speaker}
+
+	if l.translations != nil {
+		out.Translation = l.translations.close(seg.speaker, seg.start, seg.end)
+	}
 
 	l.emit(func() {
 		if l.listener.Segment != nil {
@@ -805,12 +888,23 @@ func (l *Live) flush() {
 	})
 }
 
-// preview gives the speech not yet final. The caller holds l.mu.
-func (l *Live) preview(speaker, text string) {
+// tellTranslated gives the translations that came after their segments were given. The caller holds l.mu.
+func (l *Live) tellTranslated() {
+	for _, line := range l.translations.late() {
+		l.emit(func() {
+			if l.listener.Translated != nil {
+				l.listener.Translated(line.n, strings.TrimSpace(line.text))
+			}
+		})
+	}
+}
+
+// preview gives the speech not yet final, and its translation. The caller holds l.mu.
+func (l *Live) preview(speaker, text, translation string) {
 	text = strings.TrimSpace(text)
 	l.emit(func() {
 		if l.listener.Preview != nil {
-			l.listener.Preview(speaker, text)
+			l.listener.Preview(speaker, text, translation)
 		}
 	})
 }
