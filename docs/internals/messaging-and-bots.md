@@ -224,6 +224,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Meetings (`internal/controlplane/meetings` + `orchestration/meetingstore`).** Manages disk recordings, live
   multi-track audio mixing, transcription (`internal/controlplane/speech`), speaker suggestions, and note generation.
+  A meeting recorded live may be translated as it is heard (`meetings.translate_to`): Soniox does it in the same
+  stream, ElevenLabs does not, which the track's socket says (`heard`). A translated token names no word it is of, so
+  `speech/live_translate.go` finds its line, also after the line was kept or the stream reopened. The translation is a
+  column of its own (`meeting_lines.translation`) that only the live page shows; the notes and every other reader use
+  `text`. A provider that refuses to translate is asked again without it, and the recording goes on.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
 - **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a

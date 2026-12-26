@@ -118,9 +118,7 @@ func TestALiveMeetingKeepsItsTranslation(t *testing.T) {
 
 	require.NoError(t, w.svc.Delete(ctx, m.ID))
 
-	var kept int
-	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT count(*) FROM meeting_lines").Scan(&kept))
-	assert.Zero(t, kept, "the translations go with their lines")
+	assert.Zero(t, w.count(t, "SELECT count(*) FROM meeting_lines"), "the translations go with their lines")
 }
 
 // Scenario: a translation that cannot be kept is lost alone: the lines are kept, the track goes on, and the meeting
@@ -131,9 +129,8 @@ func TestATranslationThatCannotBeKeptStopsNothing(t *testing.T) {
 	w := liveWorld(t, translatingSoniox())
 	ctx := t.Context()
 
-	_, err := w.db.ExecContext(ctx, `CREATE TRIGGER no_translation BEFORE UPDATE OF translation ON meeting_lines
+	w.exec(t, `CREATE TRIGGER no_translation BEFORE UPDATE OF translation ON meeting_lines
 		BEGIN SELECT RAISE(ABORT, 'no translation is kept'); END`)
-	require.NoError(t, err)
 
 	m, err := w.svc.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.InPerson, TranslateTo: "vi"})
 	require.NoError(t, err)
