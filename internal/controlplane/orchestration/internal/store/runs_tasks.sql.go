@@ -905,12 +905,17 @@ func (q *Queries) NextTaskPosition(ctx context.Context, runID string) (int64, er
 const pendingFollowUpOfTask = `-- name: PendingFollowUpOfTask :one
 SELECT f.id, f.task_id, f.note, f.asked_by, f.created_at FROM task_follow_ups f
 WHERE f.task_id = ?1
-  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.follow_up_id = f.id AND d.status = 'succeeded')
+  AND NOT EXISTS (
+      SELECT 1 FROM dispatches d
+      WHERE d.task_id = f.task_id AND d.follow_up_id = f.id AND +d.status = 'succeeded'
+  )
 ORDER BY f.created_at DESC, f.rowid DESC
 LIMIT 1
 `
 
-// The newest note that no Dispatch which gave it to the worker has yet ended succeeded.
+// The newest note that no Dispatch which gave it to the worker has yet ended succeeded. Filtering by d.task_id with
+// unary + on d.status keeps SQLite off dispatches_status (every succeeded Dispatch) and on dispatches_task_created
+// (issue #2972).
 func (q *Queries) PendingFollowUpOfTask(ctx context.Context, taskID string) (TaskFollowUp, error) {
 	row := q.db.QueryRowContext(ctx, pendingFollowUpOfTask, taskID)
 	var i TaskFollowUp

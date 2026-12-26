@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,8 +33,12 @@ type placement struct {
 	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
 	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
 	unanswered map[string]int64
-	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
-	answered map[string]int64
+	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for any model, 0 for
+	// never. readAnswered reads it when lastAnswer first asks for the model, nil when no wait is stored; answeredErr is
+	// the first error of those reads, which ends the transaction (writeWithVPA; issue #2972).
+	answered     map[string]int64
+	readAnswered func(model string) (int64, error)
+	answeredErr  error
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons      map[[2]string]string
 	codes        map[[2]string]string
@@ -193,11 +198,56 @@ type placementPart func(p *placement, ctx context.Context, q *store.Queries) err
 
 // loadPlacement reads every part, for a pass or a CreateDispatch, which decide in the transaction of q: all of it is
 // read there, so that a Dispatch is placed on one view. samples, read ahead of the writer, are part of that view only
-// while loadVPA finds them unchanged.
-func loadPlacement(ctx context.Context, q *store.Queries, now int64, samples vpaSamples) (*placement, error) {
-	return loadParts(ctx, q, now, (*placement).loadNodes, (*placement).loadAccounts, (*placement).loadLogins,
-		(*placement).loadHeld, (*placement).loadGroups, (*placement).loadGatewayWaits, (*placement).loadFailed,
-		(*placement).loadPending, loadVPA(samples))
+// while loadVPA finds them unchanged. When reloadInTx is false and samples are stale, loadPlacement returns
+// errStaleVPASamples after checking only GetResourceSampleVersion so the caller can release the writer and re-read on
+// the read pool (issue #2972).
+func loadPlacement(
+	ctx context.Context, q *store.Queries, now int64, samples vpaSamples, reloadInTx bool,
+) (*placement, error) {
+	return loadParts(ctx, q, now, loadVPAChecked(samples, reloadInTx), (*placement).loadNodes,
+		(*placement).loadAccounts, (*placement).loadLogins, (*placement).loadHeld, (*placement).loadGroups,
+		(*placement).loadGatewayWaits, (*placement).loadFailed, (*placement).loadPending)
+}
+
+// errStaleVPASamples signals that resource_sample_version moved (or the clock stepped back) between readVPASamples on
+// the read pool and the write transaction: release the writer, re-read on the read pool, and try again (issue #2972).
+var errStaleVPASamples = errors.New("stale vpa samples")
+
+const maxVPAReloadAttempts = 3
+
+// writeWithVPA reads the VPA samples on the read pool before taking the writer and retries outside the writer when
+// resource_sample_version moves in between (issue #2972). After maxVPAReloadAttempts reloads it falls back to reading
+// inside the write transaction so continuous settlements cannot starve the caller.
+func (s *Service) writeWithVPA(
+	ctx context.Context, fn func(q *store.Queries, now int64, p *placement) error,
+) error {
+	for attempt := range maxVPAReloadAttempts + 1 {
+		samples, err := readVPASamples(ctx, s.read(), s.clock.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+
+		reloadInTx := attempt == maxVPAReloadAttempts
+		err = s.write(ctx, func(q *store.Queries, now int64) error {
+			p, err := loadPlacement(ctx, q, now, samples, reloadInTx)
+			if err != nil {
+				return err
+			}
+
+			if err := fn(q, now, p); err != nil {
+				return err
+			}
+
+			return p.answeredErr
+		})
+		if errors.Is(err, errStaleVPASamples) {
+			continue
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 // loadParts reads only the parts its caller uses (issue #2921), as 9router-go reads its connections once a request and
@@ -360,7 +410,8 @@ func (p *placement) loadGroups(ctx context.Context, q *store.Queries) error {
 	return nil
 }
 
-// loadGatewayWaits reads the gateway's stored waits, and which models have answered or been asked since.
+// loadGatewayWaits reads the gateway's stored waits and which models have been asked, and leaves which have answered
+// since the oldest of those waits to lastAnswer.
 func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) error {
 	cooldowns, err := q.ListGatewayModelCooling(ctx, p.now)
 	if err != nil {
@@ -387,16 +438,39 @@ func (p *placement) loadGatewayWaits(ctx context.Context, q *store.Queries) erro
 			words: fact.Reason}
 	}
 
-	answered, err := q.ListAnsweredGatewayModels(ctx, since)
-	if err != nil {
-		return fmt.Errorf("listing the gateway's answered models: %w", err)
-	}
+	p.readAnswered = func(model string) (int64, error) {
+		rows, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+			Since: since, Models: []sql.NullString{{String: model, Valid: true}},
+		})
+		if err != nil || len(rows) == 0 {
+			return 0, err
+		}
 
-	for _, a := range answered {
-		p.answered[a.Model.String] = a.AnsweredAt
+		return rows[0].AnsweredAt, nil
 	}
 
 	return nil
+}
+
+// lastAnswer is when the model last answered a Dispatch made since the oldest stored wait, 0 for never. The read goes
+// through every such Dispatch of the model in the write transaction, so only a Task whose place depends on it asks
+// (mayAsk), once a model.
+func (p *placement) lastAnswer(model string) int64 {
+	at, ok := p.answered[model]
+	if ok || p.readAnswered == nil || p.answeredErr != nil {
+		return at
+	}
+
+	at, err := p.readAnswered(model)
+	if err != nil {
+		p.answeredErr = fmt.Errorf("reading when model %s last answered: %w", model, err)
+
+		return 0
+	}
+
+	p.answered[model] = at
+
+	return at
 }
 
 func (p *placement) loadFailed(ctx context.Context, q *store.Queries) error {
@@ -452,6 +526,10 @@ func readVPASamples(ctx context.Context, q *store.Queries, now int64) (vpaSample
 // of q when they changed since, or when the clock stepped back and the window now starts before them. Rows that left
 // the window meanwhile are dropped by newVPARecommender.
 func loadVPA(samples vpaSamples) placementPart {
+	return loadVPAChecked(samples, true)
+}
+
+func loadVPAChecked(samples vpaSamples, reloadInTx bool) placementPart {
 	return func(p *placement, ctx context.Context, q *store.Queries) error {
 		version, err := q.GetResourceSampleVersion(ctx)
 		if err != nil {
@@ -459,6 +537,9 @@ func loadVPA(samples vpaSamples) placementPart {
 		}
 
 		if version != samples.version || p.now-VPAHistoryWindow.Milliseconds() < samples.since {
+			if !reloadInTx {
+				return errStaleVPASamples
+			}
 			if samples, err = readVPASamples(ctx, q, p.now); err != nil {
 				return err
 			}

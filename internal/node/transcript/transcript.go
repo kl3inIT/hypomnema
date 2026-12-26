@@ -2,7 +2,7 @@
 // control plane (issues #43 and #157), as Omnigent's forwarder does
 // (omnigent/harnesses/claude_native/forwarder.py at cf1021e): the shim's journal
 // is the buffer, and a cursor kept beside it says how far the control plane has
-// it. A batch is the items of the next whole lines; the cursor moves when the
+// it. A batch is the next items of the whole lines; the cursor moves when the
 // batch is acknowledged, so a batch lost with the connection is read and sent
 // again with the same numbers. Sending is apart from the worker's reports: a
 // control plane that is slow or away delays the transcript only.
@@ -43,7 +43,8 @@ const (
 	// lineBytes bounds one journal line held in memory; a longer one is passed
 	// over with a notice, since its items would be cut to far less anyway.
 	lineBytes = 4 << 20
-	// sentFile holds the cursor: the journal offset and the last seq acknowledged.
+	// sentFile holds the cursor: the journal offset, the last seq acknowledged and the items after the offset
+	// acknowledged.
 	sentFile = "sent"
 	// sentDone marks a transcript the control plane has whole, or refused.
 	sentDone = SentFile
@@ -52,8 +53,8 @@ const (
 )
 
 // Decoder turns the lines of one journal into items. The forwarder makes one
-// for each read of a journal, starting at a line the cursor stands before, so
-// it keeps nothing between reads.
+// for each read of a journal, starting at a line before which nothing was
+// open, so it keeps nothing between reads. The same lines give the same items.
 type Decoder interface {
 	// Line returns the items of the next whole line of the journal, without
 	// their seq.
@@ -61,8 +62,9 @@ type Decoder interface {
 	// OpenSince is the number of the oldest line, counted from 0 among the
 	// lines given to Line, whose items are not all returned yet because
 	// something is still open (a message whose chunks go on, a call whose input
-	// is not known); -1 when nothing is. The cursor does not pass that line
-	// until a later line closes it or the worker has ended.
+	// is not known); -1 when nothing is. The cursor's offset does not pass that
+	// line until a later line closes it or the worker has ended; the items of
+	// the lines after it are sent all the same.
 	OpenSince() int
 	// Flush closes what is open and returns its items. It is called when the
 	// worker has exited and the journal is read to its end.
@@ -127,18 +129,23 @@ type Forwarder struct {
 // transcript is one Dispatch's journal on its way to the control plane.
 type transcript struct {
 	id, dir string
-	// offset and seq are the cursor: the journal up to offset is acknowledged, its last item was seq.
-	offset, seq int64
-	flight      *flight
+	cursor  cursor
+	flight  *flight
 	// unknown says the journal's format has no decoder, which was told once.
 	unknown bool
 }
 
+// cursor says how far the control plane has a journal: all up to offset, where nothing was open, and the first sent
+// items of the lines after it; the last item was seq. While something is open offset stays, and sent says what not to
+// send again, as Omnigent's forwarder keeps seen_source_ids beside a cursor it holds back (forwarder.py at d122317).
+// Items here have no id of their own: the decoder gives the same ones in the same order, so their count names them.
+type cursor struct{ offset, seq, sent int64 }
+
 // flight is the batch sent and not yet acknowledged.
 type flight struct {
-	// last is the batch's last seq, offset the journal offset after its lines.
-	last, offset int64
-	at           time.Time
+	// next is the cursor once the batch is acknowledged.
+	next cursor
+	at   time.Time
 }
 
 func (f *Forwarder) dir(id string) string { return filepath.Join(f.Home, "run", id) }
@@ -206,7 +213,8 @@ func (f *Forwarder) scan() {
 
 		s := &transcript{id: id, dir: dir}
 		if raw, err := os.ReadFile(filepath.Join(dir, sentFile)); err == nil { //nolint:gosec // the runner's own directory
-			_, _ = fmt.Sscanf(string(raw), "%d %d", &s.offset, &s.seq)
+			// A cursor an earlier node wrote has no sent.
+			_, _ = fmt.Sscanf(string(raw), "%d %d %d", &s.cursor.offset, &s.cursor.seq, &s.cursor.sent)
 		}
 
 		f.transcripts[id] = s
@@ -261,7 +269,7 @@ func (f *Forwarder) step(ctx context.Context, s *transcript) {
 	// Read the exit first: lines written before it are then all in the journal.
 	_, exited, _ := shim.ReadExit(s.dir)
 
-	items, next, err := readBatch(s.dir, s.offset, s.seq, newDecoder(), exited)
+	items, next, err := readBatch(s.dir, s.cursor, newDecoder(), exited)
 	// Re-check after decoding: if the node's GC marked the directory freed while readBatch ran, drop the batch
 	// without sending it or rewriting the cursor (issue #2112).
 	if left(s.dir) {
@@ -279,9 +287,9 @@ func (f *Forwarder) step(ctx context.Context, s *transcript) {
 
 	if len(items) == 0 {
 		switch {
-		case next > s.offset:
-			// Lines that hold no item.
-			s.offset = next
+		case next != s.cursor:
+			// Lines that hold no item left to send.
+			s.cursor = next
 			s.save()
 		case exited:
 			f.finish(s)
@@ -291,7 +299,7 @@ func (f *Forwarder) step(ctx context.Context, s *transcript) {
 	}
 
 	if f.Send(nodeproto.Items{DispatchID: s.id, Items: items}) {
-		s.flight = &flight{last: items[len(items)-1].Seq, offset: next, at: time.Now()}
+		s.flight = &flight{next: next, at: time.Now()}
 	}
 }
 
@@ -322,11 +330,11 @@ func (f *Forwarder) ItemsAcked(ack nodeproto.ItemsAck) {
 			slog.String("error", ack.Error))
 		f.finish(s)
 	case nodeproto.AckCommitted:
-		if s.flight == nil || ack.Seq < s.flight.last {
+		if s.flight == nil || ack.Seq < s.flight.next.seq {
 			return
 		}
 
-		s.offset, s.seq, s.flight = s.flight.offset, s.flight.last, nil
+		s.cursor, s.flight = s.flight.next, nil
 		s.save()
 		f.step(ctx, s)
 	}
@@ -347,30 +355,28 @@ func (f *Forwarder) leave(id string) {
 
 func (s *transcript) save() {
 	tmp := filepath.Join(s.dir, sentFile+".tmp")
-	if os.WriteFile(tmp, fmt.Appendf(nil, "%d %d", s.offset, s.seq), 0o600) == nil {
+	if os.WriteFile(tmp, fmt.Appendf(nil, "%d %d %d", s.cursor.offset, s.cursor.seq, s.cursor.sent), 0o600) == nil {
 		_ = os.Rename(tmp, filepath.Join(s.dir, sentFile))
 	}
 }
 
-// readBatch reads the journal's whole lines after offset into one batch,
-// numbering the items after seq. It returns the offset after the lines it took:
-// not past a line the decoder still holds open, unless the worker exited, when
-// what is open is closed.
-func readBatch(
-	dir string, offset, seq int64, dec Decoder, exited bool,
-) ([]nodeproto.Item, int64, error) {
+// readBatch reads the journal's whole lines from the cursor into one batch of the items not yet sent, numbering them
+// after its seq. It returns the cursor that stands after the batch: its offset at the last line taken after which
+// nothing was open. When the worker exited and the journal is read to its end, what is open is closed. An empty batch
+// with the cursor unmoved says there is nothing left to send.
+func readBatch(dir string, from cursor, dec Decoder, exited bool) ([]nodeproto.Item, cursor, error) {
 	f, err := os.Open(filepath.Join(dir, shim.JournalFile)) //nolint:gosec // the runner's own directory
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, offset, nil
+		return nil, from, nil
 	}
 
 	if err != nil {
-		return nil, offset, err
+		return nil, from, err
 	}
 	defer f.Close() //nolint:errcheck // read only
 
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, offset, err
+	if _, err := f.Seek(from.offset, io.SeekStart); err != nil {
+		return nil, from, err
 	}
 
 	br := bufio.NewReaderSize(f, 64<<10)
@@ -378,12 +384,21 @@ func readBatch(
 	var (
 		batch      []nodeproto.Item
 		size, read int
-		// lineStarts[i] is where the i-th line the decoder was given begins, counted from offset.
-		lineStarts []int
-		reachedEnd bool
+		// made counts the items of the lines taken; quietRead and quietMade are read and made after the last of
+		// those lines that left nothing open.
+		made, quietMade int64
+		quietRead       int
+		reachedEnd      bool
+		seq             = from.seq
 	)
 
-	for len(batch) < nodeproto.MaxBatchItems && read < scanBytes {
+	// next is the cursor after the lines taken.
+	next := func() cursor {
+		return cursor{offset: from.offset + int64(quietRead), seq: seq, sent: max(made, from.sent) - quietMade}
+	}
+
+	// A read goes past scanBytes while it has neither an item to send nor a line to move the offset to.
+	for len(batch) < nodeproto.MaxBatchItems && (read < scanBytes || (len(batch) == 0 && quietRead == 0)) {
 		raw, n, err := readLine(br)
 		if errors.Is(err, io.EOF) {
 			// A partial line waits for the rest.
@@ -393,10 +408,8 @@ func readBatch(
 		}
 
 		if err != nil {
-			return nil, offset, err
+			return nil, from, err
 		}
-
-		openBefore := dec.OpenSince()
 
 		var items []nodeproto.Item
 
@@ -406,41 +419,40 @@ func readBatch(
 				Kind: nodeproto.ItemNotice, Text: fmt.Sprintf("[a line of %d bytes of the worker's output was not kept]", n),
 			})
 		} else {
-			lineStarts = append(lineStarts, read)
 			items = dec.Line(raw)
 		}
 
+		fresh := items[min(max(from.sent-made, 0), int64(len(items))):]
 		bytes := 0
 
-		for _, it := range items {
+		for _, it := range fresh {
 			enc, err := json.Marshal(it)
 			if err != nil {
-				return nil, offset, fmt.Errorf("encoding an item: %w", err)
+				return nil, from, fmt.Errorf("encoding an item: %w", err)
 			}
 
 			bytes += len(enc) + 32
 		}
 
-		// A line's items go together; a line that does not fit starts the next batch, and is
-		// read again with what was open before it.
+		// A line's items go together; a line that does not fit starts the next batch.
 		if len(batch) > 0 &&
-			(len(batch)+len(items) > nodeproto.MaxBatchItems || size+bytes > nodeproto.MaxBatchBytes) {
-			stop := read
-			if openBefore >= 0 && openBefore < len(lineStarts) {
-				stop = lineStarts[openBefore]
-			}
-
-			return batch, offset + int64(stop), nil
+			(len(batch)+len(fresh) > nodeproto.MaxBatchItems || size+bytes > nodeproto.MaxBatchBytes) {
+			return batch, next(), nil
 		}
 
-		for _, it := range items {
+		for _, it := range fresh {
 			seq++
 			it.Seq = seq
 			batch = append(batch, it)
 		}
 
+		made += int64(len(items))
 		size += bytes
 		read += n
+
+		if dec.OpenSince() < 0 {
+			quietRead, quietMade = read, made
+		}
 	}
 
 	if exited && reachedEnd {
@@ -450,14 +462,10 @@ func readBatch(
 			batch = append(batch, it)
 		}
 
-		return batch, offset + int64(read), nil
+		return batch, cursor{offset: from.offset + int64(read), seq: seq}, nil
 	}
 
-	if open := dec.OpenSince(); open >= 0 && open < len(lineStarts) {
-		return batch, offset + int64(lineStarts[open]), nil
-	}
-
-	return batch, offset + int64(read), nil
+	return batch, next(), nil
 }
 
 // readLine reads the next whole line and its length. A line longer than

@@ -56,6 +56,8 @@ type GitHub struct {
 	// CLOSED or MERGED.
 	completedAt string
 	state       string
+	// updatedAt is when the pull request last changed, as GitHub says it; "" says nothing of it (SetStateAt).
+	updatedAt string
 	// reads counts the reads of the pull request's checks, minted the installation tokens made; asked holds the
 	// Authorization of each read.
 	reads    int
@@ -741,6 +743,14 @@ func (g *GitHub) SetState(state string) {
 	g.state = state
 }
 
+// SetStateAt is SetState with when GitHub says the pull request last changed.
+func (g *GitHub) SetStateAt(state string, updated time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.state, g.updatedAt = state, updated.UTC().Format(time.RFC3339)
+}
+
 // prState is the pull request's state as GitHub answers it. g.mu is held.
 func (g *GitHub) prState() string {
 	if g.state == "" {
@@ -1073,6 +1083,7 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 				"id": fmt.Sprintf("PR_node_%d", askedPR.Variables.Number), "isDraft": g.draft, "baseRefName": "main",
 				"autoMergeRequest": g.autoMergeRequest(),
 				"state":            g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"updatedAt":               g.updatedAt,
 				"closingIssuesReferences": map[string]any{"nodes": prCtx.LinkedIssues},
 				"comments":                map[string]any{"nodes": prCtx.Comments},
 				"reviewThreads":           map[string]any{"nodes": prCtx.ReviewThreads},

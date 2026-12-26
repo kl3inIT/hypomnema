@@ -219,18 +219,6 @@ func (a *App) isOwner(cred Credential, u User) bool {
 		(cred.OwnerUserID == 0 || cred.OwnerUserID == u.ID)
 }
 
-// conversed acts on a conversation's delivery that may be a call of the App. One that is not a call taken is
-// forgotten once handled, its id too (review round 1 of PR #1323): only what is acted on is kept. The App's own
-// reviews are recorded when the App makes them (serviceproxy.AppReviewed), never from their events.
-func (a *App) conversed(ctx context.Context, cred Credential, ev Event) error {
-	taken, err := a.call(ctx, cred, ev)
-	if taken {
-		return err
-	}
-
-	return errors.Join(err, a.store().ForgetDelivery(ctx, ev.Delivery))
-}
-
 // replyRetry is how long an item whose reply GitHub refused waits before it is tried again; the other items' replies
 // go on meanwhile.
 const replyRetry = time.Minute

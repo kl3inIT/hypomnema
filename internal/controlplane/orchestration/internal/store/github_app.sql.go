@@ -28,16 +28,6 @@ func (q *Queries) DeleteGitHubDeliveriesBefore(ctx context.Context, before int64
 	return err
 }
 
-const deleteGitHubDelivery = `-- name: DeleteGitHubDelivery :exec
-DELETE FROM github_deliveries WHERE id = ?1
-`
-
-// A delivery that was no call of the App is forgotten once handled (issue #1232): only a call is kept.
-func (q *Queries) DeleteGitHubDelivery(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteGitHubDelivery, id)
-	return err
-}
-
 const deletePullRequestCIBefore = `-- name: DeletePullRequestCIBefore :exec
 DELETE FROM pull_request_ci WHERE updated_at < ?1
 `
@@ -87,6 +77,17 @@ func (q *Queries) GitHubAppInstallationOf(ctx context.Context, repository string
 	var i GitHubAppInstallationOfRow
 	err := row.Scan(&i.InstallationID, &i.RepositoryID)
 	return i, err
+}
+
+const hasGitHubDelivery = `-- name: HasGitHubDelivery :one
+SELECT EXISTS(SELECT 1 FROM github_deliveries WHERE id = ?1)
+`
+
+func (q *Queries) HasGitHubDelivery(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasGitHubDelivery, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const latestGitHubDelivery = `-- name: LatestGitHubDelivery :one

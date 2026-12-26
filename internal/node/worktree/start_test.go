@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -388,6 +389,32 @@ func TestCleanDeletesTheTasksKeptRefs(t *testing.T) {
 	require.NoError(t, g.maker.Clean(t.Context(), path, true, func() bool { return true }))
 	assert.Empty(t, g.kept("tsk_1"))
 	assert.NotEmpty(t, g.kept("tsk_10"), "another Task's")
+}
+
+// Scenario (issue #2971): the worktree of one Task was switched by hand to another Task's branch. Cleanup of it
+// deletes the refs of the Task whose path it removes, and none of the other's.
+func TestCleanOfASwitchedWorktreeKeepsTheOtherTasksRefs(t *testing.T) {
+	t.Parallel()
+	if !diskguard.ScopeAvailable() {
+		t.Skip("git worktree cleanup needs filesystem confinement")
+	}
+	g := newStartRig(t)
+	g.clone()
+	path := filepath.Join(g.maker.Root, "worktrees", "run_1", "tsk_1")
+	_, err := g.maker.EnsureWriter(t.Context(), g.src, "main", "hyp/tsk_1", "tsk_1", path)
+	require.NoError(t, err)
+	for _, task := range []string{"tsk_1", "tsk_2"} {
+		run(t, g.mirror(), "update-ref", TaskKeptPrefix(task)+g.main, g.main)
+		run(t, g.mirror(), "update-ref", CheckpointRef(task, "dsp_1", "pre"), g.main)
+	}
+	run(t, path, "switch", "-q", "-c", "hyp/tsk_2")
+
+	require.NoError(t, g.maker.Clean(t.Context(), path, true, func() bool { return true }))
+	assert.NoDirExists(t, path)
+	assert.Equal(t, []string{
+		CheckpointRef("tsk_2", "dsp_1", "pre"),
+		TaskKeptPrefix("tsk_2") + g.main,
+	}, strings.Fields(run(t, g.mirror(), "for-each-ref", "--format=%(refname)", "refs/hypomnema/")))
 }
 
 // Scenario (issue #2955, acceptance 1 and 2): node A pushes and goes silent; node B, which has a mirror, goes on from

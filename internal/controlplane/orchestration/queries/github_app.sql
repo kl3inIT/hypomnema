@@ -14,15 +14,14 @@ SELECT installation_id, repository_id FROM github_app_installations WHERE reposi
 -- name: ListGitHubAppInstallations :many
 SELECT * FROM github_app_installations ORDER BY repository;
 
+-- name: HasGitHubDelivery :one
+SELECT EXISTS(SELECT 1 FROM github_deliveries WHERE id = @id);
+
 -- name: RecordGitHubDelivery :execrows
 -- A delivery already recorded is left as it is: zero rows says it was handled before.
 INSERT INTO github_deliveries (id, event, action, repository, payload, received_at)
 VALUES (@id, @event, @action, @repository, @payload, @now)
 ON CONFLICT (id) DO NOTHING;
-
--- name: DeleteGitHubDelivery :exec
--- A delivery that was no call of the App is forgotten once handled (issue #1232): only a call is kept.
-DELETE FROM github_deliveries WHERE id = @id;
 
 -- name: DeleteGitHubDeliveriesBefore :exec
 DELETE FROM github_deliveries WHERE received_at < @before;

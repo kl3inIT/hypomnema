@@ -160,7 +160,7 @@ func (m Maker) ensure(ctx context.Context, src Source, base, push, taskID, path 
 			return Start{}, nil
 		}
 
-		return m.existingStart(ctx, path), ctx.Err()
+		return m.existingStart(ctx, taskID, path), ctx.Err()
 	}
 	if !recovering {
 		entries, err := os.ReadDir(path)

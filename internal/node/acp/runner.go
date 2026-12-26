@@ -223,7 +223,8 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		t.lateAskDeadline = cmp.Or(rt.lateAskDeadline, agyLateAskDeadline)
 	}
 
-	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize}, Turn: t}, nil
+	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize},
+		PromptLater: true, Turn: t}, nil
 }
 
 // Adopted is a turn whose handshake is past, with what it had learnt by
@@ -1167,6 +1168,9 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.notifySteerSlotLocked()
 	t.mu.Unlock()
 
+	if err == nil {
+		w.Prompted(ctx)
+	}
 	w.Report(ctx, err)
 }
 

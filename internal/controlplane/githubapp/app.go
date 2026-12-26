@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,19 @@ const ciReadEvery = 5 * time.Minute
 // gitHubRead bounds one read of GitHub's for the App: an event is answered within GitHub's ten seconds.
 const gitHubRead = 8 * time.Second
 
+const (
+	// deliverySyncWait bounds how long ServeEvents waits for synchronous handling before answering 202 Accepted and
+	// continuing in the background, staying under GitHub's 10-second webhook timeout (Woodpecker
+	// server/api/hook.go:225-260).
+	deliverySyncWait = 5 * time.Second
+	// deliveryTimeout bounds background delivery handling and recording under the server's context, independent of
+	// the HTTP request's (Woodpecker server/api/hook.go:67, backgroundPipelineCreationTimeout).
+	deliveryTimeout = 2 * time.Minute
+	// maxInFlightDeliveries caps concurrent in-flight deliveries so a flood cannot grow memory without limit
+	// (Argo CD util/webhook/scm.go:192-198).
+	maxInFlightDeliveries = 128
+)
+
 // App is the owner's GitHub App (issue #1262) between the vault, GitHub and the orchestration core: the APIs may
 // not open a secret (issue #66), so they ask it through the control plane's adapters. It registers the App from its
 // manifest, records where it is installed, gives the installations' tokens, receives the App's deliveries, and keeps
@@ -63,6 +77,16 @@ type App struct {
 	// its merge commit, so ReadMergedCI re-reads a still-open wait every ciReadEvery when a final webhook is dropped
 	// (issue #1788; bors-ng lib/worker/batcher.ex:13-15,81-84,230-237).
 	mergeReads map[string]time.Time
+	// inFlight tracks signed delivery IDs currently being handled so concurrent redeliveries do not run twice, and
+	// draining stops new deliveries during shutdown (issue #2973; Argo CD util/webhook/webhook.go:873-879).
+	inFlight       map[string]struct{}
+	draining       bool
+	deliveriesWG   sync.WaitGroup
+	stopDeliveries chan struct{}
+	stopOnce       sync.Once
+	// stateTurn is held by the one delivery that applies a pull request's close, merge or reopen, from its read of
+	// GitHub to its last write: what happens after that read has a delivery of its own, applied after (issue #2973).
+	stateTurn chan struct{}
 }
 
 // New returns the App over the orchestration core and the vault. publicURL is the control plane's address as GitHub
@@ -75,7 +99,32 @@ func New(svc *orchestration.Service, secrets *vault.Service, publicURL string, c
 	return &App{
 		svc: svc, vault: secrets, client: c, tokens: &Tokens{Client: c}, publicURL: publicURL,
 		logger: logger, now: time.Now, states: map[string]time.Time{}, waiters: map[string]map[chan struct{}]struct{}{},
-		mergeReads: map[string]time.Time{},
+		mergeReads: map[string]time.Time{}, inFlight: map[string]struct{}{},
+		stopDeliveries: make(chan struct{}), stateTurn: make(chan struct{}, 1),
+	}
+}
+
+// Drain stops accepting new deliveries and waits for all accepted in-flight deliveries to finish before the server
+// closes its database, or cancels them when ctx expires (issue #2973; Argo CD util/webhook/webhook.go:873-879).
+func (a *App) Drain(ctx context.Context) error {
+	a.mu.Lock()
+	a.draining = true
+	a.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		a.deliveriesWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		a.stopOnce.Do(func() { close(a.stopDeliveries) })
+		<-done
+
+		return ctx.Err()
 	}
 }
 
@@ -413,9 +462,9 @@ func (a *App) Covers(ctx context.Context, host, path string) bool {
 }
 
 // ServeEvents receives the App's deliveries (POST EventsPath). A delivery not signed with the App's
-// secret is refused with 401 and changes nothing; one whose id was handled before is answered and not handled
-// again. The rest is recorded, then acted on: the CI of a pull request someone waits for, a pull request that
-// merged or closed, the App's installations, a call of the App (issue #1232).
+// secret is refused with 401 and changes nothing; one whose id was handled before, or is being handled, is
+// answered and not handled again. The rest is acted on, then recorded: the CI of a pull request someone waits for, a
+// pull request that merged or closed, the App's installations, a call of the App (issue #1232).
 func (a *App) ServeEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -454,34 +503,147 @@ func (a *App) ServeEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// No delivery's body is kept: a call's words go to its Inbox item, and anything else's to nothing (issue #1232).
-	delivery := githubstore.Delivery{ID: ev.Delivery, Event: ev.Name, Action: ev.Action, Repository: ev.Repo()}
-
-	recorded, err := a.store().RecordDelivery(ctx, delivery)
+	seen, err := a.store().HasDelivery(ctx, ev.Delivery)
 	if err != nil {
-		a.logger.ErrorContext(ctx, "recording a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
-			slog.String("delivery", ev.Delivery), slog.String("error", err.Error()))
-		http.Error(w, "the delivery could not be recorded", http.StatusInternalServerError)
+		a.logger.ErrorContext(ctx, "checking a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+		http.Error(w, "the delivery could not be checked", http.StatusInternalServerError)
 
 		return
 	}
 
-	if !recorded {
+	if seen {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "handled before\n")
 
 		return
 	}
 
-	a.handle(ctx, cred, ev)
-	w.WriteHeader(http.StatusAccepted)
+	a.mu.Lock()
+	if a.draining {
+		a.mu.Unlock()
+		http.Error(w, "the server is shutting down", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	if _, dup := a.inFlight[ev.Delivery]; dup {
+		a.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, "being handled\n")
+
+		return
+	}
+
+	if len(a.inFlight) >= maxInFlightDeliveries {
+		a.mu.Unlock()
+		a.logger.WarnContext(ctx, "too many GitHub deliveries in flight",
+			slog.String("event", "githubapp.delivery_failed"), slog.String("delivery", ev.Delivery),
+			slog.String("kind", ev.Name), slog.String("action", ev.Action))
+		http.Error(w, "too many deliveries in flight", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	a.inFlight[ev.Delivery] = struct{}{}
+	a.deliveriesWG.Add(1)
+	a.mu.Unlock()
+
+	bgCtx := context.WithoutCancel(ctx)
+	done := make(chan error, 1)
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			delete(a.inFlight, ev.Delivery)
+			a.mu.Unlock()
+			a.deliveriesWG.Done()
+		}()
+
+		// Outside the handler's goroutine net/http recovers no panic, and one would stop the control plane.
+		defer func() {
+			if p := recover(); p != nil {
+				a.logger.ErrorContext(bgCtx, "a GitHub delivery panicked",
+					slog.String("event", "githubapp.delivery_failed"), slog.String("delivery", ev.Delivery),
+					slog.String("kind", ev.Name), slog.String("action", ev.Action),
+					slog.String("stack", string(debug.Stack())))
+
+				done <- errDeliveryPanicked
+			}
+		}()
+
+		done <- a.processDelivery(bgCtx, cred, ev)
+	}()
+
+	timer := time.NewTimer(deliverySyncWait)
+	defer timer.Stop()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			http.Error(w, "the delivery could not be handled", http.StatusInternalServerError)
+
+			return
+		}
+
+		w.WriteHeader(http.StatusAccepted)
+	case <-timer.C:
+		w.WriteHeader(http.StatusAccepted)
+	case <-ctx.Done():
+	}
 }
 
-// handle acts on a delivery recorded now. What fails is logged: the five-minute read of a waited pull request's
-// checks, and the minute's read of a followed one, make up for it.
-func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitHubRead)
+var errDeliveryPanicked = errors.New("handling the delivery panicked")
+
+// processDelivery handles ev under a detached bounded context and records its delivery ID only after handling
+// succeeds. A delivery whose handling fails is not recorded so a redelivery is handled rather than answered
+// "handled before" (issue #2973).
+func (a *App) processDelivery(baseCtx context.Context, cred Credential, ev Event) error {
+	ctx, cancel := context.WithTimeout(baseCtx, deliveryTimeout)
 	defer cancel()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+
+	go func() {
+		select {
+		case <-a.stopDeliveries:
+			cancel()
+		case <-stopWatch:
+		}
+	}()
+
+	keep, err := a.handle(ctx, cred, ev)
+	if err != nil {
+		a.logger.WarnContext(ctx, "acting on a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+
+		return err
+	}
+
+	if !keep {
+		return nil
+	}
+
+	// No delivery's body is kept: a call's words go to its Inbox item, and anything else's to nothing (issue #1232).
+	delivery := githubstore.Delivery{ID: ev.Delivery, Event: ev.Name, Action: ev.Action, Repository: ev.Repo()}
+	if _, err := a.store().RecordDelivery(ctx, delivery); err != nil {
+		a.logger.ErrorContext(ctx, "recording a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
+			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name),
+			slog.String("action", ev.Action), slog.String("error", err.Error()))
+
+		return err
+	}
+
+	return nil
+}
+
+// handle acts on a signed delivery and reports whether its ID should be recorded in github_deliveries. Conversation
+// deliveries that are not calls taken are not recorded so refused senders leave no trace (issue #1232).
+func (a *App) handle(ctx context.Context, cred Credential, ev Event) (bool, error) {
+	keep := true
 
 	var err error
 
@@ -495,7 +657,7 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 		}
 
 		if ev.Action != "completed" || suite == nil {
-			return
+			return true, nil
 		}
 
 		var errs []error
@@ -517,41 +679,41 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			pr := ev.PullRequest
 			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
 
+			if ev.Action == "reopened" {
+				outdated, reopenErr := a.reopened(ctx, ev, r)
+				if outdated {
+					break
+				}
+
+				err = reopenErr
+			}
+
 			if pr.State == "open" {
-				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
+				err = errors.Join(err, a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
 					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title, Body: pr.Body,
 					Draft: pr.Draft,
 					Fork:  pr.Fork(ev.Repo()), Private: ev.Repository.Private, HeadRepo: pr.HeadRepo(),
 					Diff:    func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
 					Context: func(ctx context.Context) (orchestration.ReviewContext, error) { return a.ReviewContext(ctx, r) },
 					Current: func(ctx context.Context) (string, error) { return a.currentHead(ctx, r) },
-				})
+				}))
 			}
 
-			if ev.Action != "opened" {
+			if ev.Action != "opened" && ev.Action != "reopened" {
 				err = errors.Join(err, a.moved(ctx, ev))
 			}
 
 			if ev.Action == "ready_for_review" {
 				err = errors.Join(err, a.reviewIfGreen(ctx, ev, pr.Number))
 			}
-
-			// A reopened pull request is open again for the Runs that took it as closed (issue #1802).
-			if ev.Action == "reopened" {
-				_, reopenErr := a.svc.ReopenPullRequest(ctx, r)
-				err = errors.Join(err, reopenErr)
-			}
 		}
 	case "issue_comment", "pull_request_review_comment", "pull_request_review":
-		err = a.conversed(ctx, cred, ev)
+		keep, err = a.call(ctx, cred, ev)
 	}
 
 	err = errors.Join(err, a.dispatchRoutineEvents(ctx, cred, ev))
 
-	if err != nil {
-		a.logger.WarnContext(ctx, "acting on a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),
-			slog.String("delivery", ev.Delivery), slog.String("kind", ev.Name), slog.String("error", err.Error()))
-	}
+	return keep, err
 }
 
 // ciEnded reads again the checks of a pull request someone waits for, after a check suite or workflow run on it
@@ -603,11 +765,63 @@ func (a *App) reviewIfGreen(ctx context.Context, ev Event, number int) error {
 	return err
 }
 
-// closed marks the CI of a pull request that merged or closed, and settles it when it is followed (#1053), with no
-// read of GitHub's: the event says it.
+// takeStateTurn waits for the turn to apply a pull request's close, merge or reopen, and returns its end.
+func (a *App) takeStateTurn(ctx context.Context) (func(), error) {
+	select {
+	case a.stateTurn <- struct{}{}:
+		return func() { <-a.stateTurn }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting to apply a pull request's state: %w", ctx.Err())
+	}
+}
+
+// outdated says whether the pull request of ev is no longer in the state ev says, by a read of GitHub's: a delivery
+// may be handled long after it was sent, or after a later one (issue #2973). It reads the pull request again as
+// palantir/bulldozer does for each event (server/handler/pull_request.go:60). An answer older than ev, by GitHub's own
+// time of the pull request's last change, does not outdate it.
+func (a *App) outdated(ctx context.Context, ev Event, r githost.Request, said githost.RequestStatus) (bool, error) {
+	_, st, ok, err := a.FindRequest(ctx, githost.GitHub, r.Repo, "", &r)
+	if err != nil {
+		return false, fmt.Errorf("reading whether %s#%d is still %s: %w", r.Repo.Path, r.Number, said, err)
+	}
+
+	if !ok {
+		return false, fmt.Errorf("reading whether %s#%d is still %s: %w", r.Repo.Path, r.Number, said, errNotCovered)
+	}
+
+	if st.Status == said {
+		return false, nil
+	}
+
+	if st.UpdatedAt == "" {
+		return true, nil
+	}
+
+	read, err := time.Parse(time.RFC3339, st.UpdatedAt)
+	if err != nil {
+		return false, fmt.Errorf("reading when %s#%d last changed: %w", r.Repo.Path, r.Number, err)
+	}
+
+	return !read.Before(ev.PullRequest.Updated), nil
+}
+
+// closed marks the CI of a pull request that merged or closed, and settles it when it is followed (#1053). A merge is
+// final, so the event is enough; a close may have been undone since, so GitHub is read first, and a close it cannot
+// confirm is not applied: a wait never reads a pull request kept closed again.
 func (a *App) closed(ctx context.Context, ev Event) error {
 	pr := ev.PullRequest
 	repo := ev.Repo()
+
+	if err := a.settleClosed(ctx, ev); err != nil || !pr.Merged || pr.MergeCommitSHA == "" {
+		return err
+	}
+
+	return a.mergeRecorded(ctx, repo, pr.MergeCommitSHA)
+}
+
+func (a *App) settleClosed(ctx context.Context, ev Event) error {
+	pr := ev.PullRequest
+	r := githost.Request{Repo: githost.Repo{Host: githost.GitHubHost, Path: ev.Repo()}, Number: pr.Number}
 
 	st := githost.RequestState{Status: githost.RequestClosed, Head: pr.Head.SHA, Branch: pr.Head.Ref, Base: pr.Base.Ref}
 	state := githubstore.CIClosed
@@ -616,25 +830,52 @@ func (a *App) closed(ctx context.Context, ev Event) error {
 		st.Status, state, st.MergeCommit = githost.RequestMerged, githubstore.CIMerged, pr.MergeCommitSHA
 	}
 
+	end, err := a.takeStateTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer end()
+
+	if !pr.Merged {
+		if outdated, err := a.outdated(ctx, ev, r, githost.RequestClosed); err != nil || outdated {
+			return err
+		}
+	}
+
 	kept, err := a.store().SetCI(ctx, githubstore.CI{
-		Repository: repo, Number: pr.Number, Head: pr.Head.SHA, State: state,
+		Repository: r.Repo.Path, Number: pr.Number, Head: pr.Head.SHA, State: state,
 	}, false)
 	if err != nil {
 		return err
 	}
 
 	if kept {
-		a.wake(repo, pr.Number)
+		a.wake(r.Repo.Path, pr.Number)
 	}
 
-	_, err = a.svc.SettleClosedPullRequest(ctx, githost.Request{
-		Repo: githost.Repo{Host: githost.GitHubHost, Path: repo}, Number: pr.Number,
-	}, st)
-	if err != nil || !pr.Merged || pr.MergeCommitSHA == "" {
-		return err
+	_, err = a.svc.SettleClosedPullRequest(ctx, r, st)
+
+	return err
+}
+
+// reopened makes a reopened pull request open again for the wait on its CI and for the Runs that took it as closed
+// (issue #1802), and says whether it left it as it is because the pull request closed or merged since. When GitHub
+// cannot be read it is applied all the same: what is kept open is read again, what is kept closed is not.
+func (a *App) reopened(ctx context.Context, ev Event, r githost.Request) (bool, error) {
+	end, err := a.takeStateTurn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer end()
+
+	outdated, err := a.outdated(ctx, ev, r, githost.RequestOpen)
+	if outdated {
+		return true, nil
 	}
 
-	return a.mergeRecorded(ctx, repo, pr.MergeCommitSHA)
+	_, reopenErr := a.svc.ReopenPullRequest(ctx, r)
+
+	return false, errors.Join(err, a.moved(ctx, ev), reopenErr)
 }
 
 // moved resets the CI of a pull request someone waits for when its head moves (synchronize) or it reopens: the CI

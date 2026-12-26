@@ -67,6 +67,8 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		// appCLI says the GitHub App's scripts, `hypomnema` among them, were written.
 		appCLI        bool
 		preCheckpoint *nodeproto.Checkpoint
+		// tellsKept says the worker's prompt names commits the node kept beside its worktree.
+		tellsKept bool
 	)
 
 	if o.Repo != "" {
@@ -107,7 +109,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			if err == nil && start.Existing && Session(d) == "" {
 				start, err = maker.CompareWithHost(ctx, src, pushBranch(o), o.Worktree, start)
 			}
-			d.WorktreeStart = start.String()
+			d.WorktreeStart, tellsKept = start.String(), len(start.Kept) > 0
 		}
 		if err != nil {
 			return err
@@ -195,6 +197,12 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		}
 	}
 
+	if tellsKept {
+		if err := os.WriteFile(filepath.Join(dir, tellsKeptFile), nil, 0o600); err != nil {
+			return err
+		}
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -216,7 +224,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o,
-		preCheckpoint: preCheckpoint,
+		preCheckpoint: preCheckpoint, worktrees: s.Worktrees, logger: s.Logger,
 	}
 	w.startCause = cancelCause(ctx)
 	s.initLoopGuard(w, launch.Format)
@@ -226,8 +234,11 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		err = shim.Send(ctx, socketDir, launch.First...)
 	}
 
-	if err != nil {
+	switch {
+	case err != nil:
 		s.startFailed(ctx, w, err)
+	case !launch.PromptLater:
+		w.Prompted(ctx)
 	}
 
 	s.watch(ctx, w)
@@ -367,7 +378,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
 		started: d.StartQueued,
-		adopted: true,
+		adopted: true, worktrees: s.Worktrees,
 	}
 
 	pid, err := shim.PID(dir)

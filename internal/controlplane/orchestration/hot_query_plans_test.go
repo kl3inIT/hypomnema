@@ -23,7 +23,9 @@ func TestHotOrchestrationQueryPlansUseIndexes(t *testing.T) {
 		t.Parallel()
 
 		rec := &queryRecorder{DB: db}
-		_, err := store.New(rec).ListAnsweredGatewayModels(ctx, 1)
+		_, err := store.New(rec).ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+			Since: 1, Models: []sql.NullString{{String: "m", Valid: true}},
+		})
 		require.NoError(t, err)
 
 		plan := queryPlan(ctx, t, db, rec.query, rec.args...)

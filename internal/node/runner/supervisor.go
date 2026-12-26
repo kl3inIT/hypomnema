@@ -22,6 +22,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -70,7 +71,9 @@ type Launch struct {
 	Write func(dir string, hostEnv []string) (shim.Spec, error)
 	// First is sent once the shim's socket answers.
 	First [][]byte
-	Turn  Turn
+	// PromptLater says First holds no prompt: the Turn sends it, and then calls Worker.Prompted.
+	PromptLater bool
+	Turn        Turn
 }
 
 // Turn is the state of one worker's turn, as its CLI tells it.
@@ -197,6 +200,7 @@ type Worker struct {
 	logger    *slog.Logger
 	offer     nodeproto.Offer
 	cancel    context.CancelFunc
+	worktrees worktree.Maker
 	// done is closed when the worker's journal reader returned.
 	done chan struct{}
 	// shimBy, for an adopted worker whose shim had written no PID file, is
@@ -357,6 +361,23 @@ func (w *Worker) SendOnce(ctx context.Context, key string, line []byte) error {
 // #2118).
 func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) {
 	w.Report(ctx, w.r.TurnUsage(ctx, u))
+}
+
+// tellsKeptFile, in the run directory, says the worker's prompt names commits the node kept beside its worktree and
+// was not sent yet. It is a file so that a daemon that adopts the worker before its prompt still knows.
+const tellsKeptFile = "tells-kept"
+
+// Prompted records that the worker was sent its prompt: the kept commits it names are not told again.
+func (w *Worker) Prompted(ctx context.Context) {
+	if os.Remove(filepath.Join(w.dir, tellsKeptFile)) != nil {
+		return
+	}
+
+	if err := w.worktrees.KeptTold(ctx, w.offer.Worktree); err != nil {
+		w.logger.WarnContext(ctx, "could not record that a worker was told of its kept commits",
+			slog.String("event", "node.kept_told_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+	}
 }
 
 // Report logs an error of reporting or of writing to the worker.

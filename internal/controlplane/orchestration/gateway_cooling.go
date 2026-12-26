@@ -129,11 +129,12 @@ func (r resolved) freedBy() []string {
 // mayAsk reports whether a Task may go past a stale wait of the gateway's model found at a moment: a model answered a
 // Dispatch of it since, or none made since waits for its first answer.
 func (p *placement) mayAsk(model string, since int64) bool {
-	if answered, ok := p.answered[model]; ok && answered >= since {
+	made, ok := p.unanswered[model]
+	if !ok || made < since {
 		return true
 	}
-	made, ok := p.unanswered[model]
-	return !ok || made < since
+	answered := p.lastAnswer(model)
+	return answered != 0 && answered >= since
 }
 
 func gatewayCoolingReason(model string, until int64) string {

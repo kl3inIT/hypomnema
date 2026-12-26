@@ -248,12 +248,12 @@ func TestReadersOutsideAPassReadOnlyWhatTheyUse(t *testing.T) {
 }
 
 // placementStatements are what a pass and a CreateDispatch read of the placement, each once, while the gateway has a
-// wait stored for a model.
+// wait stored for a model and no Task's place depends on when a model last answered (issue #2972).
 var placementStatements = []string{
 	"ListNodes", "CountActiveDispatchesPerNode", "ListAccounts", "CountActiveDispatchesPerBot",
 	"ListLoginRequiredAccounts", "ListActiveCooldowns", "ListActiveGroupCooldowns", "ListGatewayModelCooling",
 	"ListUnansweredGatewayDispatches", "ListRecentWorkerErrorEntries", "ListRecentActiveDispatches",
-	"GetResourceSampleVersion", "ListAccountsInWorkers", "ListAnsweredGatewayModels",
+	"GetResourceSampleVersion", "ListAccountsInWorkers",
 }
 
 // vpaRead is what reads the VPA samples ahead of the writer.
@@ -414,8 +414,8 @@ func (a *answeredRows) request(key, outcome, source string, at int64) {
 		fmt.Sprintf("use_%04d", a.n), key, outcome, source, at)
 }
 
-// same asserts that the query gives the rows it gave before, and returns them.
-func (a *answeredRows) same(since int64) map[string]int64 {
+// same asserts that the query gives the rows it gave before for the named models, and returns them.
+func (a *answeredRows) same(since int64, models ...string) map[string]int64 {
 	a.t.Helper()
 
 	before, err := a.db.QueryContext(a.t.Context(), answeredModelsBefore, since)
@@ -429,12 +429,20 @@ func (a *answeredRows) same(since int64) map[string]int64 {
 			at    int64
 		)
 		require.NoError(a.t, before.Scan(&model, &at))
-		want[model] = at
+		if slices.Contains(models, model) {
+			want[model] = at
+		}
 	}
 	require.NoError(a.t, before.Err())
 	require.NoError(a.t, before.Close())
 
-	rows, err := store.New(a.db).ListAnsweredGatewayModels(a.t.Context(), since)
+	ms := make([]sql.NullString, len(models))
+	for i, m := range models {
+		ms[i] = sql.NullString{String: m, Valid: true}
+	}
+	rows, err := store.New(a.db).ListAnsweredGatewayModels(a.t.Context(), store.ListAnsweredGatewayModelsParams{
+		Since: since, Models: ms,
+	})
 	require.NoError(a.t, err)
 	got := map[string]int64{}
 	for _, row := range rows {
@@ -505,7 +513,7 @@ func TestAnsweredModelsAreTheOnesReadBefore(t *testing.T) {
 
 			a := newAnsweredRows(t)
 			tc.set(a)
-			assert.Equal(t, tc.want, a.same(10))
+			assert.Equal(t, tc.want, a.same(10, "m", "own"))
 		})
 	}
 
@@ -532,7 +540,8 @@ func TestAnsweredModelsAreTheOnesReadBefore(t *testing.T) {
 			}
 		}
 		for since := range int64(21) {
-			a.same(since)
+			a.same(since, "a", "b", "c", "d")
+			a.same(since, "a", "c")
 		}
 	})
 }
@@ -559,7 +568,9 @@ func TestReadsOfAPassThatGrewWithHistoryUseTheirIndexes(t *testing.T) {
 	assert.Contains(t, failed, "SEARCH d USING INDEX dispatches_settled (settled_at>?)", failed)
 
 	answered := plan(func(ctx context.Context, q *store.Queries) error {
-		_, err := q.ListAnsweredGatewayModels(ctx, 1)
+		_, err := q.ListAnsweredGatewayModels(ctx, store.ListAnsweredGatewayModelsParams{
+			Since: 1, Models: []sql.NullString{{String: "m", Valid: true}},
+		})
 		return err
 	})
 	assert.Contains(t, answered, "CORRELATED SCALAR SUBQUERY", answered)

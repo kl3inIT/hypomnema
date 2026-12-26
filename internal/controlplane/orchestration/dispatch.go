@@ -30,20 +30,10 @@ import (
 func (s *Service) CreateDispatch(ctx context.Context, taskID string, spec DispatchSpec) (Dispatch, error) {
 	id := s.newID("dsp")
 
-	samples, err := readVPASamples(ctx, s.read(), s.clock.Now().UnixMilli())
-	if err != nil {
-		return Dispatch{}, fmt.Errorf("creating a dispatch: %w", err)
-	}
-
-	err = s.write(ctx, func(q *store.Queries, now int64) error {
+	err := s.writeWithVPA(ctx, func(q *store.Queries, now int64, p *placement) error {
 		task, err := q.GetTask(ctx, taskID)
 		if err != nil {
 			return notFound(err, "task", taskID)
-		}
-
-		p, err := loadPlacement(ctx, q, now, samples)
-		if err != nil {
-			return err
 		}
 
 		r, err := resolve(ctx, q, task)
@@ -120,17 +110,10 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return err
 	}
 	if last.DeclinedLowDisk == 1 && last.ConversationID == conv {
-		recovery = last.Recovery == 1
 		r.handoff = last.Handoff == 1
 	}
-	if last.Recovery == 1 && last.ConversationID != conv {
-		// An offer no worker took leaves the attempt before it to recover from (issue #2955).
-		unstarted, err := q.GetConversation(ctx, last.ConversationID)
-		if err != nil {
-			return notFound(err, "conversation", last.ConversationID)
-		}
-		recovery = recovery || CloseReason(unstarted.CloseReason.String) == CloseNeverStarted
-	}
+	// A recovery Dispatch that never started leaves the attempt before it to recover from (issues #2955, #2970).
+	recovery = recovery || (last.Recovery == 1 && !last.StartedAt.Valid)
 	if last.ResumeFailed == 1 && last.NodeID == node {
 		r.handoff = true
 	}

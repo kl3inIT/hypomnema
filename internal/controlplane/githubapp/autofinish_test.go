@@ -25,7 +25,9 @@ func TestAReopenedDeliveryFindsThePullRequestOfAMixedCaseRepository(t *testing.T
 	w := newMainApp(t)
 	_, run, _ := w.succeededTask(1802)
 
+	w.gh.SetState("CLOSED")
 	require.Equal(t, http.StatusAccepted, w.deliver("pull_request", "closed-1802", pullRequestBody("closed", false)))
+	w.gh.SetState("OPEN")
 	require.Equal(t, http.StatusAccepted, w.deliver("pull_request", "reopened-1802", pullRequestBody("reopened", false)))
 
 	assert.Equal(t, []string{"closed", "reopened"}, pullRequestStates(t, w.svc, run),
@@ -50,6 +52,7 @@ func TestAClosedDeliverySettlesATrackedPullRequestAfterItsTaskIsCanceled(t *test
 	require.NoError(t, w.svc.FollowPullRequests(t.Context(), failing, true))
 	require.NoError(t, w.svc.CancelTask(t.Context(), task, orchestration.AddressOwner))
 
+	w.gh.SetState("CLOSED")
 	require.Equal(t, http.StatusAccepted, w.deliver("pull_request", "closed-1802", pullRequestBody("closed", false)))
 
 	assert.Equal(t, []string{"failed", "closed"}, pullRequestStates(t, w.svc, run),
