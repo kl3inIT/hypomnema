@@ -66,13 +66,14 @@ func TestLatePushEvidenceIsRefusedOnlyAfterNodeSilence(t *testing.T) {
 			require.NoError(w.t, w.finish(c, success("done")))
 		}},
 		{name: "the no-progress reap of a connected worker", status: DispatchFailed,
-			settle: func(w *world, d Dispatch, c NodeCall) {
+			settle: func(w *world, _ Dispatch, c NodeCall) {
 				for elapsed := time.Duration(0); elapsed < ZombieNoProgressAfter; elapsed += time.Minute {
 					w.advance(time.Minute)
 					w.heartbeat(c)
 				}
 
-				require.Equal(w.t, []string{d.ID}, w.reap().Lost)
+				w.reap()
+				require.NoError(w.t, w.s.ReportStopped(w.t.Context(), w.again(c)))
 			}},
 		{name: "a hello that left it out", status: DispatchFailed, settle: func(w *world, _ Dispatch, _ NodeCall) {
 			w.loseLease()

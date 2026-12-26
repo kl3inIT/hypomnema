@@ -191,8 +191,9 @@ UPDATE dispatches SET updated_at = @now, progress_at = @now, stalled_at = NULL
 WHERE id = @id AND epoch = @epoch AND status = 'running';
 
 -- name: SetStalledReason :execrows
--- The worker loops (issue #359): the reason is kept so that the stop it asks for ends the Dispatch failed.
-UPDATE dispatches SET updated_at = @now, stalled_reason = @reason
+-- The control plane stops a worker that loops (issue #359) or makes no progress (issue #2956): the reason is kept so
+-- that the stop it asks for ends the Dispatch failed, and stop_reason says how, NULL for a loop.
+UPDATE dispatches SET updated_at = @now, stalled_reason = @reason, stop_reason = @stop_reason
 WHERE id = @id AND epoch = @epoch AND status = 'running';
 
 -- name: RecentAttemptEvidence :many

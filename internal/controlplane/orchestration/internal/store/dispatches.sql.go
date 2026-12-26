@@ -2391,22 +2391,25 @@ func (q *Queries) SetCancelStopReason(ctx context.Context, arg SetCancelStopReas
 }
 
 const setStalledReason = `-- name: SetStalledReason :execrows
-UPDATE dispatches SET updated_at = ?1, stalled_reason = ?2
-WHERE id = ?3 AND epoch = ?4 AND status = 'running'
+UPDATE dispatches SET updated_at = ?1, stalled_reason = ?2, stop_reason = ?3
+WHERE id = ?4 AND epoch = ?5 AND status = 'running'
 `
 
 type SetStalledReasonParams struct {
-	Now    int64
-	Reason sql.NullString
-	ID     string
-	Epoch  int64
+	Now        int64
+	Reason     sql.NullString
+	StopReason sql.NullString
+	ID         string
+	Epoch      int64
 }
 
-// The worker loops (issue #359): the reason is kept so that the stop it asks for ends the Dispatch failed.
+// The control plane stops a worker that loops (issue #359) or makes no progress (issue #2956): the reason is kept so
+// that the stop it asks for ends the Dispatch failed, and stop_reason says how, NULL for a loop.
 func (q *Queries) SetStalledReason(ctx context.Context, arg SetStalledReasonParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setStalledReason,
 		arg.Now,
 		arg.Reason,
+		arg.StopReason,
 		arg.ID,
 		arg.Epoch,
 	)
