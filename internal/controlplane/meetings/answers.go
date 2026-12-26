@@ -344,7 +344,7 @@ func answerFailure(err error, model string) string {
 			" under Suggestions model in Meetings → Settings, then try again."
 	case errors.Is(err, modelgateway.ErrNoAccount):
 		return "No account that can be used is left for " + model + ". Connect or enable one on Settings → Gateway, " +
-			"or pick another under Suggestions model in Meetings → Settings, then try again."
+			"or pick another model under Suggestions model in Meetings → Settings, then try again."
 	case errors.As(err, &answered) && answered.Status == http.StatusTooManyRequests:
 		return "Rate limited. Wait a moment and try again."
 	case errors.As(err, &answered) && answered.Status == statusOverloaded:

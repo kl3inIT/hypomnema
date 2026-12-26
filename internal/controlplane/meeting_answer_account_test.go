@@ -24,7 +24,7 @@ func TestASuggestionSaysWhereToFixAModelWithoutAnAccount(t *testing.T) {
 	const (
 		opus = "claude-subscription/claude-opus-5-5"
 		fix  = "No account that can be used is left for " + opus + ". Connect or enable one on Settings → Gateway, or " +
-			"pick another under Suggestions model in Meetings → Settings, then try again."
+			"pick another model under Suggestions model in Meetings → Settings, then try again."
 	)
 
 	expire := func(t *testing.T, w *refusedWorld) {
