@@ -1,6 +1,7 @@
 package evalkit_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -249,6 +250,28 @@ func TestShellGlobsAndHeredocs(t *testing.T) {
 
 	run("cat > db/a.sql <<'EOF'\n-- a\nEOF\ncat >> db/q.sql <<'EOF'\n-- more\nEOF")
 	assert.Equal(t, "-- a\n-- q\n-- more", run("cat db/a.sql db/q.sql"))
+}
+
+// Scenario (PR #3002 review): `command -v` finds a program a case says is installed, as `which` does, and does not take
+// another rule's output for a path.
+func TestCommandLookupFindsAScriptedProgram(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/home/worker/w", nil, "main", nil)
+	sh.Scripted = []evalkit.Rule{
+		{Tool: "bash", Match: "vitest", Result: "3 passed"},
+		{Tool: "bash", Match: `which .*\bpnpm\b`, Result: "/usr/local/bin/pnpm"},
+	}
+
+	for cmd, want := range map[string]string{
+		"which pnpm": "/usr/local/bin/pnpm", "command -v pnpm": "/usr/local/bin/pnpm",
+		"command -v pnpm && echo ready":  "/usr/local/bin/pnpm\nready",
+		"command -v vitest || echo none": "none",
+		"command -v ruby || echo none":   "none",
+	} {
+		out, _ := sh.Run(cmd)
+		assert.Equal(t, want, strings.TrimSpace(out), cmd)
+	}
 }
 
 // Scenario (issue #2710): OnExec sees the real program after unwrapping env and command (while command -v still

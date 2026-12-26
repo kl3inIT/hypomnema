@@ -266,7 +266,7 @@ func findingStatuses(result string, open map[string]*trackedFinding) []findingSt
 		seen = map[string]bool{}
 	)
 
-	for line := range strings.SplitSeq(result, "\n") {
+	for line := range strings.SplitSeq(WithoutEvidenceReminder(result), "\n") {
 		m := statusLine.FindStringSubmatch(line)
 		if m == nil {
 			continue

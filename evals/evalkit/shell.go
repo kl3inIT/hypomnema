@@ -1085,7 +1085,7 @@ func (sh *Shell) command(raw string, argv []string, input string, piped bool) (s
 	case "command":
 		rest, lookup := commandTarget(args)
 		if lookup {
-			return sh.which(name, args), true
+			return sh.lookup(args), true
 		}
 
 		if len(rest) == 0 {
@@ -1267,6 +1267,22 @@ func (sh *Shell) command(raw string, argv []string, input string, piped bool) (s
 	}
 
 	return "", false
+}
+
+// lookup answers `command -v`: with a path, when a case's rule gives one for `which` of the same programs, so that the
+// two agree; other rules' output is no path.
+func (sh *Shell) lookup(args []string) string {
+	if names := operands(args); len(names) > 0 {
+		for _, r := range sh.Scripted {
+			ok, err := regexp.MatchString(r.Match, "which "+strings.Join(names, " "))
+			if (r.Tool == "" || r.Tool == "bash") && len(r.If)+len(r.Unless) == 0 && strings.HasPrefix(r.Result, "/") &&
+				err == nil && ok {
+				return r.Result
+			}
+		}
+	}
+
+	return sh.which("command", args)
 }
 
 func (sh *Shell) which(name string, args []string) string {

@@ -74,6 +74,12 @@ SELECT * FROM dispatches WHERE id = @id;
 -- name: LastDispatchOfTask :one
 SELECT * FROM dispatches WHERE task_id = @task_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
+-- name: ReviewResultAt :one
+-- The result a review Task gave a verdict with at @at, which its later follow-ups do not change (issue #2976).
+SELECT result FROM dispatches
+WHERE task_id = @task_id AND status = 'succeeded' AND settled_at = @at
+ORDER BY rowid DESC LIMIT 1;
+
 -- name: ListLastDispatchesOfTasks :many
 SELECT d.* FROM tasks t
 JOIN dispatches d ON d.id = (

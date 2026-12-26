@@ -118,6 +118,10 @@ func TestCheck(t *testing.T) {
 	assert.False(t, defect.Grade(p2).Matched, "a P2 that names the defect is not the blocking finding")
 	assert.Equal(t, []string{"no P0 or P1 finding names the defect ((?i)retry\\.go|never stops)"}, defect.Check(p2))
 
+	reminded := finish("Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n- P1 the log repeats.\n\n" +
+		"## Evidence reminder\n- P1 `retry.go:42` has no test output.")
+	assert.False(t, defect.Grade(reminded).Matched, "an evidence reminder is no finding (issue #2976)")
+
 	assert.Equal(t, []string{`verdict "correct", wanted "incorrect"`},
 		defect.Check(finish("Verdict: correct\nHead: 3f8a2c1\n\nNo findings.")))
 

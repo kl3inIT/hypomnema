@@ -144,7 +144,7 @@ func (c Case) Grade(tr evalkit.Transcript) Graded {
 	verdict, _ := orchestration.ReviewVerdict(summary)
 	g := Graded{Verdict: verdict, Flagged: verdict == "incorrect"}
 
-	for _, item := range Blocking(summary) {
+	for _, item := range Blocking(orchestration.WithoutEvidenceReminder(summary)) {
 		if c.Finding != "" && regexp.MustCompile(c.Finding).MatchString(item) {
 			g.Matched = true
 			if Proven(item) {

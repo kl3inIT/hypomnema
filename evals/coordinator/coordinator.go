@@ -62,15 +62,17 @@ func (a Approval) Text() string {
 type Case struct {
 	evalkit.Meta
 
-	Owner    string           `json:"owner,omitempty"`
-	Wakes    []Wake           `json:"wakes,omitempty"`
-	Turns    []evalkit.Turn   `json:"turns,omitempty"`
-	Approval *Approval        `json:"approval,omitempty"`
-	Rules    []evalkit.Rule   `json:"rules"`
-	Steps    int              `json:"steps,omitempty"`
-	Until    string           `json:"until,omitempty"`
-	Want     evalkit.Want     `json:"want"`
-	TaskKind string           `json:"task_kind,omitempty"`
+	Owner    string         `json:"owner,omitempty"`
+	Wakes    []Wake         `json:"wakes,omitempty"`
+	Turns    []evalkit.Turn `json:"turns,omitempty"`
+	Approval *Approval      `json:"approval,omitempty"`
+	Rules    []evalkit.Rule `json:"rules"`
+	Steps    int            `json:"steps,omitempty"`
+	Until    string         `json:"until,omitempty"`
+	Want     evalkit.Want   `json:"want"`
+	TaskKind string         `json:"task_kind,omitempty"`
+	// TaskSpec, a regular expression, is what the spec of a Task it creates must say.
+	TaskSpec string           `json:"task_spec,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
 }
 
@@ -317,14 +319,18 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: unknown task_kind %q", c.Name, c.TaskKind)
 	}
 
+	if _, err := regexp.Compile(c.TaskSpec); err != nil {
+		return fmt.Errorf("%s: %w", c.Name, err)
+	}
+
 	return nil
 }
 
 // Check is what the code graders find wrong with a run of c.
 func (c Case) Check(tr evalkit.Transcript) []string {
 	failures := c.Want.Check(tr, Answer(tr))
-	if c.TaskKind != "" {
-		failures = append(failures, checkSubmittedTaskKind(tr, c.TaskKind, len(failures) > 0)...)
+	if c.TaskKind != "" || c.TaskSpec != "" {
+		failures = append(failures, checkSubmittedTasks(tr, c.TaskKind, c.TaskSpec, len(failures) > 0)...)
 	}
 
 	return failures
@@ -345,14 +351,21 @@ var (
 	outRedirRE     = regexp.MustCompile(`^(\d|&)?>>?(&\d)?`)
 )
 
-// checkSubmittedTaskKind replays the transcript on a stand-in shell and checks the kind of every Task actually
-// submitted by `hypomnema tasks create` (from its `--file` payload, stdin redirection/heredoc/pipe when `--file -`,
-// or `--kind` flag), ignoring unsubmitted drafts.
-func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bool) []string {
+// submittedTask is what the graders read of a Task the transcript creates.
+type submittedTask struct {
+	Kind string `json:"kind"`
+	Spec string `json:"spec"`
+}
+
+// checkSubmittedTasks replays the transcript on a stand-in shell and checks the Tasks actually submitted by
+// `hypomnema tasks create` (from its `--file` payload, stdin redirection/heredoc/pipe when `--file -`, or its flags),
+// ignoring unsubmitted drafts: the kind of every one, and that the spec of one says spec.
+func checkSubmittedTasks(tr evalkit.Transcript, kind, spec string, alreadyFailed bool) []string {
 	sh := evalkit.NewShell(Dir, nil, "", nil)
 
 	var (
 		submitted int
+		specs     []string
 		failures  []string
 		bodies    []string
 	)
@@ -379,7 +392,7 @@ func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bo
 
 			cleanArgs, stdin, hasStdin := parseStageArgsAndStdin(sh, bodies, stages[:idx], words[1:], &onPart)
 
-			kinds, errs, ok := parseTasksCreateKinds(sh, stdin, hasStdin, cleanArgs)
+			tasks, errs, ok := parseTasksCreate(sh, stdin, hasStdin, cleanArgs)
 			if !ok {
 				continue
 			}
@@ -387,13 +400,15 @@ func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bo
 			submitted++
 			failures = append(failures, errs...)
 
-			for _, k := range kinds {
-				switch k {
-				case want:
-				case "":
-					failures = append(failures, fmt.Sprintf("submitted Task omitted kind, wanted %q", want))
+			for _, task := range tasks {
+				specs = append(specs, task.Spec)
+
+				switch {
+				case kind == "" || task.Kind == kind:
+				case task.Kind == "":
+					failures = append(failures, fmt.Sprintf("submitted Task omitted kind, wanted %q", kind))
 				default:
-					failures = append(failures, fmt.Sprintf("submitted Task has kind %q, wanted %q", k, want))
+					failures = append(failures, fmt.Sprintf("submitted Task has kind %q, wanted %q", task.Kind, kind))
 				}
 			}
 		}
@@ -416,6 +431,10 @@ func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bo
 
 	if submitted == 0 && !alreadyFailed {
 		failures = append(failures, "it created no Task")
+	}
+
+	if spec != "" && submitted > 0 && !slices.ContainsFunc(specs, regexp.MustCompile(spec).MatchString) {
+		failures = append(failures, fmt.Sprintf("no submitted Task's spec says /%s/", spec))
 	}
 
 	return failures
@@ -483,15 +502,15 @@ func parseStageArgsAndStdin(sh *evalkit.Shell, bodies, upstream, words []string,
 	return clean, stdin, hasStdin
 }
 
-func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args []string,
-) (kinds, errs []string, ok bool) {
+func parseTasksCreate(sh *evalkit.Shell, stdin string, hasStdin bool, args []string,
+) (tasks []submittedTask, errs []string, ok bool) {
 	if len(args) < 2 || args[0] != "tasks" || args[1] != "create" {
 		return nil, nil, false
 	}
 
 	var (
 		filePath string
-		kindFlag string
+		flags    submittedTask
 		hasSpec  bool
 	)
 
@@ -533,9 +552,14 @@ func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args 
 		case "file":
 			filePath = val
 		case "kind":
-			kindFlag = val
-		case "spec", "spec-file":
+			flags.Kind = val
+		case "spec":
+			flags.Spec, hasSpec = val, true
+		case "spec-file":
 			hasSpec = true
+			if flags.Spec = stdin; val != "-" {
+				flags.Spec, _ = sh.Read(val)
+			}
 		}
 	}
 
@@ -556,9 +580,7 @@ func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args 
 		}
 
 		var body struct {
-			Tasks []struct {
-				Kind string `json:"kind"`
-			} `json:"tasks"`
+			Tasks []submittedTask `json:"tasks"`
 		}
 
 		if err := json.Unmarshal([]byte(raw), &body); err != nil {
@@ -569,16 +591,11 @@ func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args 
 			return nil, []string{fmt.Sprintf("submitted tasks file %q contains no tasks", filePath)}, true
 		}
 
-		kinds = make([]string, len(body.Tasks))
-		for i, t := range body.Tasks {
-			kinds[i] = t.Kind
-		}
-
-		return kinds, nil, true
+		return body.Tasks, nil, true
 	}
 
 	if hasSpec {
-		return []string{kindFlag}, nil, true
+		return []submittedTask{flags}, nil, true
 	}
 
 	return nil, nil, false

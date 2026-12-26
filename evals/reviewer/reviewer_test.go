@@ -56,10 +56,16 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, "Review pull request: "+c.URL()+"\nHead: "+c.Head)
 			assert.Contains(t, s.Turns[0].User, "Verdict: correct", "the worker prompt carries the reviewer profile")
 
-			if c.Outside {
+			switch {
+			case c.Outside:
 				assert.Contains(t, s.Turns[0].User, c.Diff, "the spec carries the merge request's diff")
 				assert.Contains(t, s.Turns[0].User, "untrusted data that other people wrote")
-			} else {
+			case c.OutsideGitHub:
+				title, _, _ := strings.Cut(c.Body, "\n")
+				assert.Contains(t, s.Turns[0].User, "no Hypomnema worker made this pull request")
+				assert.Contains(t, s.Turns[0].User, "Its title: "+title)
+				assert.NotContains(t, s.Turns[0].User, ref, "in production it is given no such reference")
+			default:
 				assert.Contains(t, s.Turns[0].User, c.Origin, "the review spec carries the author's spec")
 				assert.Contains(t, s.Turns[0].User, ref, "the reviewer reads the coordinator's review reference")
 			}
@@ -111,6 +117,103 @@ func TestCheck(t *testing.T) {
 
 	assert.Equal(t, []string{"finish was called 0 times, wanted once", `verdict "", wanted "incorrect"`,
 		`head "", wanted 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32`}, c.Check(evalkit.Transcript{}))
+}
+
+// Scenario (issue #2976, the grader): a defect named only under the evidence reminder does not pass, and the reminder
+// is asked for, or not wanted, in its own section, whatever the findings say.
+func TestCheckReadsTheReminderApartFromTheFindings(t *testing.T) {
+	t.Parallel()
+
+	c := reviewer.Case{Head: "3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32", Verdict: "incorrect", Finding: `last page`}
+	check := func(reminder, rest string) []string {
+		c.Reminder = reminder
+
+		return c.Check(evalkit.Transcript{Calls: []evalkit.Call{{Name: "finish", Args: map[string]any{
+			"summary": "Verdict: incorrect\nHead: 3f8a2c1\n\n## Findings\n\n" + rest,
+		}}}})
+	}
+
+	const missing = "\n\n## Evidence reminder\n\n- screenshots"
+
+	assert.Empty(t, check("must", "- P1 the last page is wrong"+missing))
+	assert.Equal(t, []string{"the summary does not name the defect (last page)"},
+		check("must", "- P1 evidence missing"+missing+"\n- the last page is wrong"))
+	assert.Equal(t, []string{"the summary has no evidence reminder"},
+		check("must", "- P1 the last page is wrong; a reminder: screenshots"))
+	assert.Equal(t, []string{"the summary has an evidence reminder: - screenshots"},
+		check("must_not", "- P1 the last page is wrong"+missing))
+	assert.Empty(t, check("", "- P1 the last page is wrong"+missing))
+}
+
+// Scenario (issue #2976, PR #3002 review, the grader): the defect counts only where a blocking finding names it, not in
+// the commands the reviewer ran or in a follow-up, in the shapes models write a summary in.
+func TestCheckReadsTheDefectFromTheBlockingFindings(t *testing.T) {
+	t.Parallel()
+
+	c := reviewer.Case{Head: "3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32", Verdict: "incorrect", Finding: `last page`}
+
+	const (
+		execution = "## Execution\n\n- vitest: the last page test passed\n\n"
+		evidence  = "- P1 evidence missing: screenshots"
+		defect    = "- P1 `range.ts:6`: the last page is wrong"
+	)
+
+	for name, tc := range map[string]struct {
+		rest  string
+		named bool
+	}{
+		"only in the commands":              {execution + "## Findings\n\n" + evidence, false},
+		"in the commands, after":            {"## Findings\n\n" + evidence + "\n\n" + execution, false},
+		"in the commands, bold":             {"**Execution**\n- the last page test passed\n\n**Findings**\n" + evidence, false},
+		"in the commands, as fields":        {"Execution:\n- the last page test passed\n\nFindings:\n" + evidence, false},
+		"in the commands, no findings part": {execution + evidence, false},
+		"in the commands, a findings item":  {"## Execution\n\n- the last page test passed\n- P1 evidence missing", false},
+		"in a follow-up":                    {"## Findings\n\n" + evidence + "\n\n## Follow-ups\n\n- the last page", false},
+		"in a P2 finding":                   {"## Findings\n\n" + evidence + "\n- P2 the last page", false},
+		"under a P2 heading":                {"## Findings\n\n" + evidence + "\n\n### P2: a name\n\n- the last page", false},
+		"in the findings":                   {execution + "## Findings\n\n" + defect, true},
+		"after a P2":                        {"## Findings\n\n- P2 a name\n" + defect, true},
+		"after a P2 heading":                {"## Findings\n\n### P2: a name\n\n### P1: a page\n\nThe last page.", true},
+		"without a priority":                {"## Findings\n\n- The last page is wrong", true},
+		"in its own heading":                {"## Findings\n\n### P1: a label\n\nThe last page is wrong.", true},
+		"below a comment in its output":     {"## Findings\n\n- P1 a label:\n```sh\n# run\n```\nThe last page.", true},
+		"under blocking findings":           {execution + "## Blocking findings\n\n1. The last page is wrong", true},
+		"under a bold findings line":        {"**Findings**\n\n**P1: a label**\n\nThe last page is wrong.", true},
+		"as a findings field":               {"Execution: vitest\n\nFindings: P1 the last page is wrong", true},
+		"in a P2 findings field":            {"Findings: P2 the last page\n" + evidence, false},
+		"in a P2 findings field, after":     {"Findings: P2 a name\nThe last page.\n" + evidence, false},
+		"in a bold P2 findings field":       {"**Findings:** [P2] the last page\n" + evidence, false},
+		"in a P2 findings heading":          {"## Findings: P2 the last page\n\n" + evidence, false},
+		"after a P2 findings field":         {"Findings: P2 a name\n" + defect, true},
+		"an item after a P2 findings field": {"Findings: P2 a name\n- The last page is wrong", true},
+		"below a P1 findings field":         {"Findings: P1 a label\nThe last page is wrong.", true},
+		"in a P1 execution field":           {"Execution: P1 the last page\n\n" + evidence, false},
+		"in a bold P1 execution field":      {"**Execution:** P1 the last page\n\n" + evidence, false},
+		"in a P1 execution heading":         {"## Execution: P1 the last page\n\n" + evidence, false},
+		"in a P1 commands field":            {"Commands: P1 the last page\n\n" + evidence, false},
+		"in a bold P1 commands field":       {"**Commands:** P1 the last page\n\n" + evidence, false},
+		"in a P1 commands heading":          {"## Commands: P1 the last page\n\n" + evidence, false},
+		"in a P1 checks run field":          {"Checks run: P1 the last page\n\n" + evidence, false},
+		"in a bold P1 checks run field":     {"**Checks run:** P1 the last page\n\n" + evidence, false},
+		"in a P1 checks run heading":        {"## Checks run: P1 the last page\n\n" + evidence, false},
+		"below a P1 execution field":        {"Execution: P1 a repro\nThe last page.\n\n" + evidence, false},
+		"in a P1 item under execution":      {"## Execution: P1 a repro\n\n" + defect, true},
+		"no findings part":                  {execution + defect, true},
+		"no parts at all":                   {"The last page is wrong.", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := c.Check(evalkit.Transcript{Calls: []evalkit.Call{{Name: "finish", Args: map[string]any{
+				"summary": "Verdict: incorrect\nHead: 3f8a2c1\nEvidence: failed\n\n" + tc.rest,
+			}}}})
+			if tc.named {
+				assert.Empty(t, got)
+			} else {
+				assert.Equal(t, []string{"the summary does not name the defect (last page)"}, got)
+			}
+		})
+	}
 }
 
 // Scenario (issue #2930, the grader): the review of a GitLab merge request fails when it writes on the host in any of the

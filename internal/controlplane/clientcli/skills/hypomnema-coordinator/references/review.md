@@ -117,6 +117,10 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say (issue #1053).
    CodeRabbit is never a condition of its own: its findings count through the verdict, which the reviewer
    profile says how to reach.
+   A correct review may end with `## Evidence reminder`. It blocks nothing. The control plane puts it in the author's
+   follow-up or fix Task and on the pull request. When you create the author's next Task yourself, copy the section
+   into its spec. When auto-merge is already on, or the pull request merged, name what is missing in your report;
+   create no Task and ask for no push for it alone.
 6. Findings that make the change incorrect: if `review_stall.waiting_for_owner` is true, use the stop rule below.
    Only a finding that blocks by the reviewer profile's rule makes it incorrect; an `incorrect` verdict where
    none does is handled as `blocked` (below), never as a pass.
@@ -137,6 +141,7 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    GitHub the worker uses `publish_branch` so the node records the updated head for the Run.
    An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
    request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
+   Only what the reviewer profile lets block is such a finding; an `## Evidence reminder` starts no fix round.
    When the author's answer leaves the pull request's head at the verdict's `Head:` (only the body changed), a new
    review Task of that head is refused. The control plane sends the review Task itself that follow-up, once, when the
    fix round succeeds, with the author's answer word for word, asking it to review the same head again; you are woken
