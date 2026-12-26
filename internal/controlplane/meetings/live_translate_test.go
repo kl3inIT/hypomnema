@@ -195,6 +195,7 @@ func TestALiveMeetingElevenLabsHearsIsNotTranslated(t *testing.T) {
 	require.Eventually(t, func() bool { return k.count() == 1 }, 5*time.Second, 5*time.Millisecond)
 	track.Close(ctx)
 
+	require.Len(t, told, 1)
 	assert.Equal(t, "elevenlabs", <-told)
 	assert.Empty(t, k.lines[0].Translation)
 }
