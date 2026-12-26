@@ -830,7 +830,7 @@ func (s *Server) tryChat(
 			return false, "", ""
 		}
 		if first != nil {
-			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
+			resp, err = first.wait(resp, err)
 			// An HTTP client is passed the stream the provider opened; an in-process caller has been told nothing yet,
 			// so a stream that ends before its first event is a network failure of the attempt.
 			if err == nil && first.unstarted != nil && inProcess(ctx) && ctx.Err() == nil {
