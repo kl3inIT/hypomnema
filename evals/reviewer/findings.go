@@ -122,6 +122,20 @@ func startOf(line string) (int, string) {
 	return 0, ""
 }
 
+// fieldValue is what a field says on its own line, also in a heading or a bold line ("Findings: P2 a name"); "" for
+// any other line.
+func fieldValue(line string) string {
+	if _, name := startOf(line); headingRE.MatchString(line) || boldRE.MatchString(line) {
+		line = name
+	}
+
+	if m := fieldRE.FindStringSubmatch(line); m != nil {
+		return strings.TrimSpace(m[2])
+	}
+
+	return ""
+}
+
 // withoutMinor leaves out what stands under a P2 or P3, from its item or heading to the next one. blocks says what a
 // line before any priority is.
 func withoutMinor(text string, blocks bool) string {
@@ -139,8 +153,12 @@ func withoutMinor(text string, blocks bool) string {
 
 		if !code {
 			level, name := startOf(line)
+			value := fieldValue(line)
 
 			switch {
+			case value != "":
+				// the field's own finding, on its line: the items below it have their own priority
+				keep, heading = blockRE.MatchString(value) || blocks && !minorRE.MatchString(value), false
 			case minorRE.MatchString(line) || minorRE.MatchString(name):
 				keep, heading = false, level > 0
 			case blockRE.MatchString(line) || blockRE.MatchString(name):
