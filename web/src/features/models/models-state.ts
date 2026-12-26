@@ -243,6 +243,16 @@ export function usageLimitRest(account: Account, now = Date.now()) {
   )
 }
 
+// quotaLeft reports whether a reading made now has windows and quota left in every one, as the server asks of the
+// reading that ends a used-up limit's rest (quotaBack).
+export function quotaLeft(limits: AccountLimits) {
+  return (
+    !limits.unavailable &&
+    limits.windows.length > 0 &&
+    limits.windows.every((window) => window.used_percent < 100)
+  )
+}
+
 // accountState is the one thing wrong with an account, the worst first: off, needing a sign-in, needing Google's
 // verification, resting. An
 // account in use with nothing wrong has none (9router shows a status badge a connection; Orca "Needs re-auth").
