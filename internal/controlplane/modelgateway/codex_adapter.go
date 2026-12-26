@@ -99,6 +99,9 @@ type AccountToken struct {
 // in, or every one needs a new login.
 var ErrNoAccount = errors.New("no account can be used")
 
+// ErrNoAccountYet is an ErrNoAccount that may pass: an account's token could not be renewed this once.
+var ErrNoAccountYet = fmt.Errorf("%w yet", ErrNoAccount)
+
 // ErrAccountResting says an account cannot be used before a later time, such
 // as one Google wants verified that is not due for its next try (issue #822):
 // its request goes to the next account.

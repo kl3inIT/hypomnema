@@ -297,6 +297,8 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 			Until: cooling.Until, Code: modelgateway.CoolingCode(cooling.Code), Reason: cooling.Reason,
 			ListUnknown: cooling.ListUnknown, Partial: cooling.Partial,
 		}
+	case errors.Is(err, subscription.ErrNoAccountYet):
+		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrNoAccountYet, err)
 	case errors.Is(err, subscription.ErrNoAccount):
 		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrNoAccount, err)
 	case errors.Is(err, subscription.ErrModelNotServed):

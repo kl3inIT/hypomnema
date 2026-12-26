@@ -902,6 +902,7 @@ func (s *Server) tryChat(
 
 	//nolint:bodyclose // chatReply owns the body.
 	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(req.raw))
+	record.noAccount = resp == nil && cooling.noAccount && !cooling.mayPass && !cooling.other
 	reply.keep(*record, resp, false)
 
 	return exhausted, code, live

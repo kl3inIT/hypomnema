@@ -123,7 +123,9 @@ type Usage struct {
 	// it equals TTFT or the stream did not show its reasoning.
 	FirstAnswer *time.Duration
 	// reasoned says a reasoning chunk was streamed, for FirstAnswer.
-	reasoned  bool
+	reasoned bool
+	// noAccount says no target was tried for want of an account left (ErrNoAccount), for CompleteStream's caller.
+	noAccount bool
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
