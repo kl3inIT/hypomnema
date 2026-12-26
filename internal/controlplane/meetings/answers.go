@@ -190,7 +190,8 @@ func (s *Service) answerSubject(ctx context.Context, id string) (answerSubject, 
 
 	return answerSubject{
 		Model: cmp.Or(set.AnswerModel, DefaultAnswerModel), Kind: m.Kind, UserName: set.UserName, PrepNote: m.PrepNote,
-		LeftOut: m.LeftOut, Speakers: m.Speakers, Lines: lines, Saying: saying, Earlier: earlier, recording: m.State == meetingstore.Recording,
+		LeftOut: m.LeftOut, Speakers: m.Speakers, Lines: lines, Saying: saying, Earlier: earlier,
+		recording: m.State == meetingstore.Recording,
 	}, nil
 }
 

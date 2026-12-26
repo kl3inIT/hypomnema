@@ -173,7 +173,7 @@ func TestDeletingAMeetingLeavesNothingOfItsSuggestions(t *testing.T) {
 	m := w.recordingWith(t, meetings.LiveStart{
 		Kind: meetingstore.Online, TranslateTo: "vi", PrepNote: "zulubrief",
 		LeftOut: meetingstore.LeftOut{Notes: []string{"zulunote.md"}},
-	}, "tab: The zuluword launch.")
+	}, "tab: The zuluterm launch.")
 	require.NoError(t, w.store.Translate(ctx, m.ID, 1, "zuludich"))
 	w.answer(t, m.ID, question("zuluquestion?"), "zuluanswer")
 
@@ -182,15 +182,15 @@ func TestDeletingAMeetingLeavesNothingOfItsSuggestions(t *testing.T) {
 
 	// Another meeting's question indexes it.
 	next := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: Hello.")
-	require.Contains(t, w.documents(t, next.ID, "zuluword launch"), "zuluword")
+	require.Contains(t, w.documents(t, next.ID, "zuluterm launch"), "zuluterm")
 
 	kept := map[string]string{
 		"prep note": "SELECT count(*) FROM meetings WHERE prep_note = 'zulubrief'",
 		"sources":   "SELECT count(*) FROM meetings WHERE left_out LIKE '%zulunote%'",
 		"thread":    "SELECT count(*) FROM meeting_answers WHERE question || text LIKE '%zuluquestion%zuluanswer%'",
 		"lines":     "SELECT count(*) FROM meeting_lines WHERE translation = 'zuludich'",
-		"passages":  "SELECT count(*) FROM answer_passages WHERE text LIKE '%zuluword%'",
-		"index":     "SELECT count(*) FROM answer_passages_fts WHERE answer_passages_fts MATCH 'zuluword'",
+		"pieces":    "SELECT count(*) FROM answer_passages WHERE text LIKE '%zuluterm%'",
+		"index":     "SELECT count(*) FROM answer_passages_fts WHERE answer_passages_fts MATCH 'zuluterm'",
 	}
 	for name, query := range kept {
 		assert.Positive(t, w.count(t, query), name)

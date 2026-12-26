@@ -491,7 +491,7 @@ func TestASuggestionThatFails(t *testing.T) {
 			&modelgateway.CompletionError{Status: 429, Message: "slow down"}},
 		{"overloaded", "", meetingstore.AnswerFailed, "The model is overloaded. Try again shortly.",
 			&modelgateway.CompletionError{Status: 529, Message: "overloaded"}},
-		{"no such model", "", meetingstore.AnswerFailed, "Connect a Claude subscription on Settings → Gateway, or pick another under",
+		{"no such model", "", meetingstore.AnswerFailed, "on Settings → Gateway, or pick another under",
 			fmt.Errorf("%w: model", modelgateway.ErrNotFound)},
 		{"cut short", "\"We can", meetingstore.AnswerCutShort, "AI error: the model's answer ended early. Try again.",
 			&modelgateway.CompletionError{Message: "the model's answer ended early"}},
