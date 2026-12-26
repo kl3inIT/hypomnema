@@ -20,8 +20,34 @@ func SetLastWords(s *Service, d time.Duration) { s.lastWords = d }
 // SetSourcesTimeout makes a Service bound reading an answer's sources by d in place of sourcesTimeout.
 func SetSourcesTimeout(s *Service, d time.Duration) { s.sourcesTimeout = d }
 
-// SetAnswerTimeout makes a Service bound a suggestion by d in place of answerTimeout.
-func SetAnswerTimeout(s *Service, d time.Duration) { s.answerTimeout = d }
+// EndAnswerLimit makes a Service's suggestions reach their time limit when the returned function is called, in place of
+// after answerTimeout.
+func EndAnswerLimit(s *Service) (end func()) {
+	reached := make(chan struct{})
+	s.limitAnswer = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithCancel(limited{Context: ctx, reached: reached})
+	}
+
+	return func() { close(reached) }
+}
+
+// limited is a context whose deadline passes when reached is closed.
+type limited struct {
+	context.Context
+
+	reached chan struct{}
+}
+
+func (l limited) Done() <-chan struct{} { return l.reached }
+
+func (l limited) Err() error {
+	select {
+	case <-l.reached:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
 
 // IndexSources writes the passages of the notes and past meetings that have none.
 func IndexSources(ctx context.Context, s *Service) { s.indexSources(ctx) }

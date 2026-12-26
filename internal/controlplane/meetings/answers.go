@@ -136,7 +136,7 @@ func (s *Service) Ask(ctx context.Context, id string, ask Ask) (answer meetingst
 		Digest: digest(subject), Through: through(subject.Lines), Model: subject.Model, State: meetingstore.AnswerWriting,
 	}
 
-	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.answerTimeout)
+	writing, cancel := s.limitAnswer(context.WithoutCancel(ctx))
 
 	// Among the ones being written before it is kept, so that no reader takes it for one nobody writes.
 	s.mu.Lock()

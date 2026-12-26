@@ -528,11 +528,12 @@ func TestASuggestionEndsAtItsTimeLimit(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	meetings.SetAnswerTimeout(w.svc, 200*time.Millisecond)
+	endLimit := meetings.EndAnswerLimit(w.svc)
 	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online}, "tab: When?")
 
 	_, model := w.press(t, m.ID)
 	model.pieces <- "\"We"
+	endLimit()
 	<-model.left
 
 	a := w.last(t, m.ID, ended)
