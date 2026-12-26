@@ -17,6 +17,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 )
 
 // saidModel writes the pieces of a suggestion a test sends it; a closed channel ends the answer whole, "cut" ends it
@@ -244,4 +245,42 @@ func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream of a deleted meeting stays open")
 	}
+}
+
+// savedMeanwhile is the meetings where another page saves its prep note right after each one saved.
+type savedMeanwhile struct {
+	Meetings
+
+	store *meetingstore.Store
+}
+
+func (m savedMeanwhile) Get(ctx context.Context, id string) (meetings.Detail, error) {
+	if err := m.store.SetPrepNote(ctx, id, "Another page's."); err != nil {
+		return meetings.Detail{}, err
+	}
+
+	return m.Meetings.Get(ctx, id)
+}
+
+// Scenario: two pages save a prep note at the same time: each is answered with what it saved, not the other's.
+func TestSavingAPrepNoteAnswersWhatWasSaved(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Models: noModel{}, Usage: noUsage{},
+	})
+	require.NoError(t, err)
+	w.srv.WithMeetings(savedMeanwhile{Meetings: work, store: w.svc.Meetings()})
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{Kind: openapi.Online})
+	require.NoError(t, err)
+
+	note, err := owner.SetMeetingPrepNoteWithResponse(ctx, started.JSON201.Id, openapi.MeetingPrepNote{PrepNote: " Mine. "})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
+	assert.Equal(t, "Mine.", note.JSON200.PrepNote)
 }

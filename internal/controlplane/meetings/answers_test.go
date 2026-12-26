@@ -648,3 +648,110 @@ func TestASuggestionIsRefused(t *testing.T) {
 	_, _, err = w.svc.Ask(ctx, uploaded.ID, meetingstore.WhatShouldISay)
 	require.ErrorIs(t, err, orchestration.ErrConflict)
 }
+
+// Scenario: voices nobody heard before are kept while the owner presses again and again: every line a suggestion reads
+// has the name of who said it, as the lines and the voices are read together.
+func TestASuggestionNamesAVoiceHeardMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.InPerson}, "mic: Hello.")
+
+	stop, stopped := make(chan struct{}), make(chan error, 1)
+
+	go func() {
+		for i := 2; ; i++ {
+			select {
+			case <-stop:
+				stopped <- nil
+
+				return
+			default:
+			}
+
+			if _, err := w.store.AppendLine(ctx, m.ID, meetingstore.TrackMic, meetingstore.HeardLine{
+				Start: time.Duration(i) * time.Second, Speaker: fmt.Sprint(i), Text: "Hi.",
+			}); err != nil {
+				stopped <- err
+
+				return
+			}
+		}
+	}()
+
+	for range 30 {
+		_, model := w.press(t, m.ID)
+		_, asked := model.message(t, -1)
+		assert.NotContains(t, asked, "\n: ", "a line without who said it")
+
+		model.ended <- nil
+		w.last(t, m.ID, ended)
+	}
+
+	close(stop)
+	require.NoError(t, <-stopped)
+}
+
+// Scenario: a track is closed while what it heard is still being told, longer than its close waits: the unfinished
+// words told after are nobody's any more, and a suggestion does not read them as being said.
+func TestWordsToldAfterTheirTrackClosedAreDropped(t *testing.T) {
+	t.Parallel()
+
+	first := firstHalfSecond()
+	w := liveWorld(t, &speechtest.Realtime{
+		Answer: func(stream int, _ map[string]any, received int) ([]string, bool) {
+			if !first(stream, received) {
+				return nil, false
+			}
+
+			return []string{
+				speechtest.Tokens(false, false, speechtest.Token{Text: "When", Start: 0, End: 100, Speaker: "1"}),
+				speechtest.Tokens(false, false, speechtest.Token{Text: "When can", Start: 0, End: 200, Speaker: "1"}),
+			}, false
+		},
+	})
+	meetings.SetLastWords(w.svc, 10*time.Millisecond)
+
+	ctx := t.Context()
+	m, err := w.svc.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.InPerson})
+	require.NoError(t, err)
+
+	telling, goOn, late := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	tr, err := w.svc.OpenTrack(ctx, m.ID, meetingstore.TrackMic, 0, meetings.TrackListener{
+		Preview: func(_, text, _ string) {
+			switch text {
+			case "When":
+				close(telling)
+				<-goOn
+			case "When can":
+				close(late)
+			}
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, tr.Append(pcm(time.Second, 1000)))
+
+	await := func(c <-chan struct{}) {
+		t.Helper()
+
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			t.Fatal("it did not come")
+		}
+	}
+
+	await(telling)
+	// The second preview is queued behind the one held.
+	time.Sleep(200 * time.Millisecond)
+	tr.Close(ctx)
+	close(goOn)
+	await(late)
+
+	_, model := w.press(t, m.ID)
+	_, asked := model.message(t, -1)
+	assert.NotContains(t, asked, "still speaking")
+	model.ended <- nil
+	w.last(t, m.ID, ended)
+}
