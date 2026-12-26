@@ -295,6 +295,14 @@ type LeftOut = {
   meetings: string[]
 }
 
+const nothingOut: LeftOut = {
+  memory: false,
+  all_notes: false,
+  all_meetings: false,
+  notes: [],
+  meetings: [],
+}
+
 // madeUpSources is what the suggestions may read: a made-up person's notes and past meetings.
 const madeUpSources = {
   notes: ["context/owner.md", "projects/falcon.md", "projects/website.md", "suppliers.md"].map(
@@ -345,6 +353,8 @@ async function fakeServer(
     },
     // The bodies of the requests asked, pictures and all.
     asked: [] as { action: string; question?: string; picture?: string }[],
+    // What was left out when each was asked: the server reads the choice as it is then.
+    askedWithout: [] as (LeftOut | undefined)[],
     // Whether the next request is answered the answer being written, as one asked in another page.
     crossed: false,
     answers: [] as {
@@ -469,11 +479,15 @@ async function fakeServer(
     }
 
     if (path.endsWith("/left-out")) {
-      const body = request.postDataJSON() as LeftOut
+      const sent = request.postDataJSON() as { left_out: LeftOut; was?: LeftOut }
+      const body = sent.left_out ?? sent
       calls.push(`${call} ${JSON.stringify(body)}`)
       await copilot.held
       if (copilot.refuseLeftOut)
         return json({ code: "internal", message: "The database is busy." }, 500)
+      const kept = copilot.leftOut ?? nothingOut
+      if (sent.was && JSON.stringify(sent.was) !== JSON.stringify(kept))
+        return json({ code: "conflict", message: "What is left out was changed elsewhere." }, 409)
       copilot.leftOut = body
 
       return json(body)
@@ -491,6 +505,7 @@ async function fakeServer(
       const body = request.postDataJSON() as (typeof copilot.asked)[number]
       calls.push(`${call} ${body.action}`)
       copilot.asked.push(body)
+      copilot.askedWithout.push(copilot.leftOut)
       if (copilot.crossed) return json(copilot.answers.at(-1), 200)
       if (copilot.refuse) return json({ code: "internal", message: "The database is busy." }, 500)
       const answer = {
@@ -1613,6 +1628,64 @@ test.describe("recording a meeting live", () => {
     await expect.poll(() => copilot.asked).toHaveLength(1)
   })
 
+  // Scenario: the owner leaves something out and presses, then leaves more out while the first is still being saved: the
+  // press waits for that one too, and asks nothing when it is not kept.
+  for (const later of ["kept", "refused"] as const) {
+    test(`a press waits for what is left out after it, ${later}`, async ({ page, isMobile }) => {
+      const { calls, copilot, button } = await startWithNote(page, isMobile, "")
+      const saves = () => calls.filter((c) => c.includes("/left-out"))
+      await page.getByRole("button", { name: "What suggestions read" }).click()
+      const memory = page.getByRole("switch", { name: "What Hypomnema remembers about you" })
+
+      const releaseFirst = copilot.hold()
+      await page.getByRole("switch", { name: "Notes" }).click()
+      await expect.poll(saves).toHaveLength(1)
+      await button.click()
+      const releaseLater = copilot.hold()
+      await memory.click()
+      releaseFirst()
+      await expect.poll(saves).toHaveLength(2)
+      copilot.refuseLeftOut = later === "refused"
+      releaseLater()
+
+      if (later === "refused") {
+        await expect(memory).toBeChecked()
+        await expect(button).toBeEnabled()
+        expect(copilot.asked).toHaveLength(0)
+      } else {
+        await expect.poll(() => copilot.askedWithout).toHaveLength(1)
+        expect(copilot.askedWithout[0]).toEqual({ ...nothingOut, all_notes: true, memory: true })
+      }
+    })
+  }
+
+  // Scenario: two pages show the meeting. The other one leaves a note out while this one, which has not read that yet,
+  // leaves out the past meetings: the note stays out, this page says so and asks nothing, and shows what is kept, from
+  // which the owner chooses again.
+  test("two pages leave sources out at once", async ({ page, isMobile }) => {
+    const { calls, copilot, button } = await startWithNote(page, isMobile, "")
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const past = page.getByRole("switch", { name: "Past meetings" })
+    const other = { ...nothingOut, notes: ["suppliers.md"] }
+
+    const release = copilot.hold()
+    await past.click()
+    await expect.poll(() => calls.filter((c) => c.includes("/left-out"))).toHaveLength(1)
+    copilot.leftOut = other
+    await button.click()
+    release()
+    await expect(page.getByRole("checkbox", { name: "suppliers.md" })).not.toBeChecked()
+    await expect(past).toBeChecked()
+    await expect(page.getByText("changed elsewhere").first()).toBeVisible()
+    await expect(button).toBeEnabled()
+    expect(copilot.leftOut).toEqual(other)
+    expect(copilot.asked).toHaveLength(0)
+
+    await past.click()
+    await button.click()
+    await expect.poll(() => copilot.askedWithout).toEqual([{ ...other, all_meetings: true }])
+  })
+
   // Scenario: the owner turns the tablet, or resizes the window, with a prep note not saved yet: the page goes from a
   // tab to a panel and keeps it. They save it and go on typing meanwhile: what they typed since stays too.
   test("a prep note not saved yet is kept", async ({ page }) => {
@@ -1872,6 +1945,39 @@ test.describe("recording a meeting live", () => {
       { action: "question", question: "Who starts?" },
     ])
     await expect(page.getByText("Sent with a picture")).toHaveCount(0)
+  })
+
+  // Scenario: the owner leaves the memory out and presses Assist; the save fails, and the switch is back, before the
+  // tab's picture is taken: the press asks nothing, as they pressed with the memory out.
+  test("a press with a picture asks nothing when what is left out was not kept", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "a phone cannot share a tab")
+    await page.addInitScript({
+      content: `const grab = ImageCapture.prototype.grabFrame
+ImageCapture.prototype.grabFrame = async function () {
+  await new Promise((resolve) => (window.__takePicture = resolve))
+  return grab.call(this)
+}`,
+    })
+    const { copilot } = await startOnline(page)
+    copilot.refuseLeftOut = true
+    await page.getByRole("button", { name: "What suggestions read" }).click()
+    const memory = page.getByRole("switch", { name: "What Hypomnema remembers about you" })
+    const assist = page.getByRole("button", { name: "Assist", exact: true })
+
+    const release = copilot.hold()
+    await memory.click()
+    await assist.click()
+    release()
+    await expect(memory).toBeChecked()
+    await page.evaluate("window.__takePicture()")
+    await expect(assist).toBeEnabled()
+    expect(copilot.asked).toHaveLength(0)
+
+    await page.getByRole("button", { name: "What should I say?" }).click()
+    await expect.poll(() => copilot.asked).toHaveLength(1)
   })
 
   // Scenario: the page is loaded again after a picture was sent: the thread says there was one, without the preview.

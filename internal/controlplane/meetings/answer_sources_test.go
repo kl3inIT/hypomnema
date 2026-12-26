@@ -321,6 +321,51 @@ func TestAPassageIsOfTheSourceAsItIsNow(t *testing.T) {
 	assert.Contains(t, docs, "delta")
 }
 
+// Scenario (issue #3006): nothing kept shares words with what is asked, or nothing was said to search by. The answer
+// comes without passages, and the log says why without a word of the question or the notes; when the owner left out the
+// notes and the meetings, there is nothing to say.
+func TestAnAnswerWithoutPassagesSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		left   meetingstore.LeftOut
+		ask    meetings.Ask
+		reason string
+	}{
+		"nothing fits":     {ask: question("Which zeppelin?"), reason: "nothing kept shares enough words"},
+		"nothing was said": {ask: toSay, reason: "nothing to search by"},
+		"all left out": {left: meetingstore.LeftOut{AllNotes: true, AllMeetings: true},
+			ask: question("Which zeppelin?")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+
+			var log bytes.Buffer
+
+			w.logger = slog.New(slog.NewJSONHandler(&log, nil))
+			w.svc = w.service(t)
+			w.company(t)
+
+			m := w.recordingWith(t, meetings.LiveStart{Kind: meetingstore.Online, LeftOut: c.left})
+			_, asked := w.answer(t, m.ID, c.ask, "I would check.").message(t, -1)
+			assert.NotContains(t, asked, "alpha")
+
+			if c.reason == "" {
+				assert.NotContains(t, log.String(), "meetings.no_passages")
+
+				return
+			}
+
+			assert.Contains(t, log.String(), `"event":"meetings.no_passages","meeting_id":"`+m.ID)
+			assert.Contains(t, log.String(), c.reason)
+			assert.NotContains(t, strings.ToLower(log.String()), "zeppelin")
+			assert.NotContains(t, log.String(), "Falcon")
+		})
+	}
+}
+
 // Scenario (issue #3006): the search is broken, or slower than its bound. The answer comes without the passages, the
 // log says why without a word of the question or the notes, and the meeting is recorded, ended and written up as ever.
 func TestAFailingSearchStopsNothing(t *testing.T) {
