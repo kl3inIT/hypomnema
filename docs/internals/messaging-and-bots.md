@@ -229,6 +229,14 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `speech/live_translate.go` finds its line, also after the line was kept or the stream reopened. The translation is a
   column of its own (`meeting_lines.translation`) that only the live page shows; the notes and every other reader use
   `text`. A provider that refuses to translate is asked again without it, and the recording goes on.
+  "What should I say?" (`answers.go`, `answer_prompt.go`, after Project Raven) asks a model for words the owner can say
+  now, from the original words of the last 300 lines, the unfinished ones and the prep note (`meetings.prep_note`).
+  The note is in the instructions; the transcript is only in the message, as data. One suggestion is written at a time
+  in a meeting, whoever pressed; it belongs to the meeting, not to the page or the request, so closing the page or
+  ending the meeting does not stop it, and deleting the meeting does. A row of `meeting_answers` is `writing` until it
+  is `done`, `cut_short` (some words, not all) or `failed` (none); one still `writing` that this process does not
+  write is shown as cut short. Only a `done` one is sent again with the next request. The page reads them from
+  `GET /meetings/{id}/answers/stream`, each frame the whole text so far.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
 - **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a

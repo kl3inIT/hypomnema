@@ -7959,6 +7959,10 @@ export type NewLiveMeeting = {
    * An ISO 639-1 code each line is translated into as it is heard, when the provider that hears it can; absent, no translation.
    */
   translate_to?: string;
+  /**
+   * The owner's brief, which the suggestions asked while it is recorded follow.
+   */
+  prep_note?: string;
 };
 
 export type MeetingTrackRequest = {
@@ -8131,8 +8135,49 @@ export type SpeakerSuggestion = {
   line: number;
 };
 
+export type MeetingPrepNote = {
+  prep_note: string;
+};
+
+/**
+ * What is asked; what_should_i_say, the words the owner can say next.
+ */
+export type MeetingAnswerAction = 'what_should_i_say';
+
+/**
+ * Where an answer stands. cut_short ended before it was whole, with the text that came; failed has no text.
+ */
+export type MeetingAnswerState = 'writing' | 'done' | 'cut_short' | 'failed';
+
+export type MeetingAsk = {
+  action: MeetingAnswerAction;
+};
+
+export type MeetingAnswer = {
+  id: string;
+  action: MeetingAnswerAction;
+  state: MeetingAnswerState;
+  /**
+   * The whole answer
+   */
+  text: string;
+  /**
+   * Why it failed or was cut short.
+   */
+  failure?: string;
+  created_at: string;
+};
+
+export type MeetingAnswerList = {
+  data: Array<MeetingAnswer>;
+};
+
 export type MeetingDetail = {
   meeting: Meeting;
+  /**
+   * The owner's brief for a live meeting's suggestions.
+   */
+  prep_note?: string;
   lines: Array<MeetingLine>;
   /**
    * The decisions, then the actions, each in the notes' order.
@@ -18965,6 +19010,118 @@ export type EndLiveMeetingResponses = {
 };
 
 export type EndLiveMeetingResponse = EndLiveMeetingResponses[keyof EndLiveMeetingResponses];
+
+export type SetMeetingPrepNoteData = {
+  body: MeetingPrepNote;
+  path: {
+    meeting_id: string;
+  };
+  query?: never;
+  url: '/meetings/{meeting_id}/prep-note';
+};
+
+export type SetMeetingPrepNoteErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetMeetingPrepNoteError = SetMeetingPrepNoteErrors[keyof SetMeetingPrepNoteErrors];
+
+export type SetMeetingPrepNoteResponses = {
+  /**
+   * The prep note as kept.
+   */
+  200: MeetingPrepNote;
+};
+
+export type SetMeetingPrepNoteResponse = SetMeetingPrepNoteResponses[keyof SetMeetingPrepNoteResponses];
+
+export type ListMeetingAnswersData = {
+  body?: never;
+  path: {
+    meeting_id: string;
+  };
+  query?: never;
+  url: '/meetings/{meeting_id}/answers';
+};
+
+export type ListMeetingAnswersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListMeetingAnswersError = ListMeetingAnswersErrors[keyof ListMeetingAnswersErrors];
+
+export type ListMeetingAnswersResponses = {
+  /**
+   * The answers, the one being written with its text so far.
+   */
+  200: MeetingAnswerList;
+};
+
+export type ListMeetingAnswersResponse = ListMeetingAnswersResponses[keyof ListMeetingAnswersResponses];
+
+export type AskMeetingData = {
+  body: MeetingAsk;
+  path: {
+    meeting_id: string;
+  };
+  query?: never;
+  url: '/meetings/{meeting_id}/answers';
+};
+
+export type AskMeetingErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AskMeetingError = AskMeetingErrors[keyof AskMeetingErrors];
+
+export type AskMeetingResponses = {
+  /**
+   * The answer already being written; nothing new was asked.
+   */
+  200: MeetingAnswer;
+  /**
+   * The answer, being written.
+   */
+  201: MeetingAnswer;
+};
+
+export type AskMeetingResponse = AskMeetingResponses[keyof AskMeetingResponses];
+
+export type StreamMeetingAnswersData = {
+  body?: never;
+  path: {
+    meeting_id: string;
+  };
+  query?: never;
+  url: '/meetings/{meeting_id}/answers/stream';
+};
+
+export type StreamMeetingAnswersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type StreamMeetingAnswersError = StreamMeetingAnswersErrors[keyof StreamMeetingAnswersErrors];
+
+export type StreamMeetingAnswersResponses = {
+  /**
+   * The stream.
+   */
+  200: string;
+};
+
+export type StreamMeetingAnswersResponse = StreamMeetingAnswersResponses[keyof StreamMeetingAnswersResponses];
 
 export type UpdateMeetingItemData = {
   body: MeetingItemUpdate;

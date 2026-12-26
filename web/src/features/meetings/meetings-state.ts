@@ -1,4 +1,5 @@
 import type {
+  MeetingAnswer,
   Meeting,
   MeetingLiveTrack,
   MeetingSpeaker,
@@ -305,3 +306,13 @@ export function addWords(own: string[], typed: string) {
 
 // maxRecording is the largest recording the server takes: 128 MB.
 export const maxRecording = 128 * 1024 * 1024
+
+// maxPrepNote is the longest prep note the server keeps, in characters.
+export const maxPrepNote = 10_000
+
+// putAnswer keeps an answer the stream told, in place of what it told of it before.
+export function putAnswer(all: MeetingAnswer[], answer: MeetingAnswer): MeetingAnswer[] {
+  return all.some((a) => a.id === answer.id)
+    ? all.map((a) => (a.id === answer.id ? answer : a))
+    : [...all, answer]
+}

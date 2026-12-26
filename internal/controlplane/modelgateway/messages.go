@@ -895,7 +895,7 @@ func (s *Server) relayMessages(
 
 // passMessagesAnswer copies an answer that is not a stream, and reads its usage.
 func passMessagesAnswer(w http.ResponseWriter, asked int, resp *http.Response, record *Usage, wire *claude.Wire) {
-	body := copyBody(w, resp, resp.Header.Get("Content-Type"), maxResponseBytes)
+	body, _ := copyBody(w, resp, resp.Header.Get("Content-Type"), maxResponseBytes)
 
 	if wire != nil {
 		wire.Commit(messageIDOf(body), resp.Header.Get("Request-Id"))

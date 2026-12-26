@@ -26,6 +26,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -42,16 +43,17 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import { TextField } from "@/components/text-field"
 import { everyCall } from "@/lib/query-keys"
 
 import { captureSupport, openMeetingSources, sourceError } from "./meeting-capture"
 import { startRecording } from "./meeting-session"
-import { languages, listOf, translationLanguage } from "./meetings-state"
+import { languages, listOf, maxPrepNote, translationLanguage } from "./meetings-state"
 
 // RecordMeeting is the "Record" button beside "Upload recording" and its dialog (issue #820), after MemoryOS's
 // new-meeting-dialog.tsx: how the meeting is held, online (the microphone and a shared tab) or in person (the
-// microphone only), its language, whether each line is translated (issue #3006), and behind "More details" the title and the people, as the upload asks them.
+// microphone only), its language, whether each line is translated and the note its suggestions follow (issue #3006), and behind "More details" the title and the people, as the upload asks them.
 // Starting asks for the tab first, while the click still counts as the person's (Nojoin's order), then the
 // microphone, then the meeting is made and its page opens with the recording bar. A tab's sound can only be shared
 // from Chromium on a desktop, so elsewhere the dialog offers In person only and says why.
@@ -60,6 +62,7 @@ const schema = z.object({
   kind: z.enum(["online", "in_person"]),
   language: z.string(),
   translate: z.boolean(),
+  prepNote: z.string().max(maxPrepNote, `At most ${maxPrepNote.toLocaleString("en")} characters.`),
   title: z.string().max(200, "At most 200 characters."),
   people: z.string(),
 })
@@ -97,6 +100,7 @@ function Body({ onDone }: { onDone: () => void }) {
       kind: (sharesTabs ? "online" : "in_person") as "online" | "in_person",
       language: "auto",
       translate: false,
+      prepNote: "",
       title: "",
       people: "",
     },
@@ -128,6 +132,7 @@ function Body({ onDone }: { onDone: () => void }) {
               kind: value.kind,
               ...(value.language !== "auto" ? { language: value.language } : {}),
               ...(value.translate ? { translate_to: translationLanguage } : {}),
+              ...(value.prepNote.trim() ? { prep_note: value.prepNote.trim() } : {}),
               ...(value.title.trim() ? { title: value.title.trim() } : {}),
               ...(people.length ? { people } : {}),
             },
@@ -242,6 +247,26 @@ function Body({ onDone }: { onDone: () => void }) {
                       Under each line, as it is spoken. Soniox translates; ElevenLabs does not.
                     </FieldDescription>
                   </FieldContent>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="prepNote">
+              {(field) => (
+                <Field data-invalid={!field.state.meta.isValid || undefined}>
+                  <FieldLabel htmlFor="record-prep-note">Prep note</FieldLabel>
+                  <Textarea
+                    id="record-prep-note"
+                    rows={3}
+                    value={field.state.value}
+                    aria-invalid={!field.state.meta.isValid || undefined}
+                    placeholder="We can ship on the 14th. Do not promise a discount."
+                    onChange={(e) => field.handleChange(e.target.value)}
+                  />
+                  <FieldDescription>
+                    What to say, what to avoid, answers you prepared. “What should I say?” follows
+                    it during the meeting.
+                  </FieldDescription>
+                  <FieldError errors={field.state.meta.errors} />
                 </Field>
               )}
             </form.Field>

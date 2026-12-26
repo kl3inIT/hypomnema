@@ -9,6 +9,7 @@ import {
   clock,
   listOf,
   ownWords,
+  putAnswer,
   sameName,
   stageOf,
   stepsOf,
@@ -109,6 +110,25 @@ describe("meetings", () => {
       "MapOps",
       "ĐKSD",
       "Hypomnema",
+    ])
+  })
+})
+
+describe("putAnswer", () => {
+  const answer = (id: string, text: string) => ({
+    id,
+    action: "what_should_i_say" as const,
+    state: "writing" as const,
+    text,
+    created_at: "2026-12-26T10:00:00Z",
+  })
+
+  it("keeps the answers in the order asked and each as it was last told", () => {
+    const two = putAnswer(putAnswer([], answer("a", "")), answer("b", ""))
+
+    expect(putAnswer(two, answer("a", "Yes")).map((a) => [a.id, a.text])).toEqual([
+      ["a", "Yes"],
+      ["b", ""],
     ])
   })
 })

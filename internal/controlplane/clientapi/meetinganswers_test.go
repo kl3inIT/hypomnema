@@ -1,0 +1,234 @@
+package clientapi
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+)
+
+// saidModel writes the pieces of a suggestion a test sends it; a closed channel ends the answer whole, "cut" ends it
+// short.
+type saidModel struct {
+	noModel
+
+	pieces chan string
+}
+
+func (m saidModel) CompleteStream(ctx context.Context, _ string, _ []byte, onText func(string)) (string, error) {
+	text := ""
+
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case p := <-m.pieces:
+			switch p {
+			case "end":
+				return text, nil
+			case "cut":
+				return "", &modelgateway.CompletionError{Message: "the model's answer ended early"}
+			}
+
+			text += p
+			onText(p)
+		}
+	}
+}
+
+// answerFrame is one Server-Sent Event of the answers' stream.
+type answerFrame struct {
+	event string
+	openapi.MeetingAnswer
+}
+
+// answersOf opens a page's stream of a meeting's answers; the channel is closed when the stream ends.
+func (w *world) answersOf(ctx context.Context, t *testing.T, secret, id string) (<-chan answerFrame, int) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.url+BasePath+"/meetings/"+id+"/answers/stream", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+secret)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	frames := make(chan answerFrame, 64)
+
+	go func() {
+		defer close(frames)
+
+		var f answerFrame
+
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			switch line := sc.Text(); {
+			case strings.HasPrefix(line, "event: "):
+				f = answerFrame{event: strings.TrimPrefix(line, "event: ")}
+			case strings.HasPrefix(line, "data: "):
+				_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &f.MeetingAnswer)
+			case line == "" && f.event != "":
+				frames <- f
+				f = answerFrame{}
+			}
+		}
+	}()
+
+	return frames, resp.StatusCode
+}
+
+// readUntil reads frames until one is as wanted.
+func readUntil(t *testing.T, frames <-chan answerFrame, want func(answerFrame) bool) answerFrame {
+	t.Helper()
+
+	deadline := time.After(5 * time.Second)
+
+	for {
+		select {
+		case f, ok := <-frames:
+			require.True(t, ok, "the stream ended")
+
+			if want(f) {
+				return f
+			}
+		case <-deadline:
+			t.Fatal("the frame did not come")
+		}
+	}
+}
+
+// Scenario (issue #3006): the owner starts a meeting with a prep note and changes it; only the owner does, and only the
+// owner reads the answers. They press on one page while another is open: both are told the answer as it is written, a
+// second press gives the same answer, and a page loaded again reads it from its beginning. An answer cut short is told
+// apart from a whole one. Deleting the meeting ends the streams.
+func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	model := saidModel{pieces: make(chan string)}
+
+	work, err := meetings.New(meetings.Config{
+		Dir: filepath.Join(t.TempDir(), "meetings"), Store: w.svc.Meetings(), Models: model, Usage: noUsage{},
+	})
+	require.NoError(t, err)
+	w.srv.WithMeetings(work)
+
+	_, secret, err := w.svc.AddToken(ctx, "web", bearertoken.Owner)
+	require.NoError(t, err)
+	_, piSecret, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	owner, pi := w.client(secret), w.client(piSecret)
+
+	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{
+		Kind: openapi.Online, PrepNote: ptr("Be polite."),
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, started.StatusCode(), string(started.Body))
+
+	id := started.JSON201.Id
+
+	got, err := owner.GetMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "Be polite.", *got.JSON200.PrepNote)
+
+	note, err := owner.SetMeetingPrepNoteWithResponse(ctx, id, openapi.MeetingPrepNote{PrepNote: " Ask the price.\n"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
+	assert.Equal(t, "Ask the price.", note.JSON200.PrepNote)
+
+	ask := openapi.MeetingAsk{Action: openapi.WhatShouldISay}
+
+	refused, err := pi.AskMeetingWithResponse(ctx, id, ask)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	refusedList, err := pi.ListMeetingAnswersWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refusedList.StatusCode())
+
+	_, status := w.answersOf(ctx, t, piSecret, id)
+	assert.Equal(t, http.StatusForbidden, status)
+	_, status = w.answersOf(ctx, t, secret, "mtg_none")
+	assert.Equal(t, http.StatusNotFound, status)
+
+	pageCtx, closePage := context.WithCancel(ctx)
+	page, _ := w.answersOf(pageCtx, t, secret, id)
+	other, _ := w.answersOf(ctx, t, secret, id)
+	ready := func(f answerFrame) bool { return f.event == "ready" }
+	readUntil(t, page, ready)
+	readUntil(t, other, ready)
+
+	asked, err := owner.AskMeetingWithResponse(ctx, id, ask)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, asked.StatusCode(), string(asked.Body))
+	assert.Equal(t, openapi.MeetingAnswerStateWriting, asked.JSON201.State)
+
+	model.pieces <- "\"What does"
+
+	partly := func(f answerFrame) bool { return f.Text == "\"What does" }
+	for _, p := range []<-chan answerFrame{page, other} {
+		f := readUntil(t, p, partly)
+		assert.Equal(t, asked.JSON201.Id, f.Id)
+		assert.Equal(t, openapi.MeetingAnswerStateWriting, f.State)
+	}
+
+	again, err := owner.AskMeetingWithResponse(ctx, id, ask)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, again.StatusCode())
+	assert.Equal(t, asked.JSON201.Id, again.JSON200.Id)
+
+	// The page is loaded again.
+	closePage()
+
+	page, _ = w.answersOf(ctx, t, secret, id)
+	readUntil(t, page, partly)
+
+	model.pieces <- " it cost?\""
+	model.pieces <- "end"
+
+	done := func(f answerFrame) bool { return f.State == openapi.MeetingAnswerStateDone }
+	assert.Equal(t, "\"What does it cost?\"", readUntil(t, page, done).Text)
+	assert.Equal(t, "\"What does it cost?\"", readUntil(t, other, done).Text)
+
+	_, err = owner.AskMeetingWithResponse(ctx, id, ask)
+	require.NoError(t, err)
+	model.pieces <- "\"And"
+	model.pieces <- "cut"
+
+	short := readUntil(t, other, func(f answerFrame) bool { return f.State == openapi.MeetingAnswerStateCutShort })
+	assert.Equal(t, "\"And", short.Text)
+	assert.Contains(t, *short.Failure, "ended early")
+
+	list, err := owner.ListMeetingAnswersWithResponse(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, list.JSON200.Data, 2)
+	assert.Equal(t, openapi.MeetingAnswerStateDone, list.JSON200.Data[0].State)
+
+	deleted, err := owner.DeleteMeetingWithResponse(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, deleted.StatusCode())
+
+	select {
+	case _, open := <-other:
+		for open {
+			_, open = <-other
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream of a deleted meeting stays open")
+	}
+}

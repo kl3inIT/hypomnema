@@ -49,6 +49,10 @@ func (noModel) CompleteWithOptionalSchema(context.Context, string, []byte) ([]by
 
 func (noModel) MaxOutput(context.Context, string) (int64, bool) { return 0, false }
 
+func (noModel) CompleteStream(context.Context, string, []byte, func(string)) (string, error) {
+	return "", &modelgateway.CompletionError{Message: "no model"}
+}
+
 type noUsage struct{}
 
 func (noUsage) MeetingsKey(context.Context) (string, error)                   { return "gwk_x", nil }

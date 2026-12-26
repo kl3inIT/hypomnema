@@ -298,6 +298,20 @@ async function fakeServer(
   const calls: string[] = []
   // The lines of the meetings recorded live (issue #820), as the fake track sockets keep them.
   const live = new Map<string, ((typeof lines)[number] & { translation?: string })[]>()
+  // The prep note and the suggestions of the meeting recorded live (issue #3006). A test writes the answer: the stream
+  // tells the answers as they are, then ends, and the page opens it again.
+  const copilot = {
+    note: "",
+    refuse: false,
+    answers: [] as {
+      id: string
+      action: string
+      state: string
+      text: string
+      failure?: string
+      created_at: string
+    }[],
+  }
   const words = () => ({
     data: [
       ...w.words.map((word) => ({ word, from: "owner", sent: true })),
@@ -313,6 +327,7 @@ async function fakeServer(
 
     return {
       meeting: m,
+      ...(m.source === "live" && copilot.note ? { prep_note: copilot.note } : {}),
       lines: id === "mtg_weekly" ? lines : (live.get(id) ?? []),
       items: id === "mtg_weekly" ? w.items : [],
       suggestions:
@@ -368,7 +383,9 @@ async function fakeServer(
         language?: string
         people?: string[]
         translate_to?: string
+        prep_note?: string
       }
+      copilot.note = body.prep_note ?? ""
       const translated = body.translate_to ? ` to ${body.translate_to}` : ""
       calls.push(
         `${call} ${body.kind} ${body.language ?? "auto"} ${(body.people ?? []).join(",")}${translated}`,
@@ -390,6 +407,38 @@ async function fakeServer(
       w.meetings.unshift(made)
 
       return json(made, 201)
+    }
+
+    if (path.endsWith("/prep-note")) {
+      copilot.note = (request.postDataJSON() as { prep_note: string }).prep_note
+      calls.push(`${call} ${copilot.note}`)
+
+      return json({ prep_note: copilot.note })
+    }
+
+    if (request.method() === "POST" && path.endsWith("/answers")) {
+      calls.push(`${call} ${(request.postDataJSON() as { action: string }).action}`)
+      if (copilot.refuse) return json({ code: "internal", message: "The database is busy." }, 500)
+      const answer = {
+        id: `mta_${copilot.answers.length + 1}`,
+        action: "what_should_i_say",
+        state: "writing",
+        text: "",
+        created_at: new Date().toISOString(),
+      }
+      copilot.answers.push(answer)
+
+      return json(answer, 201)
+    }
+
+    if (path.endsWith("/answers/stream")) {
+      const frames = copilot.answers.map((a) => `event: answer\ndata: ${JSON.stringify(a)}\n\n`)
+
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: `${frames.join("")}event: ready\ndata: {}\n\n`,
+      })
     }
 
     const tickets = path.match(/^\/meetings\/([^/]+)\/tickets$/)
@@ -635,7 +684,7 @@ async function fakeServer(
     })
   })
 
-  return { calls, sockets, finished, world: w }
+  return { calls, sockets, finished, world: w, copilot }
 }
 
 const fits = (page: Page) =>
@@ -1193,6 +1242,140 @@ test.describe("recording a meeting live", () => {
     await expect(bar.getByText("hears this meeting")).toHaveCount(0)
     expect(await fits(page)).toBe(true)
 
+    await bar.getByRole("button", { name: "Stop" }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
+    await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+  })
+
+  // startWithNote records a meeting in person with a prep note, and opens the suggestions, which a phone has behind a
+  // tab.
+  async function startWithNote(page: Page, phone: boolean, note: string) {
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+    const server = await fakeServer(page, { heardBy: { mic: "soniox" } })
+    await page.goto("/meetings")
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await dialog.getByRole("radio", { name: /In person/ }).check()
+    await dialog.getByLabel("Prep note").fill(note)
+    await shot(page, "record-dialog-prep-note")
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+    await expect(page.getByRole("list", { name: "Live transcript" })).toContainText(
+      "Shall we start the launch review?",
+    )
+    if (phone) await page.getByRole("tab", { name: "Suggestions" }).click()
+
+    return { ...server, button: page.getByRole("button", { name: "What should I say?" }) }
+  }
+
+  // Scenario: the owner writes a prep note when they start a meeting, and presses "What should I say?" (issue #3006).
+  // Nothing is asked before. The press shows in the thread, waiting, then the words as they are written, and the button
+  // is off until the answer is whole; then it can be copied. A page loaded again meanwhile finds it. They change the
+  // prep note, and the meeting ends as before.
+  test("the owner asks what to say", async ({ page, isMobile }) => {
+    const { calls, copilot, button } = await startWithNote(page, isMobile, "We ship on the 14th.")
+    const thread = page.getByRole("log", { name: "Suggestions so far" })
+    const entry = page.getByTestId("suggestion")
+    await expect(thread).toContainText("Press the button for words you can say next.")
+    await expect(page.getByLabel("Prep note", { exact: true })).toHaveValue("We ship on the 14th.")
+    if (!isMobile) await expect(page.getByRole("list", { name: "Live transcript" })).toBeVisible()
+    expect(await fits(page)).toBe(true)
+    await shot(page, "suggestions-before")
+    expect(calls.filter((c) => c.includes("/answers "))).toHaveLength(0)
+
+    await button.click()
+    await expect(entry).toContainText("What should I say?")
+    await expect(entry.getByText("Writing…")).toBeAttached()
+    await expect(button).toBeDisabled()
+    await shot(page, "suggestions-waiting")
+
+    copilot.answers[0]!.text = "“Yes, let's start. We can"
+    await expect(entry).toContainText("let's start. We can")
+    await expect(entry.getByRole("button", { name: "Copy" })).toHaveCount(0)
+    await expect(button).toBeDisabled()
+    await shot(page, "suggestions-writing")
+
+    // Loaded again, the page no longer records; the suggestion is still there, being written.
+    await page.reload()
+    if (isMobile) await page.getByRole("tab", { name: "Suggestions" }).click()
+    await expect(entry).toContainText("let's start. We can")
+    await expect(button).toBeDisabled()
+
+    Object.assign(copilot.answers[0]!, {
+      state: "done",
+      text: "“Yes, let's start. We can ship on the 14th, so shall we go through what is left?”",
+    })
+    await expect(entry).toContainText("what is left?")
+    await expect(entry.getByRole("button", { name: "Copy" })).toBeVisible()
+    await expect(button).toBeEnabled()
+    expect(await fits(page)).toBe(true)
+    expect(calls.filter((c) => c.includes("/answers "))).toEqual([
+      expect.stringMatching(/what_should_i_say$/),
+    ])
+
+    const note = page.getByLabel("Prep note", { exact: true })
+    const save = page.getByRole("button", { name: "Save" })
+    await expect(save).toBeDisabled()
+    await note.fill("We ship on the 14th. Ask who writes the release notes.")
+    await save.click()
+    await expect(page.getByText("Prep note saved")).toBeVisible()
+    await expect(save).toBeDisabled()
+    await expect(note).toHaveValue("We ship on the 14th. Ask who writes the release notes.")
+    expect(calls).toContainEqual(expect.stringMatching(/prep-note .*Ask who writes/))
+    await shot(page, "suggestions-prep-note")
+
+    await page.getByRole("button", { name: "End meeting" }).click()
+    await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+  })
+
+  // Scenario: the answer comes whole while the owner records (the picture of it), then the next ones fail (issue
+  // #3006): one says why and has no text, one ended early keeps what came and says it is not whole, neither can be
+  // copied, and the button works again after each. A press the server refuses says so and leaves nothing in the
+  // thread. The recording goes on all the while and ends as before.
+  test("a suggestion fails and the recording goes on", async ({ page, isMobile }) => {
+    const { copilot, button } = await startWithNote(page, isMobile, "")
+    const entry = page.getByTestId("suggestion")
+    const bar = page.getByRole("region", { name: "Recording" })
+
+    await button.click()
+    await expect(entry).toHaveCount(1)
+    Object.assign(copilot.answers[0]!, {
+      state: "done",
+      text: "“Yes, let's start. Who wants to take us through the open points?”",
+    })
+    await expect(entry.getByRole("button", { name: "Copy" })).toBeVisible()
+    await shot(page, "suggestions-answered")
+
+    await button.click()
+    await expect(entry).toHaveCount(2)
+    Object.assign(copilot.answers[1]!, {
+      state: "failed",
+      failure: "Rate limited. Wait a moment and try again.",
+    })
+    await expect(entry.nth(1)).toContainText("No suggestion")
+    await expect(entry.nth(1)).toContainText("Rate limited. Wait a moment and try again.")
+    await expect(entry.nth(1).getByRole("button", { name: "Copy" })).toHaveCount(0)
+    await shot(page, "suggestions-failed")
+
+    await button.click()
+    await expect(entry).toHaveCount(3)
+    Object.assign(copilot.answers[2]!, {
+      state: "cut_short",
+      text: "“Before we",
+      failure: "AI error: the model's answer ended early. Try again.",
+    })
+    await expect(entry.nth(2)).toContainText("Before we")
+    await expect(entry.nth(2)).toContainText("This suggestion is not whole")
+    await expect(entry.nth(2).getByRole("button", { name: "Copy" })).toHaveCount(0)
+    await shot(page, "suggestions-cut-short")
+
+    copilot.refuse = true
+    await button.click()
+    await expect(page.getByText("The database is busy.")).toBeVisible()
+    await expect(entry).toHaveCount(3)
+    await expect(button).toBeEnabled()
+    expect(await fits(page)).toBe(true)
+
+    await expect(bar).toBeVisible()
     await bar.getByRole("button", { name: "Stop" }).click()
     await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()

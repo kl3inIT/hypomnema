@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 )
@@ -104,6 +105,10 @@ func printMeeting(e *env, d *openapi.MeetingDetail, lines bool) {
 
 	if f := val(m.Notes.Failure); f != "" && m.Notes.State == openapi.MeetingNotesStateFailed {
 		e.printf("Notes failed: %s\n", f)
+	}
+
+	if note := val(d.PrepNote); note != "" {
+		e.printf("\nPrep note:\n%s\n", note)
 	}
 
 	if len(m.Speakers) > 0 {
@@ -569,6 +574,123 @@ func meetingsFix(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+// The suggestions while a meeting is recorded (issue #3006), as the live page's panel has them.
+
+func meetingsPrep(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id := fs.Arg(0)
+
+	resp, err := e.api.SetMeetingPrepNoteWithResponse(ctx, id, openapi.MeetingPrepNote{PrepNote: fs.Arg(1)})
+	if err != nil {
+		return fmt.Errorf("writing the prep note of %s: %w", id, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("writing the prep note of "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.print(fs, resp.JSON200, func() {
+		if resp.JSON200.PrepNote == "" {
+			e.printf("%s has no prep note.\n", id)
+
+			return
+		}
+
+		e.printf("The next suggestion of %s follows it.\n", id)
+	})
+}
+
+func meetingsAnswers(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	list, err := answersOf(ctx, e, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	return e.print(fs, list, func() {
+		if len(list) == 0 {
+			e.printf("Nothing was asked in it.\n")
+		}
+
+		for _, a := range list {
+			e.printf("%s  What should I say?\n", a.CreatedAt.Local().Format("15:04:05"))
+			printAnswer(e, a)
+		}
+	})
+}
+
+func answersOf(ctx context.Context, e *env, id string) ([]openapi.MeetingAnswer, error) {
+	resp, err := e.api.ListMeetingAnswersWithResponse(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("reading the answers of %s: %w", id, err)
+	}
+
+	if resp.JSON200 == nil {
+		return nil, apiError("reading the answers of "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return resp.JSON200.Data, nil
+}
+
+func printAnswer(e *env, a openapi.MeetingAnswer) {
+	if a.Text != "" {
+		e.printf("%s\n", a.Text)
+	}
+
+	switch a.State {
+	case openapi.MeetingAnswerStateCutShort:
+		e.printf("Cut short: %s\n", val(a.Failure))
+	case openapi.MeetingAnswerStateFailed:
+		e.printf("Failed: %s\n", val(a.Failure))
+	case openapi.MeetingAnswerStateWriting:
+		e.printf("Still being written.\n")
+	case openapi.MeetingAnswerStateDone:
+	}
+}
+
+// answerPoll is how often meetings say reads the answer it waits for.
+const answerPoll = 500 * time.Millisecond
+
+// meetingsSay asks for a suggestion and waits for the whole of it.
+func meetingsSay(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id := fs.Arg(0)
+
+	resp, err := e.api.AskMeetingWithResponse(ctx, id, openapi.MeetingAsk{Action: openapi.WhatShouldISay})
+	if err != nil {
+		return fmt.Errorf("asking what to say in %s: %w", id, err)
+	}
+
+	asked := resp.JSON201
+	if asked == nil {
+		asked = resp.JSON200
+	}
+
+	if asked == nil {
+		return apiError("asking what to say in "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	a := *asked
+
+	for a.State == openapi.MeetingAnswerStateWriting {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(answerPoll):
+		}
+
+		list, err := answersOf(ctx, e, id)
+		if err != nil {
+			return err
+		}
+
+		for _, l := range list {
+			if l.Id == a.Id {
+				a = l
+			}
+		}
+	}
+
+	return e.print(fs, a, func() { printAnswer(e, a) })
+}
+
 func isSet(fs *flag.FlagSet, name string) bool {
 	set := false
 
@@ -675,6 +797,20 @@ func meetingsCommands() []command {
 				jsonFlag(fs)
 			},
 			run: meetingsWords,
+		},
+		{
+			name: "meetings prep", args: "<meeting_id> <note>", min: 2, max: 2,
+			summary: "write the brief the suggestions of a meeting being recorded follow; \"\" for none (owner)",
+			flags:   jsonFlag, run: meetingsPrep,
+		},
+		{
+			name: "meetings say", args: "<meeting_id>", min: 1, max: 1, long: true,
+			summary: "ask what to say next in a meeting being recorded (owner)", flags: jsonFlag, run: meetingsSay,
+		},
+		{
+			name: "meetings answers", args: "<meeting_id>", min: 1, max: 1,
+			summary: "what was asked while a meeting was recorded, with the answers (owner)", flags: jsonFlag,
+			run: meetingsAnswers,
 		},
 		{
 			name: "meetings fix", args: "<meeting_id> <heard> <said>", min: 3, max: 3,

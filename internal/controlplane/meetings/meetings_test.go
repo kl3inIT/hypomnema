@@ -92,6 +92,8 @@ type fakeModel struct {
 	finishReason string
 	maxOutput    map[string]int64
 	failWith     error
+	// writers are the suggestions asked, for the test to write (answers_test.go).
+	writers chan *writer
 }
 
 func (m *fakeModel) MaxOutput(_ context.Context, model string) (int64, bool) {
@@ -194,7 +196,7 @@ func newWorld(t *testing.T) *world {
 
 	w := &world{
 		orch: orch, store: orch.Meetings(), dir: filepath.Join(t.TempDir(), "meetings"), soniox: &fakeSoniox{},
-		model: &fakeModel{answer: notes}, usage: &fakeUsage{},
+		model: &fakeModel{answer: notes, writers: make(chan *writer)}, usage: &fakeUsage{},
 	}
 	w.exec = func(t *testing.T, query string) {
 		t.Helper()

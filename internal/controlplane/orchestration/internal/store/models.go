@@ -1104,6 +1104,20 @@ type Meeting struct {
 	Source      string
 	Kind        string
 	TranslateTo string
+	PrepNote    string
+}
+
+type MeetingAnswer struct {
+	ID        string
+	MeetingID string
+	Action    string
+	Digest    string
+	Through   int64
+	Model     string
+	State     string
+	Text      string
+	Failure   string
+	CreatedAt int64
 }
 
 type MeetingItem struct {

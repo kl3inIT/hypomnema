@@ -95,18 +95,20 @@ type Meeting struct {
 	Language string
 	// TranslateTo is the language each line of a live one is translated into beside its words; empty for none.
 	TranslateTo string
-	People      []string
-	FileName    string
-	MediaType   string
-	Size        int64
-	Duration    time.Duration
-	State       string
-	Failure     string
-	Attempts    int
-	Provider    string
-	Model       string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// PrepNote is the owner's brief for the suggestions of a live one; empty for none.
+	PrepNote  string
+	People    []string
+	FileName  string
+	MediaType string
+	Size      int64
+	Duration  time.Duration
+	State     string
+	Failure   string
+	Attempts  int
+	Provider  string
+	Model     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// Source is how it came (SourceUpload, SourceLive); Kind how a live one is held (Online, InPerson).
 	Source   string
 	Kind     string
@@ -173,6 +175,11 @@ func VoiceKey(track, label string) string { return track + "/" + label }
 // MeetingService.openTrack, which does not diarize it), and a voice the owner named for a line is not.
 func ownerVoice(kind, track string, named bool) bool {
 	return kind == Online && track == TrackMic && !named
+}
+
+// NewVoice is a voice of a live track that has no line yet, the position-th of its track.
+func NewVoice(kind, track string, position int) Speaker {
+	return Speaker{Track: track, Position: position, Owner: ownerVoice(kind, track, false)}
 }
 
 // Line is a line of the transcript.
@@ -386,6 +393,7 @@ func (s *Store) List(ctx context.Context, query string, limit int) ([]Meeting, e
 			FileName: r.FileName, MediaType: r.MediaType, Size: r.Size, DurationMs: r.DurationMs, State: r.State,
 			Failure: r.Failure, Attempts: r.Attempts, Provider: r.Provider, Model: r.Model, CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
+			PrepNote: r.PrepNote,
 		})
 		// When the notes were written, which moves only meeting_notes: the Thư ký finds a meeting by it (#1023).
 		m.Notes = Notes{State: r.NotesState, Summary: r.NotesSummary, WrittenAt: storeutil.OptionalMillis(r.NotesWrittenAt)}
@@ -1005,6 +1013,7 @@ func meetingOf(r store.Meeting) Meeting {
 		Duration: time.Duration(r.DurationMs) * time.Millisecond, State: r.State, Failure: r.Failure,
 		Attempts: int(r.Attempts), Provider: r.Provider, Model: r.Model, CreatedAt: storeutil.Millis(r.CreatedAt),
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Source: r.Source, Kind: r.Kind, TranslateTo: r.TranslateTo,
+		PrepNote: r.PrepNote,
 	}
 }
 

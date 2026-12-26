@@ -480,6 +480,11 @@ var policies = map[string]policy{
 	"StartLiveMeeting": {scope: scopeOwner},
 	"OpenMeetingTrack": {scope: scopeOwner},
 	"EndLiveMeeting":   {scope: scopeOwner, long: true},
+	// The suggestions of a meeting being recorded (issue #3006): the owner's own, as his chats are.
+	"SetMeetingPrepNote":   {scope: scopeOwner},
+	"ListMeetingAnswers":   {scope: scopeOwner},
+	"AskMeeting":           {scope: scopeOwner},
+	"StreamMeetingAnswers": {scope: scopeOwner, long: true},
 	// The words to hear right (issue #747), read and changed as the settings are.
 	"FixMeetingWord":   {scope: scopeOwner},
 	"ListMeetingWords": {},

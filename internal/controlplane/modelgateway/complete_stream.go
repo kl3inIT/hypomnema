@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// finishLength is the finish_reason of an answer that reached its output limit.
+const finishLength = "length"
+
 // CompleteStream is Complete told as it is written (issue #3006): the call is served as a streamed
 // POST /v1/chat/completions (serveChat), so onText is told each piece of the answer's text, in order, and the whole
 // text is returned at the end. body is a chat completion request; stream is the gateway's to set. An answer that
@@ -60,6 +63,10 @@ func (s *Server) CompleteStream(
 
 	switch record.Outcome {
 	case OutcomeOK:
+		if client.limited {
+			return "", &CompletionError{Message: "the model's answer reached its output limit"}
+		}
+
 		return client.text.String(), nil
 	case OutcomeClientGone:
 		return "", ctx.Err()
@@ -99,6 +106,8 @@ type textClient struct {
 	status int
 	onText func(string)
 	text   strings.Builder
+	// limited: the model stopped at its output limit, so the text is not its whole answer.
+	limited bool
 	// plain is an answer that is not an event stream: a refusal, or a provider's whole JSON completion.
 	plain bytes.Buffer
 }
@@ -136,11 +145,13 @@ func (c *textClient) Write(p []byte) (int, error) {
 				Delta struct {
 					Content string `json:"content"`
 				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 		}
 
 		if json.Unmarshal(payload, &chunk) == nil && len(chunk.Choices) > 0 {
 			c.tell(chunk.Choices[0].Delta.Content)
+			c.limited = c.limited || chunk.Choices[0].FinishReason == finishLength
 		}
 	}
 
@@ -162,15 +173,19 @@ func (c *textClient) plainAnswer(record *Usage) {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 	}
 
 	switch err := json.Unmarshal(c.plain.Bytes(), &answer); {
 	case c.ctx.Err() != nil:
 		record.Outcome = OutcomeClientGone
+	case record.cut != nil:
+		record.Outcome, record.Error = OutcomeTruncated, "the provider's answer ended before its length"
 	case err != nil || len(answer.Choices) == 0:
 		record.Outcome, record.Error = OutcomeTruncated, "the provider's answer is not a whole chat completion"
 	default:
 		c.tell(answer.Choices[0].Message.Content)
+		c.limited = answer.Choices[0].FinishReason == finishLength
 	}
 }

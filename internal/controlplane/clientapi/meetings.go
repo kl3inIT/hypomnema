@@ -42,6 +42,11 @@ type Meetings interface {
 	OpenTrack(ctx context.Context, id, track string, offset time.Duration, l meetings.TrackListener,
 	) (*meetings.Track, error)
 	End(ctx context.Context, id string) (meetingstore.Meeting, error)
+	// The suggestions while one is recorded (issue #3006, meetinganswers.go).
+	SetPrepNote(ctx context.Context, id, note string) error
+	Ask(ctx context.Context, id, action string) (answer meetingstore.Answer, started bool, err error)
+	Answers(ctx context.Context, id string) ([]meetingstore.Answer, error)
+	WatchAnswers(id string) (changed <-chan struct{}, stop func())
 }
 
 // WithMeetings gives the API the meetings.
@@ -124,6 +129,7 @@ func (s *Server) meetingDetail(ctx context.Context, id string) (openapi.MeetingD
 	out := openapi.MeetingDetail{
 		Meeting: meetingOut(d.Meeting), Lines: make([]openapi.MeetingLine, 0, len(d.Lines)),
 		Items: make([]openapi.MeetingItem, 0, len(d.Items)), Suggestions: []openapi.SpeakerSuggestion{},
+		PrepNote: optional(d.Meeting.PrepNote),
 	}
 
 	for _, l := range d.Lines {

@@ -331,7 +331,8 @@ func (s *Server) serveResponses(
 				w.Header().Set("Retry-After", retry)
 			}
 
-			recordRefusal(ctx, record, copyBody(w, resp, resp.Header.Get("Content-Type"), maxErrorBytes), len(raw))
+			body, _ := copyBody(w, resp, resp.Header.Get("Content-Type"), maxErrorBytes)
+			recordRefusal(ctx, record, body, len(raw))
 			_ = resp.Body.Close()
 
 			return

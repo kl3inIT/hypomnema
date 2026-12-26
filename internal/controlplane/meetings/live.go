@@ -50,6 +50,8 @@ type LiveStart struct {
 	People   []string
 	// TranslateTo is the language each line is translated into as it is heard, when the provider can; empty for none.
 	TranslateTo string
+	// PrepNote is what the suggestions follow; empty for none.
+	PrepNote string
 }
 
 // StartLive records a meeting that starts recording now; refused while another is recording.
@@ -67,6 +69,7 @@ func (s *Service) StartLive(ctx context.Context, ls LiveStart) (meetingstore.Mee
 
 	return s.cfg.Store.CreateLive(ctx, meetingstore.NewLive{
 		Kind: ls.Kind, Title: ls.Title, Language: ls.Language, People: ls.People, TranslateTo: ls.TranslateTo,
+		PrepNote: ls.PrepNote,
 	})
 }
 
@@ -259,7 +262,13 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 			}
 		},
 		Translates: l.Translates,
-		Preview:    l.Preview,
+		Preview: func(speaker, text, translation string) {
+			s.heardUnfinished(id, track, speaker, text)
+
+			if l.Preview != nil {
+				l.Preview(speaker, text, translation)
+			}
+		},
 		Segment: func(seg speech.Segment) {
 			line, err := s.cfg.Store.AppendLine(kept, id, track, meetingstore.HeardLine{
 				Start: seg.Start, End: seg.End, Speaker: seg.Speaker, Text: seg.Text,
@@ -430,6 +439,7 @@ func (s *Service) forget(t *Track) {
 
 	if s.tracks[trackKey(t.id, t.track)] == t {
 		delete(s.tracks, trackKey(t.id, t.track))
+		delete(s.unfinished, trackKey(t.id, t.track))
 	}
 }
 
