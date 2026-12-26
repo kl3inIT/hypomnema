@@ -29,7 +29,7 @@ func WithGiven(ctx context.Context, given func()) context.Context {
 	return context.WithValue(ctx, givenKey{}, given)
 }
 
-// Given calls what WithGiven asked for.
+// Given calls what WithGiven asked for, for a stand-in of the gateway in tests.
 func Given(ctx context.Context) {
 	if given, ok := ctx.Value(givenKey{}).(func()); ok {
 		given()
@@ -41,9 +41,9 @@ func Given(ctx context.Context) {
 // It also strips the gateway-internal clientBodyHeader so an external provider
 // cannot spoof a gateway-rewritten refusal body (issue #1671).
 func doChatHTTP(client *http.Client, req *http.Request) (*http.Response, error) {
-	if _, ok := req.Context().Value(givenKey{}).(func()); ok {
+	if given, ok := req.Context().Value(givenKey{}).(func()); ok {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-			GotConn: func(httptrace.GotConnInfo) { Given(req.Context()) },
+			GotConn: func(httptrace.GotConnInfo) { given() },
 		}))
 	}
 
