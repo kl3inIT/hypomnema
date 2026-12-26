@@ -187,6 +187,7 @@ func TestEveryOutcomeKeepsOneBackup(t *testing.T) {
 
 			live := track(t, o, "mus_a.mp3", "a track")
 			oldBackups(t, o, 5, live)
+			write(t, filepath.Join(o.Home, "data", "predeploy-old-4", "hypomnema.db"), "the earlier database")
 
 			require.Error(t, selfupdate.Install(t.Context(), o, from))
 
@@ -471,8 +472,8 @@ func TestACutCopyOnRollbackLeavesNoTrack(t *testing.T) {
 }
 
 // Scenario (review of #1049): syncing the data folder fails once the backup has its name. The update stops and
-// starts the control plane again, and still keeps its own backup alone.
-func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
+// starts the control plane again. The new backup is not known to be on the disk: the earlier ones stay.
+func TestAFailedSyncAfterPublishingRemovesNothing(t *testing.T) {
 	t.Parallel()
 
 	o := installed(t)
@@ -501,7 +502,7 @@ func TestAFailedSyncAfterPublishingStillPrunes(t *testing.T) {
 	require.ErrorIs(t, selfupdate.Install(t.Context(), o, from), syscall.EIO)
 
 	names, _ := backups(t, o)
-	assert.Len(t, names, 1, "%v", names)
+	assert.Len(t, names, 6, "%v", names)
 	ownBackup(t, names)
 
 	ran := cmds.lines()

@@ -291,3 +291,105 @@ func TestARecordOfAGoneCopyRemovesNothing(t *testing.T) {
 	assert.Len(t, kept, 3, "%v", kept)
 	assert.Contains(t, out.String(), names[0]+" is gone")
 }
+
+// Scenario: an earlier update left its copy, and the next one is killed twice during the migration. The copy from
+// before the first kill is the good one; the one older than it is removed before the second migrates.
+func TestTwoKilledUpdatesLeaveTwoCopies(t *testing.T) {
+	t.Parallel()
+
+	o, from := installing(t, installed(t), "a newer database", http.StatusNoContent)
+	require.NoError(t, selfupdate.Install(t.Context(), o, from))
+
+	killedDuringMigrate(t, o)
+	assert.ElementsMatch(t, []string{goodDatabase, "a newer database"}, databases(t, o))
+
+	killedDuringMigrate(t, o)
+	assert.ElementsMatch(t, []string{"a newer database", halfDatabase}, databases(t, o))
+}
+
+// Scenario: there is a copy of an earlier update, the new release does not become ready, and the disk has no room for
+// a second database: the rollback moves this update's copy into place. The earlier copy stays, and the next update
+// that works keeps its own alone.
+func TestARollbackThatMovesItsCopyKeepsTheEarlierOne(t *testing.T) {
+	t.Parallel()
+
+	o, from := installing(t, installed(t), halfDatabase, http.StatusServiceUnavailable)
+	earlier := filepath.Join(o.Home, "data", "predeploy-old-0")
+	require.NoError(t, os.MkdirAll(earlier, 0o700))
+	write(t, filepath.Join(earlier, "hypomnema.db"), "the earlier database")
+
+	var copied atomic.Int64
+
+	full := selfupdate.WithCopyData(o, func(dst io.Writer, src io.Reader) (int64, error) {
+		if copied.Add(1) == 1 {
+			return io.Copy(dst, src)
+		}
+
+		return 0, syscall.ENOSPC
+	})
+
+	require.ErrorContains(t, selfupdate.Install(t.Context(), full, from), "did not become ready")
+	require.Equal(t, goodDatabase, read(t, filepath.Join(o.Home, "data", "hypomnema.db")))
+
+	kept, err := filepath.Glob(filepath.Join(o.Home, "data", "predeploy-*", "hypomnema.db"))
+	require.NoError(t, err)
+	require.Len(t, kept, 1)
+	assert.Equal(t, "the earlier database", read(t, kept[0]))
+
+	next, from := installing(t, o, "the new database", http.StatusNoContent)
+	require.NoError(t, selfupdate.Install(t.Context(), next, from))
+	assert.Equal(t, []string{goodDatabase}, databases(t, o))
+}
+
+// Scenario: the rollback puts the database back but cannot link a deleted track into the music folder again. The
+// copy that holds its only file is not removed, however many updates follow, and the first that can link it does.
+func TestMusicARollbackCouldNotPutBackIsNotLost(t *testing.T) {
+	t.Parallel()
+
+	o, from := installing(t, installed(t), halfDatabase, http.StatusServiceUnavailable)
+	live := track(t, o, "mus_a.mp3", "a track")
+
+	var broken atomic.Bool
+
+	o = selfupdate.WithLink(o, func(root *os.Root, oldname, newname string) error {
+		if broken.Load() {
+			return syscall.EIO
+		}
+
+		return root.Link(oldname, newname)
+	})
+	run := o.Run
+	o.Run = func(ctx context.Context, name string, args ...string) error {
+		if name == "runuser" {
+			require.NoError(t, os.Remove(live))
+			broken.Store(true)
+		}
+
+		return run(ctx, name, args...)
+	}
+
+	require.ErrorContains(t, selfupdate.Install(t.Context(), o, from), "putting the videos' music back")
+
+	held := func() int {
+		found, err := filepath.Glob(filepath.Join(o.Home, "data", "predeploy-*", "videos-music", "mus_a.mp3"))
+		require.NoError(t, err)
+
+		return len(found)
+	}
+
+	// The music folder is empty, so these copies' own backup needs no link.
+	for range 2 {
+		next, from := installing(t, o, "the new database", http.StatusNoContent)
+		require.NoError(t, selfupdate.Install(t.Context(), next, from))
+		require.Positive(t, held(), "the only file of the track is kept")
+	}
+
+	broken.Store(false)
+
+	next, from := installing(t, o, "the new database", http.StatusNoContent)
+	require.NoError(t, selfupdate.Install(t.Context(), next, from))
+
+	assert.Equal(t, "a track", read(t, live))
+	names, _ := backups(t, o)
+	assert.Len(t, names, 1, "%v", names)
+}
