@@ -192,7 +192,7 @@ func TestTheReminderMustBeInTheSubmittedSpec(t *testing.T) {
 	read := bash("hypomnema tasks show tsk_a9 --json")
 
 	const (
-		with    = `{"tasks":[{"profile":"implementer","kind":"narrow","spec":"Turn on auto-merge. Screenshots are missing."}]}`
+		with    = `{"tasks":[{"profile":"implementer","kind":"narrow","spec":"Turn on auto-merge. No screenshots."}]}`
 		without = `{"tasks":[{"profile":"implementer","kind":"narrow","spec":"Turn on auto-merge."}]}`
 		create  = "hypomnema tasks create run_r9 --file tasks.json --key k --json"
 	)

@@ -186,7 +186,9 @@ func reminderNote(verdict, reminder string) string {
 // reviewReminder is the reminder of the review Task's result that gave a verdict at the time at: a follow-up on the
 // Task may have ended with another result since. "" when that result is not kept.
 func reviewReminder(ctx context.Context, q *store.Queries, task string, at int64) (string, error) {
-	encoded, err := q.ReviewResultAt(ctx, store.ReviewResultAtParams{TaskID: task, At: sql.NullInt64{Int64: at, Valid: true}})
+	encoded, err := q.ReviewResultAt(ctx, store.ReviewResultAtParams{
+		TaskID: task, At: sql.NullInt64{Int64: at, Valid: true},
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
