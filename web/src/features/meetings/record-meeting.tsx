@@ -41,16 +41,17 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { TextField } from "@/components/text-field"
 import { everyCall } from "@/lib/query-keys"
 
 import { captureSupport, openMeetingSources, sourceError } from "./meeting-capture"
 import { startRecording } from "./meeting-session"
-import { languages, listOf } from "./meetings-state"
+import { languages, listOf, translationLanguage } from "./meetings-state"
 
 // RecordMeeting is the "Record" button beside "Upload recording" and its dialog (issue #820), after MemoryOS's
 // new-meeting-dialog.tsx: how the meeting is held, online (the microphone and a shared tab) or in person (the
-// microphone only), its language, and behind "More details" the title and the people, as the upload asks them.
+// microphone only), its language, whether each line is translated (issue #3006), and behind "More details" the title and the people, as the upload asks them.
 // Starting asks for the tab first, while the click still counts as the person's (Nojoin's order), then the
 // microphone, then the meeting is made and its page opens with the recording bar. A tab's sound can only be shared
 // from Chromium on a desktop, so elsewhere the dialog offers In person only and says why.
@@ -58,6 +59,7 @@ import { languages, listOf } from "./meetings-state"
 const schema = z.object({
   kind: z.enum(["online", "in_person"]),
   language: z.string(),
+  translate: z.boolean(),
   title: z.string().max(200, "At most 200 characters."),
   people: z.string(),
 })
@@ -94,6 +96,7 @@ function Body({ onDone }: { onDone: () => void }) {
     defaultValues: {
       kind: (sharesTabs ? "online" : "in_person") as "online" | "in_person",
       language: "auto",
+      translate: false,
       title: "",
       people: "",
     },
@@ -124,6 +127,7 @@ function Body({ onDone }: { onDone: () => void }) {
             body: {
               kind: value.kind,
               ...(value.language !== "auto" ? { language: value.language } : {}),
+              ...(value.translate ? { translate_to: translationLanguage } : {}),
               ...(value.title.trim() ? { title: value.title.trim() } : {}),
               ...(people.length ? { people } : {}),
             },
@@ -219,6 +223,25 @@ function Body({ onDone }: { onDone: () => void }) {
                     </SelectContent>
                   </Select>
                   <FieldDescription>Saying it hears the words better.</FieldDescription>
+                </Field>
+              )}
+            </form.Field>
+            <form.Field name="translate">
+              {(field) => (
+                <Field orientation="horizontal">
+                  <Switch
+                    id="record-translate"
+                    checked={field.state.value}
+                    onCheckedChange={(next) => field.handleChange(next)}
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor="record-translate">
+                      Translate to {languages.find((l) => l.code === translationLanguage)?.name}
+                    </FieldLabel>
+                    <FieldDescription>
+                      Under each line, as it is spoken. Soniox translates; ElevenLabs does not.
+                    </FieldDescription>
+                  </FieldContent>
                 </Field>
               )}
             </form.Field>

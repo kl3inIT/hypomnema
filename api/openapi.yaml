@@ -6563,8 +6563,10 @@ paths:
         A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket
         `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the
         meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary
-        frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`,
-        `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio,
+        frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text,
+        translation}` (the translation only when there is one),
+        `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the
+        track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio,
         invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
       requestBody:
         required: true
@@ -16611,6 +16613,12 @@ components:
           description: Who is in the meeting; they help name the speakers.
           maxItems: 30
           items: { type: string, maxLength: 100 }
+        translate_to:
+          type: string
+          description: >-
+            An ISO 639-1 code each line is translated into as it is heard, when the provider that hears it can;
+            absent, no translation.
+          pattern: "^[a-z]{2}$"
     MeetingTrackRequest:
       type: object
       required: [track]
@@ -16687,6 +16695,7 @@ components:
         state: { $ref: "#/components/schemas/MeetingState" }
         source: { $ref: "#/components/schemas/MeetingSource" }
         kind: { $ref: "#/components/schemas/MeetingKind" }
+        translate_to: { type: string, description: The language a live meeting's lines are translated into. }
         failure: { type: string, description: Why hearing it failed, and where to fix it. }
         provider: { type: string, description: The speech-to-text provider that heard it. }
         model: { type: string }
@@ -16713,6 +16722,7 @@ components:
         speaker: { type: string, description: The label of the voice it is shown as, on the line's track. }
         heard: { type: string, description: The label the provider heard it as. }
         text: { type: string }
+        translation: { type: string, description: The text translated as it was heard, only to be shown. }
     MeetingItemKind:
       type: string
       enum: [decision, action]

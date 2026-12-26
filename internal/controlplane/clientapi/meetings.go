@@ -505,6 +505,7 @@ func meetingOut(m meetingstore.Meeting) openapi.Meeting {
 			Model: optional(m.Notes.Model), Summary: m.Notes.Summary, Sections: sections, WrittenAt: m.Notes.WrittenAt,
 		},
 		Speakers: speakers, Actions: m.Actions, OpenActions: m.OpenActions,
+		TranslateTo: optional(m.TranslateTo),
 	}
 }
 
@@ -536,6 +537,7 @@ func lineOut(l meetingstore.Line) openapi.MeetingLine {
 	return openapi.MeetingLine{
 		N: l.N, Track: openapi.MeetingTrack(l.Track), StartMs: l.Start.Milliseconds(), EndMs: l.End.Milliseconds(),
 		Speaker: l.Speaker, Heard: l.Heard, Text: l.Text,
+		Translation: optional(l.Translation),
 	}
 }
 

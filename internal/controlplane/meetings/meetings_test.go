@@ -164,6 +164,9 @@ const notes = `{
 }`
 
 type world struct {
+	// exec runs a statement on the world's database, and count reads a number from it.
+	exec   func(t *testing.T, query string)
+	count  func(t *testing.T, query string) int
 	orch   *orchestration.Service
 	svc    *meetings.Service
 	store  *meetingstore.Store
@@ -192,6 +195,20 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		orch: orch, store: orch.Meetings(), dir: filepath.Join(t.TempDir(), "meetings"), soniox: &fakeSoniox{},
 		model: &fakeModel{answer: notes}, usage: &fakeUsage{},
+	}
+	w.exec = func(t *testing.T, query string) {
+		t.Helper()
+
+		_, err := db.ExecContext(t.Context(), query)
+		require.NoError(t, err)
+	}
+	w.count = func(t *testing.T, query string) int {
+		t.Helper()
+
+		var n int
+		require.NoError(t, db.QueryRowContext(t.Context(), query).Scan(&n))
+
+		return n
 	}
 	srv := w.soniox.serve(t)
 	w.speech = speech.New(speech.Config{

@@ -1084,25 +1084,26 @@ type McpEventSubscription struct {
 }
 
 type Meeting struct {
-	ID         string
-	Title      string
-	Titled     int64
-	Language   string
-	People     string
-	Terms      string
-	FileName   string
-	MediaType  string
-	Size       int64
-	DurationMs int64
-	State      string
-	Failure    string
-	Attempts   int64
-	Provider   string
-	Model      string
-	CreatedAt  int64
-	UpdatedAt  int64
-	Source     string
-	Kind       string
+	ID          string
+	Title       string
+	Titled      int64
+	Language    string
+	People      string
+	Terms       string
+	FileName    string
+	MediaType   string
+	Size        int64
+	DurationMs  int64
+	State       string
+	Failure     string
+	Attempts    int64
+	Provider    string
+	Model       string
+	CreatedAt   int64
+	UpdatedAt   int64
+	Source      string
+	Kind        string
+	TranslateTo string
 }
 
 type MeetingItem struct {
@@ -1122,14 +1123,15 @@ type MeetingItem struct {
 }
 
 type MeetingLine struct {
-	MeetingID string
-	N         int64
-	Track     string
-	StartMs   int64
-	EndMs     int64
-	Speaker   string
-	Heard     string
-	Text      string
+	MeetingID   string
+	N           int64
+	Track       string
+	StartMs     int64
+	EndMs       int64
+	Speaker     string
+	Heard       string
+	Text        string
+	Translation string
 }
 
 type MeetingNote struct {

@@ -31,7 +31,7 @@ func liveMeetings(t *testing.T, w *world) {
 
 	answered := map[int]bool{}
 	fake := &speechtest.Realtime{
-		Answer: func(stream int, _ map[string]any, received int) ([]string, bool) {
+		Answer: func(stream int, start map[string]any, received int) ([]string, bool) {
 			mu.Lock()
 			defer mu.Unlock()
 
@@ -41,8 +41,18 @@ func liveMeetings(t *testing.T, w *world) {
 
 			answered[stream] = true
 
-			return []string{speechtest.Tokens(true, true,
-				speechtest.Token{Text: "Shall we start?", Start: 100, End: 400, Speaker: "1"})}, false
+			messages := []string{speechtest.Tokens(true, true,
+				speechtest.Token{Text: "Shall we start?", Start: 100, End: 400, Speaker: "1", Status: "original"})}
+			if start["translation"] != nil {
+				// The translation comes once its line was closed, then the next words with the beginning of theirs.
+				messages = append(messages,
+					speechtest.Tokens(true, false, speechtest.Token{Text: "Bắt đầu nhé?", Speaker: "1", Status: "translation"}),
+					speechtest.Tokens(false, false,
+						speechtest.Token{Text: "Yes", Start: 500, End: 700, Speaker: "1", Status: "original"},
+						speechtest.Token{Text: "Vâng", Speaker: "1", Status: "translation"}))
+			}
+
+			return messages, false
 		},
 	}
 	voice := speech.New(speech.Config{
@@ -215,4 +225,73 @@ func TestTheOwnerRecordsAMeetingLiveOverTheAPI(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusConflict, late.StatusCode(), "an ended meeting records no more")
+}
+
+// Scenario: the owner starts a meeting to be translated into Vietnamese (issue #3006): the meeting says so, the
+// socket tells who hears the track and that they translate, the line as it is kept, its translation when it comes and
+// the preview's; the meeting read again has the line with both. A language that is no code is refused.
+func TestTheOwnerRecordsAMeetingWithItsTranslation(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	liveMeetings(t, w)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	bad, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{
+		Kind: openapi.InPerson, TranslateTo: ptr("Vietnamese"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, bad.StatusCode())
+
+	started, err := owner.StartLiveMeetingWithResponse(ctx, openapi.NewLiveMeeting{
+		Kind: openapi.InPerson, TranslateTo: ptr("vi"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, started.StatusCode(), string(started.Body))
+
+	m := started.JSON201
+	assert.Equal(t, "vi", *m.TranslateTo)
+
+	ticket, err := owner.OpenMeetingTrackWithResponse(ctx, m.Id, openapi.MeetingTrackRequest{
+		Track: openapi.MeetingLiveTrackMic,
+	})
+	require.NoError(t, err)
+
+	conn, resp, err := websocket.Dial(ctx, w.trackURL(m.Id, ticket.JSON201.Ticket, "mic", 0), nil)
+	require.NoError(t, err)
+
+	defer func() {
+		_ = conn.CloseNow()
+		_ = resp.Body
+	}()
+
+	assert.Equal(t, map[string]any{"type": "heard", "track": "mic", "provider": "soniox", "translates": true},
+		until(t, conn, "heard"))
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, make([]byte, speech.LiveBytesPerSecond/2)))
+
+	line := until(t, conn, "line")["line"].(map[string]any) //nolint:forcetypeassert // the test fails on a panic
+	assert.Equal(t, "Shall we start?", line["text"])
+	assert.NotContains(t, line, "translation", "none has come yet")
+	assert.Equal(t, map[string]any{"type": "translation", "track": "mic", "n": 1.0, "text": "Bắt đầu nhé?"},
+		until(t, conn, "translation"))
+
+	for {
+		p := until(t, conn, "preview")
+		if p["text"] == "Yes" {
+			assert.Equal(t, "Vâng", p["translation"])
+
+			break
+		}
+
+		assert.NotContains(t, p, "translation")
+	}
+
+	got, err := owner.GetMeetingWithResponse(ctx, m.Id)
+	require.NoError(t, err)
+	require.Len(t, got.JSON200.Lines, 1)
+	assert.Equal(t, "Shall we start?", got.JSON200.Lines[0].Text)
+	assert.Equal(t, "Bắt đầu nhé?", *got.JSON200.Lines[0].Translation)
 }

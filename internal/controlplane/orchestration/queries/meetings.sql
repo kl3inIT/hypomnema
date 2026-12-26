@@ -6,9 +6,9 @@ VALUES (@id, @title, @titled, @language, @people, @file_name, @media_type, @size
 -- name: InsertLiveMeeting :execrows
 -- A meeting recorded live (issue #820), only while no other is recording: one at a time, so at most two streams.
 INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, state, source, kind,
-                      created_at, updated_at)
-SELECT @id, @title, @titled, @language, @people, 'recording.wav', 'audio/wav', 0, 'recording', 'live', @kind, @now,
-       @now
+                      translate_to, created_at, updated_at)
+SELECT @id, @title, @titled, @language, @people, 'recording.wav', 'audio/wav', 0, 'recording', 'live', @kind,
+       @translate_to, @now, @now
 WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE state = 'recording');
 
 -- name: MeetingRecording :many
@@ -125,6 +125,10 @@ VALUES (@meeting_id, @track, @label, @position, @name);
 -- name: InsertMeetingLine :exec
 INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text)
 VALUES (@meeting_id, @n, @track, @start_ms, @end_ms, @speaker, @heard, @text);
+
+-- name: TranslateMeetingLine :exec
+-- Apart from the line's insert, so that a translation refused never costs the line (issue #3006).
+UPDATE meeting_lines SET translation = @translation WHERE meeting_id = @meeting_id AND n = @n;
 
 -- name: DeleteMeetingTranscript :exec
 DELETE FROM meeting_lines WHERE meeting_id = @meeting_id;

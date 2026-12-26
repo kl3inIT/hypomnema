@@ -24,7 +24,7 @@ type heard struct {
 
 func (h *heard) listener() speech.LiveListener {
 	return speech.LiveListener{
-		Preview: func(_, text string) {
+		Preview: func(_, text, _ string) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 

@@ -88,3 +88,51 @@ func TestTheLiveMeetingsMigrationKeepsUploadedMeetings(t *testing.T) {
 		assert.Zero(t, n, table)
 	}
 }
+
+// Scenario: the translations' migration on a database with a meeting recorded before it (issue #3006): the meeting and
+// its line are read as before, without a translation; going back drops only what it added.
+func TestTheTranslationsMigrationOnlyAdds(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_meeting_translations.sql")
+	db, p := databaseAt(t, version-1)
+
+	for _, stmt := range []string{
+		`INSERT INTO meetings (id, title, titled, language, people, file_name, media_type, size, duration_ms, state,
+			source, kind, provider, model, created_at, updated_at)
+		 VALUES ('mtg_old', 'Weekly', 1, 'en', '[]', 'recording.wav', 'audio/wav', 1234, 7000, 'transcribed',
+			'live', 'online', 'soniox', 'stt-rt-v6', 100, 200)`,
+		`INSERT INTO meeting_speakers (meeting_id, track, label, position) VALUES ('mtg_old', 'mic', '1', 1)`,
+		`INSERT INTO meeting_lines (meeting_id, n, track, start_ms, end_ms, speaker, heard, text) VALUES
+			('mtg_old', 1, 'mic', 0, 2000, '1', '1', 'We ship on Friday.')`,
+		`INSERT INTO meeting_notes (meeting_id, format, state, summary, sections, written_at, updated_at)
+		 VALUES ('mtg_old', 'auto', 'ready', 'Launch on Friday.', '[]', 300, 300)`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	_, err := p.UpTo(ctx, version)
+	require.NoError(t, err)
+
+	m := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" }).Meetings()
+
+	got, err := m.Get(ctx, "mtg_old")
+	require.NoError(t, err)
+	assert.Equal(t, "Weekly", got.Title)
+	assert.Empty(t, got.TranslateTo)
+
+	lines, err := m.Lines(ctx, "mtg_old")
+	require.NoError(t, err)
+	require.Len(t, lines, 1)
+	assert.Equal(t, "We ship on Friday.", lines[0].Text)
+	assert.Empty(t, lines[0].Translation)
+
+	_, err = p.DownTo(ctx, version-1)
+	require.NoError(t, err)
+
+	var text string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT text FROM meeting_lines WHERE n = 1").Scan(&text))
+	assert.Equal(t, "We ship on Friday.", text)
+}

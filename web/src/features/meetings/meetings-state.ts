@@ -1,4 +1,9 @@
-import type { Meeting, MeetingSpeaker, MeetingWord } from "@/api/generated/types.gen"
+import type {
+  Meeting,
+  MeetingLiveTrack,
+  MeetingSpeaker,
+  MeetingWord,
+} from "@/api/generated/types.gen"
 
 // What the Meetings pages compute from a meeting (issue #721), kept apart from the screens so that it is tested
 // without them.
@@ -228,6 +233,21 @@ export function providerName(p: string) {
   return p
 }
 
+// untranslatedText says who hears a meeting to be translated without translating it, and which track when the other one
+// is translated; "" when every track is (issue #3006).
+export function untranslatedText(tracks: { track: MeetingLiveTrack; untranslatedBy?: string }[]) {
+  const without = tracks.filter((t) => t.untranslatedBy)
+  if (without.length === 0) return ""
+
+  const by = [...new Set(without.map((t) => providerName(t.untranslatedBy!)))].join(" and ")
+  if (without.length === tracks.length)
+    return `${by} hears this meeting without translating it. New lines have no translation.`
+
+  const what = without[0]!.track === "tab" ? "the meeting tab" : "your microphone"
+
+  return `${by} hears ${what} without translating it. Its new lines have no translation.`
+}
+
 // whenText is when a meeting was uploaded and how long it is: "Today, 09:30 · 42 min".
 export function whenText(m: Meeting, now = Date.now()) {
   const at = new Date(m.created_at)
@@ -254,6 +274,10 @@ export const languages = [
   { code: "de", name: "German" },
   { code: "es", name: "Spanish" },
 ]
+
+// translationLanguage is what a meeting recorded live is translated into: the owner reads Vietnamese, as the Thư ký
+// writes to them (internal/controlplane/secretary/prompts/triage.md; issue #3006). The server takes any language.
+export const translationLanguage = "vi"
 
 // listOf reads a list the owner typed, separated by commas or new lines.
 export function listOf(text: string) {

@@ -8435,6 +8435,9 @@ type Meeting struct {
 
 	// Titled The owner gave the title; otherwise the notes wrote it.
 	Titled bool `json:"titled"`
+
+	// TranslateTo The language a live meeting's lines are translated into.
+	TranslateTo *string `json:"translate_to,omitempty"`
 }
 
 // MeetingAction defines model for MeetingAction.
@@ -8529,6 +8532,9 @@ type MeetingLine struct {
 
 	// Track What a voice was heard on, an upload's file or a live meeting's microphone or shared tab.
 	Track MeetingTrack `json:"track"`
+
+	// Translation The text translated as it was heard
+	Translation *string `json:"translation,omitempty"`
 }
 
 // MeetingList defines model for MeetingList.
@@ -9078,6 +9084,9 @@ type NewLiveMeeting struct {
 
 	// Title Absent
 	Title *string `json:"title,omitempty"`
+
+	// TranslateTo An ISO 639-1 code each line is translated into as it is heard, when the provider that hears it can; absent, no translation.
+	TranslateTo *string `json:"translate_to,omitempty"`
 }
 
 // NewNode defines model for NewNode.
@@ -17669,14 +17678,14 @@ type ClientInterface interface {
 	// Corresponds with PUT /meetings/{meeting_id}/speakers/{label} (the `NameMeetingSpeaker` operationId).
 	NameMeetingSpeaker(ctx context.Context, meetingId MeetingID, label string, params *NameMeetingSpeakerParams, body NameMeetingSpeakerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// OpenMeetingTrackWithBody A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrackWithBody A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /meetings/{meeting_id}/tickets (the `OpenMeetingTrack` operationId).
 	OpenMeetingTrackWithBody(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25843,7 +25852,7 @@ func (c *Client) NameMeetingSpeaker(ctx context.Context, meetingId MeetingID, la
 	return c.Client.Do(req)
 }
 
-// OpenMeetingTrackWithBody A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+// OpenMeetingTrackWithBody A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 //
 // Takes any type of body and a specified content type.
 //
@@ -25860,7 +25869,7 @@ func (c *Client) OpenMeetingTrackWithBody(ctx context.Context, meetingId Meeting
 	return c.Client.Do(req)
 }
 
-// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 //
 // Takes a body of the `application/json` content type.
 //
@@ -50913,14 +50922,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /meetings/{meeting_id}/speakers/{label} (the `NameMeetingSpeaker` operationId).
 	NameMeetingSpeakerWithResponse(ctx context.Context, meetingId MeetingID, label string, params *NameMeetingSpeakerParams, body NameMeetingSpeakerJSONRequestBody, reqEditors ...RequestEditorFn) (*NameMeetingSpeakerResponse, error)
 
-	// OpenMeetingTrackWithBodyWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrackWithBodyWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /meetings/{meeting_id}/tickets (the `OpenMeetingTrack` operationId).
 	OpenMeetingTrackWithBodyWithResponse(ctx context.Context, meetingId MeetingID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenMeetingTrackResponse, error)
 
-	// OpenMeetingTrackWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrackWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77247,7 +77256,7 @@ func (c *ClientWithResponses) NameMeetingSpeakerWithResponse(ctx context.Context
 	return ParseNameMeetingSpeakerResponse(rsp)
 }
 
-// OpenMeetingTrackWithBodyWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+// OpenMeetingTrackWithBodyWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77260,7 +77269,7 @@ func (c *ClientWithResponses) OpenMeetingTrackWithBodyWithResponse(ctx context.C
 	return ParseOpenMeetingTrackResponse(rsp)
 }
 
-// OpenMeetingTrackWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+// OpenMeetingTrackWithResponse A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -93887,7 +93896,7 @@ type ServerInterface interface {
 	// NameMeetingSpeaker Name a voice for the whole meeting; only the owner
 	// (PUT /meetings/{meeting_id}/speakers/{label})
 	NameMeetingSpeaker(w http.ResponseWriter, r *http.Request, meetingId MeetingID, label string, params NameMeetingSpeakerParams)
-	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	// (POST /meetings/{meeting_id}/tickets)
 	OpenMeetingTrack(w http.ResponseWriter, r *http.Request, meetingId MeetingID)
 	// ListMemoryNotes The notes of a Bot's or an agent's memory, by path
@@ -124401,7 +124410,7 @@ type StrictServerInterface interface {
 	// NameMeetingSpeaker Name a voice for the whole meeting; only the owner
 	// (PUT /meetings/{meeting_id}/speakers/{label})
 	NameMeetingSpeaker(ctx context.Context, request NameMeetingSpeakerRequestObject) (NameMeetingSpeakerResponseObject, error)
-	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text}`, `line {line}` (kept), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
+	// OpenMeetingTrack A ticket to record one track of a meeting being recorded (owner only). The ticket opens the WebSocket `/api/v1/meetings/{meeting_id}/stream/{ticket}?track=&offset=` once, within 60 seconds; offset is the meeting's time in milliseconds of the first sample. There the client sends PCM16 24 kHz mono in binary frames of at most 64 KiB and one `{"type":"end"}`, and receives `ready`, `preview {track, speaker, text, translation}` (the translation only when there is one), `line {line}` (kept), for a meeting that is translated `heard {track, provider, translates}` (who hears the track, and whether they translate it) and `translation {track, n, text}` (of a line kept before), `finished` after the end and `error {code}`: busy, ended, invalid, invalid_audio, invalid_message, too_long (five hours a track), idle (no audio for 60 seconds), provider_failed, unavailable
 	// (POST /meetings/{meeting_id}/tickets)
 	OpenMeetingTrack(ctx context.Context, request OpenMeetingTrackRequestObject) (OpenMeetingTrackResponseObject, error)
 	// ListMemoryNotes The notes of a Bot's or an agent's memory, by path

@@ -708,7 +708,8 @@ function NotRecordingHere({ meeting }: { meeting: Meeting }) {
 }
 
 // LiveTranscript is the lines kept so far in the turn layout of the transcript (issue #799) with the voices' badges
-// (issue #807), and under them what is being said, not yet final, on each track (MemoryOS's preview line). The page
+// (issue #807), and under them what is being said, not yet final, on each track (MemoryOS's preview line), each with
+// its translation when the meeting is translated. The page
 // follows the end while the reader is there.
 function LiveTranscript({
   detail,
@@ -725,10 +726,11 @@ function LiveTranscript({
   })
   const end = useRef<HTMLDivElement>(null)
   const count = detail.lines.length
+  const translated = detail.lines.filter((l) => l.translation).length
 
   useEffect(() => {
     if (count > 0) end.current?.scrollIntoView({ block: "nearest" })
-  }, [count])
+  }, [count, translated])
 
   return (
     <ol aria-label="Live transcript" className="flex flex-col gap-3 rounded-xl border bg-card p-2">
@@ -761,6 +763,7 @@ function LiveTranscript({
                 {turn.map((l) => (
                   <li key={l.n} data-testid="transcript-line" className="px-2 py-0.5">
                     <p className="text-sm leading-relaxed">{l.text}</p>
+                    <Translation meeting={detail.meeting} text={l.translation} />
                   </li>
                 ))}
               </ol>
@@ -777,11 +780,29 @@ function LiveTranscript({
           <span className="flex shrink-0 pt-1.5">
             <SpeakerBadge speakers={speakers} voice={{ track: p.track, label: p.speaker || "1" }} />
           </span>
-          <p className="min-w-0 flex-1 px-2 pt-1 text-sm leading-relaxed italic">{p.text}…</p>
+          <div className="min-w-0 flex-1 px-2 pt-1">
+            <p className="text-sm leading-relaxed italic">{p.text}…</p>
+            <Translation meeting={detail.meeting} text={p.translation} />
+          </div>
         </li>
       ))}
       <div ref={end} aria-hidden />
     </ol>
+  )
+}
+
+// Translation is a line's words in the language the meeting is translated into, under them (issue #3006).
+function Translation({ meeting, text }: { meeting: Meeting; text?: string }) {
+  if (!text) return null
+
+  return (
+    <p
+      data-testid="transcript-translation"
+      lang={meeting.translate_to}
+      className="text-sm leading-relaxed text-muted-foreground"
+    >
+      {text}
+    </p>
   )
 }
 

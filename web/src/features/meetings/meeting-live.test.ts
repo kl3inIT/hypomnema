@@ -4,8 +4,9 @@ import type { MeetingDetail, MeetingLine } from "@/api/generated/types.gen"
 
 import { captureSupport } from "./meeting-capture"
 import { MeetingRecorder } from "./meeting-recorder"
-import { withLine } from "./meeting-session"
-import { MeetingStreamError, type MeetingSocketOptions } from "./meeting-socket"
+import { withLine, withTranslation } from "./meeting-session"
+import { MeetingStreamError, openMeetingSocket, type MeetingSocketOptions } from "./meeting-socket"
+import { untranslatedText } from "./meetings-state"
 
 function detail(): MeetingDetail {
   return {
@@ -59,6 +60,103 @@ describe("a meeting recorded live", () => {
       ["mic", "1", "You", true],
       ["tab", "1", "Speaker 1", false],
     ])
+  })
+
+  // A translation comes after its line was kept (issue #3006): it goes under that line, whose words stay, and one of a
+  // line the page does not have changes nothing.
+  it("puts a translation under the line it is of", () => {
+    let d = withLine(withLine(detail(), line(1, "mic", 0)), line(2, "tab", 1_000))
+    d = withTranslation(d, 1, "dòng 1")
+    d = withTranslation(d, 9, "dòng 9")
+
+    expect(d.lines.map((l) => [l.text, l.translation])).toEqual([
+      ["line 1", "dòng 1"],
+      ["line 2", undefined],
+    ])
+  })
+
+  // Two tracks may be heard by different providers: the notice names the one that is not translated.
+  it("says which track is not translated", () => {
+    const mic = { track: "mic" as const }
+    const tab = { track: "tab" as const }
+    const untranslatedBy = "elevenlabs"
+
+    expect(untranslatedText([mic, tab])).toBe("")
+    expect(untranslatedText([mic, { ...tab, untranslatedBy }])).toBe(
+      "ElevenLabs hears the meeting tab without translating it. Its new lines have no translation.",
+    )
+    expect(untranslatedText([{ ...mic, untranslatedBy }, tab])).toBe(
+      "ElevenLabs hears your microphone without translating it. Its new lines have no translation.",
+    )
+    expect(
+      untranslatedText([
+        { ...mic, untranslatedBy },
+        { ...tab, untranslatedBy },
+      ]),
+    ).toBe("ElevenLabs hears this meeting without translating it. New lines have no translation.")
+  })
+
+  // The socket's messages of a translated meeting reach the page: the preview's translation, a kept line's, and who
+  // hears the track without translating it, which goes once one that translates hears it.
+  it("shows what is translated and who does not translate", async () => {
+    class FakeSocket {
+      static readonly CONNECTING = 0
+      static readonly OPEN = 1
+      static last: FakeSocket
+      readyState = 1
+      binaryType = ""
+      onmessage?: (event: { data: string }) => void
+      onclose?: () => void
+      constructor() {
+        FakeSocket.last = this
+      }
+      send() {}
+      close() {}
+      say(message: object) {
+        this.onmessage?.({ data: JSON.stringify(message) })
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeSocket)
+
+    const translations: [number, string][] = []
+    const recorder = new MeetingRecorder({
+      meetingId: "mtg_1",
+      issueTicket: () => Promise.resolve("ticket"),
+      onLine: () => undefined,
+      onTranslation: (n, text) => translations.push([n, text]),
+      openSocket: (options) => {
+        const opened = openMeetingSocket(options)
+        FakeSocket.last.say({
+          type: "heard",
+          track: "mic",
+          provider: "elevenlabs",
+          translates: false,
+        })
+        FakeSocket.last.say({ type: "ready" })
+
+        return opened
+      },
+      capture: () => Promise.resolve({ stop: () => undefined }),
+    })
+    await recorder.start([{ track: "mic", stream: {} as MediaStream, offsetMs: 0 }])
+    const shown = () => recorder.getSnapshot()
+    expect(shown().tracks[0]?.untranslatedBy).toBe("elevenlabs")
+
+    FakeSocket.last.say({ type: "heard", track: "mic", provider: "soniox", translates: true })
+    expect(shown().tracks[0]?.untranslatedBy).toBeUndefined()
+
+    FakeSocket.last.say({
+      type: "preview",
+      track: "mic",
+      speaker: "1",
+      text: "Yes",
+      translation: "Vâng",
+    })
+    expect(shown().previews.mic).toEqual({ speaker: "1", text: "Yes", translation: "Vâng" })
+    FakeSocket.last.say({ type: "translation", track: "mic", n: 1, text: "Bắt đầu nhé?" })
+    expect(translations).toEqual([[1, "Bắt đầu nhé?"]])
+    recorder.dispose()
+    vi.unstubAllGlobals()
   })
 
   // Chromium on a computer shares a tab's sound; a phone, or another browser, records the microphone only (Nojoin's
@@ -124,6 +222,7 @@ describe("a meeting recorded live", () => {
       meetingId: "mtg_1",
       issueTicket: () => Promise.resolve("ticket"),
       onLine: () => undefined,
+      onTranslation: () => undefined,
       openSocket,
       capture: (_stream, handlers) => {
         onChunk = handlers.onChunk
@@ -177,6 +276,7 @@ describe("a meeting recorded live", () => {
       meetingId: "mtg_1",
       issueTicket: () => Promise.resolve("ticket"),
       onLine: () => undefined,
+      onTranslation: () => undefined,
       openSocket: (options) => {
         const socket = { offsetMs: options.offsetMs, sent: 0, finished: false }
         opened.push(socket)
@@ -253,6 +353,7 @@ describe("muting the microphone while a meeting records", () => {
       meetingId: "mtg_1",
       issueTicket: () => Promise.resolve("ticket"),
       onLine: () => undefined,
+      onTranslation: () => undefined,
       openSocket: (options) =>
         new Promise((resolve) => {
           const socket: FakeSocket = {

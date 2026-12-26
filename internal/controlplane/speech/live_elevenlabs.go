@@ -211,7 +211,7 @@ func (e *elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data
 	switch m.MessageType {
 	case "partial_transcript":
 		// A partial does not hold the stop: only a commit restarts the wait (the review of #1733, round 2).
-		l.preview("", m.Text)
+		l.preview("", m.Text, "")
 
 		return true
 	}
@@ -235,7 +235,7 @@ func (e *elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data
 	}
 
 	l.commit(m.Text, m.Words)
-	l.preview("", "")
+	l.preview("", "", "")
 
 	if l.ended && e.afterEnd > 0 && e.pending == 0 {
 		// The end is answered: the stream is done unless another commit comes meanwhile.

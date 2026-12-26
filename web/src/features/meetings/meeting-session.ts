@@ -78,7 +78,8 @@ export async function startRecording(
     meetingId,
     issueTicket: async (track) =>
       (await openMeetingTrack({ path: { meeting_id: meetingId }, body: { track } })).data.ticket,
-    onLine: (line) => appendLine(cache, meetingId, line),
+    onLine: (line) => updateDetail(cache, meetingId, (d) => withLine(d, line)),
+    onTranslation: (n, text) => updateDetail(cache, meetingId, (d) => withTranslation(d, n, text)),
   })
   active = { meetingId, recorder }
   const unsubscribe = recorder.subscribe(() => {
@@ -139,13 +140,22 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
   event.preventDefault()
 }
 
-// appendLine adds a line kept to the meeting's page, by when it was said, with its voice the first time it speaks.
-function appendLine(cache: QueryClient, meetingId: string, line: MeetingLine) {
+function updateDetail(
+  cache: QueryClient,
+  meetingId: string,
+  change: (d: MeetingDetail) => MeetingDetail,
+) {
   cache.setQueryData<MeetingDetail>(getMeetingQueryKey({ path: { meeting_id: meetingId } }), (d) =>
-    d ? withLine(d, line) : d,
+    d ? change(d) : d,
   )
 }
 
+// withTranslation puts a translation under the line it is of, which was kept before it all came (issue #3006).
+export function withTranslation(d: MeetingDetail, n: number, translation: string): MeetingDetail {
+  return { ...d, lines: d.lines.map((l) => (l.n === n ? { ...l, translation } : l)) }
+}
+
+// withLine adds a line kept to the meeting's page, by when it was said, with its voice the first time it speaks.
 export function withLine(d: MeetingDetail, line: MeetingLine): MeetingDetail {
   if (d.lines.some((l) => l.n === line.n)) return d
 

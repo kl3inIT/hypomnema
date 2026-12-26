@@ -30,7 +30,7 @@ type voices struct {
 
 func (v *voices) listener() speech.LiveListener {
 	return speech.LiveListener{
-		Preview: func(speaker, text string) {
+		Preview: func(speaker, text, _ string) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 

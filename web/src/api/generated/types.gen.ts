@@ -7955,6 +7955,10 @@ export type NewLiveMeeting = {
    * Who is in the meeting; they help name the speakers.
    */
   people?: Array<string>;
+  /**
+   * An ISO 639-1 code each line is translated into as it is heard, when the provider that hears it can; absent, no translation.
+   */
+  translate_to?: string;
 };
 
 export type MeetingTrackRequest = {
@@ -8034,6 +8038,10 @@ export type Meeting = {
   source: MeetingSource;
   kind?: MeetingKind;
   /**
+   * The language a live meeting's lines are translated into.
+   */
+  translate_to?: string;
+  /**
    * Why hearing it failed
    */
   failure?: string;
@@ -8070,6 +8078,10 @@ export type MeetingLine = {
    */
   heard: string;
   text: string;
+  /**
+   * The text translated as it was heard
+   */
+  translation?: string;
 };
 
 export type MeetingItemKind = 'decision' | 'action';

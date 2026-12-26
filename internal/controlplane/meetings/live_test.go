@@ -47,7 +47,7 @@ type told struct {
 
 func (k *told) listener() meetings.TrackListener {
 	return meetings.TrackListener{
-		Preview: func(_, text string) {
+		Preview: func(_, text, _ string) {
 			k.mu.Lock()
 			defer k.mu.Unlock()
 
@@ -535,13 +535,13 @@ func TestEndingRightAfterADisconnectKeepsTheWordsAlreadyFinal(t *testing.T) {
 	k := &told{}
 	listener := k.listener()
 	preview := listener.Preview
-	listener.Preview = func(speaker, text string) {
+	listener.Preview = func(speaker, text, translation string) {
 		// The socket is slow to take the preview: what is queued after it waits.
 		if text == "Already final." {
 			gate.wait()
 		}
 
-		preview(speaker, text)
+		preview(speaker, text, translation)
 	}
 
 	tr, err := w.svc.OpenTrack(ctx, m.ID, meetingstore.TrackMic, 0, listener)
@@ -657,13 +657,13 @@ func TestEndingKeepsOneBoundForTheLastWords(t *testing.T) {
 	k := &told{}
 	listener := k.listener()
 	preview := listener.Preview
-	listener.Preview = func(speaker, text string) {
+	listener.Preview = func(speaker, text, translation string) {
 		// The socket does not take the preview until the test ends: what is queued after it waits.
 		if text == "Already final." {
 			gate.wait()
 		}
 
-		preview(speaker, text)
+		preview(speaker, text, translation)
 	}
 
 	tr, err := w.svc.OpenTrack(ctx, m.ID, meetingstore.TrackMic, 0, listener)

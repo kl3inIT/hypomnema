@@ -182,6 +182,16 @@ func Tokens(final bool, end bool, tokens ...Token) string {
 			tk["speaker"] = t.Speaker
 		}
 
+		if t.Status != "" {
+			tk["translation_status"] = t.Status
+		}
+
+		if t.Status == "translation" {
+			// Soniox gives a translated token no times.
+			delete(tk, "start_ms")
+			delete(tk, "end_ms")
+		}
+
 		out = append(out, tk)
 	}
 
@@ -202,4 +212,6 @@ type Token struct {
 	Text       string
 	Start, End int64
 	Speaker    string
+	// Status is its translation_status: none, original or translation; empty for a stream that translates nothing.
+	Status string
 }

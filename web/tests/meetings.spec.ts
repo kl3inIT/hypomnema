@@ -51,6 +51,7 @@ function meeting(id: string, title: string, over: object = {}) {
     state: "transcribed",
     source: "upload",
     kind: undefined as string | undefined,
+    translate_to: undefined as string | undefined,
     provider: "soniox",
     model: "stt-async-v5",
     created_at: at(0, 9, 30),
@@ -287,11 +288,16 @@ function silence() {
 
 // more.stopWith makes each track's socket end at its first audio with that error, as the server ends a track whose
 // provider cannot hear it.
-async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
+// heardBy is the provider that hears each track of a meeting recorded live, which translates it when that is Soniox
+// (issue #3006).
+async function fakeServer(
+  page: Page,
+  more: { stopWith?: string; heardBy?: { mic: string; tab?: string } } = {},
+) {
   const w = world()
   const calls: string[] = []
   // The lines of the meetings recorded live (issue #820), as the fake track sockets keep them.
-  const live = new Map<string, (typeof lines)[number][]>()
+  const live = new Map<string, ((typeof lines)[number] & { translation?: string })[]>()
   const words = () => ({
     data: [
       ...w.words.map((word) => ({ word, from: "owner", sent: true })),
@@ -357,8 +363,16 @@ async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
     }
 
     if (call === "POST /meetings/live") {
-      const body = request.postDataJSON() as { kind: string; language?: string; people?: string[] }
-      calls.push(`${call} ${body.kind} ${body.language ?? "auto"} ${(body.people ?? []).join(",")}`)
+      const body = request.postDataJSON() as {
+        kind: string
+        language?: string
+        people?: string[]
+        translate_to?: string
+      }
+      const translated = body.translate_to ? ` to ${body.translate_to}` : ""
+      calls.push(
+        `${call} ${body.kind} ${body.language ?? "auto"} ${(body.people ?? []).join(",")}${translated}`,
+      )
       const made = meeting(`mtg_live${w.meetings.length}`, "Meeting", {
         titled: false,
         state: "recording",
@@ -371,6 +385,7 @@ async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
         duration_ms: 0,
         notes: { state: "waiting", summary: "", sections: [] },
         people: body.people ?? [],
+        translate_to: body.translate_to,
       })
       w.meetings.unshift(made)
 
@@ -532,8 +547,19 @@ async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
     const track = url.searchParams.get("track") ?? "mic"
     const offset = Number(url.searchParams.get("offset"))
     sockets.push(`${id} ${track} ${offset}`)
+    const heardBy = more.heardBy?.[track as "mic" | "tab"]
     let heard = false
     ws.send(JSON.stringify({ type: "ready" }))
+    if (heardBy && w.meetings.find((x) => x.id === id)?.translate_to) {
+      ws.send(
+        JSON.stringify({
+          type: "heard",
+          track,
+          provider: heardBy,
+          translates: heardBy === "soniox",
+        }),
+      )
+    }
     ws.onMessage((message) => {
       if (typeof message === "string") {
         if ((JSON.parse(message) as { type: string }).type === "end") {
@@ -585,7 +611,27 @@ async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
         })
       }
       ws.send(JSON.stringify({ type: "preview", track, speaker: "1", text: said.split(" ")[0] }))
-      setTimeout(() => ws.send(JSON.stringify({ type: "line", line: l })), 300)
+      setTimeout(() => {
+        ws.send(JSON.stringify({ type: "line", line: l }))
+        if (!heardBy) return
+
+        // The line's translation comes once it was kept, then what is said next with the beginning of its own.
+        const translates = m.translate_to !== undefined && heardBy === "soniox"
+        if (translates) {
+          const text = "Chúng ta bắt đầu buổi rà soát ra mắt nhé?"
+          live.set(
+            id,
+            live.get(id)!.map((x) => (x.n === l.n ? { ...x, translation: text } : x)),
+          )
+          ws.send(JSON.stringify({ type: "translation", track, n: l.n, text }))
+        }
+        const next = { type: "preview", track, speaker: "1", text: "The pricing page is the only" }
+        ws.send(
+          JSON.stringify(
+            translates ? { ...next, translation: "Trang giá là phần duy nhất" } : next,
+          ),
+        )
+      }, 300)
     })
   })
 
@@ -1051,6 +1097,105 @@ test.describe("recording a meeting live", () => {
     )
     expect(await fits(page)).toBe(true)
     await shot(page, "meetings-recorded")
+  })
+
+  // Scenario: the owner turns on the translation when they start a meeting (issue #3006), and picks nothing else. The
+  // line kept has its translation under it, which came after it, and so do the words being said. With the switch left off there is none; when ElevenLabs hears the meeting there is none either,
+  // and the bar says why. The pictures are at the sizes the owner looks at.
+  for (const c of [
+    { name: "with a translation", shot: "translated", on: true, heardBy: "soniox" },
+    { name: "without a translation", shot: "untranslated", on: false, heardBy: "soniox" },
+    { name: "heard by ElevenLabs", shot: "elevenlabs", on: true, heardBy: "elevenlabs" },
+  ]) {
+    test(`the owner records a meeting ${c.name}`, async ({ page, isMobile }) => {
+      await page.setViewportSize(
+        isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      )
+      const { calls } = await fakeServer(page, { heardBy: { mic: c.heardBy } })
+      await page.goto("/meetings")
+      await page.getByRole("button", { name: "Record" }).first().click()
+      const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+      await dialog.getByRole("radio", { name: /In person/ }).check()
+      const translate = dialog.getByRole("switch", { name: "Translate to Vietnamese" })
+      await expect(translate).not.toBeChecked()
+      if (c.on) await translate.click()
+      await expect(translate).toBeChecked({ checked: c.on })
+      await shot(page, `record-dialog-${c.on ? "on" : "off"}`)
+      await dialog.getByRole("button", { name: "Start recording" }).click()
+
+      const transcript = page.getByRole("list", { name: "Live transcript" })
+      const line = transcript.getByTestId("transcript-line")
+      const preview = transcript.getByTestId("transcript-preview")
+      await expect(line).toContainText("Shall we start the launch review?")
+      await expect(preview).toContainText("The pricing page is the only")
+      expect(calls).toContain(`POST /meetings/live in_person auto ${c.on ? " to vi" : ""}`)
+
+      const notice = page.getByText("ElevenLabs hears this meeting without translating it.")
+      const translation = transcript.getByTestId("transcript-translation")
+      if (c.shot === "translated") {
+        await expect(line.getByTestId("transcript-translation")).toHaveText(
+          "Chúng ta bắt đầu buổi rà soát ra mắt nhé?",
+        )
+        await expect(preview.getByTestId("transcript-translation")).toHaveText(
+          "Trang giá là phần duy nhất",
+        )
+        await expect(translation.first()).toHaveAttribute("lang", "vi")
+      } else {
+        await expect(translation).toHaveCount(0)
+      }
+      await expect(notice).toHaveCount(c.shot === "elevenlabs" ? 1 : 0)
+      expect(await fits(page)).toBe(true)
+      await shot(page, `live-${c.shot}`)
+
+      // The recording is ended as it always was.
+      const bar = page.getByRole("region", { name: "Recording" })
+      await bar.getByRole("button", { name: "Stop" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
+      await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+    })
+  }
+
+  // Scenario: online, Soniox hears the owner's microphone and ElevenLabs the shared tab (issue #3006): the microphone's
+  // line has its translation, the tab's has none, and the bar names the tab, not the whole meeting.
+  test("the owner records a meeting of which only one track is translated", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "a phone cannot share a tab's sound")
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.addInitScript({ content: sharedTab })
+    await fakeServer(page, { heardBy: { mic: "soniox", tab: "elevenlabs" } })
+    await page.goto("/meetings")
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await dialog.getByRole("switch", { name: "Translate to Vietnamese" }).click()
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+
+    const transcript = page.getByRole("list", { name: "Live transcript" })
+    const line = transcript.getByTestId("transcript-line")
+    await expect(line).toHaveCount(2)
+    await expect(transcript.getByTestId("transcript-preview")).toHaveCount(2)
+    await expect(
+      line
+        .filter({ hasText: "Shall we start the launch review?" })
+        .getByTestId("transcript-translation"),
+    ).toHaveText("Chúng ta bắt đầu buổi rà soát ra mắt nhé?")
+    await shot(page, "live-one-track")
+    await expect(
+      line.filter({ hasText: "Kai here" }).getByTestId("transcript-translation"),
+    ).toHaveCount(0)
+    const bar = page.getByRole("region", { name: "Recording" })
+    await expect(
+      bar.getByText(
+        "ElevenLabs hears the meeting tab without translating it. Its new lines have no translation.",
+      ),
+    ).toBeVisible()
+    await expect(bar.getByText("hears this meeting")).toHaveCount(0)
+    expect(await fits(page)).toBe(true)
+
+    await bar.getByRole("button", { name: "Stop" }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Stop and end" }).click()
+    await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
   })
 
   // Scenario: no speech-to-text provider can hear the meeting live (issue #1732: Soniox and ElevenLabs are both

@@ -41,13 +41,17 @@ type TrackSnapshot = {
   quiet: boolean
   // ended: the tab is no longer shared.
   ended: boolean
+  // untranslatedBy is the provider that hears the track and does not translate it, of a meeting to be translated.
+  untranslatedBy?: string
 }
 
 export type RecorderSnapshot = {
   phase: RecorderPhase
   elapsedMs: number
   tracks: TrackSnapshot[]
-  previews: Partial<Record<MeetingLiveTrack, { speaker: string; text: string }>>
+  previews: Partial<
+    Record<MeetingLiveTrack, { speaker: string; text: string; translation?: string }>
+  >
   // micMuted: the microphone is off; the tab keeps recording and the clock keeps running.
   micMuted: boolean
   error?: string
@@ -57,6 +61,7 @@ export type RecorderDependencies = {
   meetingId: string
   issueTicket: (track: MeetingLiveTrack) => Promise<string>
   onLine: (line: MeetingLine) => void
+  onTranslation: (n: number, text: string) => void
   openSocket?: typeof openMeetingSocket
   capture?: typeof startStreamCapture
   now?: () => number
@@ -80,6 +85,7 @@ type Pipe = {
   level: number
   lastLoudAt: number
   ended: boolean
+  untranslatedBy?: string
   muted: boolean
   // mutes counts the times the pipe was muted: a socket whose offset was chosen before a mute is not used.
   mutes: number
@@ -274,16 +280,21 @@ export class MeetingRecorder {
         track: pipe.track,
         offsetMs: pipe.startOffsetMs + pipe.deliveredBytes / bytesPerMs,
         ticket,
-        onPreview: (speaker, text) =>
+        onPreview: (speaker, text, translation) =>
           this.update({
             previews: {
               ...this.snapshot.previews,
-              [pipe.track]: text ? { speaker, text } : undefined,
+              [pipe.track]: text ? { speaker, text, translation } : undefined,
             },
           }),
         onLine: (line) => {
           this.update({ previews: { ...this.snapshot.previews, [pipe.track]: undefined } })
           this.deps.onLine(line)
+        },
+        onTranslation: this.deps.onTranslation,
+        onHeard: (provider, translates) => {
+          pipe.untranslatedBy = translates ? undefined : provider
+          this.publish()
         },
         onFailure: (error) => this.socketFailed(pipe, error),
       })
@@ -394,6 +405,7 @@ export class MeetingRecorder {
           this.snapshot.phase === "recording" &&
           now - pipe.lastLoudAt >= quietAfterMs,
         ended: pipe.ended,
+        untranslatedBy: pipe.untranslatedBy,
       })),
     }
     for (const listener of this.listeners) listener()
