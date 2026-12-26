@@ -49,6 +49,8 @@ func (noModel) CompleteWithOptionalSchema(context.Context, string, []byte) ([]by
 
 func (noModel) MaxOutput(context.Context, string) (int64, bool) { return 0, false }
 
+func (noModel) EffortFor(_ context.Context, _, effort string) string { return effort }
+
 func (noModel) CompleteStream(context.Context, string, []byte, func(string)) (string, error) {
 	return "", &modelgateway.CompletionError{Message: "no model"}
 }

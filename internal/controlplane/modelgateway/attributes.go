@@ -397,6 +397,29 @@ func (s *Service) WorkerEfforts(ctx context.Context, m Model) ([]string, error) 
 	return nil, nil
 }
 
+// EffortFor is the reasoning effort to ask a model for when effort is wanted: that one when it is among the model's
+// levels (WorkerEfforts), else its first, and empty when none is known, since a provider is sent the level as
+// asked and one whose model takes none may refuse the request (issue #3006). As Project Raven's resolveEffort
+// (https://github.com/Laxcorp-Research/project-raven at 9e8869c957a04bd1f09563863fc27eadd21e3371,
+// src/main/services/ai/types.ts:225-235, MIT License; third_party/raven/NOTICE).
+func (s *Service) EffortFor(ctx context.Context, name, effort string) string {
+	m, err := s.GetModel(ctx, name)
+	if err != nil {
+		return ""
+	}
+
+	efforts, err := s.WorkerEfforts(ctx, m)
+	if err != nil || len(efforts) == 0 {
+		return ""
+	}
+
+	if slices.Contains(efforts, effort) {
+		return effort
+	}
+
+	return efforts[0]
+}
+
 // ResolveAll is Resolve of each model, in their order, reading each provider once for them all (issue #1582): a list
 // of a hundred models names a handful of providers.
 func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, error) {

@@ -37,6 +37,11 @@ func (s *Server) MaxOutput(ctx context.Context, model string) (int64, bool) {
 	return s.svc.MaxOutput(ctx, model)
 }
 
+// EffortFor is the reasoning effort to ask a model for when effort is wanted, empty for none (Service.EffortFor).
+func (s *Server) EffortFor(ctx context.Context, model, effort string) string {
+	return s.svc.EffortFor(ctx, model, effort)
+}
+
 func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte, optionalSchema bool) ([]byte, error) {
 	started := s.svc.clock.Now()
 

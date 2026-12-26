@@ -25,9 +25,13 @@ type modelCooling struct {
 	notServed         bool
 	circuitOpen       bool
 	circuitRetryAfter time.Duration
-	other             bool
+	// noAccount says a target has no account left, for a reason that does not pass by itself.
+	noAccount bool
+	other     bool
 	// partial says a target's accounts did not all rest (CoolingError.Partial): first is not the model's wait.
 	partial bool
+	// mayPass says a target's account could not be used this once (ErrNoAccountYet).
+	mayPass bool
 }
 
 func (c *modelCooling) addCircuitOpen(retryAfter time.Duration) {
@@ -46,7 +50,11 @@ func (c *modelCooling) add(err error) bool {
 			c.first, c.code, c.reason = cooling.Until, cooling.Code, cooling.Reason
 		}
 		return true
+	case errors.Is(err, ErrNoAccountYet):
+		c.mayPass = true
+		return true
 	case errors.Is(err, ErrNoAccount):
+		c.noAccount = true
 		return true
 	case errors.Is(err, ErrModelNotServed):
 		// The next target may serve the model: a target no account has it on does not answer for the others.

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router"
-import { BookA, ChevronRight, Sparkles, UserRound } from "lucide-react"
+import { BookA, ChevronRight, MessageSquareText, Sparkles, UserRound } from "lucide-react"
 
-import type { Model } from "@/api/generated/types.gen"
+import type { MeetingSettings, MeetingSettingsUpdate, Model } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
 import { PageHeader, PageHeading } from "@/components/page-header"
 import { SettingsSection } from "@/components/settings-page"
@@ -13,6 +13,7 @@ import { ModelPicker } from "@/features/agents/model-picker"
 import { modelKey, splitModel } from "@/features/agents/profiles-state"
 import { pickGroups } from "@/features/models/gateway-keys-state"
 import { useGatewayModels, useProviders } from "@/features/models/use-models"
+import { modelName } from "@/lib/model-name"
 
 import { MeetingWordsField } from "./meeting-words-field"
 import { cutUserName } from "./meetings-state"
@@ -20,7 +21,7 @@ import { useMeetingSettings, useSetMeetingSettings } from "./use-meetings"
 import { useSavedText } from "./use-saved-text"
 
 // MeetingSettingsScreen is the meetings' own settings (issue #1121), opened from the gear on the Meetings page: the
-// dictionary, the model that writes the notes and the owner's name (issue #3006), what is set up once for every meeting, kept out of the Settings
+// dictionary, the models that write the notes and the suggestions and the owner's name (issue #3006), what is set up once for every meeting, kept out of the Settings
 // menu as Hyprnote keeps its dictionary and AI settings out of its meeting list (apps/desktop/src/settings/index.tsx;
 // owner, 2026-11-23). It was Settings' group Meetings until then (issue #762), a page each; the sections are those
 // pages, unchanged.
@@ -42,10 +43,11 @@ export function MeetingSettingsScreen() {
         <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8 pt-2">
           <PageHeading
             title="Meeting settings"
-            description="What every meeting is set up with: the words it is heard with, the model that writes its notes and your name."
+            description="What every meeting is set up with: the words it is heard with, the models that write its notes and suggestions, and your name."
           />
           <DictionarySection />
           <NotesModelSection />
+          <AnswerModelSection />
           <YourNameSection />
         </div>
       </div>
@@ -93,9 +95,75 @@ function NotesModelSection() {
   )
 }
 
-// NotesModel is the one model that writes notes, picked as a Bot's model is: the gateway's chat models grouped by
-// the provider that serves them, and "None" first.
+// NotesModel is the one model that writes notes, "None" first.
 function NotesModel({ chosen }: { chosen: string }) {
+  return (
+    <MeetingModel
+      id="notes-model"
+      chosen={chosen}
+      defaultLabel="None: notes are not written"
+      change={(model) => ({ notes_model: model })}
+      saved={(s) => (s.notes_model ? `Notes are written by ${s.notes_model}` : "No notes model")}
+    />
+  )
+}
+
+// AnswerModelSection is the model that writes the suggestions of a live meeting (issue #3006), apart from the notes'
+// as Project Raven has its Live assist slot beside its Notes slot, with every model of its catalog to pick from
+// (src/renderer/src/components/dashboard/settings/ModelsTab.tsx:181-203, 259-261).
+function AnswerModelSection() {
+  const settings = useMeetingSettings()
+
+  return (
+    <SettingsSection
+      id="answer-model"
+      icon={MessageSquareText}
+      title="Suggestions model"
+      note="The model that writes the suggestions and answers while a meeting is recorded, from the next one you ask for."
+    >
+      {settings.isPending ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : settings.error ? (
+        <ErrorAlert error={settings.error} />
+      ) : (
+        <AnswerModel
+          chosen={settings.data.answer_model}
+          byDefault={settings.data.default_answer_model}
+        />
+      )}
+    </SettingsSection>
+  )
+}
+
+function AnswerModel({ chosen, byDefault }: { chosen: string; byDefault: string }) {
+  const name = modelName(byDefault.slice(byDefault.lastIndexOf("/") + 1))
+
+  return (
+    <MeetingModel
+      id="answer-model"
+      chosen={chosen}
+      defaultLabel={`Default: ${name}`}
+      change={(model) => ({ answer_model: model })}
+      saved={(s) => `Suggestions are written by ${s.answer_model || name}`}
+    />
+  )
+}
+
+// MeetingModel picks one model as a Bot's model is picked: the gateway's chat models grouped by the provider that
+// serves them, and the default first.
+function MeetingModel({
+  id,
+  chosen,
+  defaultLabel,
+  change,
+  saved,
+}: {
+  id: string
+  chosen: string
+  defaultLabel: string
+  change: (model: string) => MeetingSettingsUpdate
+  saved: (settings: MeetingSettings) => string
+}) {
   const set = useSetMeetingSettings()
   const models = useGatewayModels()
   const providers = useProviders()
@@ -105,22 +173,16 @@ function NotesModel({ chosen }: { chosen: string }) {
   const known = offered.find((m) => m.name === chosen)
 
   return (
-    <div className="flex flex-col gap-2" data-testid="notes-model">
+    <div className="flex flex-col gap-2" data-testid={id}>
       <ModelPicker
-        id="notes-model-picker"
+        id={`${id}-picker`}
         model={known ? modelKey(known.provider, known.name) : chosen}
         models={offered}
-        defaultLabel="None: notes are not written"
+        defaultLabel={defaultLabel}
         onChange={(key) =>
           set.mutate(
-            { body: { notes_model: key ? splitModel(key, offered).name : "" } },
-            {
-              onSuccess: (s) =>
-                toast.add({
-                  title: s.notes_model ? `Notes are written by ${s.notes_model}` : "No notes model",
-                  type: "success",
-                }),
-            },
+            { body: change(key ? splitModel(key, offered).name : "") },
+            { onSuccess: (s) => toast.add({ title: saved(s), type: "success" }) },
           )
         }
       />

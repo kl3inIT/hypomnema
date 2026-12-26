@@ -163,10 +163,17 @@ func TestTheOwnerIsToldASuggestionAsItIsWritten(t *testing.T) {
 	// The name goes on one line without a tag; another setting changed leaves it.
 	_, err = owner.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{UserName: new(" <b>Dan\n")})
 	require.NoError(t, err)
+	unpicked, err := owner.GetMeetingSettingsWithResponse(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unpicked.JSON200.AnswerModel)
+	_, err = owner.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{AnswerModel: new(" codex/gpt ")})
+	require.NoError(t, err)
 	settings, err := owner.SetMeetingSettingsWithResponse(ctx, openapi.MeetingSettingsUpdate{NotesModel: new("m")})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, settings.StatusCode(), string(settings.Body))
-	assert.Equal(t, openapi.MeetingSettings{NotesModel: "m", UserName: "bDan"}, *settings.JSON200)
+	assert.Equal(t, openapi.MeetingSettings{
+		NotesModel: "m", AnswerModel: "codex/gpt", DefaultAnswerModel: meetings.DefaultAnswerModel, UserName: "bDan",
+	}, *settings.JSON200)
 
 	ask := openapi.MeetingAsk{Action: openapi.MeetingAnswerActionWhatShouldISay}
 

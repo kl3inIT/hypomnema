@@ -27,9 +27,9 @@ import (
 // answered after the newest answer do not push it out.
 
 const (
-	// answerModel writes the answers, by the name the gateway serves it (GET /v1/models), as the notes' model is
-	// named (owner, 2026-12-26). The one place it is chosen.
-	answerModel = "claude-subscription/claude-sonnet-5-6"
+	// DefaultAnswerModel writes the answers when the owner picked no model (meetingstore.Settings), by the name the
+	// gateway serves it (GET /v1/models), as the notes' model is named (owner, 2026-12-26). The one place it is chosen.
+	DefaultAnswerModel = "claude-subscription/claude-sonnet-5-6"
 	// answerEffort is Raven's default (src/main/services/ai/types.ts:99).
 	answerEffort = "low"
 
@@ -306,6 +306,8 @@ type unfinished struct {
 
 // answerSubject is what an answer is asked from.
 type answerSubject struct {
+	// Model writes the answer.
+	Model string
 	// Action is the button, or meetingstore.Question with what was typed.
 	Action, Question string
 	// Picture is the shared tab as it was at the press; nil for none.
@@ -564,7 +566,9 @@ func AnswerPromptOf(p Press) (AnswerPrompt, error) {
 		return AnswerPrompt{}, err
 	}
 
-	s := answerSubject{Kind: p.Kind, UserName: p.UserName, PrepNote: p.PrepNote, Speakers: p.Speakers}
+	s := answerSubject{
+		Model: DefaultAnswerModel, Kind: p.Kind, UserName: p.UserName, PrepNote: p.PrepNote, Speakers: p.Speakers,
+	}
 
 	for _, e := range p.Earlier {
 		s.Action, s.Question = cmp.Or(e.Action, meetingstore.WhatShouldISay), e.Question
@@ -586,7 +590,7 @@ func AnswerPromptOf(p Press) (AnswerPrompt, error) {
 
 	m := answerMessages(s)
 	asked := AnswerPrompt{
-		Model: answerModel, Effort: answerEffort, System: m[0].Content, User: m[len(m)-1].Content,
+		Model: s.Model, Effort: answerEffort, System: m[0].Content, User: m[len(m)-1].Content,
 		Earlier: m[1 : len(m)-1],
 	}
 
@@ -598,15 +602,19 @@ func AnswerPromptOf(p Press) (AnswerPrompt, error) {
 }
 
 // answerRequest is the chat completion asked: with the model's largest output, as Raven asks it
-// (types.ts:110-122), or the notes' fallback when the gateway does not know it.
-func answerRequest(maxTokens int64, s answerSubject) ([]byte, error) {
+// (types.ts:110-122), or the notes' fallback when the gateway does not know it; an empty effort, of a model that
+// takes none, is left out, as Raven leaves it out (types.ts:225-255).
+func answerRequest(maxTokens int64, effort string, s answerSubject) ([]byte, error) {
 	if maxTokens <= 0 {
 		maxTokens = maxOutputTokens
 	}
 
-	body, err := json.Marshal(map[string]any{
-		"model": answerModel, "messages": answerMessages(s), "max_tokens": maxTokens, "reasoning_effort": answerEffort,
-	})
+	request := map[string]any{"model": s.Model, "messages": answerMessages(s), "max_tokens": maxTokens}
+	if effort != "" {
+		request["reasoning_effort"] = effort
+	}
+
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the request of an answer: %w", err)
 	}

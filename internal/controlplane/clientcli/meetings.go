@@ -440,6 +440,10 @@ func meetingsSettings(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		change.NotesModel = new(str(fs, "notes-model"))
 	}
 
+	if isSet(fs, "answer-model") {
+		change.AnswerModel = new(str(fs, "answer-model"))
+	}
+
 	if isSet(fs, "user-name") {
 		change.UserName = new(str(fs, "user-name"))
 	}
@@ -474,12 +478,17 @@ func meetingsSettings(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			model = "none picked"
 		}
 
+		answers := out.AnswerModel
+		if answers == "" {
+			answers = out.DefaultAnswerModel + " (default)"
+		}
+
 		name := out.UserName
 		if name == "" {
 			name = "not set"
 		}
 
-		e.printf("Notes model: %s\nYour name: %s\n", model, name)
+		e.printf("Notes model: %s\nSuggestions model: %s\nYour name: %s\n", model, answers, name)
 	})
 }
 
@@ -964,9 +973,11 @@ func meetingsCommands() []command {
 			run: meetingsRecording,
 		},
 		{
-			name: "meetings settings", summary: "the model that writes notes and your name; a flag sets one",
+			name: "meetings settings", summary: "the models that write notes and suggestions, and your name; a flag sets one",
 			flags: func(fs *flag.FlagSet) {
 				fs.String("notes-model", "", "the gateway chat model that writes notes; \"\" for none (owner)")
+				fs.String("answer-model", "", "the gateway chat model that writes a live meeting's suggestions, from the next "+
+					"one; \"\" for the default (owner)")
 				fs.String("user-name", "", "what you are called, for the suggestions of a live meeting; \"\" for none (owner)")
 				jsonFlag(fs)
 			},

@@ -11,7 +11,9 @@ src/main/services/ai/types.ts and src/main/constants.ts, in Go. Each change is
 said where it is made. internal/controlplane/meetings/answer_sources.go holds
 the passages of src/main/services/ragService.ts and
 src/main/services/sessionIndexService.ts, and their query and words of
-src/main/claudeService.ts. web/src/features/meetings/suggestions.tsx follows the
+src/main/claudeService.ts. EffortFor of
+internal/controlplane/modelgateway/attributes.go is resolveEffort of
+src/main/services/ai/types.ts. web/src/features/meetings/suggestions.tsx follows the
 thread, the buttons and the field of
 src/renderer/src/components/overlay/OverlayWindow.tsx, and
 web/src/features/meetings/meeting-picture.ts the picture of the screen of

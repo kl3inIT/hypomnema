@@ -357,7 +357,7 @@ func (s *Server) ListMeetingActions(ctx context.Context, req openapi.ListMeeting
 	return openapi.ListMeetingActions200JSONResponse(out), nil
 }
 
-// GetMeetingSettings returns the notes model and what the owner is called.
+// GetMeetingSettings returns the models of the notes and the suggestions, and what the owner is called.
 func (s *Server) GetMeetingSettings(ctx context.Context, _ openapi.GetMeetingSettingsRequestObject,
 ) (openapi.GetMeetingSettingsResponseObject, error) {
 	out, err := s.meetingSettings(ctx)
@@ -375,7 +375,9 @@ func (s *Server) SetMeetingSettings(ctx context.Context, req openapi.SetMeetingS
 		return nil, errNoMeetings
 	}
 
-	set := meetingstore.SettingsUpdate{NotesModel: req.Body.NotesModel, UserName: req.Body.UserName}
+	set := meetingstore.SettingsUpdate{
+		NotesModel: req.Body.NotesModel, AnswerModel: req.Body.AnswerModel, UserName: req.Body.UserName,
+	}
 	if err := s.meetings.SetSettings(ctx, set); err != nil {
 		return nil, err
 	}
@@ -398,7 +400,10 @@ func (s *Server) meetingSettings(ctx context.Context) (openapi.MeetingSettings, 
 		return openapi.MeetingSettings{}, err
 	}
 
-	return openapi.MeetingSettings{NotesModel: set.NotesModel, UserName: set.UserName}, nil
+	return openapi.MeetingSettings{
+		NotesModel: set.NotesModel, AnswerModel: set.AnswerModel, DefaultAnswerModel: meetings.DefaultAnswerModel,
+		UserName: set.UserName,
+	}, nil
 }
 
 // ListMeetingWords lists the words to hear right (issue #747).

@@ -20,7 +20,7 @@ import {
   uploadMeetingMutation,
   writeMeetingNotesMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
-import type { MeetingDetail } from "@/api/generated/types.gen"
+import type { MeetingDetail, MeetingSettings } from "@/api/generated/types.gen"
 import { everyCall } from "@/lib/query-keys"
 
 import { working } from "./meetings-state"
@@ -125,7 +125,14 @@ export function useSetMeetingSettings() {
 
   return useMutation({
     ...setMeetingSettingsMutation(),
-    onSuccess: (settings) => queryClient.setQueryData(getMeetingSettingsQueryKey(), settings),
+    // Only what was saved is taken from the answer: one that comes late has the other settings as they were.
+    onSuccess: (kept, { body }) =>
+      queryClient.setQueryData<MeetingSettings>(getMeetingSettingsQueryKey(), (shown) => {
+        if (!shown) return kept
+        const saved = Object.entries(kept).filter(([setting]) => setting in body)
+
+        return { ...shown, ...Object.fromEntries(saved) }
+      }),
   })
 }
 

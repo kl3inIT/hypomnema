@@ -58,6 +58,9 @@ var (
 	// ErrNoAccount is returned when no account of a runtime can be used:
 	// none was logged in here, or every one is disabled or needs a new login.
 	ErrNoAccount = errors.New("no account logged in here can be used")
+	// ErrNoAccountYet is the ErrNoAccount of a runtime with a usable account whose token could not be renewed this
+	// once, which may pass.
+	ErrNoAccountYet = fmt.Errorf("%w yet", ErrNoAccount)
 	// ErrModelNotServed is returned for a model no account's list has, once every usable account's list is known
 	// (issue #814).
 	ErrModelNotServed = errors.New("the model is not served by any account")
@@ -783,6 +786,8 @@ func (s *Service) tokenAmong(
 		free         *time.Time
 		code, reason string
 		partial      bool
+		// mayPass says a token could not be renewed for a reason that may pass.
+		mayPass bool
 	)
 
 	// rests notes an account that is free again at until, for why it rests (code) and the provider's words.
@@ -873,6 +878,7 @@ func (s *Service) tokenAmong(
 			if !errors.As(err, &verify) {
 				if s.skipFailedToken(ctx, a, a.secretVersion, err) {
 					partial = partial || errors.Is(err, vault.ErrRefreshFailed)
+					mayPass = partial || mayPass || errors.Is(err, vault.ErrConflict)
 					leave(a, choseHomeGone)
 
 					continue
@@ -909,6 +915,10 @@ func (s *Service) tokenAmong(
 		if err := s.notServedNow(ctx, runtime, model); err != nil {
 			return Token{}, err
 		}
+	}
+
+	if mayPass {
+		return Token{}, fmt.Errorf("%w: %s", ErrNoAccountYet, runtime)
 	}
 
 	return Token{}, fmt.Errorf("%w: %s", ErrNoAccount, runtime)

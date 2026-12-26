@@ -16,8 +16,8 @@ const finishLength = "length"
 // POST /v1/chat/completions (serveChat), so onText is told each piece of the answer's text, in order, and the whole
 // text is returned at the end. body is a chat completion request; stream is the gateway's to set. An answer that
 // fails or stops short is an error, a *CompletionError unless the caller's context ended it, whatever text was
-// already told. No time limit is added to ctx's. onText runs on the caller's goroutine and holds back the provider's
-// stream while it runs.
+// already told; it wraps ErrNoAccount too when the model has no account left, which trying again does not mend. No time
+// limit is added to ctx's. onText runs on the caller's goroutine and holds back the provider's stream while it runs.
 //
 // A provider can quote what it was sent when it refuses it. Of a request with a picture, no word of the provider is
 // recorded, logged or returned: the error keeps the status (issue #3006), as a benchmark key's records do (#2008).
@@ -89,7 +89,12 @@ func (s *Server) CompleteStream(
 			record.Error = fmt.Sprintf("no provider of model %q could be reached", record.Model)
 		}
 
-		return "", &CompletionError{Message: record.Error}
+		failed := &CompletionError{Message: record.Error}
+		if record.noAccount {
+			return "", fmt.Errorf("%w: %w", ErrNoAccount, failed)
+		}
+
+		return "", failed
 	default:
 		return "", &CompletionError{Status: client.status, Message: record.Error}
 	}

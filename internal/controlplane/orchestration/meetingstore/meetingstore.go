@@ -233,13 +233,15 @@ type MeetingAction struct {
 type Settings struct {
 	// NotesModel is the gateway model that writes notes; empty: none picked.
 	NotesModel string
+	// AnswerModel is the gateway model that writes a live meeting's suggestions; empty: the default.
+	AnswerModel string
 	// UserName is what the owner is called, for the suggestions of a live meeting; empty: not set.
 	UserName string
 }
 
 // SettingsUpdate changes the settings that are not nil.
 type SettingsUpdate struct {
-	NotesModel, UserName *string
+	NotesModel, AnswerModel, UserName *string
 }
 
 // maxUserName bounds the owner's name, in characters (Raven's 50, src/main/claudeService.ts:241).
@@ -933,7 +935,7 @@ func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 		return Settings{}, fmt.Errorf("reading the meetings' settings: %w", err)
 	}
 
-	return Settings{NotesModel: row.NotesModel, UserName: row.UserName}, nil
+	return Settings{NotesModel: row.NotesModel, AnswerModel: row.AnswerModel, UserName: row.UserName}, nil
 }
 
 // SetSettings changes the settings it is given.
@@ -948,12 +950,16 @@ func (s *Store) SetSettings(ctx context.Context, set SettingsUpdate) error {
 			row.NotesModel = strings.TrimSpace(*set.NotesModel)
 		}
 
+		if set.AnswerModel != nil {
+			row.AnswerModel = strings.TrimSpace(*set.AnswerModel)
+		}
+
 		if set.UserName != nil {
 			row.UserName = cleanUserName(*set.UserName)
 		}
 
 		return q.SetMeetingSettings(ctx, store.SetMeetingSettingsParams{
-			NotesModel: row.NotesModel, UserName: row.UserName, Now: now,
+			NotesModel: row.NotesModel, AnswerModel: row.AnswerModel, UserName: row.UserName, Now: now,
 		})
 	})
 }

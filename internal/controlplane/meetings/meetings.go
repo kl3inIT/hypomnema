@@ -61,6 +61,8 @@ type Speech interface {
 type Models interface {
 	CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error)
 	MaxOutput(ctx context.Context, model string) (int64, bool)
+	// EffortFor is the effort a model is asked for when effort is wanted, empty for one that takes none.
+	EffortFor(ctx context.Context, model, effort string) string
 	// CompleteStream tells the text as it is written (issue #3006).
 	CompleteStream(ctx context.Context, keyID string, body []byte, onText func(text string)) (string, error)
 }
@@ -108,8 +110,8 @@ type Service struct {
 	unfinished map[string]unfinished
 	// asking lets one suggestion be asked at a time.
 	asking sync.Mutex
-	// answerTimeout bounds one, shorter in tests.
-	answerTimeout time.Duration
+	// limitAnswer bounds one by answerTimeout; a test ends it when it likes.
+	limitAnswer func(context.Context) (context.Context, context.CancelFunc)
 	// sourcesTimeout bounds reading what it is sent besides the call, longer or shorter in tests.
 	sourcesTimeout time.Duration
 	// ending lets one live meeting end at a time.
@@ -138,7 +140,10 @@ func New(cfg Config) (*Service, error) {
 
 	return &Service{cfg: cfg, working: map[string]context.CancelFunc{}, tracks: map[string]*Track{},
 		closing: map[string]bool{}, lastWords: endWait, answering: map[string]*answering{},
-		watching: map[string][]chan struct{}{}, unfinished: map[string]unfinished{}, answerTimeout: answerTimeout,
+		watching: map[string][]chan struct{}{}, unfinished: map[string]unfinished{},
+		limitAnswer: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, answerTimeout)
+		},
 		sourcesTimeout: sourcesTimeout}, nil
 }
 

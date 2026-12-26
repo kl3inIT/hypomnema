@@ -47,9 +47,12 @@ const (
 
 // refusedWorld is one Claude account behind the gateway, with Anthropic's messages and token endpoints faked.
 type refusedWorld struct {
+	orch    *orchestration.Service
 	subs    *subscription.Service
 	secrets *vault.Service
 	account orchestration.Account
+	gateway *modelgateway.Service
+	server  *modelgateway.Server
 	mux     *http.ServeMux
 	key     string
 	logs    *lockedBuffer
@@ -81,7 +84,7 @@ func newRefusedWorld(
 	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
 	require.NoError(t, err)
 
-	w := &refusedWorld{secrets: vault.New(db, clock, newID, keyring, nil), logs: logs}
+	w := &refusedWorld{orch: orch, secrets: vault.New(db, clock, newID, keyring, nil), logs: logs}
 
 	w.account, err = orch.SaveAccountLogin(ctx,
 		orchestration.AccountLogin{Runtime: "claude", ExternalID: "org-fake", Label: "a@example.com"},
@@ -120,15 +123,16 @@ func newRefusedWorld(
 
 	w.subs = subscription.New(orch, w.secrets, clock, logger,
 		subscription.NewClaude(subscription.ClaudeOptions{TokenBase: backend.URL, ProfileBase: backend.URL}, clock))
-	gateway := modelgateway.New(db, clock, newID, gatewayProviders(orch),
+	w.gateway = modelgateway.New(db, clock, newID, gatewayProviders(orch),
 		func(context.Context, string) (string, error) { return "", nil })
-	_, w.key, err = gateway.AddKey(ctx, "test", []string{"*"}, nil)
+	_, w.key, err = w.gateway.AddKey(ctx, "test", []string{"*"}, nil)
 	require.NoError(t, err)
 
 	w.mux = http.NewServeMux()
-	modelgateway.NewServer(gateway, logger, modelgateway.Config{
+	w.server = modelgateway.NewServer(w.gateway, logger, modelgateway.Config{
 		Subscriptions: gatewayAccounts{subs: w.subs}, ClaudeBaseURL: backend.URL,
-	}).Register(w.mux)
+	})
+	w.server.Register(w.mux)
 
 	return w
 }

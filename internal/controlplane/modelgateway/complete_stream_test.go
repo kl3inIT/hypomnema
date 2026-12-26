@@ -182,6 +182,7 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 	require.ErrorAs(t, err, &answered)
 	assert.Zero(t, answered.Status)
 	assert.Contains(t, answered.Message, "no provider")
+	require.NotErrorIs(t, err, modelgateway.ErrNoAccount, "a provider that is down has its account")
 	assert.Equal(t, modelgateway.OutcomeTransportError, unreached.lastUsage(t).Outcome)
 
 	// Every account of a subscription resting is the gateway's 429, as Complete gives it.
@@ -194,6 +195,7 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, answered.Status)
 	assert.NotEmpty(t, answered.Message)
 	assert.Equal(t, modelgateway.OutcomeNoAccount, resting.lastUsage(t).Outcome)
+	require.NotErrorIs(t, err, modelgateway.ErrNoAccount, "it has one, which rests")
 
 	_, err = g.server.CompleteStream(ctx, keyID, askModel("nope"), never)
 	require.ErrorIs(t, err, modelgateway.ErrNotFound)
@@ -201,6 +203,25 @@ func TestCompleteStreamEndsWithTheProvidersRefusal(t *testing.T) {
 
 	_, err = g.server.CompleteStream(t.Context(), keyID, []byte(`[]`), never)
 	require.ErrorIs(t, err, modelgateway.ErrInvalid)
+}
+
+// Scenario (issue #3006): no account of the model's provider is left. The caller is told so apart from a provider that
+// is down; what an HTTP client is answered, and what is recorded, stay as they were.
+func TestCompleteStreamSaysNoAccountIsLeft(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(stream(helloEvents...))
+	t.Cleanup(upstream.Close)
+	g := newCodexGateway(t, upstream, &accounts{none: true})
+
+	_, err := g.server.CompleteStream(t.Context(), keyOf(t, g), askModel("sol"),
+		func(string) { t.Error("no text was sent") })
+	require.ErrorIs(t, err, modelgateway.ErrNoAccount)
+
+	var answered *modelgateway.CompletionError
+	require.ErrorAs(t, err, &answered)
+	assert.Zero(t, answered.Status)
+	assert.Equal(t, modelgateway.OutcomeTransportError, g.lastUsage(t).Outcome)
 }
 
 // Scenario (issue #3006): a provider that answers a streamed request with one JSON completion, which the chat route
