@@ -47,7 +47,9 @@ func (w *writer) message(t *testing.T, i int) (role, content string) {
 
 func (w *writer) messages() int { return len(w.body["messages"].([]any)) } //nolint:forcetypeassert // as above
 
-func (m *fakeModel) CompleteStream(ctx context.Context, keyID string, body []byte, onText func(string)) (string, error) {
+func (m *fakeModel) CompleteStream(
+	ctx context.Context, keyID string, body []byte, onText func(string),
+) (string, error) {
 	w := &writer{keyID: keyID, pieces: make(chan string), ended: make(chan error), left: make(chan struct{})}
 	if err := json.Unmarshal(body, &w.body); err != nil {
 		return "", err
