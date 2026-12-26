@@ -33,7 +33,7 @@ func EndAnswerLimit(s *Service) (end func()) {
 
 // limited is a context whose deadline passes when reached is closed.
 type limited struct {
-	context.Context
+	context.Context //nolint:containedctx // The test ends it as a deadline does, at a point it picks.
 
 	reached chan struct{}
 }
