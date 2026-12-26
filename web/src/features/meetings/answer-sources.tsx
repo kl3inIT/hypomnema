@@ -54,8 +54,7 @@ export function AnswerSources({
           <div className="flex flex-col gap-3 px-2 pt-2 pb-2">
             {during && (
               <p className="text-sm text-muted-foreground">
-                Leaving out a source does not take back earlier answers that used it: they are still
-                sent with your next questions.
+                Earlier answers that used a source are still sent after you leave it out.
               </p>
             )}
             <Kinds value={value} onChange={onChange} />
