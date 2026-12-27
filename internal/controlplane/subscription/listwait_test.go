@@ -1,6 +1,7 @@
 package subscription_test
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"testing"
@@ -382,6 +383,173 @@ func TestAnAccountDueItsVerificationWaitsForItsList(t *testing.T) {
 			a, err := w.subs.Get(t.Context(), ultra.ID)
 			require.NoError(t, err)
 			assert.Nil(t, a.Verification)
+		})
+	}
+}
+
+// Scenario (review of PR #3019, round 2): a conversation is on the Ultra account, which is due its one retry after
+// Google asked for it to be verified. Its list was read ten minutes ago; only the Pro account's is read again. That
+// read is not the Ultra account's, so the conversation stays there at once and its pin is as it was.
+func TestAnotherAccountsListDoesNotMoveAConversationDueItsVerification(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t)
+	pro, ultra := twoAccounts(t, w)
+
+	_, err := w.subs.TokenFor(subscription.WithAccounts(t.Context(), []string{pro.ID}), "antigravity", bothModel, "")
+	require.NoError(t, err)
+
+	w.clock.advance(50 * time.Minute)
+
+	for _, id := range []string{pro.ID, ultra.ID} {
+		_, err := w.subs.Refresh(t.Context(), id)
+		require.NoError(t, err)
+	}
+
+	onUltra(t, w, pro) // reads the Ultra account's list for the first time
+	markUltra(t, w)
+
+	release, arrived := holdLists(t, w, "pro")
+	w.clock.advance(10 * time.Minute)
+
+	p := resultOf(t, pickApart(t, w, "talk"), "the request waited for another account's list")
+	require.NoError(t, p.err)
+	assert.Equal(t, ultra.ID, p.id)
+	require.Equal(t, "pro", arrives(t, arrived))
+
+	release()
+	assert.Equal(t, []string{ultra.ID}, accountsForTalk(t, w, "talk"), "the pin was not rewritten")
+}
+
+// onUltra puts the conversation "talk" on the Ultra account.
+func onUltra(t *testing.T, w *antigravityWorld, pro subscription.Account) {
+	t.Helper()
+
+	_, err := w.subs.TokenFor(t.Context(), "antigravity", bothModel, "talk", pro.ID)
+	require.NoError(t, err)
+}
+
+// markUltra has Google ask for the Ultra account to be verified.
+func markUltra(t *testing.T, w *antigravityWorld) {
+	t.Helper()
+
+	token, err := w.subs.TokenFor(t.Context(), "antigravity", "gemini-4-carbon-high", "")
+	require.NoError(t, err)
+
+	retry, err := w.subs.NeedsVerification(t.Context(), token, "", "verify your account")
+	require.NoError(t, err)
+	require.False(t, retry.IsZero())
+}
+
+// Scenario (review of PR #3019, round 2): what the pick would find of an account decides where a conversation goes,
+// and is not known until the lists the request has read again are: the request waits, as it did before issue #3018,
+// rather than take another account.
+func TestAPickThatWouldChangeAccountsWaitsForTheLists(t *testing.T) {
+	t.Parallel()
+
+	const carbon = "gemini-4-carbon-high"
+
+	for name, c := range map[string]struct {
+		session, model string
+		// begin is before the lists are an hour old, due once they are.
+		begin, due func(t *testing.T, w *antigravityWorld, pro, ultra subscription.Account)
+		// onPro says the Pro account is the one to pick.
+		onPro bool
+	}{
+		"its account is due its verification and its list": {
+			session: "talk", model: bothModel,
+			begin: func(t *testing.T, w *antigravityWorld, pro, _ subscription.Account) {
+				t.Helper()
+				onUltra(t, w, pro)
+				markUltra(t, w)
+			},
+		},
+		"its account's old list lacks the model": {
+			session: "talk", model: carbon, onPro: true,
+			begin: func(t *testing.T, w *antigravityWorld, _, ultra subscription.Account) {
+				t.Helper()
+
+				_, err := w.subs.TokenFor(t.Context(), "antigravity", bothModel, "talk", ultra.ID)
+				require.NoError(t, err)
+				w.google.set(func(g *google) { g.rosters["pro"] = ultraRoster })
+			},
+		},
+		"its account's token cannot be renewed once": {
+			session: "talk", model: bothModel,
+			begin: func(t *testing.T, w *antigravityWorld, pro, _ subscription.Account) {
+				t.Helper()
+				onUltra(t, w, pro)
+			},
+			due: func(t *testing.T, w *antigravityWorld, pro, _ subscription.Account) {
+				t.Helper()
+
+				_, err := w.subs.Refresh(t.Context(), pro.ID)
+				require.NoError(t, err)
+				w.google.set(func(g *google) {
+					g.refreshDown["ultra"] = true
+					g.onRefresh = func(context.Context) {
+						time.Sleep(50 * time.Millisecond) // the pick, if it does not wait, joins the read's refresh
+						g.refreshDown["ultra"] = g.refreshesDown == 0
+					}
+				})
+			},
+		},
+		"its account is in reserve and the other may not be": {
+			session: "talk", model: carbon, onPro: true,
+			begin: func(t *testing.T, w *antigravityWorld, pro, _ subscription.Account) {
+				t.Helper()
+				onUltra(t, w, pro)
+				w.google.set(func(g *google) { g.rosters["pro"] = ultraRoster })
+			},
+			due: func(_ *testing.T, w *antigravityWorld, _, ultra subscription.Account) {
+				w.subs.NoteQuota(ultra.ID, 0.05)
+			},
+		},
+		"it is new and only an account in reserve is known": {
+			session: "new", model: carbon, onPro: true,
+			begin: func(_ *testing.T, w *antigravityWorld, _, _ subscription.Account) {
+				w.google.set(func(g *google) { g.rosters["pro"] = ultraRoster })
+			},
+			due: func(_ *testing.T, w *antigravityWorld, _, ultra subscription.Account) {
+				w.subs.NoteQuota(ultra.ID, 0.05)
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newAntigravityWorld(t)
+			pro, ultra := twoAccounts(t, w)
+
+			_, ok := w.subs.ServedNames(t.Context(), "antigravity")
+			require.True(t, ok)
+
+			c.begin(t, w, pro, ultra)
+			w.clock.advance(time.Hour)
+
+			if c.due != nil {
+				c.due(t, w, pro, ultra)
+			}
+
+			release, _ := holdLists(t, w, "pro", "ultra")
+			picked := pickModelApart(t, w, c.model, c.session)
+
+			select {
+			case p := <-picked:
+				t.Fatalf("the pick ended while the lists were being read: %+v", p)
+			case <-time.After(200 * time.Millisecond):
+			}
+
+			release()
+
+			want := ultra.ID
+			if c.onPro {
+				want = pro.ID
+			}
+
+			p := resultOf(t, picked, "the pick never ended")
+			require.NoError(t, p.err)
+			assert.Equal(t, want, p.id)
 		})
 	}
 }
