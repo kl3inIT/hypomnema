@@ -332,3 +332,56 @@ func TestAFailedRefreshIsTriedOnceInAPick(t *testing.T) {
 
 	w.google.set(func(g *google) { assert.Equal(t, 1, g.refreshesDown) })
 }
+
+// Scenario (review of PR #3019): the only account with the model is due its one retry after Google asked for it to be
+// verified, and its list is due too. Reading the list takes that retry, so the request waits for it rather than race
+// it for the account, whichever request has it being read.
+func TestAnAccountDueItsVerificationWaitsForItsList(t *testing.T) {
+	t.Parallel()
+
+	const carbon = "gemini-4-carbon-high"
+
+	for name, other := range map[string]bool{"its own read": false, "another request's read": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newAntigravityWorld(t)
+			_, ultra := twoAccounts(t, w)
+
+			token, err := w.subs.TokenFor(t.Context(), "antigravity", carbon, "")
+			require.NoError(t, err)
+
+			retry, err := w.subs.NeedsVerification(t.Context(), token, "", "verify your account")
+			require.NoError(t, err)
+			require.False(t, retry.IsZero())
+
+			release, arrived := holdLists(t, w, "ultra")
+			w.clock.advance(time.Hour)
+
+			if other {
+				first := resultOf(t, pickApart(t, w, ""), "the request waited though the Pro account can be used")
+				require.NoError(t, first.err)
+				require.NotEqual(t, ultra.ID, first.id)
+			}
+
+			picked := pickModelApart(t, w, carbon, "")
+			require.Equal(t, "ultra", arrives(t, arrived))
+
+			select {
+			case p := <-picked:
+				t.Fatalf("the pick ended while the account's list was being read: %+v", p)
+			case <-time.After(200 * time.Millisecond):
+			}
+
+			release()
+
+			p := resultOf(t, picked, "the pick never ended")
+			require.NoError(t, p.err)
+			assert.Equal(t, ultra.ID, p.id)
+
+			a, err := w.subs.Get(t.Context(), ultra.ID)
+			require.NoError(t, err)
+			assert.Nil(t, a.Verification)
+		})
+	}
+}
