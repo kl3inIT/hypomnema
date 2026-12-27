@@ -306,6 +306,12 @@ func (s *Server) tryAccounts(
 
 		refusal, onAccount, refusalCause = resp, moves, code
 
+		// The next subscription.account_chosen says moved_on_refusal without why (issue #3018).
+		s.logger.InfoContext(ctx, "an account refused a request",
+			slog.String("event", "modelgateway.account_refused"), slog.String("runtime", runtime),
+			slog.String("account_id", token.AccountID), slog.Int("status", resp.StatusCode),
+			slog.String("code", string(code)))
+
 		return nil, false, nil
 	}
 

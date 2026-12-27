@@ -108,7 +108,13 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   used-up window; the reserve steers only new conversations (`subscription/rank.go`; other runtimes keep omp's
   reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`
   (`subscription/pins.go`), so a restart, or a resumed Bot chat under a new pi key, finds the account by session or
-  by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason.
+  by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason, and each
+  refusal that sends a request on to the next account logs `modelgateway.account_refused` with its status and code.
+- **A list of models read again holds no request** (issue #3018, `subscription.TokenFor`). A Codex or Antigravity
+  request goes only to accounts whose own list has its model. After a start no list is known: the first request has
+  them all read at once and waits for them. Later a list is read again after an hour, or five minutes after a read
+  that failed; a request waits for that only when no account known to have the model can be used. An account whose
+  list was never read is meanwhile not a candidate. A failed read logs `subscription.models_failed`.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.

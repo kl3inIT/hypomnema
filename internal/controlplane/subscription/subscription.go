@@ -653,9 +653,14 @@ func (s *Service) Token(ctx context.Context, runtime, session string, skip ...st
 // (issue #814), as CLIProxyAPI routes a model only to the auths that registered it
 // (sdk/cliproxy/auth/conductor_selection.go:1419-1431 authSupportsRouteModel, applied at :1687). Every rule of Token
 // then orders those. Of a runtime whose vendor lists each account's own models (perAccount):
-//   - an account whose first list is being read is waited for, at most servedWait; while no account is known to have
-//     the model and one's list is not known (still being read, or never read), the answer is a CoolingError to try
-//     again soon, never another account in its place;
+//   - an account whose first list is being read is waited for, at most servedWait. A list read again, for its age or
+//     after a read that failed, is waited for only when no account known to have the model can be used (issue #3018):
+//     9router-go never reads a list in a request (internal/handlers/chat/live_catalog_refresh.go:21-33 at d54ecb3),
+//     CLIProxyAPI's selector asks its registry only (sdk/cliproxy/auth/conductor_selection.go:1696-1710 at 41c5a70),
+//     and Bifrost refreshes apart, keeping the last list when a read fails
+//     (transports/bifrost-http/server/server.go:1870-1907 at d53e3f8);
+//   - while no account is known to have the model and one's list is not known (still being read, or never read), the
+//     answer is a CoolingError to try again soon, never another account in its place;
 //   - when every account's list is known and none has the model, the answer is ErrModelNotServed;
 //   - a request names its model: an empty one is ErrNoModel.
 //
@@ -671,10 +676,24 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 		return Token{}, fmt.Errorf("%w: %s", ErrNoModel, runtime)
 	}
 
-	s.servedOf(ctx, runtime) // reads the lists not read yet, and waits for those being read
-
 	accounts, err := s.List(ctx)
 	if err != nil {
+		return Token{}, err
+	}
+
+	ofRuntime := chosen(ctx, usable(accounts, runtime))
+
+	if lists := s.startReadings(ctx, runtime, ofRuntime); lists.pending() {
+		if known, _ := s.servers(ofRuntime, model); !lists.first && len(known) > 0 {
+			if token, err := s.tokenAmong(ctx, runtime, model, session, known, skip); err == nil {
+				return token, nil
+			}
+		}
+
+		lists.wait(ctx, s.listsWaitedUntil(ctx))
+	}
+
+	if accounts, err = s.List(ctx); err != nil {
 		return Token{}, err
 	}
 
@@ -682,7 +701,7 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 		s.afterAccounts()
 	}
 
-	ofRuntime := chosen(ctx, usable(accounts, runtime))
+	ofRuntime = chosen(ctx, usable(accounts, runtime))
 	servers, unknown := s.servers(ofRuntime, model)
 
 	switch {

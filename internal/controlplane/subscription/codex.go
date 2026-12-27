@@ -421,12 +421,21 @@ func (c *Codex) post(ctx context.Context, path, contentType string, body []byte)
 // statusError describes a refusal by its status and error code only: the
 // body may repeat a token.
 func statusError(doing string, status int, body []byte) error {
+	text := fmt.Sprintf("%s: status %d", doing, status)
 	if code := errorCode(body); code != "" {
-		return fmt.Errorf("%s: status %d, %s", doing, status, clip(code))
+		text += ", " + clip(code)
 	}
 
-	return fmt.Errorf("%s: status %d", doing, status)
+	return &vendorStatusError{text: text, status: status}
 }
+
+// vendorStatusError is a vendor's refusal with its status.
+type vendorStatusError struct {
+	text   string
+	status int
+}
+
+func (e *vendorStatusError) Error() string { return e.text }
 
 // errorCode is the error code of an OAuth error body, read as the Codex CLI
 // reads it (codex-rs/login/src/oauth/error.rs): "error" as a string, else
