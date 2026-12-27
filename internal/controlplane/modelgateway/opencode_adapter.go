@@ -322,7 +322,7 @@ func (s *Server) openCodeModelResting(p openCodeProvider, token AccountToken, mo
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the %s key rests for model %s after %s refused it", p.name, model, p.name), until.Sub(now))
 }
 

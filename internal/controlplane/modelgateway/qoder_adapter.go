@@ -81,7 +81,7 @@ func (s *Server) qoderModelResting(token AccountToken, model string) *http.Respo
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the Qoder account rests for model %s after Qoder queued it", model), until.Sub(now))
 }
 

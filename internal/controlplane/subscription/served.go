@@ -248,6 +248,22 @@ func (s *Service) startReadings(ctx context.Context, runtime string, accounts []
 	return out
 }
 
+// waitedAgain has a pick for model wait too for the lists that were read before and are being read again, by whichever
+// request started it, as startReading leaves them out: those of accounts that were not tried (skip) and whose last
+// list lacks model, the only ones the read can add (review of PR #3019). A list of models asked for (servedOf) goes
+// on with the last reading.
+func (s *Service) waitedAgain(r startedReadings, model string, skip []string) {
+	s.servedMu.Lock()
+	defer s.servedMu.Unlock()
+
+	for i, a := range r.accounts {
+		last := s.served[a.ID]
+		if r.done[i] == nil && last.reading != nil && !slices.Contains(skip, a.ID) && !last.has(model) {
+			r.done[i] = last.reading
+		}
+	}
+}
+
 // pending says a read may be waited for.
 func (r startedReadings) pending() bool {
 	return slices.ContainsFunc(r.done, func(done <-chan struct{}) bool { return done != nil })
@@ -352,7 +368,7 @@ func (s *Service) servers(ofRuntime []Account, model string) (servers []Account,
 		switch {
 		case r.at.IsZero():
 			unknown = true
-		case slices.ContainsFunc(r.models, func(m ServedModel) bool { return m.Name == model }):
+		case r.has(model):
 			servers = append(servers, a)
 		}
 	}
@@ -370,7 +386,12 @@ func (s *Service) hasModel(accountID, model string) bool {
 	s.servedMu.Lock()
 	defer s.servedMu.Unlock()
 
-	return slices.ContainsFunc(s.served[accountID].models, func(m ServedModel) bool { return m.Name == model })
+	return s.served[accountID].has(model)
+}
+
+// has says the last list has model.
+func (r servedReading) has(model string) bool {
+	return slices.ContainsFunc(r.models, func(m ServedModel) bool { return m.Name == model })
 }
 
 // reading is the last reading of the models an account is served, read again when it is older than servedKept and

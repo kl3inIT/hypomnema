@@ -348,6 +348,13 @@ type errorBody struct {
 	} `json:"error"`
 }
 
+// Codes of the gateway's own answers in place of a provider it did not ask (notAsked).
+const (
+	codeModelResting      = "model_resting"
+	codeEgressUnavailable = "egress_unavailable"
+	codeAgyBusy           = "agy_busy"
+)
+
 // Error types, as OpenAI names them.
 const (
 	typeInvalidRequest = "invalid_request_error"

@@ -169,7 +169,7 @@ func (s *Server) openRouterModelResting(token AccountToken, model string) *http.
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the OpenRouter key rests for model %s after OpenRouter refused it", model),
 		until.Sub(now))
 }

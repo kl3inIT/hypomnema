@@ -216,7 +216,7 @@ func (s *Server) antigravityModelRests(accountID, model string) *http.Response {
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		"the Antigravity account's quota for this model is used up", until.Sub(now))
 }
 

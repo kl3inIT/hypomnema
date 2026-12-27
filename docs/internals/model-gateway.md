@@ -109,12 +109,19 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`
   (`subscription/pins.go`), so a restart, or a resumed Bot chat under a new pi key, finds the account by session or
   by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason, and each
-  refusal that sends a request on to the next account logs `modelgateway.account_refused` with its status and code.
+  refusal by the provider that sends a request on to the next account logs `modelgateway.account_refused` with its
+  status and one of the gateway's own codes (`unknown` for any other). An account passed over without asking the
+  provider, as while its model rests, logs none.
 - **A list of models read again holds no request** (issue #3018, `subscription.TokenFor`). A Codex or Antigravity
   request goes only to accounts whose own list has its model. After a start no list is known: the first request has
   them all read at once and waits for them. Later a list is read again after an hour, or five minutes after a read
-  that failed; a request waits for that only when no account known to have the model can be used. An account whose
-  list was never read is meanwhile not a candidate. A failed read logs `subscription.models_failed`.
+  that failed. A pick first tries the accounts known to have the model, and waits for no list when one of them can be
+  used. When none can (none has the model, or each was tried by this request, rests or cannot be renewed), it waits
+  for the lists it had read again itself, and for those another pick or request has being read
+  (`subscription.waitedAgain`), unless that account was tried or its last list has the model. An Antigravity account
+  near the end of its quota that the gateway holds back for last counts as tried. Every wait ends at the request's one
+  deadline (`WithListDeadline`), and a refresh that failed before the wait is not tried again after it. An account
+  whose list was never read is not a candidate until it is. A failed read logs `subscription.models_failed`.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.

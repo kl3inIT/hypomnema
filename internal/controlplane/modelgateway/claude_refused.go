@@ -132,7 +132,7 @@ func (s *Server) claudeModelResting(ctx context.Context, token AccountToken, mod
 
 	noteRefusalCode(ctx, rest.Code)
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		"the Claude account rests for model "+model+" after Anthropic refused it", rest.Until.Sub(now))
 }
 

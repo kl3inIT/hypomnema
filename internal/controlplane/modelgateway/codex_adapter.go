@@ -521,7 +521,7 @@ func (s *Server) codexResting(token AccountToken, model string) *http.Response {
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the Codex account rests for model %s after the backend refused it", model), until.Sub(now))
 }
 
