@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func TestAntigravityQuotaGroupClassification(t *testing.T) {
@@ -62,4 +65,19 @@ func TestAntigravityStateGroupCooldownScoping(t *testing.T) {
 	after := now.Add(31 * time.Minute)
 	assert.True(t, state.cooling("acc_2", "claude-opus-5-5-high", after).IsZero())
 	assert.True(t, state.cooling("acc_2", "custom-unknown-model", after).IsZero())
+}
+
+// Scenario (review of PR #3019): an Antigravity account whose model rests answers with the code every other
+// subscription's resting model has, so that the log takes it for no refusal of Google's.
+func TestAnAntigravityModelThatRestsSaysSo(t *testing.T) {
+	t.Parallel()
+
+	clock := platform.SystemClock{}
+	s := &Server{svc: &Service{clock: clock}, antigravity: newAntigravityState("", clock.Now)}
+	s.antigravity.wait("acc_1", "gemini-3.8-flash-high", Rest{Until: clock.Now().Add(time.Hour), Code: CoolingUsageLimit})
+
+	resp := s.antigravityModelRests("acc_1", "gemini-3.8-flash-high")
+	require.NotNil(t, resp)
+	assert.Contains(t, providerCodes(peekBody(resp)), "model_resting")
+	require.NoError(t, resp.Body.Close())
 }

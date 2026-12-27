@@ -23,10 +23,16 @@ type pickResult struct {
 func pickApart(t *testing.T, w *antigravityWorld, session string, skip ...string) <-chan pickResult {
 	t.Helper()
 
+	return pickModelApart(t, w, bothModel, session, skip...)
+}
+
+func pickModelApart(t *testing.T, w *antigravityWorld, model, session string, skip ...string) <-chan pickResult {
+	t.Helper()
+
 	picked := make(chan pickResult, 1)
 
 	go func() {
-		token, err := w.subs.TokenFor(t.Context(), "antigravity", bothModel, session, skip...)
+		token, err := w.subs.TokenFor(t.Context(), "antigravity", model, session, skip...)
 		picked <- pickResult{token.AccountID, err}
 	}()
 
@@ -217,4 +223,112 @@ func TestAListThatFailsIsLogged(t *testing.T) {
 	assert.Equal(t, "refused", events[0]["reason"])
 	assert.Contains(t, events[0], "duration_ms")
 	assert.NotContains(t, logs.buf.String(), "UNAVAILABLE")
+}
+
+// Scenario (review of PR #3019): the Pro account's list, an hour old, lacks a model its new one has, and another pick
+// has it being read. A pick that finds no account it can use for the model waits for that read and goes to the Pro
+// account, whether the Ultra account was tried, rests, or lacks the model too.
+func TestAPickWithNoAccountLeftWaitsForAListBeingReadAgain(t *testing.T) {
+	t.Parallel()
+
+	const carbon, argon = "gemini-4-carbon-high", "gemini-4-argon-high"
+
+	for name, c := range map[string]struct {
+		model        string
+		tried, rests bool
+	}{
+		"tried":           {model: carbon, tried: true},
+		"resting":         {model: carbon, rests: true},
+		"on no old list":  {model: argon},
+		"tried and rests": {model: carbon, tried: true, rests: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newAntigravityWorld(t)
+			pro, ultra := twoAccounts(t, w)
+
+			_, ok := w.subs.ServedNames(t.Context(), "antigravity")
+			require.True(t, ok)
+
+			w.google.set(func(g *google) {
+				g.rosters["pro"] = `{"models":{"gemini-4-hydrogen-sonar":{},"gemini-4-carbon-high":{},"gemini-4-argon-high":{}}}`
+			})
+			release, arrived := holdLists(t, w, "pro")
+			w.clock.advance(time.Hour)
+
+			first := resultOf(t, pickModelApart(t, w, carbon, ""), "the request waited for a list that is only old")
+			require.NoError(t, first.err)
+			require.Equal(t, ultra.ID, first.id)
+			require.Equal(t, "pro", arrives(t, arrived))
+
+			if c.rests {
+				require.NoError(t, w.subs.CoolDown(t.Context(), "antigravity", ultra.ID,
+					w.clock.Now().Add(time.Hour), "rate_limit", ""))
+			}
+
+			var skip []string
+			if c.tried {
+				skip = []string{ultra.ID}
+			}
+
+			picked := pickModelApart(t, w, c.model, "", skip...)
+
+			select {
+			case p := <-picked:
+				t.Fatalf("the pick ended while the Pro account's list was being read: %+v", p)
+			case <-time.After(200 * time.Millisecond):
+			}
+
+			release()
+
+			p := resultOf(t, picked, "the pick never ended")
+			require.NoError(t, p.err)
+			assert.Equal(t, pro.ID, p.id)
+		})
+	}
+}
+
+// Scenario (review of PR #3019): every account was tried while its list is being read again. No list can add an
+// account, so the request is told at once.
+func TestAccountsAlreadyTriedAreNotWaitedFor(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t)
+	pro, ultra := twoAccounts(t, w)
+
+	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
+	require.True(t, ok)
+
+	_, arrived := holdLists(t, w, "pro", "ultra")
+	w.clock.advance(time.Hour)
+
+	first := resultOf(t, pickApart(t, w, ""), "the request waited for lists that are only old")
+	require.NoError(t, first.err)
+	assert.ElementsMatch(t, []string{"pro", "ultra"}, []string{arrives(t, arrived), arrives(t, arrived)})
+
+	p := resultOf(t, pickApart(t, w, "", pro.ID, ultra.ID), "the pick waited for accounts already tried")
+	require.ErrorIs(t, p.err, subscription.ErrNoAccount)
+}
+
+// Scenario (review of PR #3019): the Ultra account's token is due and Google's token endpoint fails, while the Pro
+// account's list is due after a failure. The pick tries the refresh once, before it waits for the list, and not again
+// after: each failure lengthens the wait of the background refresh.
+func TestAFailedRefreshIsTriedOnceInAPick(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t)
+	w.google.set(func(g *google) { g.rosterFails["pro"] = true })
+	twoAccounts(t, w)
+
+	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
+	require.True(t, ok)
+
+	w.google.set(func(g *google) { g.refreshDown["ultra"] = true })
+	w.clock.advance(59*time.Minute + 30*time.Second) // the tokens are due, the Ultra account's list is not
+
+	_, err := w.subs.TokenFor(t.Context(), "antigravity", "gemini-4-carbon-high", "")
+	require.ErrorIs(t, err, subscription.ErrNoAccountYet)
+
+	w.google.set(func(g *google) { assert.Equal(t, 1, g.refreshesDown) })
 }
