@@ -690,7 +690,12 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 	failed := refreshFailures{}
 
 	if lists.pending() {
-		if known, _ := s.servers(ofRuntime, model); !lists.first && len(known) > 0 {
+		known, _ := s.servers(ofRuntime, model)
+		// Reading the list of an account Google wants verified takes its one retry (CheckVerification), which this
+		// pick would race it for.
+		known = slices.DeleteFunc(known, func(a Account) bool { return a.Verification != nil })
+
+		if !lists.first && len(known) > 0 {
 			if token, err := s.tokenAmong(ctx, runtime, model, session, known, skip, failed); err == nil {
 				return token, nil
 			}

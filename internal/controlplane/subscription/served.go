@@ -250,15 +250,19 @@ func (s *Service) startReadings(ctx context.Context, runtime string, accounts []
 
 // waitedAgain has a pick for model wait too for the lists that were read before and are being read again, by whichever
 // request started it, as startReading leaves them out: those of accounts that were not tried (skip) and whose last
-// list lacks model, the only ones the read can add (review of PR #3019). A list of models asked for (servedOf) goes
-// on with the last reading.
+// list lacks model, or that Google wants verified: the only ones the read can add (review of PR #3019). A list of
+// models asked for (servedOf) goes on with the last reading.
 func (s *Service) waitedAgain(r startedReadings, model string, skip []string) {
 	s.servedMu.Lock()
 	defer s.servedMu.Unlock()
 
 	for i, a := range r.accounts {
 		last := s.served[a.ID]
-		if r.done[i] == nil && last.reading != nil && !slices.Contains(skip, a.ID) && !last.has(model) {
+		if r.done[i] != nil || last.reading == nil || slices.Contains(skip, a.ID) {
+			continue
+		}
+
+		if !last.has(model) || a.Verification != nil {
 			r.done[i] = last.reading
 		}
 	}

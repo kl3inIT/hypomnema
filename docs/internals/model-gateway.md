@@ -118,10 +118,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   that failed. A pick first tries the accounts known to have the model, and waits for no list when one of them can be
   used. When none can (none has the model, or each was tried by this request, rests or cannot be renewed), it waits
   for the lists it had read again itself, and for those another pick or request has being read
-  (`subscription.waitedAgain`), unless that account was tried or its last list has the model. An Antigravity account
-  near the end of its quota that the gateway holds back for last counts as tried. Every wait ends at the request's one
-  deadline (`WithListDeadline`), and a refresh that failed before the wait is not tried again after it. An account
-  whose list was never read is not a candidate until it is. A failed read logs `subscription.models_failed`.
+  (`subscription.waitedAgain`), unless that account was tried or its last list has the model. An account Google wants
+  verified is taken only once the read of its list in flight ends, since that read uses its one retry. An Antigravity
+  account near the end of its quota that the gateway holds back for last counts as tried. Every wait ends at the
+  request's one deadline (`WithListDeadline`), and a refresh that failed before the wait is not tried again after it.
+  An account whose list was never read is not a candidate until it is. A failed read logs
+  `subscription.models_failed`.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.
