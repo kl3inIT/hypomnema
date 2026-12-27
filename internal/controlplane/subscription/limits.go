@@ -748,6 +748,11 @@ func omittedExhaustedWindows(prev, next []Window, now time.Time) []string {
 	return omitted
 }
 
+// tokenDue says an account's token is refreshed before it is used.
+func (s *Service) tokenDue(a Account) bool {
+	return !a.claudeSetupToken() && a.AccessTokenExpiresAt != nil && a.AccessTokenExpiresAt.Sub(s.clock.Now()) < useLead
+}
+
 // usableToken is an account's access token, refreshed first when it is about
 // to end.
 func (s *Service) usableToken(ctx context.Context, a Account) (Token, error) {
@@ -763,7 +768,7 @@ func (s *Service) usableToken(ctx context.Context, a Account) (Token, error) {
 	if a.Runtime == antigravityRuntime {
 		retry = new(atomic.Int64)
 	}
-	if !a.claudeSetupToken() && a.AccessTokenExpiresAt != nil && a.AccessTokenExpiresAt.Sub(s.clock.Now()) < useLead {
+	if s.tokenDue(a) {
 		if err := s.refresh(ctx, a, 0, retry); err != nil {
 			return Token{}, err
 		}

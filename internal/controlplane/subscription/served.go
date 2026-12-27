@@ -268,6 +268,41 @@ func (s *Service) waitedAgain(r startedReadings, model string, skip []string) {
 	}
 }
 
+// heldBack are the accounts a pick for model does not take before the lists r waits for are read, and waits says it takes
+// none: the read may keep the conversation on its account (home), or no account of known, those whose last list has
+// model, is left (review of PR #3019). An account is held back
+//   - while its own list is being read, when Google wants it verified: the read takes its one retry
+//     (CheckVerification);
+//   - in reserve, when this request started a read (started): it serves only when no other can, and another may.
+//
+// The conversation also waits for its account's own list when the last one lacks model, or when the account's token is
+// due: the read refreshes it too, and one refresh that fails would move the conversation.
+func (s *Service) heldBack(
+	r startedReadings, model, home string, known []Account, skip []string, started bool,
+) (held []string, waits bool) {
+	now := s.clock.Now()
+	left := false
+
+	for i, a := range r.accounts {
+		if slices.Contains(skip, a.ID) {
+			continue
+		}
+
+		read := r.done[i] != nil
+		serves := slices.ContainsFunc(known, func(k Account) bool { return k.ID == a.ID })
+		holds := read && a.Verification != nil || started && s.standingOf(a.Runtime, a.ID, model, now).reserve
+
+		if holds {
+			held = append(held, a.ID)
+		}
+
+		left = left || serves && !holds
+		waits = waits || a.ID == home && (holds || read && (!serves || s.tokenDue(a)))
+	}
+
+	return held, waits || !left
+}
+
 // pending says a read may be waited for.
 func (r startedReadings) pending() bool {
 	return slices.ContainsFunc(r.done, func(done <-chan struct{}) bool { return done != nil })

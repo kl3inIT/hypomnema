@@ -646,7 +646,7 @@ func (s *Service) Token(ctx context.Context, runtime, session string, skip ...st
 		return Token{}, err
 	}
 
-	return s.tokenAmong(ctx, runtime, "", session, chosen(ctx, usable(accounts, runtime)), skip, refreshFailures{})
+	return s.tokenAmong(ctx, runtime, "", session, chosen(ctx, usable(accounts, runtime)), skip, nil, refreshFailures{})
 }
 
 // TokenFor is Token for a request for a model, which goes only to the accounts whose own list of models has it
@@ -655,7 +655,8 @@ func (s *Service) Token(ctx context.Context, runtime, session string, skip ...st
 // then orders those. Of a runtime whose vendor lists each account's own models (perAccount):
 //   - an account whose first list is being read is waited for, at most servedWait. A list read again, for its age or
 //     after a read that failed, is waited for only when no account known to have the model can be used (issue #3018),
-//     whichever request has it being read (waitedAgain):
+//     whichever request has it being read (waitedAgain), or when the read may keep a conversation on its account
+//     (heldBack):
 //     9router-go never reads a list in a request (internal/handlers/chat/live_catalog_refresh.go:21-33 at d54ecb3),
 //     CLIProxyAPI's selector asks its registry only (sdk/cliproxy/auth/conductor_selection.go:1696-1710 at 41c5a70),
 //     and Bifrost refreshes apart, keeping the last list when a read fails
@@ -685,18 +686,18 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 	ofRuntime := chosen(ctx, usable(accounts, runtime))
 
 	lists := s.startReadings(ctx, runtime, ofRuntime)
+	started := lists.pending()
 	s.waitedAgain(lists, model, skip)
 
 	failed := refreshFailures{}
 
 	if lists.pending() {
 		known, _ := s.servers(ofRuntime, model)
-		// Reading the list of an account Google wants verified takes its one retry (CheckVerification), which this
-		// pick would race it for.
-		known = slices.DeleteFunc(known, func(a Account) bool { return a.Verification != nil })
+		home, _ := s.warmHome(runtime, session, prefixOf(ctx), s.clock.Now())
+		held, waits := s.heldBack(lists, model, home, known, skip, started)
 
-		if !lists.first && len(known) > 0 {
-			if token, err := s.tokenAmong(ctx, runtime, model, session, known, skip, failed); err == nil {
+		if !lists.first && !waits {
+			if token, err := s.tokenAmong(ctx, runtime, model, session, known, skip, held, failed); err == nil {
 				return token, nil
 			}
 		}
@@ -717,7 +718,7 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 
 	switch {
 	case len(servers) > 0:
-		token, err := s.tokenAmong(ctx, runtime, model, session, servers, skip, failed)
+		token, err := s.tokenAmong(ctx, runtime, model, session, servers, skip, nil, failed)
 		// An account whose list is not known may have the model: the others' rest is not every account's.
 		if cooling, ok := errors.AsType[*CoolingError](err); ok && unknown {
 			cooling.Partial = true
@@ -779,10 +780,10 @@ func chosen(ctx context.Context, accounts []Account) []Account {
 
 // tokenAmong is Token among the given accounts of a runtime. For a model, the account picked is read again right
 // before its token is given, and passed over unless it is still usable and its list still has the model: the
-// accounts and the lists live apart (the database and memory), so no single read holds both (issue #814). A refresh
-// among failed is not tried again.
+// accounts and the lists live apart (the database and memory), so no single read holds both (issue #814). An account
+// among held is ranked with the others but not taken (heldBack). A refresh among failed is not tried again.
 func (s *Service) tokenAmong(
-	ctx context.Context, runtime, model, session string, ofRuntime []Account, skip []string,
+	ctx context.Context, runtime, model, session string, ofRuntime []Account, skip, held []string,
 	failed refreshFailures,
 ) (Token, error) {
 	if len(ofRuntime) == 0 {
@@ -833,6 +834,10 @@ func (s *Service) tokenAmong(
 		if slices.Contains(skip, a.ID) {
 			leave(a, choseRefusal)
 
+			continue
+		}
+
+		if slices.Contains(held, a.ID) {
 			continue
 		}
 

@@ -136,8 +136,14 @@ func TestAnOldListReadAgainHoldsNoRequest(t *testing.T) {
 	first := resultOf(t, pickApart(t, w, "talk"), "nothing held the first pick")
 	require.NoError(t, first.err)
 
-	_, arrived := holdLists(t, w, "pro", "ultra")
 	w.clock.advance(time.Hour)
+
+	var pauses []time.Duration
+
+	w.subs.RefreshWithoutWaiting(&pauses)
+	require.NoError(t, w.subs.RefreshDue(t.Context()), "the background refresh renews the tokens, as old as the lists")
+
+	_, arrived := holdLists(t, w, "pro", "ultra")
 
 	p := resultOf(t, pickApart(t, w, "talk"), "the request waited for lists that are only old")
 	require.NoError(t, p.err)

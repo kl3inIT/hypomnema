@@ -119,7 +119,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   used. When none can (none has the model, or each was tried by this request, rests or cannot be renewed), it waits
   for the lists it had read again itself, and for those another pick or request has being read
   (`subscription.waitedAgain`), unless that account was tried or its last list has the model. An account Google wants
-  verified is taken only once the read of its list in flight ends, since that read uses its one retry. An Antigravity
+  verified is taken only once the read of its own list in flight ends, since that read uses its one retry. A read the
+  request started is also waited for before an account in reserve is taken. A conversation waits rather than leave its
+  account when that account is held back so, or when its own list is being read and the last one lacks the model or its
+  token is due (`subscription.heldBack`). An Antigravity
   account near the end of its quota that the gateway holds back for last counts as tried. Every wait ends at the
   request's one deadline (`WithListDeadline`), and a refresh that failed before the wait is not tried again after it.
   An account whose list was never read is not a candidate until it is. A failed read logs
