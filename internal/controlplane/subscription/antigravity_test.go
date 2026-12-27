@@ -70,9 +70,12 @@ type google struct {
 	holds        map[string]chan struct{}
 	arrived      chan string
 	revokedUsers map[string]bool
-	agents       []string
-	extra        []string
-	hosts        []string
+	// refreshDown are the users whose refresh is answered 503, and refreshesDown counts those answers.
+	refreshDown   map[string]bool
+	refreshesDown int
+	agents        []string
+	extra         []string
+	hosts         []string
 }
 
 func newGoogle(t *testing.T) *google {
@@ -82,6 +85,7 @@ func newGoogle(t *testing.T) *google {
 		t: t, project: "bright-wave-1234", user: "1122334455", email: googleEmail,
 		rosters: map[string]string{}, rosterFails: map[string]bool{}, owners: map[string]string{},
 		holds: map[string]chan struct{}{}, revokedUsers: map[string]bool{},
+		refreshDown: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", g.token)
@@ -295,6 +299,13 @@ func (g *google) token(w http.ResponseWriter, r *http.Request) {
 		user = "1122334455"
 		if given != "" {
 			user = given[1:]
+		}
+
+		if g.refreshDown[user] {
+			g.refreshesDown++
+			http.Error(w, `{"error":"temporarily_unavailable"}`, http.StatusServiceUnavailable)
+
+			return
 		}
 
 		if g.revokedUsers[user] {

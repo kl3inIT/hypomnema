@@ -351,7 +351,7 @@ func (s *Server) agyServe(
 	}
 
 	if busy != nil {
-		return openAIError(http.StatusServiceUnavailable, typeServer, "agy_busy",
+		return openAIError(http.StatusServiceUnavailable, typeServer, codeAgyBusy,
 			"every node's agy is busy: "+busy.Message, time.Second), nil, nil
 	}
 

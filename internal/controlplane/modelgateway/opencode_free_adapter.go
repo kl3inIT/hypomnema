@@ -167,7 +167,7 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		return s.openCodeFreeRefused(ctx, model, resp), nil
 	}
 
-	return openAIError(http.StatusServiceUnavailable, typeServer, "egress_unavailable",
+	return openAIError(http.StatusServiceUnavailable, typeServer, codeEgressUnavailable,
 		"every egress node was tried", 0), nil
 }
 

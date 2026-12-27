@@ -166,7 +166,7 @@ func (s *Server) googleAIUltraModelResting(token AccountToken, model string) *ht
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the Google AI Ultra account rests for model %s after Google refused it", model), until.Sub(now))
 }
 

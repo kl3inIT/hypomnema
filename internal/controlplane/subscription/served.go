@@ -2,6 +2,9 @@ package subscription
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"net"
 	"slices"
 	"time"
 )
@@ -39,6 +42,8 @@ type servedReading struct {
 	tried  time.Time
 	// reading is closed when the read in flight ends; nil when none is.
 	reading chan struct{}
+	// failed says the last read that ended did not answer.
+	failed bool
 }
 
 // servedView is what a runtime's usable accounts are served, read from each account's own reading (issue #814).
@@ -183,12 +188,7 @@ func (s *Service) servedOf(ctx context.Context, runtime string) servedView {
 		return servedView{}
 	}
 
-	// One deadline for the whole reading, however many accounts' first lists are being read, and no later than the
-	// request's own (WithListDeadline; issue #814).
-	deadline := time.Now().Add(s.servedWait)
-	if d, ok := ListDeadline(ctx); ok && d.Before(deadline) {
-		deadline = d
-	}
+	deadline := s.listsWaitedUntil(ctx)
 
 	if !perAccount[runtime] {
 		return s.firstServed(ctx, runtime, accounts, deadline)
@@ -199,8 +199,7 @@ func (s *Service) servedOf(ctx context.Context, runtime string) servedView {
 	// An account whose reading failed adds what it was last read to serve, or nothing; it hides no other's (omp
 	// packages/catalog/src/provider-models/google.ts keeps a catalog it could not read again and skips an account
 	// that is refused). A request limited to some accounts (WithAccounts) reads theirs alone: no other is called.
-	for _, a := range chosen(ctx, usable(accounts, runtime)) {
-		r := s.reading(ctx, runtime, a.ID, deadline)
+	for _, r := range s.startReadings(ctx, runtime, chosen(ctx, usable(accounts, runtime))).wait(ctx, deadline) {
 		if r.at.IsZero() {
 			v.reading = v.reading || r.reading != nil
 
@@ -211,6 +210,112 @@ func (s *Service) servedOf(ctx context.Context, runtime string) servedView {
 	}
 
 	return v
+}
+
+// listsWaitedUntil is the one deadline for a request's reading of the lists, however many accounts' are being read, and
+// no later than the request's own (WithListDeadline; issue #814).
+func (s *Service) listsWaitedUntil(ctx context.Context) time.Time {
+	deadline := time.Now().Add(s.servedWait)
+	if d, ok := ListDeadline(ctx); ok && d.Before(deadline) {
+		return d
+	}
+
+	return deadline
+}
+
+// startedReadings are the readings of some accounts' lists, those that were due started.
+type startedReadings struct {
+	s        *Service
+	accounts []Account
+	// done, by account, is closed when a read a caller may wait for ends; nil when there is none.
+	done []<-chan struct{}
+	// first says one is of an account whose list was neither read nor refused yet.
+	first bool
+}
+
+// startReadings starts the read of each account's list that is due, all at the same time, as Bifrost lists the models
+// of a provider's keys (transports/bifrost-http/server/server.go:2101-2138 at d53e3f8).
+func (s *Service) startReadings(ctx context.Context, runtime string, accounts []Account) startedReadings {
+	out := startedReadings{s: s, accounts: accounts, done: make([]<-chan struct{}, len(accounts))}
+
+	for i, a := range accounts {
+		var first bool
+
+		out.done[i], first = s.startReading(ctx, runtime, a.ID)
+		out.first = out.first || first
+	}
+
+	return out
+}
+
+// waitedAgain has a pick for model wait too for the lists that were read before and are being read again, by whichever
+// request started it, as startReading leaves them out: those of accounts that were not tried (skip) and whose last
+// list lacks model, or that Google wants verified: the only ones the read can add (review of PR #3019). A list of
+// models asked for (servedOf) goes on with the last reading.
+func (s *Service) waitedAgain(r startedReadings, model string, skip []string) {
+	s.servedMu.Lock()
+	defer s.servedMu.Unlock()
+
+	for i, a := range r.accounts {
+		last := s.served[a.ID]
+		if r.done[i] != nil || last.reading == nil || slices.Contains(skip, a.ID) {
+			continue
+		}
+
+		if !last.has(model) || a.Verification != nil {
+			r.done[i] = last.reading
+		}
+	}
+}
+
+// heldBack are the accounts a pick for model does not take before the lists r waits for are read, and waits says it takes
+// none: the read may keep the conversation on its account (home), or no account of known, those whose last list has
+// model, is left (review of PR #3019). An account is held back
+//   - while its own list is being read, when Google wants it verified: the read takes its one retry
+//     (CheckVerification);
+//   - in reserve, when this request started a read (started): it serves only when no other can, and another may.
+//
+// The conversation also waits for its account's own list when the last one lacks model, or when the account's token is
+// due: the read refreshes it too, and one refresh that fails would move the conversation.
+func (s *Service) heldBack(
+	r startedReadings, model, home string, known []Account, skip []string, started bool,
+) (held []string, waits bool) {
+	now := s.clock.Now()
+	left := false
+
+	for i, a := range r.accounts {
+		if slices.Contains(skip, a.ID) {
+			continue
+		}
+
+		read := r.done[i] != nil
+		serves := slices.ContainsFunc(known, func(k Account) bool { return k.ID == a.ID })
+		holds := read && a.Verification != nil || started && s.standingOf(a.Runtime, a.ID, model, now).reserve
+
+		if holds {
+			held = append(held, a.ID)
+		}
+
+		left = left || serves && !holds
+		waits = waits || a.ID == home && (holds || read && (!serves || s.tokenDue(a)))
+	}
+
+	return held, waits || !left
+}
+
+// pending says a read may be waited for.
+func (r startedReadings) pending() bool {
+	return slices.ContainsFunc(r.done, func(done <-chan struct{}) bool { return done != nil })
+}
+
+// wait waits for the reads until deadline and gives each account's reading as it then is.
+func (r startedReadings) wait(ctx context.Context, deadline time.Time) []servedReading {
+	out := make([]servedReading, len(r.accounts))
+	for i, a := range r.accounts {
+		out[i] = r.s.readingAfter(ctx, a.ID, r.done[i], deadline)
+	}
+
+	return out
 }
 
 // firstServed is what a runtime whose list is not each account's own (Claude, OpenCode Go) is served, as main read it
@@ -302,7 +407,7 @@ func (s *Service) servers(ofRuntime []Account, model string) (servers []Account,
 		switch {
 		case r.at.IsZero():
 			unknown = true
-		case slices.ContainsFunc(r.models, func(m ServedModel) bool { return m.Name == model }):
+		case r.has(model):
 			servers = append(servers, a)
 		}
 	}
@@ -320,45 +425,66 @@ func (s *Service) hasModel(accountID, model string) bool {
 	s.servedMu.Lock()
 	defer s.servedMu.Unlock()
 
-	return slices.ContainsFunc(s.served[accountID].models, func(m ServedModel) bool { return m.Name == model })
+	return s.served[accountID].has(model)
+}
+
+// has says the last list has model.
+func (r servedReading) has(model string) bool {
+	return slices.ContainsFunc(r.models, func(m ServedModel) bool { return m.Name == model })
 }
 
 // reading is the last reading of the models an account is served, read again when it is older than servedKept and
 // the last try is older than servedRetry. A reading that fails keeps the last one. The read runs on its own; the
 // caller that starts it waits for it until deadline, and so does any caller while the account's first reading is in
-// flight; then the reading as it is is given. A caller reading several accounts gives them one deadline (servedOf). When a read of an account with no list yet ends,
-// answered or not, firstList is told, so that the providers' models are brought up to date then (issue #814).
+// flight; then the reading as it is is given. A caller reading several accounts gives them one deadline (servedOf).
+// When a read of an account with no list yet ends, answered or not, firstList is told, so that the providers' models
+// are brought up to date then (issue #814).
 func (s *Service) reading(ctx context.Context, runtime, accountID string, deadline time.Time) servedReading {
+	done, _ := s.startReading(ctx, runtime, accountID)
+
+	return s.readingAfter(ctx, accountID, done, deadline)
+}
+
+// startReading starts the read of an account's list when it is due. done is closed when the read the caller may wait
+// for ends (reading), nil when there is none; first says the account's list was neither read nor refused before it.
+func (s *Service) startReading(ctx context.Context, runtime, accountID string) (done <-chan struct{}, first bool) {
 	now := s.clock.Now()
 
 	s.servedMu.Lock()
-	r := s.served[accountID]
+	defer s.servedMu.Unlock()
 
-	var done chan struct{}
+	r := s.served[accountID]
+	first = r.at.IsZero() && !r.failed
 
 	switch {
 	case r.reading != nil && r.at.IsZero():
-		done = r.reading
+		return r.reading, first
 	case r.reading == nil && now.Sub(r.at) >= servedKept && now.Sub(r.tried) >= servedRetry:
-		done = make(chan struct{})
-		r.tried, r.reading = now, done
+		ends := make(chan struct{})
+		r.tried, r.reading = now, ends
 		s.served[accountID] = r
 
-		go s.read(withoutAccountsRead(context.WithoutCancel(ctx)), runtime, accountID, now, done)
+		go s.read(withoutAccountsRead(context.WithoutCancel(ctx)), runtime, accountID, now, ends)
+
+		return ends, first
+	default:
+		return nil, false
 	}
-	s.servedMu.Unlock()
+}
 
-	if done == nil {
-		return r
-	}
+// readingAfter is an account's reading once done is closed, the deadline passed or ctx ended.
+func (s *Service) readingAfter(
+	ctx context.Context, accountID string, done <-chan struct{}, deadline time.Time,
+) servedReading {
+	if done != nil {
+		wait := time.NewTimer(time.Until(deadline))
+		defer wait.Stop()
 
-	wait := time.NewTimer(time.Until(deadline))
-	defer wait.Stop()
-
-	select {
-	case <-done:
-	case <-wait.C:
-	case <-ctx.Done():
+		select {
+		case <-done:
+		case <-wait.C:
+		case <-ctx.Done():
+		}
 	}
 
 	s.servedMu.Lock()
@@ -369,7 +495,13 @@ func (s *Service) reading(ctx context.Context, runtime, accountID string, deadli
 
 // read reads an account's list of models and keeps it (reading).
 func (s *Service) read(ctx context.Context, runtime, accountID string, started time.Time, done chan struct{}) {
+	asked := time.Now()
+
 	models, err := s.Models(ctx, accountID)
+	if err != nil {
+		s.logModelsFailed(ctx, runtime, accountID, time.Since(asked), err)
+	}
+
 	// Reading the list may have refreshed the account's token, or found its login refused (issue #1595): a request
 	// waiting for it reads the accounts again (accountsRead).
 	s.listsRead.Add(1)
@@ -384,7 +516,7 @@ func (s *Service) read(ctx context.Context, runtime, accountID string, started t
 		r.models, r.at = models, started
 	}
 
-	r.reading = nil
+	r.reading, r.failed = nil, err != nil
 	s.served[accountID] = r
 	close(done)
 
@@ -394,6 +526,34 @@ func (s *Service) read(ctx context.Context, runtime, accountID string, started t
 	if unknown && tell != nil {
 		tell(runtime)
 	}
+}
+
+// logModelsFailed logs a list of models that was not read by the vendor's status and the kind of failure: the error's
+// text may repeat the vendor's words.
+func (s *Service) logModelsFailed(ctx context.Context, runtime, accountID string, took time.Duration, err error) {
+	var (
+		refused   *vendorStatusError
+		verify    *VerificationError
+		transport net.Error
+	)
+
+	status, reason := 0, "failed"
+
+	switch {
+	case errors.As(err, &verify):
+		reason = "verification"
+	case errors.As(err, &refused):
+		status, reason = refused.status, "refused"
+	case errors.As(err, &transport) && transport.Timeout():
+		reason = "timeout"
+	case errors.As(err, &transport):
+		reason = "transport"
+	}
+
+	s.logger.WarnContext(ctx, "an account's list of models was not read",
+		slog.String("event", "subscription.models_failed"), slog.String("account_id", accountID),
+		slog.String("runtime", runtime), slog.Int("status", status), slog.String("reason", reason),
+		slog.Int64("duration_ms", took.Milliseconds()))
 }
 
 // Reading is what Reread read of an account again.
@@ -452,7 +612,7 @@ func (s *Service) keepReading(runtime, accountID string, models []ServedModel) {
 	defer s.servedMu.Unlock()
 
 	r := s.served[accountID]
-	r.models, r.at, r.tried = models, now, now
+	r.models, r.at, r.tried, r.failed = models, now, now, false
 	s.served[accountID] = r
 
 	if perAccount[runtime] {

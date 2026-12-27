@@ -142,7 +142,7 @@ func isEgressDown(err error) bool {
 func egressUnavailableResponse(message string) *http.Response {
 	var body errorBody
 
-	body.Error.Message, body.Error.Type, body.Error.Code = message, typeServer, "egress_unavailable"
+	body.Error.Message, body.Error.Type, body.Error.Code = message, typeServer, codeEgressUnavailable
 
 	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
 
@@ -165,7 +165,7 @@ func isEgressUnavailableResponse(resp *http.Response) bool {
 
 	var own errorBody
 
-	return json.Unmarshal(body, &own) == nil && own.Error.Code == "egress_unavailable"
+	return json.Unmarshal(body, &own) == nil && own.Error.Code == codeEgressUnavailable
 }
 
 // nextFreeNode takes the next node for a free provider's request, or "" for direct when none is left.

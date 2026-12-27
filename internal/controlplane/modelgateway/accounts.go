@@ -2,11 +2,13 @@ package modelgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,6 +308,8 @@ func (s *Server) tryAccounts(
 
 		refusal, onAccount, refusalCause = resp, moves, code
 
+		s.logRefusal(ctx, runtime, token, resp, code)
+
 		return nil, false, nil
 	}
 
@@ -393,6 +397,43 @@ func (s *Server) tryAccounts(
 	}
 
 	return nil, stopping
+}
+
+// logRefusal logs why a provider refused a request under an account, since the next subscription.account_chosen says
+// only moved_on_refusal (issue #3018). The code is one of CoolingCodes, never what the provider wrote in its place. An
+// answer the gateway made without asking the provider is not logged.
+func (s *Server) logRefusal(
+	ctx context.Context, runtime string, token AccountToken, resp *http.Response, code CoolingCode,
+) {
+	if notAsked(resp) {
+		return
+	}
+
+	if !slices.Contains(CoolingCodes(), code) {
+		code = CoolingUnknown
+	}
+
+	s.logger.InfoContext(ctx, "an account refused a request",
+		slog.String("event", "modelgateway.account_refused"), slog.String("runtime", runtime),
+		slog.String("account_id", token.AccountID), slog.Int("status", resp.StatusCode),
+		slog.String("code", string(code)))
+}
+
+// notAsked says resp is the gateway's own answer in place of a provider it did not ask: the model rests on the
+// account, or no node can carry the request.
+func notAsked(resp *http.Response) bool {
+	var own errorBody
+
+	if json.Unmarshal(peekBody(resp), &own) != nil {
+		return false
+	}
+
+	switch own.Error.Code {
+	case codeModelResting, codeEgressUnavailable, codeAgyBusy:
+		return true
+	default:
+		return false
+	}
 }
 
 // modelOf is the model a request names: the gateway's own (Service.GetModel), or, when the accounts' lists route

@@ -646,16 +646,23 @@ func (s *Service) Token(ctx context.Context, runtime, session string, skip ...st
 		return Token{}, err
 	}
 
-	return s.tokenAmong(ctx, runtime, "", session, chosen(ctx, usable(accounts, runtime)), skip)
+	return s.tokenAmong(ctx, runtime, "", session, chosen(ctx, usable(accounts, runtime)), skip, nil, refreshFailures{})
 }
 
 // TokenFor is Token for a request for a model, which goes only to the accounts whose own list of models has it
 // (issue #814), as CLIProxyAPI routes a model only to the auths that registered it
 // (sdk/cliproxy/auth/conductor_selection.go:1419-1431 authSupportsRouteModel, applied at :1687). Every rule of Token
 // then orders those. Of a runtime whose vendor lists each account's own models (perAccount):
-//   - an account whose first list is being read is waited for, at most servedWait; while no account is known to have
-//     the model and one's list is not known (still being read, or never read), the answer is a CoolingError to try
-//     again soon, never another account in its place;
+//   - an account whose first list is being read is waited for, at most servedWait. A list read again, for its age or
+//     after a read that failed, is waited for only when no account known to have the model can be used (issue #3018),
+//     whichever request has it being read (waitedAgain), or when the read may keep a conversation on its account
+//     (heldBack):
+//     9router-go never reads a list in a request (internal/handlers/chat/live_catalog_refresh.go:21-33 at d54ecb3),
+//     CLIProxyAPI's selector asks its registry only (sdk/cliproxy/auth/conductor_selection.go:1696-1710 at 41c5a70),
+//     and Bifrost refreshes apart, keeping the last list when a read fails
+//     (transports/bifrost-http/server/server.go:1870-1907 at d53e3f8);
+//   - while no account is known to have the model and one's list is not known (still being read, or never read), the
+//     answer is a CoolingError to try again soon, never another account in its place;
 //   - when every account's list is known and none has the model, the answer is ErrModelNotServed;
 //   - a request names its model: an empty one is ErrNoModel.
 //
@@ -671,10 +678,34 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 		return Token{}, fmt.Errorf("%w: %s", ErrNoModel, runtime)
 	}
 
-	s.servedOf(ctx, runtime) // reads the lists not read yet, and waits for those being read
-
 	accounts, err := s.List(ctx)
 	if err != nil {
+		return Token{}, err
+	}
+
+	ofRuntime := chosen(ctx, usable(accounts, runtime))
+
+	lists := s.startReadings(ctx, runtime, ofRuntime)
+	started := lists.pending()
+	s.waitedAgain(lists, model, skip)
+
+	failed := refreshFailures{}
+
+	if lists.pending() {
+		known, _ := s.servers(ofRuntime, model)
+		home, _ := s.warmHome(runtime, session, prefixOf(ctx), s.clock.Now())
+		held, waits := s.heldBack(lists, model, home, known, skip, started)
+
+		if !lists.first && !waits {
+			if token, err := s.tokenAmong(ctx, runtime, model, session, known, skip, held, failed); err == nil {
+				return token, nil
+			}
+		}
+
+		lists.wait(ctx, s.listsWaitedUntil(ctx))
+	}
+
+	if accounts, err = s.List(ctx); err != nil {
 		return Token{}, err
 	}
 
@@ -682,12 +713,12 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 		s.afterAccounts()
 	}
 
-	ofRuntime := chosen(ctx, usable(accounts, runtime))
+	ofRuntime = chosen(ctx, usable(accounts, runtime))
 	servers, unknown := s.servers(ofRuntime, model)
 
 	switch {
 	case len(servers) > 0:
-		token, err := s.tokenAmong(ctx, runtime, model, session, servers, skip)
+		token, err := s.tokenAmong(ctx, runtime, model, session, servers, skip, nil, failed)
 		// An account whose list is not known may have the model: the others' rest is not every account's.
 		if cooling, ok := errors.AsType[*CoolingError](err); ok && unknown {
 			cooling.Partial = true
@@ -749,9 +780,11 @@ func chosen(ctx context.Context, accounts []Account) []Account {
 
 // tokenAmong is Token among the given accounts of a runtime. For a model, the account picked is read again right
 // before its token is given, and passed over unless it is still usable and its list still has the model: the
-// accounts and the lists live apart (the database and memory), so no single read holds both (issue #814).
+// accounts and the lists live apart (the database and memory), so no single read holds both (issue #814). An account
+// among held is ranked with the others but not taken (heldBack). A refresh among failed is not tried again.
 func (s *Service) tokenAmong(
-	ctx context.Context, runtime, model, session string, ofRuntime []Account, skip []string,
+	ctx context.Context, runtime, model, session string, ofRuntime []Account, skip, held []string,
+	failed refreshFailures,
 ) (Token, error) {
 	if len(ofRuntime) == 0 {
 		return Token{}, fmt.Errorf("%w: %s", ErrNoAccount, runtime)
@@ -801,6 +834,10 @@ func (s *Service) tokenAmong(
 		if slices.Contains(skip, a.ID) {
 			leave(a, choseRefusal)
 
+			continue
+		}
+
+		if slices.Contains(held, a.ID) {
 			continue
 		}
 
@@ -872,7 +909,7 @@ func (s *Service) tokenAmong(
 			continue
 		}
 
-		token, err := s.usableToken(ctx, a)
+		token, err := s.usableTokenOnce(ctx, a, failed)
 		if err != nil {
 			var verify *VerificationError
 			if !errors.As(err, &verify) {
@@ -922,6 +959,29 @@ func (s *Service) tokenAmong(
 	}
 
 	return Token{}, fmt.Errorf("%w: %s", ErrNoAccount, runtime)
+}
+
+// refreshFailures are the refreshes that did not complete within one TokenFor, by account: a second pick of it would
+// record another failure, which lengthens the wait of the background refresh (review of PR #3019).
+type refreshFailures map[string]refreshFailure
+
+type refreshFailure struct {
+	version int
+	err     error
+}
+
+// usableTokenOnce is usableToken, giving a refresh that failed for the same tokens its error again.
+func (s *Service) usableTokenOnce(ctx context.Context, a Account, failed refreshFailures) (Token, error) {
+	if f, ok := failed[a.ID]; ok && f.version == a.secretVersion {
+		return Token{}, f.err
+	}
+
+	token, err := s.usableToken(ctx, a)
+	if errors.Is(err, vault.ErrRefreshFailed) {
+		failed[a.ID] = refreshFailure{version: a.secretVersion, err: err}
+	}
+
+	return token, err
 }
 
 // notServedNow is TokenFor's answer for a model no usable account of a runtime has on its list now: ErrModelNotServed

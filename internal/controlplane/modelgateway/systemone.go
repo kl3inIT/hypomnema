@@ -617,7 +617,7 @@ func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw [
 	if rest := s.freeRests.of(target.upstream, now); !rest.Until.IsZero() {
 		// The model rests, not an account, there being none: said as a resting model is, with why and until when
 		// (decisionModelResting; review round 4 of PR #1713), which moves the order on as the rest's code does.
-		resting := openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+		resting := openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 			fmt.Sprintf("model %s rests after %s refused it", target.upstream, target.p.name), rest.Until.Sub(now))
 
 		return withCoolingCode(resting, rest.Code), true, nil
@@ -713,7 +713,7 @@ func (s *Server) decisionModelResting(target decisionTarget, token AccountToken)
 		return nil
 	}
 
-	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", codeModelResting,
 		fmt.Sprintf("the %s key rests for model %s after %s refused it", target.p.name, target.upstream,
 			target.p.name), until.Sub(now))
 }

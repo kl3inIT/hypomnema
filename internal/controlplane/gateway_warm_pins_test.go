@@ -389,4 +389,20 @@ func TestAReplayedBotChatStaysOnItsAccount(t *testing.T) {
 	t.Logf("turn 6, key 2, its account refuses: account %s, %s", fake.last(), lastReason(t, logs, k2.ID))
 	assert.NotEqual(t, onTurn5, fake.last(), "a refusal moves the conversation")
 	assert.Equal(t, "moved_on_refusal", lastReason(t, logs, k2.ID))
+
+	// Why it refused is logged by its status and code, without the provider's words (issue #3018).
+	var refused []map[string]any
+
+	for line := range strings.Lines(logs.String()) {
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) == nil && e["event"] == "modelgateway.account_refused" {
+			refused = append(refused, e)
+			assert.NotContains(t, line, "Rate limited")
+		}
+	}
+
+	require.Len(t, refused, 1)
+	assert.Equal(t, second.accountID(t, onTurn5), refused[0]["account_id"])
+	assert.InDelta(t, http.StatusTooManyRequests, refused[0]["status"], 0)
+	assert.Equal(t, "rate_limit", refused[0]["code"])
 }
