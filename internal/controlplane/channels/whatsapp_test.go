@@ -1123,8 +1123,14 @@ func TestAWhatsAppDeviceNotLinkedAtStartIsToldToTheOwnerOnce(t *testing.T) {
 	st := w.lostChannel(t)
 	assert.Contains(t, st.LastError, "logged out")
 
-	items := w.notices(t)
-	require.Len(t, items, 1)
+	// The notice is written after the state, on the goroutine that starts the Channel.
+	var items []inboxstore.Todo
+
+	require.Eventually(t, func() bool {
+		items = w.notices(t)
+
+		return len(items) == 1
+	}, eventual, tick)
 	assert.Contains(t, items[0].Notes, "Link it again")
 
 	opened := len(w.phone.devices())
