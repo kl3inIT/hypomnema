@@ -79,6 +79,59 @@ private final class FlakyServer: Sendable {
     }
 }
 
+/// Stands between the web view and its window controller, keeping each navigation callback for a failure's report.
+private final class NavigationRecorder: NSObject, WKNavigationDelegate {
+    private let controller: WebWindowController
+    private let started = ContinuousClock.now
+    private(set) var callbacks: [String] = []
+
+    init(_ controller: WebWindowController) {
+        self.controller = controller
+    }
+
+    private func record(_ callback: String, _ navigation: WKNavigation?, _ detail: String = "") {
+        let id = navigation.map { String(describing: ObjectIdentifier($0)) } ?? "nil"
+        callbacks.append("+\(ContinuousClock.now - started) \(callback) navigation=\(id) \(detail)")
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        let policy = await controller.webView(webView, decidePolicyFor: action)
+        record("decidePolicyFor", nil, "url=\(String(describing: action.request.url)) policy=\(policy.rawValue)")
+        return policy
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+        record("didStartProvisionalNavigation", navigation, "url=\(String(describing: webView.url))")
+        controller.webView(webView, didStartProvisionalNavigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        record("didCommit", navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        record("didFinish", navigation)
+        controller.webView(webView, didFinish: navigation)
+    }
+
+    func webView(
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error
+    ) {
+        record("didFailProvisionalNavigation", navigation, "error=\(error as NSError)")
+        controller.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
+        record("didFail", navigation, "error=\(error as NSError)")
+        controller.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        record("webContentProcessDidTerminate", nil)
+        controller.webViewWebContentProcessDidTerminate(webView)
+    }
+}
+
 /// The main window when the web client does not load, and after the network comes back (issue #2668), at the
 /// window's default size and at its minimum, kept as the pull request's screenshots.
 final class LoadFailureScreenshotTests: XCTestCase {
@@ -90,11 +143,13 @@ final class LoadFailureScreenshotTests: XCTestCase {
         """
 
     @MainActor
-    private func eventually(_ what: String, timeout: Duration = .seconds(30), _ check: () -> Bool) async {
+    private func eventually(
+        _ what: String, timeout: Duration = .seconds(30), report: () -> String, _ check: () -> Bool
+    ) async {
         let deadline = ContinuousClock.now + timeout
         while !check() {
             guard ContinuousClock.now < deadline else {
-                XCTFail("timed out waiting: \(what)")
+                XCTFail("timed out waiting: \(what)\n\(report())")
                 return
             }
             try? await Task.sleep(for: .milliseconds(50))
@@ -130,8 +185,15 @@ final class LoadFailureScreenshotTests: XCTestCase {
             }
             controller.showWindow(nil)
             let recovery = try XCTUnwrap(controller.recovery)
+            // Set before the first load, which the controller starts in a task of its own.
+            let recorder = NavigationRecorder(controller)
+            controller.webView.navigationDelegate = recorder
+            let report = {
+                (["window \(index) \(window.frame.size), recovery state: \(recovery.state)"] + recorder.callbacks)
+                    .joined(separator: "\n")
+            }
 
-            await eventually("the load fails") { recovery.state == .failed(origin) }
+            await eventually("the load fails", report: report) { recovery.state == .failed(origin) }
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
@@ -143,7 +205,7 @@ final class LoadFailureScreenshotTests: XCTestCase {
             server.setOnline(true)
             path.send(false)
             path.send(true)
-            await eventually("the page loads again") { recovery.state == .loaded }
+            await eventually("the page loads again", report: report) { recovery.state == .loaded }
             let failure = try XCTUnwrap(content.subviews.first { $0 is LoadFailureView })
             XCTAssertTrue(failure.isHidden)
             let recovered = try await controller.webView.takeSnapshot(configuration: nil)
