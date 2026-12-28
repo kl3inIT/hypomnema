@@ -167,6 +167,8 @@ func TestTwoWaitsThatShareAPullRequestStayTwo(t *testing.T) {
 	assert.NotContains(t, w.told()[2].Notification.Body, "#100")
 
 	w.answered(price)
+	// The next notice of finished work waits for the one told to end.
+	w.prs[101].Status = githost.RequestMerged
 	w.after(70)
 	require.Len(t, w.told(), 4)
 	assert.Contains(t, w.told()[3].Notification.Body, "#100")

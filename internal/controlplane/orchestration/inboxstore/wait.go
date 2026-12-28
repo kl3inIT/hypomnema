@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // A Bot that waits for the owner's word (issue #3023, row 10) says so as a to-do of his, marked with what it waits
@@ -84,15 +86,14 @@ func (s *Store) waitAgain(ctx context.Context, q *store.Queries, now int64, acto
 			return "", err
 		}
 
-		if !strings.EqualFold(had.Key, w.Key) &&
-			!slices.ContainsFunc(w.Holds, func(h string) bool { return holds(had, h) }) {
+		if !strings.EqualFold(had.Key, w.Key) {
 			continue
 		}
 
 		// The Bot keeps the name it gave first, and the chat the owner was sent to.
 		w.Key, w.Chat = had.Key, had.Chat
-		if len(w.Holds) == 0 {
-			w.Holds = had.Holds
+		if w.Holds, err = stillHeld(ctx, q, had, w.Holds); err != nil {
+			return "", err
 		}
 
 		column, err := waitJSON(w)
@@ -116,6 +117,36 @@ func (s *Store) waitAgain(ctx context.Context, q *store.Queries, now int64, acto
 	}
 
 	return "", nil
+}
+
+// stillHeld adds what a wait is added again with to what it held. One leaves the list once the last read found it
+// merged or closed: it needs no silence, and the bound is on what is still held.
+func stillHeld(ctx context.Context, q *store.Queries, had Wait, more []string) ([]string, error) {
+	all := Wait{Holds: slices.Clone(had.Holds)}
+	for _, address := range more {
+		if !holds(all, address) {
+			all.Holds = append(all.Holds, address)
+		}
+	}
+
+	var held []string
+
+	for _, address := range all.Holds {
+		state, err := q.LastPullRequestState(ctx, address)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("reading the state of %s: %w", address, err)
+		}
+
+		if state == "" || state == string(githost.RequestOpen) {
+			held = append(held, address)
+		}
+	}
+
+	if len(held) > MaxWaitHolds {
+		return nil, fmt.Errorf("%w: a wait holds at most %d pull requests", storeerr.ErrInvalid, MaxWaitHolds)
+	}
+
+	return held, nil
 }
 
 func waitJSON(w Wait) (sql.NullString, error) {

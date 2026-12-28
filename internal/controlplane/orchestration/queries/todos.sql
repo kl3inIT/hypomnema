@@ -358,3 +358,9 @@ SELECT * FROM todos
 WHERE wait IS NOT NULL AND state NOT IN ('done', 'dropped', 'duplicate') AND assignee_kind = 'me'
   AND created_by_kind = 'bot' AND created_by = @bot
 ORDER BY created_at, id;
+
+-- name: LastPullRequestState :one
+-- How the latest read of a pull request found it, whichever Dispatch read it.
+SELECT state FROM pull_request_lookups
+WHERE url = CAST(@url AS TEXT) COLLATE NOCASE AND url <> '' AND state <> ''
+ORDER BY read_at DESC LIMIT 1;

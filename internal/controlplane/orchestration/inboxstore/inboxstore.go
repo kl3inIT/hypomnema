@@ -544,7 +544,7 @@ type NewTodo struct {
 	PriorityReason string `json:",omitempty"`
 	Project        string `json:",omitempty"`
 	// Wait makes it the item of a Bot that waits for the owner's word (issue #3023). A Bot's open wait with the same
-	// key, or holding one of the same pull requests, is updated instead of a second one added.
+	// key is updated instead of a second one added.
 	Wait *Wait `json:",omitempty"`
 	// IdempotencyKey, when given, makes a retried create return the first item.
 	IdempotencyKey string

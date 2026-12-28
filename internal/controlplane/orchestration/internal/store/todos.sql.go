@@ -829,6 +829,20 @@ func (q *Queries) KeepGitHubReplyClose(ctx context.Context, arg KeepGitHubReplyC
 	return err
 }
 
+const lastPullRequestState = `-- name: LastPullRequestState :one
+SELECT state FROM pull_request_lookups
+WHERE url = CAST(?1 AS TEXT) COLLATE NOCASE AND url <> '' AND state <> ''
+ORDER BY read_at DESC LIMIT 1
+`
+
+// How the latest read of a pull request found it, whichever Dispatch read it.
+func (q *Queries) LastPullRequestState(ctx context.Context, url string) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastPullRequestState, url)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const latestTodoOfSource = `-- name: LatestTodoOfSource :one
 SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE source_kind = ?1 AND source_id = ?2
 ORDER BY created_at DESC, id DESC
