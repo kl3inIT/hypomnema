@@ -337,3 +337,105 @@ func TestAQuietRowLeavesTheMarkToTheReplyBeingWritten(t *testing.T) {
 	assert.Equal(t, "om_1", last.replyTo)
 	assert.True(t, last.closed)
 }
+
+// queuedBehind is om_1, which pi was given, and om_2, written while pi works on it and so queued.
+func queuedBehind(t *testing.T) (*world, string) {
+	t.Helper()
+
+	w := newWorld(t)
+	w.start()
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "status?"))
+	chat := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 1 }, eventual, tick)
+
+	rows, err := w.orch.Undelivered(t.Context(), chat)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NoError(t, w.orch.MarkDelivered(t.Context(), chat, rows[0].Seq))
+
+	w.pi.works(chat, true)
+	w.lark.say(direct("om_2", ownerDM, ownerID, "and then?"))
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_2")) == 1 }, eventual, tick)
+
+	return w, chat
+}
+
+var quietRow = orchestration.NewChatMessage{
+	Role: orchestration.ChatCoordinator, Parts: json.RawMessage(`[{"type":"text","text":""}]`),
+}
+
+// answersTheQueued is the turn of the queued message: pi is given it and replies, and the reply quotes quoted.
+func (w *world) answersTheQueued(t *testing.T, chat, quoted string) {
+	t.Helper()
+
+	n, err := w.orch.TakeChatQueue(t.Context(), chat)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	_, err = w.orch.AddChatMessage(t.Context(), chat, orchestration.ChatCoordinator, "Then this.")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		sent := len(w.lark.sent())
+		if sent == 0 {
+			return false
+		}
+
+		last := w.lark.cardAt(sent - 1)
+
+		return last.closed && last.text == "Then this." && last.replyTo == quoted && len(w.lark.marked("om_2")) == 0
+	}, eventual, tick, "sent: %v", w.lark.sent())
+}
+
+// Scenario (issue #2951): a quiet turn ends while a person's message is queued behind it: only the mark of the
+// message the turn held comes off, and the queued one is still quoted by its own reply.
+func TestAQuietTurnLeavesTheQueuedMessageWaiting(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 0 }, eventual, tick)
+	assert.Len(t, w.lark.marked("om_2"), 1, "the queued message still waits")
+
+	w.answersTheQueued(t, chat, "om_2")
+}
+
+// Scenario (issue #2951): the quiet row is read once a tool of a later turn has just ended: that turn's card stays
+// open for its own reply.
+func TestAQuietRowLeavesALaterTurnsCardOpen(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+	before := len(w.lark.sent())
+
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
+		Role: orchestration.ChatTool, Text: "bash", Parts: json.RawMessage(`[{"type":"tool_result","id":"t1"}]`),
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 0 }, eventual, tick)
+	assert.False(t, w.lark.cardAt(before).closed, "the later turn's card: %q", w.lark.cardAt(before).text)
+
+	// The card was opened before the quiet row was read, so it quotes what waited then.
+	w.answersTheQueued(t, chat, "om_1")
+}
+
+// Scenario (issue #2951): the turn of the queued message starts at once after the turn before it: the fallback for
+// a turn that kept no reply does not take the mark off the message now being worked on.
+func TestTheNextTurnKeepsItsMarkPastTheFallback(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+
+	w.pi.frame(chat, coordinator.FrameState, map[string]any{"working": false})
+	w.pi.frame(chat, coordinator.FrameState, map[string]any{"working": true})
+	// The relay's fallback is five seconds (closeAfter).
+	time.Sleep(6 * time.Second)
+	assert.Len(t, w.lark.marked("om_2"), 1, "the queued message is being worked on")
+}
