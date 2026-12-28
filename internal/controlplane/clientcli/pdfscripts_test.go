@@ -62,6 +62,16 @@ for _ in range(2):
     for key in ("/Contents", "/Resources", "/Annots"):
         blank[NameObject(key)] = first.raw_get(key)
 writer.write("shared.pdf")
+
+page = canvas.Canvas("plain.pdf", pagesize=(300, 300))
+for word in ("FIRST", "SECOND"):
+    page.drawString(20, 200, word)
+    page.showPage()
+page.save()
+
+page = canvas.Canvas("mark.pdf", pagesize=(300, 300))
+page.drawString(20, 50, "MARK")
+page.save()
 `
 
 // The words of each page in the order its content draws them.
@@ -122,6 +132,49 @@ func TestThePdfStampScriptStampsOnlyTheChosenPages(t *testing.T) {
 
 		notes, _ := runPython(t, python, dir, "-c", pdfPageNotes, out)
 		assert.JSONEq(t, wantNotes, notes, name)
+	}
+}
+
+// The watermark script marks every page once, also pages that share one content
+// stream, and the notes keep their words.
+func TestThePdfWatermarkScriptMarksEveryPageOnce(t *testing.T) {
+	t.Parallel()
+
+	python := documentsPython(t)
+	script, err := filepath.Abs("skills/pdf/scripts/pdf_watermark.py")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	runPython(t, python, dir, "-c", pdfFixtures)
+
+	for name, c := range map[string]struct {
+		input           string
+		under           bool
+		want, wantNotes string
+	}{
+		"over ordinary pages":      {"plain.pdf", false, `[["FIRST", "MARK"], ["SECOND", "MARK"]]`, `[[], []]`},
+		"under ordinary pages":     {"plain.pdf", true, `[["MARK", "FIRST"], ["MARK", "SECOND"]]`, `[[], []]`},
+		"over a page with a note":  {"one.pdf", false, `[["ORIGINAL", "MARK"]]`, `[["NOTE"]]`},
+		"under a page with a note": {"one.pdf", true, `[["MARK", "ORIGINAL"]]`, `[["NOTE"]]`},
+		"over shared pages": {"shared.pdf", false,
+			`[["ORIGINAL", "MARK"], ["ORIGINAL", "MARK"], ["ORIGINAL", "MARK"]]`, `[["NOTE"], ["NOTE"], ["NOTE"]]`},
+		"under shared pages": {"shared.pdf", true,
+			`[["MARK", "ORIGINAL"], ["MARK", "ORIGINAL"], ["MARK", "ORIGINAL"]]`, `[["NOTE"], ["NOTE"], ["NOTE"]]`},
+	} {
+		out := filepath.Join(dir, name+".pdf")
+		args := []string{script, c.input, "--stamp", "mark.pdf", "-o", out}
+
+		if c.under {
+			args = append(args, "--under")
+		}
+
+		runPython(t, python, dir, args...)
+
+		words, _ := runPython(t, python, dir, "-c", pdfPageWords, out)
+		assert.JSONEq(t, c.want, words, name)
+
+		notes, _ := runPython(t, python, dir, "-c", pdfPageNotes, out)
+		assert.JSONEq(t, c.wantNotes, notes, name)
 	}
 }
 

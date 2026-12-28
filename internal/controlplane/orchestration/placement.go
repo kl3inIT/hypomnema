@@ -30,6 +30,8 @@ type placement struct {
 	groupCooling   map[[3]string]int64
 	loginRequired  map[string]bool // account ids whose login the vendor refused for good (issue #2724)
 	gatewayCooling map[[2]string]storedWait
+	// told is what the owner's push keeps of the Tasks that wait (issue #3023), nil until its watcher first ran.
+	told *waitBlocks
 	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
 	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
 	unanswered map[string]int64

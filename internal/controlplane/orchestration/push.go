@@ -20,7 +20,8 @@ import (
 // sender reads its outbox (server/internal/notification/push_sender.go).
 
 // PushKind is what a push is about: the four kinds of what waits on the owner, phase 1 of issue #1047, from
-// OpenClaw's approval and question categories (src/gateway/event-web-push.ts) and Chatwoot's per-item notifications.
+// OpenClaw's approval and question categories (src/gateway/event-web-push.ts) and Chatwoot's per-item notifications,
+// and work that is blocked, or finished and held (issue #3023, pushblocks.go).
 type PushKind string
 
 // The kinds of push.
@@ -29,6 +30,7 @@ const (
 	PushApproval          PushKind = "approval"
 	PushConnectionRequest PushKind = "connection_request"
 	PushTodo              PushKind = "todo"
+	PushBlocked           PushKind = "blocked"
 )
 
 // The bounds of a push's words. A push service takes 4 KiB of payload at most (RFC 8291 and Apple's limit); the
@@ -36,7 +38,6 @@ const (
 const (
 	pushTitleBytes = 200
 	pushBodyBytes  = 1500
-	pushOutboxPage = 50
 )
 
 // PushSubscription is one browser of the owner's that takes pushes.
@@ -230,9 +231,9 @@ type PushNotice struct {
 	Path  string
 }
 
-// QueuedPushes returns the pushes queued, the oldest first, with their words read now.
-func (s *Service) QueuedPushes(ctx context.Context) ([]PushNotice, error) {
-	rows, err := s.read().ListPushOutbox(ctx, pushOutboxPage)
+// QueuedPushes returns at most limit of the pushes queued, the oldest first, with their words read now.
+func (s *Service) QueuedPushes(ctx context.Context, limit int) ([]PushNotice, error) {
+	rows, err := s.read().ListPushOutbox(ctx, int64(limit))
 	if err != nil {
 		return nil, fmt.Errorf("reading the queued pushes: %w", err)
 	}
@@ -264,6 +265,22 @@ func (s *Service) PushSent(ctx context.Context, seq int64) error {
 	})
 }
 
+// PushDropped takes a queued push off the queue unsent, because its item no longer waited: a block that comes back is
+// told of then.
+func (s *Service) PushDropped(ctx context.Context, seq int64) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := q.ForgetDroppedPushBlocks(ctx, seq); err != nil {
+			return fmt.Errorf("forgetting what push %d told of: %w", seq, err)
+		}
+
+		if err := q.DeletePushOutbox(ctx, seq); err != nil {
+			return fmt.Errorf("taking push %d off the queue: %w", seq, err)
+		}
+
+		return nil
+	})
+}
+
 // pushNotice reads an item's words. An item that is gone is a notice that no longer waits.
 func (s *Service) pushNotice(ctx context.Context, kind PushKind, id string) (PushNotice, error) {
 	var (
@@ -280,6 +297,8 @@ func (s *Service) pushNotice(ctx context.Context, kind PushKind, id string) (Pus
 		n, err = s.connectionRequestNotice(ctx, id)
 	case PushTodo:
 		n, err = s.todoNotice(ctx, id)
+	case PushBlocked:
+		n, err = s.blockedNotice(ctx, id)
 	default:
 		return PushNotice{}, nil
 	}

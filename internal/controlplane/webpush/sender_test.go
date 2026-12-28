@@ -25,17 +25,26 @@ const publicURL = "https://hypo.example"
 
 // world is a control plane's orchestration and vault over a fresh database, a fake push service, and a sender.
 type world struct {
-	t      *testing.T
-	path   string
-	svc    *orchestration.Service
-	vault  *vault.Service
-	keys   *webpush.Keys
-	push   *pushService
-	sender *webpush.Sender
-	chat   orchestration.Chat
+	t    *testing.T
+	path string
+	// exec changes the database directly, and restart makes the service again on it.
+	exec    func(query string, args ...any)
+	restart func() *orchestration.Service
+	svc     *orchestration.Service
+	vault   *vault.Service
+	keys    *webpush.Keys
+	push    *pushService
+	sender  *webpush.Sender
+	chat    orchestration.Chat
 }
 
 func newWorld(t *testing.T, url string) *world {
+	t.Helper()
+
+	return newWorldAt(t, url, platform.SystemClock{})
+}
+
+func newWorldAt(t *testing.T, url string, clock platform.Clock) *world {
 	t.Helper()
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
@@ -50,8 +59,15 @@ func newWorld(t *testing.T, url string) *world {
 	require.NoError(t, err)
 
 	w := &world{t: t, path: path, push: newPushService(t)}
-	w.svc = orchestration.New(db, platform.SystemClock{}, platform.NewID)
-	w.vault = vault.New(db, platform.SystemClock{}, platform.NewID, keyring, nil)
+	w.exec = func(query string, args ...any) {
+		t.Helper()
+
+		_, err := db.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+	w.restart = func() *orchestration.Service { return orchestration.New(db, clock, platform.NewID) }
+	w.svc = w.restart()
+	w.vault = vault.New(db, clock, platform.NewID, keyring, nil)
 	w.keys = webpush.NewKeys(w.vault)
 	w.sender = webpush.New(webpush.Config{
 		Store: w.svc, Keys: w.keys, PublicURL: url, Client: w.push.srv.Client(),
@@ -112,7 +128,7 @@ func (w *world) sent() {
 	w.t.Helper()
 
 	require.Eventually(w.t, func() bool {
-		n, err := w.svc.QueuedPushes(w.t.Context())
+		n, err := w.svc.QueuedPushes(w.t.Context(), 50)
 
 		return err == nil && len(n) == 0
 	}, 10*time.Second, 5*time.Millisecond)

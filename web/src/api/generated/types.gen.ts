@@ -4058,6 +4058,13 @@ export type PushSubscriptionList = {
   data: Array<PushSubscription>;
 };
 
+export type PushSettings = {
+  /**
+   * Tell of blocked work (issue #3023): a Bot that stopped on an error, Tasks that cannot start, a worker that makes no progress, a pull request at its review limit, and finished pull requests nobody merged. On by default. What came while it was off is not told of later.
+   */
+  blocked: boolean;
+};
+
 export type NewPushSubscription = {
   endpoint: string;
   /**
@@ -13559,6 +13566,56 @@ export type PutPushSubscriptionResponses = {
 };
 
 export type PutPushSubscriptionResponse = PutPushSubscriptionResponses[keyof PutPushSubscriptionResponses];
+
+export type GetPushSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/push/settings';
+};
+
+export type GetPushSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetPushSettingsError = GetPushSettingsErrors[keyof GetPushSettingsErrors];
+
+export type GetPushSettingsResponses = {
+  /**
+   * The settings.
+   */
+  200: PushSettings;
+};
+
+export type GetPushSettingsResponse = GetPushSettingsResponses[keyof GetPushSettingsResponses];
+
+export type PutPushSettingsData = {
+  body: PushSettings;
+  path?: never;
+  query?: never;
+  url: '/push/settings';
+};
+
+export type PutPushSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutPushSettingsError = PutPushSettingsErrors[keyof PutPushSettingsErrors];
+
+export type PutPushSettingsResponses = {
+  /**
+   * The settings.
+   */
+  200: PushSettings;
+};
+
+export type PutPushSettingsResponse = PutPushSettingsResponses[keyof PutPushSettingsResponses];
 
 export type DeletePushSubscriptionData = {
   body?: never;
