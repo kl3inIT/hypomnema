@@ -272,11 +272,10 @@ var ToolFamilies = []ToolFamily{
 			"review. " +
 			// Issue #3023, row 10: the Bot marks what it waits on him for, as Hermes's kanban_block needs_input.
 			"When you end your turn waiting for his word (he told you to hold until he says, or you cannot go on " +
-			"without his decision), add it once with inbox_add waits, or he is not told: the title says what you " +
-			"wait for, notes why and what is held, and holds lists the finished pull requests held for it. Not for " +
-			"a reply that asks him nothing to decide, or for work that waits on CI, a review or a node. While it is " +
-			"open, add nothing on later wake-ups; when more is held, add it again with the same key. Once he has " +
-			"answered or you no longer need it, close it with inbox_drop and the reason."},
+			"without his decision), add it once with inbox_add waits: the title says what you wait for, notes why " +
+			"and what is held, and holds lists the finished pull requests held for it. Not for work that waits on " +
+			"CI, a review or a node. Adding it again with the same key updates the open item; close it with " +
+			"inbox_drop once he has answered or you no longer need it."},
 	{Name: "chats", Description: "Search the Bot's own earlier chats (a Bot only)", Pattern: ToolChatSearch,
 		Tools: []string{ToolChatSearch},
 		// The design's row 5 of issue #805, after OpenMausBot's session_search ("Use this before asking someone to
