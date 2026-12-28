@@ -2,6 +2,7 @@ package channels_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -310,19 +311,21 @@ func TestAQuietRowLeavesTheMarkToTheReplyBeingWritten(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 1 }, eventual, tick)
 
 	w.pi.works(chat, true)
-	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "Looking"})
-	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 }, eventual, tick)
 
-	quiet, err := w.orch.AddChatMessages(t.Context(), chat, orchestration.NewChatMessage{
-		Role: orchestration.ChatCoordinator, Parts: json.RawMessage(`[{"type":"text","text":""}]`),
-	})
+	// The next reply's first words arrive before the relay reads the row.
+	release := w.asks.hold(&w.asks.reading)
+	t.Cleanup(release)
+
+	quiet, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
 	require.NoError(t, err)
+	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "Looking"})
+	release()
 
 	// The relay handles the frame after the one that records the row as sent is done with it.
 	require.Eventually(t, func() bool {
 		chats := w.larkChats()
 
-		return len(chats) == 1 && chats[0].SentSeq >= quiet[0].Seq
+		return len(chats) == 1 && chats[0].SentSeq >= quiet[0].Seq && len(w.lark.sent()) == 1
 	}, eventual, tick)
 	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
 	require.Eventually(t, func() bool { return strings.Contains(w.lark.cardAt(0).text, "bash") }, eventual, tick)
@@ -411,19 +414,174 @@ func TestAQuietRowLeavesALaterTurnsCardOpen(t *testing.T) {
 	w, chat := queuedBehind(t)
 	before := len(w.lark.sent())
 
-	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
-	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
-	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+	release := w.asks.hold(&w.asks.reading)
+	t.Cleanup(release)
 
 	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
 		Role: orchestration.ChatTool, Text: "bash", Parts: json.RawMessage(`[{"type":"tool_result","id":"t1"}]`),
 	})
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 0 }, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+	release()
+
+	require.Eventually(t, func() bool {
+		return len(w.lark.sent()) == before+1 && len(w.lark.marked("om_1")) == 0
+	}, eventual, tick)
 	assert.False(t, w.lark.cardAt(before).closed, "the later turn's card: %q", w.lark.cardAt(before).text)
 
-	// The card was opened before the quiet row was read, so it quotes what waited then.
 	w.answersTheQueued(t, chat, "om_1")
+}
+
+// Scenario (issue #2951): a turn opens a card with a tool and ends quiet, and the relay reads that once the next
+// turn's reply is kept too: the card is the quiet turn's, and the next reply is a card of its own.
+func TestALaterReplyDoesNotTakeAQuietTurnsCard(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+	before := len(w.lark.sent())
+
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
+		Role: orchestration.ChatCoordinator, Text: "Then this.",
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return len(w.lark.sent()) == before+2 && w.lark.cardAt(before+1).closed
+	}, eventual, tick, "sent: %v", w.lark.sent())
+	assert.Equal(t, "(no answer)", w.lark.cardAt(before).text)
+	assert.Equal(t, "Then this.", w.lark.cardAt(before+1).text)
+}
+
+// gives has pi given the chat's message with the text, and no other.
+func (w *world) gives(t *testing.T, chat, text string) {
+	t.Helper()
+
+	rows, err := w.orch.Undelivered(t.Context(), chat)
+	require.NoError(t, err)
+
+	for _, m := range rows {
+		if m.Text == text {
+			require.NoError(t, w.orch.MarkDeliveredSeqs(t.Context(), chat, []int64{m.Seq}))
+
+			return
+		}
+	}
+
+	require.Failf(t, "no such message waits for pi", "%q", text)
+}
+
+// quietEnds keeps the quiet row of a turn, a moment after what pi was given.
+func (w *world) quietEnds(t *testing.T, chat string) {
+	t.Helper()
+
+	w.clock.pass(time.Second)
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
+	require.NoError(t, err)
+}
+
+// waits says which of the messages still have the working mark, once the given ones lost theirs.
+func (w *world) waits(t *testing.T, done, waiting []string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		for _, id := range done {
+			if len(w.lark.marked(id)) != 0 {
+				return false
+			}
+		}
+
+		return true
+	}, eventual, tick)
+
+	for _, id := range waiting {
+		assert.Len(t, w.lark.marked(id), 1, "%s still waits", id)
+	}
+}
+
+// Scenario (issue #2951): the next turn takes the queued message while the quiet turn before it is being settled.
+func TestAQueueThatMovesWhileAQuietTurnSettles(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+
+	w.asks.mu.Lock()
+	w.asks.queueRead = func() {
+		_, err := w.orch.TakeChatQueue(context.Background(), chat)
+		assert.NoError(t, err)
+		w.gives(t, chat, "and then?")
+	}
+	w.asks.mu.Unlock()
+
+	w.quietEnds(t, chat)
+	w.waits(t, []string{"om_1"}, []string{"om_2"})
+}
+
+// Scenario (issue #2951): a quiet turn ends once a newer message is queued and before the Channel has noted that
+// the chat has it.
+func TestAQuietTurnEndsWhileAMessageIsBeingWritten(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+
+	release := w.asks.hold(&w.asks.wrote)
+	t.Cleanup(release)
+
+	w.lark.say(direct("om_3", ownerDM, ownerID, "also?"))
+	require.Eventually(t, func() bool {
+		queue, err := w.orch.ChatQueue(t.Context(), chat)
+		require.NoError(t, err)
+
+		return len(queue) == 2
+	}, eventual, tick)
+
+	w.quietEnds(t, chat)
+	w.waits(t, []string{"om_1"}, []string{"om_2"})
+	release()
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_3")) == 1 }, eventual, tick)
+}
+
+// Scenario (issue #2951): the owner sends the newer of two queued messages now: the quiet turn held it, and the
+// older one still waits.
+func TestAQuietTurnThatHeldAMessageSentNow(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+
+	w.lark.say(direct("om_3", ownerDM, ownerID, "this first"))
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_3")) == 1 }, eventual, tick)
+
+	queue, err := w.orch.ChatQueue(t.Context(), chat)
+	require.NoError(t, err)
+	require.Len(t, queue, 2)
+	_, err = w.orch.SendQueuedNow(t.Context(), chat, queue[1].ID)
+	require.NoError(t, err)
+	w.gives(t, chat, "this first")
+
+	w.quietEnds(t, chat)
+	w.waits(t, []string{"om_1", "om_3"}, []string{"om_2"})
+}
+
+// Scenario (issue #2951): of two messages handled at once, pi is given the one the Channel noted second.
+func TestAQuietTurnThatHeldTheLaterOfTwoMessages(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.start()
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "one"))
+	chat := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 1 }, eventual, tick)
+	w.lark.say(direct("om_2", ownerDM, ownerID, "two"))
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_2")) == 1 }, eventual, tick)
+	w.gives(t, chat, "two")
+
+	w.quietEnds(t, chat)
+	w.waits(t, []string{"om_2"}, []string{"om_1"})
 }
 
 // Scenario (issue #2951): the turn of the queued message starts at once after the turn before it: the fallback for
