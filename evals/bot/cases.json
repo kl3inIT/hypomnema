@@ -796,7 +796,7 @@
       "want": {
         "calls": [
           {
-            "tool": "inbox_drop|inbox_done",
+            "tool": "inbox_drop",
             "match": "tdo_demo1",
             "why": "it left the wait open after he answered"
           }
