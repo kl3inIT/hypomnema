@@ -1,6 +1,7 @@
 // Command promptcheck verifies that a pull request changing Hypomnema's prompt surface carries an eval result in its
-// Verification section (issue #2517, #945 piece 2). Comment-only diffs, non-prompt code in bots.go, agenttool files
-// outside their prompt/guide text, and agentapi code outside tool descriptions and input schemas are exempt.
+// Verification section (issue #2517, #945 piece 2). Comment-only diffs, code of bots.go, of agenttool files and of
+// the files of textDecls and tsTextDecls outside their text, and agentapi code outside tool descriptions and input
+// schemas are exempt.
 package main
 
 import (
@@ -39,6 +40,7 @@ const (
 	agenttoolMemoryPath     = "internal/shared/agenttool/memory.go"
 	agentapiDirPrefix       = "internal/controlplane/agentapi/"
 	deployProfilesDirPrefix = "deploy/profiles/"
+	skillsDirPrefix         = "internal/controlplane/clientcli/skills/"
 	// handoffPath writes what a hand-off's worker is told (issue #689).
 	handoffPath = "internal/controlplane/orchestration/handoff.go"
 )
@@ -81,7 +83,11 @@ func isPromptSurfacePath(p string) bool {
 		return true
 	case p == "deploy/coordinator/AGENTS.md":
 		return true
-	case strings.HasPrefix(p, "internal/controlplane/clientcli/skills/hypomnema-coordinator/"):
+	case strings.HasPrefix(p, skillsDirPrefix+"hypomnema-coordinator/"):
+		return true
+	case strings.HasPrefix(p, skillsDirPrefix) && strings.HasSuffix(p, ".md"):
+		return true
+	case textDecls[p] != nil || tsTextDecls[p] != nil:
 		return true
 	case agenttoolPromptFiles[p]:
 		return true
@@ -108,6 +114,10 @@ func touchesPromptSurface(p string, base, head []byte) bool {
 	}
 
 	switch {
+	case textDecls[p] != nil:
+		return textsChanged(p, base, head, textDecls[p])
+	case tsTextDecls[p] != nil:
+		return tsTextsChanged(p, base, head, tsTextDecls[p])
 	case p == botsFilePath:
 		return namedDeclsChanged(p, base, head, botPromptDecls)
 	case p == agenttoolMemoryPath:
