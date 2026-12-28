@@ -122,6 +122,9 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			}
 		}
 
+		// An earlier Dispatch released, or lost, before it restored the worktree must not make a detached HEAD the
+		// state this one is restored to.
+		s.attachReadOnlyHead(ctx, d.ID, o)
 		s.recordReadOnlyHead(ctx, dir, d.ID, o)
 		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {

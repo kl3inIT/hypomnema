@@ -181,6 +181,46 @@ func (m Maker) VerifyAndRestoreReadOnly(
 	return res, nil
 }
 
+// AttachHead puts a worktree whose HEAD is detached back on branch, and says whether it did. It needs no pre-turn
+// snapshot, so it discards no file's content: a checkout that would overwrite a change moves HEAD and the index alone,
+// which leaves the files as they are (what a checkout in a copy of the worktree leaves: the files are still the
+// branch's, so the worktree is clean again).
+func (m Maker) AttachHead(ctx context.Context, path, branch string) (bool, error) {
+	unlock, err := m.lockWorktree(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	current, err := readSymbolicBranch(ctx, path)
+	if err != nil || current != "" {
+		return false, err
+	}
+
+	ref := "refs/heads/" + branch
+	oid, err := resolveCommitRef(ctx, path, ref)
+	if err != nil {
+		return false, err
+	}
+	if oid == "" {
+		return false, fmt.Errorf("the branch %s is not there to attach HEAD to", branch)
+	}
+
+	checkout := append(append([]string{}, checkpointLongPaths...), "checkout", "--quiet", branch, "--")
+	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, checkout...); err == nil {
+		return true, nil
+	}
+
+	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, "symbolic-ref", "HEAD", ref); err != nil {
+		return false, fmt.Errorf("attaching HEAD to %s: %w", branch, err)
+	}
+	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, "reset", "--quiet"); err != nil {
+		return true, fmt.Errorf("resetting the index to %s: %w", branch, err)
+	}
+
+	return true, nil
+}
+
 // cleanUntrackedReadOnly removes untracked files, directories, and nested git repositories; it repeats up to
 // maxCleanPasses because removing an untracked .gitignore can unmask more files.
 func cleanUntrackedReadOnly(ctx context.Context, path string) error {
