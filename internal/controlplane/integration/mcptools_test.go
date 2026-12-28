@@ -181,6 +181,32 @@ func TestAServersToolsAreNamedForAgentsAndFiltered(t *testing.T) {
 	require.ErrorIs(t, err, integration.ErrInvalid, "a tool named twice is refused")
 }
 
+// Scenario (#3038): a tool is read-only only when its server marks it so.
+func TestAServersReadOnlyMarkIsKept(t *testing.T) {
+	t.Parallel()
+
+	ts := newToolServer(t, nil, time.Hour, "unmarked")
+
+	for name, marks := range map[string]*mcp.ToolAnnotations{
+		"reads": {ReadOnlyHint: true}, "writes": {ReadOnlyHint: false},
+	} {
+		ts.mcp.AddTool(&mcp.Tool{Name: name, Annotations: marks, InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+
+	tools, err := toolWorld(t, ts, integration.MCPServer{}).MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+
+	got := map[string]bool{}
+	for _, tool := range tools {
+		got[tool.Tool] = tool.ReadOnly
+	}
+
+	assert.Equal(t, map[string]bool{"reads": true, "writes": false, "unmarked": false}, got)
+}
+
 // Scenario (#1772, decision 10): a 2026-07-28 server's tools are kept for its ttlMs: an hour's list is listed once
 // for two agents' lists; a list fresh for no time is listed again each time.
 func TestAServersToolsAreKeptForItsTTL(t *testing.T) {
