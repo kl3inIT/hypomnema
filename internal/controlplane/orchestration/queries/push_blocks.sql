@@ -13,18 +13,20 @@ UPDATE push_settings SET blocked_from = @now WHERE id = 1 AND blocked_from IS NU
 SELECT * FROM push_blocks ORDER BY cause, since, subject;
 
 -- name: PutPushBlock :exec
-INSERT INTO push_blocks (cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at)
-VALUES (@cause, @subject, @mark, @item, @bot_id, @reason, @since, @cleared_at, @told_at)
+INSERT INTO push_blocks (cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at, told_before)
+VALUES (@cause, @subject, @mark, @item, @bot_id, @reason, @since, @cleared_at, @told_at, @told_before)
 ON CONFLICT (cause, subject) DO UPDATE SET
     mark = excluded.mark, item = excluded.item, bot_id = excluded.bot_id, reason = excluded.reason,
-    since = excluded.since, cleared_at = excluded.cleared_at, told_at = excluded.told_at;
+    since = excluded.since, cleared_at = excluded.cleared_at, told_at = excluded.told_at,
+    told_before = excluded.told_before;
 
 -- name: DeletePushBlock :exec
 DELETE FROM push_blocks WHERE cause = @cause AND subject = @subject;
 
 -- name: ForgetDroppedPushBlocks :exec
--- A notice was dropped unsent because nothing of it was blocked at that moment: what it marked told is not.
-UPDATE push_blocks SET told_at = NULL
+-- A notice was dropped unsent because nothing of it was blocked at that moment: what it marked told is as it was
+-- before.
+UPDATE push_blocks SET told_at = told_before
 WHERE EXISTS (SELECT 1 FROM push_outbox o
               WHERE o.seq = @seq AND o.kind = 'blocked' AND o.item_id = push_blocks.item
                 AND o.created_at = push_blocks.told_at);

@@ -1,6 +1,8 @@
 package orchestration
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -45,7 +47,7 @@ func (w *world) minutes(n int) {
 func (w *world) blockedPushes() []PushNotice {
 	w.t.Helper()
 
-	notices, err := w.s.QueuedPushes(w.t.Context())
+	notices, err := w.s.QueuedPushes(w.t.Context(), 50)
 	require.NoError(w.t, err)
 
 	var out []PushNotice
@@ -97,7 +99,7 @@ func TestARetriedRateLimitIsNotBlocked(t *testing.T) {
 }
 
 // Scenario: a Task told of because every account rests starts when one is free, and the vendor refuses it at once: the
-// same block. The reviewer's case, a node's disk that fills again, is a new one (webpush/blocked_test.go).
+// same block.
 func TestAStartTheVendorRefusesIsTheSameBlock(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +123,35 @@ func TestAStartTheVendorRefusesIsTheSameBlock(t *testing.T) {
 	w.minutes(30)
 	assert.Empty(t, w.blockedPushes())
 	assert.Equal(t, 1, w.count(`SELECT count(*) FROM push_blocks WHERE cleared_at IS NULL AND told_at > 0`))
+}
+
+// Scenario: the rest runs out while no slot is free, another worker meets the limit first, and the accounts rest again.
+// The Task told of never started: still the same block.
+func TestARestThatStartsAgainIsTheSameBlock(t *testing.T) {
+	t.Parallel()
+
+	w := watched(t)
+	w.tasks(NewTask{Ref: "runs", Kind: "narrow", Spec: "work"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	w.begin(created[0])
+
+	w.gatewayCooling("/v1/responses", codexSol, t0.Add(10*time.Hour))
+	w.gatewayCooling("/v1/messages", claudeOps, t0.Add(10*time.Hour))
+	w.tasks(NewTask{Ref: "waits", Kind: "narrow", Spec: "work"})
+	w.minutes(7)
+	told := w.blockedPushes()
+	require.Len(t, told, 1)
+	require.NoError(t, w.s.PushSent(t.Context(), told[0].Seq))
+
+	w.exec(`DELETE FROM gateway_model_cooling`)
+	w.exec(`UPDATE nodes SET max_dispatches = 1`)
+	w.minutes(2)
+	require.Equal(t, 1, w.count(`SELECT count(*) FROM push_blocks WHERE cleared_at IS NOT NULL`))
+	w.gatewayCooling("/v1/responses", codexSol, t0.Add(10*time.Hour))
+	w.gatewayCooling("/v1/messages", claudeOps, t0.Add(10*time.Hour))
+	w.minutes(30)
+	assert.Empty(t, w.blockedPushes())
 }
 
 func TestAnEntryThatOnlyWaitsForRoomKeepsATaskFromBeingBlocked(t *testing.T) {
@@ -299,6 +330,28 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 				"SEARCH l USING", "SEARCH n USING INDEX pull_request_lookups_url (url=?)"}},
 		{"PushBlockTasks", func() error { _, err := q.PushBlockTasks(ctx); return err },
 			[]string{"SEARCH b USING", "SEARCH t USING"}},
+		{"PushSettings", func() error { _, err := q.PushSettings(ctx); return err },
+			[]string{"SEARCH push_settings USING INTEGER PRIMARY KEY (rowid=?)"}},
+		// What was told of, a handful of rows: all of them, by the key.
+		{"ListPushBlocks", func() error { _, err := q.ListPushBlocks(ctx); return err },
+			[]string{"SCAN push_blocks USING INDEX sqlite_autoindex_push_blocks_1"}},
+		// The rest is read only for a pull request found incorrect an hour ago.
+		{"ReviewerTasksOfOpenRuns", func() error { _, err := q.ReviewerTasksOfOpenRuns(ctx); return err },
+			[]string{"SEARCH t USING INDEX tasks_run_status (run_id=?)"}},
+		{"TasksPushingToOfOpenRuns", func() error {
+			_, err := q.TasksPushingToOfOpenRuns(ctx, store.TasksPushingToOfOpenRunsParams{RepoHost: "h", Repo: "r", Branch: "b"})
+			return err
+		}, []string{"SEARCH t USING INDEX tasks_run_status (run_id=?)"}},
+		{"OpenReviewStallTodosOfRequest", func() error { _, err := q.OpenReviewStallTodosOfRequest(ctx, "x"); return err },
+			[]string{"SEARCH s USING", "SEARCH t USING"}},
+		{"LatestRunTaskEvent", func() error { _, err := q.LatestRunTaskEvent(ctx, nullString("x")); return err },
+			[]string{"SEARCH e USING INDEX"}},
+		{"LastDispatchOfTask", func() error {
+			if _, err := q.LastDispatchOfTask(ctx, "x"); !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			return nil
+		}, []string{"USING INDEX dispatches_task"}},
 		{"ListReviewVerdicts", func() error { _, err := q.ListReviewVerdicts(ctx, "x"); return err },
 			[]string{"SEARCH v USING INDEX review_verdicts_pull_request (pull_request=?)"}},
 	} {
@@ -310,7 +363,7 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 			assert.Contains(t, plan, use, tc.name)
 		}
 
-		for _, scan := range []string{"SCAN f\n", "SCAN d\n", "SCAN t\n", "SCAN l\n", "SCAN n\n", "SCAN m\n", "SCAN c\n"} {
+		for _, scan := range []string{"SCAN f\n", "SCAN d\n", "SCAN t\n", "SCAN l\n", "SCAN n\n", "SCAN m\n", "SCAN c\n", "SCAN e\n", "SCAN dispatches\n"} {
 			assert.NotContains(t, plan+"\n", scan, tc.name)
 		}
 	}

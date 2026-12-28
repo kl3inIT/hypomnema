@@ -38,7 +38,6 @@ const (
 const (
 	pushTitleBytes = 200
 	pushBodyBytes  = 1500
-	pushOutboxPage = 50
 )
 
 // PushSubscription is one browser of the owner's that takes pushes.
@@ -232,9 +231,9 @@ type PushNotice struct {
 	Path  string
 }
 
-// QueuedPushes returns the pushes queued, the oldest first, with their words read now.
-func (s *Service) QueuedPushes(ctx context.Context) ([]PushNotice, error) {
-	rows, err := s.read().ListPushOutbox(ctx, pushOutboxPage)
+// QueuedPushes returns at most limit of the pushes queued, the oldest first, with their words read now.
+func (s *Service) QueuedPushes(ctx context.Context, limit int) ([]PushNotice, error) {
+	rows, err := s.read().ListPushOutbox(ctx, int64(limit))
 	if err != nil {
 		return nil, fmt.Errorf("reading the queued pushes: %w", err)
 	}

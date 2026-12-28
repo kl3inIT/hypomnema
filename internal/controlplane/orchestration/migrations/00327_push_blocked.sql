@@ -4,8 +4,9 @@
 -- A row is one thing blocked now: a chat ('turn'), a Task ('wait', 'stalled') or a pull request ('review_limit',
 -- 'finished'). item is the notice it belongs to (push_outbox.item_id): 12 Tasks of one Bot waiting for one reason are
 -- 12 rows of one item. told_at is NULL until its notice is queued, and 0 for one never told of: it was blocked for its
--- whole wait before this version started, or came while the switch was off. cleared_at is when a Task that was told of
--- stopped waiting; the other causes delete the row then.
+-- whole wait before this version started, or came while the switch was off. A finished pull request named again in a
+-- later notice takes its time. told_before is what told_at was before the newest notice, put back when that one is
+-- dropped unsent. cleared_at is when a Task that was told of stopped waiting; the other causes delete the row then.
 --
 -- push_settings.blocked is the owner's switch; blocked_from is when this version first ran.
 
@@ -31,6 +32,7 @@ CREATE TABLE push_blocks (
     since      INTEGER NOT NULL,
     cleared_at INTEGER,
     told_at    INTEGER,
+    told_before INTEGER,
     PRIMARY KEY (cause, subject)
 ) STRICT;
 

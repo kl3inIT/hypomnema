@@ -224,7 +224,8 @@ func putBlock(ctx context.Context, q *store.Queries, row store.PushBlock) error 
 }
 
 // tell marks blocks told of and queues their notice, or, with the switch off or when the wait was over before the
-// watcher first ran, only marks them: they are not told of later either.
+// watcher first ran, only marks them: they are not told of later either. What was marked before is kept for a notice
+// that is dropped.
 func (p *blockPlan) tell(item string, blocks ...block) {
 	told := int64(neverTold)
 	if p.on && slices.ContainsFunc(blocks, func(b block) bool { return b.due && !p.old(b) }) {
@@ -233,9 +234,10 @@ func (p *blockPlan) tell(item string, blocks ...block) {
 	}
 
 	for _, b := range blocks {
+		row, _ := p.known(b)
 		p.put = append(p.put, store.PushBlock{
 			Cause: b.cause, Subject: b.subject, Mark: b.mark, Item: item, BotID: b.bot, Since: b.since,
-			ToldAt: sql.NullInt64{Int64: told, Valid: true},
+			ToldAt: sql.NullInt64{Int64: told, Valid: true}, ToldBefore: row.ToldAt,
 		})
 	}
 }
@@ -277,7 +279,8 @@ func (p *blockPlan) each(cause string, blocks []block) {
 }
 
 // finished tells of a Bot's finished pull requests together: again only when one not told of has passed its wait, and
-// those told of have all ended or were told of TellFinishedAgain ago.
+// those told of have all ended or the last notice is TellFinishedAgain old. Every notice names all that are held, so
+// those told of before take its time: the day runs from it when the one it was for ends.
 func (p *blockPlan) finished(held []heldRequest) {
 	p.forgetEnded(blockedFinished, blocksOf(held))
 
@@ -296,19 +299,22 @@ func (p *blockPlan) finished(held []heldRequest) {
 		var (
 			last         int64
 			tell, silent []block
+			again        []store.PushBlock
 			due          bool
 		)
 
 		for _, b := range byBot[bot] {
-			row, ok := p.known(b)
+			row, _ := p.known(b)
 			last = max(last, row.ToldAt.Int64)
 
 			switch {
+			case row.ToldAt.Int64 > neverTold:
+				again = append(again, row)
 			case b.since == 0:
-				// Its checks run again: it is not finished now, and stays told of if it was.
+				// Its checks run again: it is not finished now.
 			case b.due && !row.ToldAt.Valid && (p.old(b) || !p.on):
 				silent = append(silent, b)
-			case !ok || row.ToldAt.Int64 == neverTold:
+			default:
 				tell = append(tell, b)
 				due = due || b.due && !row.ToldAt.Valid
 			}
@@ -320,12 +326,17 @@ func (p *blockPlan) finished(held []heldRequest) {
 
 		if due && (last == 0 || p.now-last >= TellFinishedAgain.Milliseconds()) {
 			p.tell(blockedFinished+":"+bot, tell...)
+
+			for _, row := range again {
+				row.ToldBefore, row.ToldAt = row.ToldAt, sql.NullInt64{Int64: p.now, Valid: true}
+				p.put = append(p.put, row)
+			}
 		}
 	}
 }
 
 // waits tells of the Tasks the scheduler noted, by their Bot and reason. A Task that joins a notice still going on is
-// not told of again.
+// not told of again. A block that ended counts for no notice: its row only says to the scheduler that it was told of.
 func (p *blockPlan) waits(ctx context.Context, q *store.Queries) error {
 	tasks, err := q.PushBlockTasks(ctx)
 	if err != nil {
@@ -346,18 +357,22 @@ func (p *blockPlan) waits(ctx context.Context, q *store.Queries) error {
 		}
 
 		task, ok := now[row.Subject]
-		cleared := row.ClearedAt.Valid
+		cleared, ready := row.ClearedAt.Valid, TaskStatus(task.Status) == TaskReady
 
 		switch {
 		case !ok, task.Ending == 1, TaskStatus(task.Status).terminal(),
-			cleared && p.now-row.ClearedAt.Int64 >= UnplaceableAfter.Milliseconds(),
-			!cleared && TaskStatus(task.Status) != TaskReady && !row.ToldAt.Valid:
+			cleared && !ready && p.now-row.ClearedAt.Int64 >= UnplaceableAfter.Milliseconds(),
+			!cleared && !ready && !row.ToldAt.Valid:
 			p.forget = append(p.forget, row)
 
 			continue
-		case !cleared && TaskStatus(task.Status) != TaskReady:
+		case !cleared && !ready:
 			row.ClearedAt = sql.NullInt64{Int64: p.now, Valid: true}
 			p.put = append(p.put, row)
+
+			continue
+		case cleared:
+			continue
 		}
 
 		if _, ok := items[row.Item]; !ok {
@@ -688,8 +703,8 @@ func (p *placement) accountsRest(ctx context.Context, q *store.Queries, task sto
 }
 
 // note keeps that a Task is blocked for reason, "" for not blocked, and writes only when that changed. A Task told of
-// keeps its notice when its reason changes, and for UnplaceableAfter after its block ends: one that starts, is refused
-// and waits again is the same block.
+// keeps its notice while its block goes on, whatever the reason turns to. Once it waits only for room or has started,
+// the block has ended and the next one is new, with its own wait, unless the same accounts rest again (restsAgain).
 func (w *waitBlocks) note(ctx context.Context, q *store.Queries, now int64, task store.Task, run store.Run,
 	reason string,
 ) error {
@@ -698,12 +713,10 @@ func (w *waitBlocks) note(ctx context.Context, q *store.Queries, now int64, task
 	}
 
 	row, known := w.rows[task.ID]
-	if known && row.ClearedAt.Valid && now-row.ClearedAt.Int64 >= UnplaceableAfter.Milliseconds() {
-		known = false
-	}
+	ended := known && row.ClearedAt.Valid
 
 	switch {
-	case reason == "" && (!known || row.ClearedAt.Valid):
+	case reason == "" && (!known || ended):
 		return nil
 	case reason == "" && !row.ToldAt.Valid:
 		delete(w.rows, task.ID)
@@ -715,20 +728,24 @@ func (w *waitBlocks) note(ctx context.Context, q *store.Queries, now int64, task
 		return nil
 	case reason == "":
 		row.ClearedAt = sql.NullInt64{Int64: now, Valid: true}
-	case !known:
+	case !known, ended && !restsAgain(now, row, reason):
 		bot, _, _, err := runBot(ctx, q, run)
 		if err != nil {
 			return err
 		}
 
-		row = store.PushBlock{
-			Cause: blockedWait, Subject: task.ID, Item: waitItem(bot, reason), BotID: bot, Reason: reason,
-			Since: w.since(now, task, reason),
+		since := now
+		if !ended {
+			since = w.since(now, task, reason)
 		}
-	case row.ToldAt.Valid && !row.ClearedAt.Valid, !row.ToldAt.Valid && row.Reason == reason:
-		return nil
-	case row.ToldAt.Valid:
+
+		row = store.PushBlock{
+			Cause: blockedWait, Subject: task.ID, Item: waitItem(bot, reason), BotID: bot, Reason: reason, Since: since,
+		}
+	case ended:
 		row.ClearedAt = sql.NullInt64{}
+	case row.ToldAt.Valid, row.Reason == reason:
+		return nil
 	default:
 		row.Reason, row.Item = reason, waitItem(row.BotID, reason)
 	}
@@ -736,6 +753,14 @@ func (w *waitBlocks) note(ctx context.Context, q *store.Queries, now int64, task
 	w.rows[task.ID] = row
 
 	return putBlock(ctx, q, row)
+}
+
+// restsAgain reports whether a Task told of for accounts that rest is back at it within UnplaceableAfter: a rest ran
+// out, and the vendor refused the first worker to try, this Task's or another's. That is one block, or each try would be
+// a notice, and a retry after a limit is not told of (owner, 2026-12-28, #3023).
+func restsAgain(now int64, row store.PushBlock, reason string) bool {
+	return row.Reason == ReasonAccountsCooling && reason == ReasonAccountsCooling &&
+		now-row.ClearedAt.Int64 < UnplaceableAfter.Milliseconds()
 }
 
 // since is when a Task's block began: for a wait that is escalated the time the escalation counts from (unplaceable),
@@ -771,7 +796,8 @@ func (s *Service) blockedNotice(ctx context.Context, item string) (PushNotice, e
 		return PushNotice{}, fmt.Errorf("reading the blocks told of: %w", err)
 	}
 
-	rows = slices.DeleteFunc(rows, func(r store.PushBlock) bool { return r.Item != item })
+	// A row not marked told is a block that began after the notice was queued: it has its own wait.
+	rows = slices.DeleteFunc(rows, func(r store.PushBlock) bool { return r.Item != item || !r.ToldAt.Valid })
 	if len(rows) == 0 {
 		return PushNotice{}, nil
 	}
@@ -808,6 +834,15 @@ func (s *Service) blockedNotice(ctx context.Context, item string) (PushNotice, e
 		}
 
 		held := slices.DeleteFunc(prs.finished, func(h heldRequest) bool { return h.item() != item || h.since == 0 })
+
+		// The notice is for a pull request not told of before whose wait is over; the others are only counted with it.
+		if !slices.ContainsFunc(held, func(h heldRequest) bool {
+			return h.due && slices.ContainsFunc(rows, func(r store.PushBlock) bool {
+				return r.Subject == h.subject && r.Mark == h.mark && r.ToldAt.Int64 != neverTold && !r.ToldBefore.Valid
+			})
+		}) {
+			return PushNotice{}, nil
+		}
 
 		return s.finishedNotice(ctx, held)
 	default:

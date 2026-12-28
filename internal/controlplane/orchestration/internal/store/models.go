@@ -1408,15 +1408,16 @@ type PullRequestLookup struct {
 }
 
 type PushBlock struct {
-	Cause     string
-	Subject   string
-	Mark      string
-	Item      string
-	BotID     string
-	Reason    string
-	Since     int64
-	ClearedAt sql.NullInt64
-	ToldAt    sql.NullInt64
+	Cause      string
+	Subject    string
+	Mark       string
+	Item       string
+	BotID      string
+	Reason     string
+	Since      int64
+	ClearedAt  sql.NullInt64
+	ToldAt     sql.NullInt64
+	ToldBefore sql.NullInt64
 }
 
 type PushOutbox struct {

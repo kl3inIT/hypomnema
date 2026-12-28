@@ -89,20 +89,21 @@ func (q *Queries) FailedTurns(ctx context.Context, arg FailedTurnsParams) ([]Fai
 }
 
 const forgetDroppedPushBlocks = `-- name: ForgetDroppedPushBlocks :exec
-UPDATE push_blocks SET told_at = NULL
+UPDATE push_blocks SET told_at = told_before
 WHERE EXISTS (SELECT 1 FROM push_outbox o
               WHERE o.seq = ?1 AND o.kind = 'blocked' AND o.item_id = push_blocks.item
                 AND o.created_at = push_blocks.told_at)
 `
 
-// A notice was dropped unsent because nothing of it was blocked at that moment: what it marked told is not.
+// A notice was dropped unsent because nothing of it was blocked at that moment: what it marked told is as it was
+// before.
 func (q *Queries) ForgetDroppedPushBlocks(ctx context.Context, seq int64) error {
 	_, err := q.db.ExecContext(ctx, forgetDroppedPushBlocks, seq)
 	return err
 }
 
 const listPushBlocks = `-- name: ListPushBlocks :many
-SELECT cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at FROM push_blocks ORDER BY cause, since, subject
+SELECT cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at, told_before FROM push_blocks ORDER BY cause, since, subject
 `
 
 func (q *Queries) ListPushBlocks(ctx context.Context) ([]PushBlock, error) {
@@ -124,6 +125,7 @@ func (q *Queries) ListPushBlocks(ctx context.Context) ([]PushBlock, error) {
 			&i.Since,
 			&i.ClearedAt,
 			&i.ToldAt,
+			&i.ToldBefore,
 		); err != nil {
 			return nil, err
 		}
@@ -262,23 +264,25 @@ func (q *Queries) PushSettings(ctx context.Context) (PushSetting, error) {
 }
 
 const putPushBlock = `-- name: PutPushBlock :exec
-INSERT INTO push_blocks (cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO push_blocks (cause, subject, mark, item, bot_id, reason, since, cleared_at, told_at, told_before)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 ON CONFLICT (cause, subject) DO UPDATE SET
     mark = excluded.mark, item = excluded.item, bot_id = excluded.bot_id, reason = excluded.reason,
-    since = excluded.since, cleared_at = excluded.cleared_at, told_at = excluded.told_at
+    since = excluded.since, cleared_at = excluded.cleared_at, told_at = excluded.told_at,
+    told_before = excluded.told_before
 `
 
 type PutPushBlockParams struct {
-	Cause     string
-	Subject   string
-	Mark      string
-	Item      string
-	BotID     string
-	Reason    string
-	Since     int64
-	ClearedAt sql.NullInt64
-	ToldAt    sql.NullInt64
+	Cause      string
+	Subject    string
+	Mark       string
+	Item       string
+	BotID      string
+	Reason     string
+	Since      int64
+	ClearedAt  sql.NullInt64
+	ToldAt     sql.NullInt64
+	ToldBefore sql.NullInt64
 }
 
 func (q *Queries) PutPushBlock(ctx context.Context, arg PutPushBlockParams) error {
@@ -292,6 +296,7 @@ func (q *Queries) PutPushBlock(ctx context.Context, arg PutPushBlockParams) erro
 		arg.Since,
 		arg.ClearedAt,
 		arg.ToldAt,
+		arg.ToldBefore,
 	)
 	return err
 }

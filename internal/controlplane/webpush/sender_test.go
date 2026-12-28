@@ -128,7 +128,7 @@ func (w *world) sent() {
 	w.t.Helper()
 
 	require.Eventually(w.t, func() bool {
-		n, err := w.svc.QueuedPushes(w.t.Context())
+		n, err := w.svc.QueuedPushes(w.t.Context(), 50)
 
 		return err == nil && len(n) == 0
 	}, 10*time.Second, 5*time.Millisecond)

@@ -455,7 +455,7 @@ func TestABlockIsToldOnceAfterItsWait(t *testing.T) {
 					w.pass()
 				}
 				w.exec(`DELETE FROM push_outbox WHERE kind <> 'blocked'`)
-				queued, err := w.svc.QueuedPushes(t.Context())
+				queued, err := w.svc.QueuedPushes(t.Context(), 50)
 				require.NoError(t, err)
 				require.Len(t, queued, 1)
 				require.True(t, queued[0].Waiting)
@@ -594,7 +594,7 @@ func TestAFinishedNoticeIsDroppedWithThePullRequestItWasFor(t *testing.T) {
 	for range 25 {
 		w.pass()
 	}
-	queued, err := w.svc.QueuedPushes(t.Context())
+	queued, err := w.svc.QueuedPushes(t.Context(), 50)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	require.Contains(t, queued[0].Title, "2 finished pull requests")
@@ -627,7 +627,7 @@ func TestADroppedFinishedNoticeTellsNothingAgain(t *testing.T) {
 	for range 65 {
 		w.pass()
 	}
-	queued, err := w.svc.QueuedPushes(t.Context())
+	queued, err := w.svc.QueuedPushes(t.Context(), 50)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	require.NoError(t, w.svc.PushSent(t.Context(), queued[0].Seq))
@@ -637,7 +637,7 @@ func TestADroppedFinishedNoticeTellsNothingAgain(t *testing.T) {
 	for range 65 {
 		w.pass()
 	}
-	queued, err = w.svc.QueuedPushes(t.Context())
+	queued, err = w.svc.QueuedPushes(t.Context(), 50)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	w.prs[101].Status = githost.RequestMerged
