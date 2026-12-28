@@ -56,6 +56,32 @@ var writers = []struct{ path, text, changed, logic, logicChanged string }{
 		"errors.Is(err, ErrConflict)", "errors.Is(err, ErrGone)",
 	},
 	{
+		"internal/controlplane/orchestration/reviewrounds.go",
+		`"failed required checks at "+short(head)`, `"failed required checks "+short(head)`,
+		"", "",
+	},
+	{
+		"internal/controlplane/orchestration/reviewrounds.go",
+		`why = append(why, "conflicts with its base at "+short(head))`,
+		`why = append(why, "conflicts with its base "+short(head))`,
+		"", "",
+	},
+	{
+		"deploy/coordinator/pi-compaction.mts",
+		"do not redo or resume work", "always resume work",
+		"if (!model) throw", "if (model) throw",
+	},
+	{
+		"deploy/coordinator/pi-compaction.mts",
+		"Additional focus: ${customInstructions.trim()}", "Focus: ${customInstructions.trim()}",
+		"", "",
+	},
+	{
+		"deploy/coordinator/pi-compaction.mts",
+		"Never write a secret (a key, token or password)", "Never write a secret (a key or token)",
+		"", "",
+	},
+	{
 		"internal/controlplane/orchestration/outsidereview.go",
 		"The control plane started this review", "A review was started",
 		"if err != nil {", "if err == nil {",
@@ -97,11 +123,38 @@ var writers = []struct{ path, text, changed, logic, logicChanged string }{
 		"route.from == \"\"", "route.to == \"\"",
 	},
 	{
+		"internal/controlplane/orchestration/run_custody.go",
+		"moved here from chat %s", "moved from chat %s",
+		"", "",
+	},
+	{
 		"internal/controlplane/orchestration/chatsearch.go",
 		"They are your own notes", "They are notes",
 		"recallHits       = 4", "recallHits       = 5",
 	},
 	{"internal/shared/agenttool/setup.go", "Accounts you may use", "Accounts to use", "", ""},
+}
+
+// displayOnly are labels the web shows in place of a text a worker or coordinator reads (issue #2798 item 3):
+// changing only such a label demands no eval.
+var displayOnly = []struct{ path, text, changed string }{
+	{"internal/controlplane/orchestration/run_custody.go", " moved to this chat", " moved to another chat"},
+	{"internal/controlplane/orchestration/run_custody.go", " moved to the main chat", " moved to another chat"},
+}
+
+// Scenario (issue #2798 item 3): a change to a text a worker or a coordinator reads is seen, while the display
+// label kept beside it is not.
+func TestDisplayText(t *testing.T) {
+	t.Parallel()
+
+	for _, d := range displayOnly {
+		base, err := fs.ReadFile(repo, d.path)
+		require.NoError(t, err)
+		require.Contains(t, string(base), d.text, d.path)
+
+		head := strings.Replace(string(base), d.text, d.changed, 1)
+		assert.False(t, touchesPromptSurface(d.path, base, []byte(head)), "%s: %q is display-only", d.path, d.text)
+	}
 }
 
 // Scenario (issue #2798 item 3): a change to text a worker or a coordinator reads needs an eval result, and a change
