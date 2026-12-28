@@ -110,10 +110,10 @@ func (r *relay) settle(ctx context.Context, failed bool) {
 }
 
 // settleHeld takes the mark off the messages the quiet turn held, which its kept row ends, and leaves the ones
-// queued behind it waiting. later are the rows after that one. Messages reach pi in the order they came, so the
+// queued behind it waiting. quiet is that row. Messages reach pi in the order they came, so the
 // held ones are the oldest: all but as many as the chat still has for pi, or gave it since. The owner writing in
 // the same chat on the web counts among those, which only leaves a mark for the next reply to take off.
-func (r *relay) settleHeld(ctx context.Context, later []orchestration.ChatMessage) {
+func (r *relay) settleHeld(ctx context.Context, quiet int64) {
 	// What waits is read before what is still for pi, so that a message written in between is never taken as held.
 	r.mu.Lock()
 	written := 0
@@ -137,6 +137,13 @@ func (r *relay) settleHeld(ctx context.Context, later []orchestration.ChatMessag
 	undelivered, err := r.all.store.Undelivered(ctx, r.chat.ChatID)
 	if err != nil {
 		r.failed(ctx, "reading what pi has not had", err)
+
+		return
+	}
+
+	later, err := r.rowsAfter(ctx, quiet)
+	if err != nil {
+		r.failed(ctx, "reading what came after a quiet turn", err)
 
 		return
 	}

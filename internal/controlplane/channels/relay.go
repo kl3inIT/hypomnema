@@ -285,8 +285,11 @@ func (r *relay) run(ctx context.Context) {
 		case <-closing:
 			closing = nil
 
-			// A new turn began meanwhile: what is open and waits is its own, and its end starts the wait again.
+			// A new turn began meanwhile: what is open and waits is its own. The wait goes on, since kept may
+			// have read that turn's end.
 			if r.all.coord.Working(r.chat.ChatID) {
+				closing = time.After(closeAfter)
+
 				continue
 			}
 
@@ -571,9 +574,7 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 				r.finish(ctx, "")
 			}
 
-			if err == nil {
-				r.settleHeld(ctx, later)
-			}
+			r.settleHeld(ctx, m.Seq)
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
 			if !r.markSent(ctx, m.Seq) {
