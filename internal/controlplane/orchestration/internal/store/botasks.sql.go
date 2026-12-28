@@ -297,7 +297,7 @@ func (q *Queries) LatestChainInput(ctx context.Context, chatID string) (int64, e
 }
 
 const listChatBotAskLines = `-- name: ListChatBotAskLines :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text, chat_messages.channel_message_id,
        bot_asks.id         AS ask_id,
        bot_asks.from_bot   AS ask_from_bot,
        bot_asks.from_chat  AS ask_from_chat,
@@ -311,7 +311,7 @@ FROM bot_asks
 JOIN chat_messages ON chat_messages.chat_id = bot_asks.from_chat AND chat_messages.seq = bot_asks.row_seq
 WHERE bot_asks.from_chat = ?1
 UNION ALL
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text, chat_messages.channel_message_id,
        bot_asks.id         AS ask_id,
        bot_asks.from_bot   AS ask_from_bot,
        bot_asks.from_chat  AS ask_from_chat,
@@ -325,7 +325,7 @@ FROM bot_asks
 JOIN chat_messages ON chat_messages.chat_id = bot_asks.work_chat AND chat_messages.seq = bot_asks.asked_seq
 WHERE bot_asks.work_chat = ?1
 UNION ALL
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text, chat_messages.channel_message_id,
        bot_asks.id         AS ask_id,
        bot_asks.from_bot   AS ask_from_bot,
        bot_asks.from_chat  AS ask_from_chat,
@@ -387,6 +387,7 @@ func (q *Queries) ListChatBotAskLines(ctx context.Context, chatID string) ([]Lis
 			&i.ChatMessage.Via,
 			&i.ChatMessage.Kind,
 			&i.ChatMessage.DisplayText,
+			&i.ChatMessage.ChannelMessageID,
 			&i.AskID,
 			&i.AskFromBot,
 			&i.AskFromChat,

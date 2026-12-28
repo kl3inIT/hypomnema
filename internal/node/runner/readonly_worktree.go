@@ -60,8 +60,38 @@ func (s *Supervisor) recordReadOnlyHead(ctx context.Context, dir, dispatchID str
 	}
 }
 
+// attachReadOnlyHead puts a read-only worktree left on a detached HEAD back on its Task's branch, when no pre-turn
+// snapshot can restore it (issue #2988). Best-effort: a failure is a warning and fails no Dispatch.
+func (s *Supervisor) attachReadOnlyHead(ctx context.Context, dispatchID string, o nodeproto.Offer) {
+	if !preservesReadOnlyWorktree(o) {
+		return
+	}
+
+	attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readOnlyRestoreTimeout)
+	defer cancel()
+
+	attached, err := s.Worktrees.AttachHead(attachCtx, o.Worktree, worktree.Branch(o.TaskID))
+	if s.Logger == nil {
+		return
+	}
+	if err != nil {
+		s.Logger.WarnContext(ctx, "attaching a detached read-only worktree to its branch failed",
+			slog.String("event", "node.readonly_worktree_attach_failed"),
+			slog.String("dispatch_id", dispatchID),
+			slog.String("profile", o.Profile),
+			slog.String("error", err.Error()))
+	}
+	if attached {
+		s.Logger.WarnContext(ctx, "attached a detached read-only worktree to its branch",
+			slog.String("event", "node.readonly_worktree_attached"),
+			slog.String("dispatch_id", dispatchID),
+			slog.String("profile", o.Profile))
+	}
+}
+
 // restoreReadOnlyWorktree checks a read-only Dispatch's worktree after exit and restores HEAD, index, and working
-// tree to the recorded pre-turn state whenever anything drifted (issue #2702 part 2).
+// tree to the recorded pre-turn state whenever anything drifted (issue #2702 part 2). Without that state, or when the
+// restore fails, only a detached HEAD is attached again.
 func (s *Supervisor) restoreReadOnlyWorktree(ctx context.Context, w *Worker) {
 	if !preservesReadOnlyWorktree(w.offer) || w.dir == "" {
 		return
@@ -76,11 +106,13 @@ func (s *Supervisor) restoreReadOnlyWorktree(ctx context.Context, w *Worker) {
 				slog.String("profile", w.offer.Profile),
 				slog.String("error", err.Error()))
 		}
+		s.attachReadOnlyHead(ctx, w.id, w.offer)
 		return
 	}
 
 	var want worktree.HeadState
 	if err := json.Unmarshal(raw, &want); err != nil || want.HeadOID == "" {
+		s.attachReadOnlyHead(ctx, w.id, w.offer)
 		return
 	}
 
@@ -96,6 +128,7 @@ func (s *Supervisor) restoreReadOnlyWorktree(ctx context.Context, w *Worker) {
 				slog.String("profile", w.offer.Profile),
 				slog.String("error", err.Error()))
 		}
+		s.attachReadOnlyHead(ctx, w.id, w.offer)
 		return
 	}
 

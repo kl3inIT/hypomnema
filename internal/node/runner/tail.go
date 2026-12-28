@@ -340,7 +340,12 @@ func readCheckpoint(dir string) (int64, []byte) {
 	return c.Offset, c.Turn
 }
 
+// writeCheckpoint keeps the reader going: a checkpoint that could not be written leaves the one before it.
 func writeCheckpoint(dir string, n int64, state []byte) {
+	_ = saveCheckpoint(dir, n, state)
+}
+
+func saveCheckpoint(dir string, n int64, state []byte) error {
 	c := checkpoint{Offset: n}
 	if json.Valid(state) {
 		c.Turn = state
@@ -348,11 +353,13 @@ func writeCheckpoint(dir string, n int64, state []byte) {
 
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return
+		return err
 	}
 
 	tmp := filepath.Join(dir, offsetFile+".tmp")
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, filepath.Join(dir, offsetFile))
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
 	}
+
+	return os.Rename(tmp, filepath.Join(dir, offsetFile))
 }

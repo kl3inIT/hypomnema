@@ -3,6 +3,7 @@ package runner
 import (
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,8 @@ func TestReviewerScratchCopyCheckoutLeavesWorktreeCleanAfterEnd(t *testing.T) {
 
 	origin, baseSHA, prHeadSHA := setupReviewOriginRepo(t)
 	g := newRig(t, "hang")
+	// The node's warnings say which step of the restore failed (issue #2988).
+	g.sup.Logger = slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelWarn}))
 	g.sup.Worktrees = worktree.Maker{
 		Root: filepath.Join(t.TempDir(), "wt-root"),
 		URL:  filepath.ToSlash(origin) + "/%s.git",

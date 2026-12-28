@@ -122,6 +122,9 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			}
 		}
 
+		// An earlier Dispatch released, or lost, before it restored the worktree must not make a detached HEAD the
+		// state this one is restored to.
+		s.attachReadOnlyHead(ctx, d.ID, o)
 		s.recordReadOnlyHead(ctx, dir, d.ID, o)
 		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {
@@ -200,6 +203,13 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	if tellsKept {
 		if err := os.WriteFile(filepath.Join(dir, tellsKeptFile), nil, 0o600); err != nil {
 			return err
+		}
+	}
+
+	// A daemon that restarts during the handshake has this to send the prompt from: the journal holds no line yet.
+	if launch.PromptLater {
+		if err := saveCheckpoint(dir, 0, launch.Turn.State()); err != nil {
+			return fmt.Errorf("saving the turn's state: %w", err)
 		}
 	}
 

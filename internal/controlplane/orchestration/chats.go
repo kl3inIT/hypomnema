@@ -966,6 +966,15 @@ type ChannelMessageRef struct {
 	MessageID string
 }
 
+// id is what a message's row keeps of the Channel's message it is written from.
+func (r *ChannelMessageRef) id() sql.NullString {
+	if r == nil {
+		return sql.NullString{}
+	}
+
+	return nullString(r.MessageID)
+}
+
 // ErrChannelMessageDone is a Channel's message written into a chat once already, or no longer kept.
 var ErrChannelMessageDone = channelstore.ErrChannelMessageDone
 
@@ -1072,6 +1081,7 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 			seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 				ChatID: chatID, Role: string(m.Role), Kind: string(m.Kind), Text: m.Text, Parts: stored,
 				Attachments: files, SenderID: senderID, SenderName: senderName, Via: nullString(string(m.Via)), Now: now,
+				ChannelMessageID: m.From.id(),
 			})
 			if err != nil {
 				return fmt.Errorf("inserting a message: %w", err)
@@ -1380,6 +1390,25 @@ func (s *Service) ChatsWithUndelivered(ctx context.Context) ([]string, error) {
 	}
 
 	return ids, nil
+}
+
+// ChannelMessagesGiven says which of these Channel messages pi was given before the reply was kept.
+func (s *Service) ChannelMessagesGiven(ctx context.Context, chatID string, messageIDs []string, reply ChatMessage,
+) ([]string, error) {
+	ids := make([]sql.NullString, len(messageIDs))
+	for i, id := range messageIDs {
+		ids[i] = nullString(id)
+	}
+
+	given, err := s.read().ChannelMessagesGiven(ctx, store.ChannelMessagesGivenParams{
+		ChatID: chatID, MessageIds: ids, Before: reply.Seq,
+		Until: sql.NullInt64{Int64: reply.CreatedAt.UnixMilli(), Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading what pi was given of chat %s: %w", chatID, err)
+	}
+
+	return given, nil
 }
 
 // MarkDelivered records that pi got a chat's owner messages and wake-ups up

@@ -227,8 +227,9 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		PromptLater: true, Turn: t}, nil
 }
 
-// Adopted is a turn whose handshake is past, with what it had learnt by
-// then: its session above all, which a stop cancels.
+// Adopted is a turn read on from the state the earlier daemon saved: what it
+// had learnt, its session above all, which a stop cancels, and, while the
+// handshake runs, what is still to be sent.
 func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 	t := &turn{rt: rt, adopted: true}
 
@@ -236,6 +237,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 	if json.Unmarshal(state, &s) == nil {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
 		t.model, t.account = s.Model, s.Account
+		t.cwd, t.resume, t.prompt = s.Cwd, s.Resume, s.Prompt
 		t.turns, t.promptAt = s.Turns, s.PromptAt
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
@@ -280,7 +282,11 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 
 // saved is what a turn keeps across a daemon restart.
 type saved struct {
-	Session            string           `json:"session,omitempty"`
+	Session string `json:"session,omitempty"`
+	// Cwd, Resume and Prompt are what the handshake still sends; Prompt is dropped once it is sent.
+	Cwd                string           `json:"cwd,omitempty"`
+	Resume             string           `json:"resume,omitempty"`
+	Prompt             string           `json:"prompt,omitempty"`
 	Model              string           `json:"model,omitempty"`
 	Account            string           `json:"account,omitempty"`
 	Text               string           `json:"text,omitempty"`
@@ -407,9 +413,9 @@ type message struct {
 type turn struct {
 	rt *ACPRuntime
 
-	// What the turn needs after the handshake: where the worker works, the
-	// session to resume, the prompt, the model to switch the session to, and the account ref.
-	// Empty for an adopted worker, whose handshake is past.
+	// What the handshake sends: where the worker works, the session to resume,
+	// the prompt (empty once sent), the model to switch the session to, and the
+	// account ref.
 	cwd, resume, prompt, model, account string
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
@@ -936,7 +942,8 @@ func (t *turn) State() []byte {
 
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
-		Session: t.session, Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
+		Session: t.session, Cwd: t.cwd, Resume: t.resume, Prompt: t.prompt,
+		Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
 		RefusedBeforeStart: t.refusedBeforeStart, Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
@@ -1063,6 +1070,12 @@ func (t *turn) deadline() time.Duration {
 	return agyStartupDeadline
 }
 
+// sendRequest sends a handshake request at most once for the life of the shim: a daemon that restarted before it
+// saved how far it read the journal reads the line that asked for the request again.
+func (t *turn) sendRequest(ctx context.Context, w *runner.Worker, id int, method string, params any) error {
+	return w.SendOnce(ctx, "acp-request-"+strconv.Itoa(id), request(id, method, params))
+}
+
 // openSession follows the agent's answer to initialize: a follow-up resumes
 // its session (session/resume, which replays nothing; else session/load), a
 // first turn opens one.
@@ -1101,7 +1114,7 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 	}
 
 	t.advanceStartup(method)
-	w.Report(ctx, w.Send(ctx, request(idSession, method, params)))
+	w.Report(ctx, t.sendRequest(ctx, w, idSession, method, params))
 }
 
 // sessionOpened switches the session to the model when the agent takes it so, then sends the prompt.
@@ -1124,9 +1137,9 @@ func (t *turn) sessionOpened(ctx context.Context, w *runner.Worker, result json.
 
 	if t.model != "" {
 		t.advanceStartup("session/set_model")
-		w.Report(ctx, w.Send(ctx, request(idSetModel, "session/set_model", map[string]any{
+		w.Report(ctx, t.sendRequest(ctx, w, idSetModel, "session/set_model", map[string]any{
 			"sessionId": session, "modelId": t.model,
-		})))
+		}))
 
 		return
 	}
@@ -1156,12 +1169,13 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 
 	w.Started(ctx, session)
 
-	err := w.Send(ctx, request(idPrompt, "session/prompt", map[string]any{
+	err := t.sendRequest(ctx, w, idPrompt, "session/prompt", map[string]any{
 		"sessionId": session, "prompt": []any{map[string]any{"type": "text", "text": t.prompt}},
-	}))
+	})
 	t.mu.Lock()
 	if err == nil {
 		t.promptSent = true
+		t.prompt = ""
 	} else {
 		t.promptSendFailed = err.Error()
 	}
@@ -1524,9 +1538,9 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 				slog.String("error", strings.TrimSpace(text)))
 
 			t.advanceStartup("session/new")
-			w.Report(ctx, w.Send(ctx, request(idNewSession, "session/new", map[string]any{
+			w.Report(ctx, t.sendRequest(ctx, w, idNewSession, "session/new", map[string]any{
 				"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir()),
-			})))
+			}))
 
 			return
 		}

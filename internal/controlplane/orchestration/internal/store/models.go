@@ -419,26 +419,27 @@ type ChatBackgroundCommand struct {
 }
 
 type ChatMessage struct {
-	Seq           int64
-	ChatID        string
-	Role          string
-	Text          string
-	Parts         sql.NullString
-	EventSeq      sql.NullInt64
-	DeliveredAt   sql.NullInt64
-	CreatedAt     int64
-	ToCoordinator int64
-	Attachments   sql.NullString
-	ApprovalID    sql.NullString
-	SenderID      sql.NullString
-	SenderName    sql.NullString
-	ReadRun       int64
-	Recall        sql.NullString
-	WakeBy        sql.NullString
-	WakeTodo      sql.NullString
-	Via           sql.NullString
-	Kind          string
-	DisplayText   sql.NullString
+	Seq              int64
+	ChatID           string
+	Role             string
+	Text             string
+	Parts            sql.NullString
+	EventSeq         sql.NullInt64
+	DeliveredAt      sql.NullInt64
+	CreatedAt        int64
+	ToCoordinator    int64
+	Attachments      sql.NullString
+	ApprovalID       sql.NullString
+	SenderID         sql.NullString
+	SenderName       sql.NullString
+	ReadRun          int64
+	Recall           sql.NullString
+	WakeBy           sql.NullString
+	WakeTodo         sql.NullString
+	Via              sql.NullString
+	Kind             string
+	DisplayText      sql.NullString
+	ChannelMessageID sql.NullString
 }
 
 type ChatMessagesFt struct {
@@ -446,14 +447,15 @@ type ChatMessagesFt struct {
 }
 
 type ChatQueue struct {
-	ID          int64
-	ChatID      string
-	Text        string
-	Attachments sql.NullString
-	CreatedAt   int64
-	SenderID    sql.NullString
-	SenderName  sql.NullString
-	Via         sql.NullString
+	ID               int64
+	ChatID           string
+	Text             string
+	Attachments      sql.NullString
+	CreatedAt        int64
+	SenderID         sql.NullString
+	SenderName       sql.NullString
+	Via              sql.NullString
+	ChannelMessageID sql.NullString
 }
 
 type ClientToken struct {

@@ -8,7 +8,59 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
+
+const channelMessagesGiven = `-- name: ChannelMessagesGiven :many
+SELECT CAST(channel_message_id AS TEXT) FROM chat_messages INDEXED BY chat_messages_channel_message
+WHERE chat_id = ?1 AND seq < ?2 AND delivered_at <= ?3
+  AND channel_message_id IN (/*SLICE:message_ids*/?)
+`
+
+type ChannelMessagesGivenParams struct {
+	ChatID     string
+	Before     int64
+	Until      sql.NullInt64
+	MessageIds []sql.NullString
+}
+
+// Which of a Channel's messages pi was given in the turns that ended with the row before, kept at until.
+// The slice stays last: sqlc numbers the other parameters, and an expanded slice before them would shift them.
+func (q *Queries) ChannelMessagesGiven(ctx context.Context, arg ChannelMessagesGivenParams) ([]string, error) {
+	query := channelMessagesGiven
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ChatID)
+	queryParams = append(queryParams, arg.Before)
+	queryParams = append(queryParams, arg.Until)
+	if len(arg.MessageIds) > 0 {
+		for _, v := range arg.MessageIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:message_ids*/?", strings.Repeat(",?", len(arg.MessageIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:message_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var channel_message_id string
+		if err := rows.Scan(&channel_message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_message_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const chatDeliveryStamp = `-- name: ChatDeliveryStamp :one
 SELECT CAST(max(
@@ -502,7 +554,7 @@ func (q *Queries) GetChatMarks(ctx context.Context, id string) (GetChatMarksRow,
 }
 
 const getChatQueued = `-- name: GetChatQueued :one
-SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via FROM chat_queue WHERE chat_id = ?1 AND id = ?2
+SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via, channel_message_id FROM chat_queue WHERE chat_id = ?1 AND id = ?2
 `
 
 type GetChatQueuedParams struct {
@@ -522,6 +574,7 @@ func (q *Queries) GetChatQueued(ctx context.Context, arg GetChatQueuedParams) (C
 		&i.SenderID,
 		&i.SenderName,
 		&i.Via,
+		&i.ChannelMessageID,
 	)
 	return i, err
 }
@@ -602,24 +655,25 @@ func (q *Queries) InsertChatBackground(ctx context.Context, arg InsertChatBackgr
 }
 
 const insertChatMessage = `-- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via, channel_message_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
 RETURNING seq
 `
 
 type InsertChatMessageParams struct {
-	ChatID      string
-	Role        string
-	Kind        string
-	Text        string
-	DisplayText sql.NullString
-	Parts       sql.NullString
-	Attachments sql.NullString
-	EventSeq    sql.NullInt64
-	SenderID    sql.NullString
-	SenderName  sql.NullString
-	Now         int64
-	Via         sql.NullString
+	ChatID           string
+	Role             string
+	Kind             string
+	Text             string
+	DisplayText      sql.NullString
+	Parts            sql.NullString
+	Attachments      sql.NullString
+	EventSeq         sql.NullInt64
+	SenderID         sql.NullString
+	SenderName       sql.NullString
+	Now              int64
+	Via              sql.NullString
+	ChannelMessageID sql.NullString
 }
 
 func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessageParams) (int64, error) {
@@ -636,6 +690,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.SenderName,
 		arg.Now,
 		arg.Via,
+		arg.ChannelMessageID,
 	)
 	var seq int64
 	err := row.Scan(&seq)
@@ -643,19 +698,20 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 }
 
 const insertChatQueued = `-- name: InsertChatQueued :one
-INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-RETURNING id, chat_id, text, attachments, created_at, sender_id, sender_name, via
+INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via, channel_message_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+RETURNING id, chat_id, text, attachments, created_at, sender_id, sender_name, via, channel_message_id
 `
 
 type InsertChatQueuedParams struct {
-	ChatID      string
-	Text        string
-	Attachments sql.NullString
-	SenderID    sql.NullString
-	SenderName  sql.NullString
-	Now         int64
-	Via         sql.NullString
+	ChatID           string
+	Text             string
+	Attachments      sql.NullString
+	SenderID         sql.NullString
+	SenderName       sql.NullString
+	Now              int64
+	Via              sql.NullString
+	ChannelMessageID sql.NullString
 }
 
 func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedParams) (ChatQueue, error) {
@@ -667,6 +723,7 @@ func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedPara
 		arg.SenderName,
 		arg.Now,
 		arg.Via,
+		arg.ChannelMessageID,
 	)
 	var i ChatQueue
 	err := row.Scan(
@@ -678,6 +735,7 @@ func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedPara
 		&i.SenderID,
 		&i.SenderName,
 		&i.Via,
+		&i.ChannelMessageID,
 	)
 	return i, err
 }
@@ -914,7 +972,7 @@ func (q *Queries) ListArtifactBlobsOfChat(ctx context.Context, chatID string) ([
 }
 
 const listChatArtifactMessages = `-- name: ListChatArtifactMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text, chat_messages.channel_message_id,
        artifacts.id         AS artifact_id,
        artifacts.revision   AS artifact_revision,
        artifacts.updated_at AS artifact_updated_at,
@@ -969,6 +1027,7 @@ func (q *Queries) ListChatArtifactMessages(ctx context.Context, chatID string) (
 			&i.ChatMessage.Via,
 			&i.ChatMessage.Kind,
 			&i.ChatMessage.DisplayText,
+			&i.ChatMessage.ChannelMessageID,
 			&i.ArtifactID,
 			&i.ArtifactRevision,
 			&i.ArtifactUpdatedAt,
@@ -1050,7 +1109,7 @@ func (q *Queries) ListChatIDsOfBot(ctx context.Context, bot string) ([]string, e
 }
 
 const listChatMessages = `-- name: ListChatMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text, chat_messages.channel_message_id,
        CAST(coalesce(events.kind, '') AS TEXT)        AS event_kind,
        CAST(coalesce(events.run_id, '') AS TEXT)      AS event_run_id,
        CAST(coalesce(events.task_id, '') AS TEXT)     AS event_task_id,
@@ -1176,6 +1235,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.ChatMessage.Via,
 			&i.ChatMessage.Kind,
 			&i.ChatMessage.DisplayText,
+			&i.ChatMessage.ChannelMessageID,
 			&i.EventKind,
 			&i.EventRunID,
 			&i.EventTaskID,
@@ -1220,7 +1280,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 }
 
 const listChatQueue = `-- name: ListChatQueue :many
-SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via FROM chat_queue WHERE chat_id = ?1 ORDER BY id
+SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via, channel_message_id FROM chat_queue WHERE chat_id = ?1 ORDER BY id
 `
 
 func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue, error) {
@@ -1241,6 +1301,7 @@ func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue
 			&i.SenderID,
 			&i.SenderName,
 			&i.Via,
+			&i.ChannelMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -1766,7 +1827,7 @@ func (q *Queries) TouchChat(ctx context.Context, arg TouchChatParams) error {
 }
 
 const undeliveredChatMessages = `-- name: UndeliveredChatMessages :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text, channel_message_id FROM chat_messages
 WHERE chat_id = ?1 AND delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
 ORDER BY seq
 `
@@ -1802,6 +1863,7 @@ func (q *Queries) UndeliveredChatMessages(ctx context.Context, chatID string) ([
 			&i.Via,
 			&i.Kind,
 			&i.DisplayText,
+			&i.ChannelMessageID,
 		); err != nil {
 			return nil, err
 		}
