@@ -16,7 +16,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
-	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // The scenarios of issue #3023, part 1: the owner's phone is told once when work is blocked, or finished and waiting,
@@ -188,7 +187,7 @@ func (w *blockedWorld) told() []push {
 
 // restarted is the control plane after a restart: a new service on the same database.
 func (w *blockedWorld) restarted() {
-	w.svc = orchestration.New(w.db, w.clock, platform.NewID)
+	w.svc = w.restart()
 	w.sender = webpush.New(webpush.Config{Store: w.svc, Keys: w.keys, PublicURL: publicURL, Client: w.push.srv.Client()})
 }
 
@@ -210,19 +209,14 @@ func (w *blockedWorld) tasks(n int) []orchestration.Task {
 func (w *blockedWorld) say(role orchestration.ChatRole, kind orchestration.ChatKind, text string) {
 	w.t.Helper()
 
-	_, err := w.svc.AddChatMessages(w.t.Context(), w.chat.ID, orchestration.NewChatMessage{Role: role, Kind: kind, Text: text})
+	_, err := w.svc.AddChatMessages(w.t.Context(), w.chat.ID, orchestration.NewChatMessage{
+		Role: role, Kind: kind, Text: text,
+	})
 	require.NoError(w.t, err)
 }
 
 func (w *blockedWorld) failTurn() {
 	w.say(orchestration.ChatSystem, orchestration.ChatFailed, "The model failed: 401")
-}
-
-func (w *blockedWorld) exec(query string, args ...any) {
-	w.t.Helper()
-
-	_, err := w.db.ExecContext(w.t.Context(), query, args...)
-	require.NoError(w.t, err)
 }
 
 func (w *blockedWorld) codexAccount() {
@@ -245,7 +239,9 @@ func (w *blockedWorld) restAccounts(until time.Time) {
 func (w *blockedWorld) call(d orchestration.Dispatch, epoch int) orchestration.NodeCall {
 	w.reqs++
 
-	return orchestration.NodeCall{NodeID: d.NodeID, DispatchID: d.ID, Epoch: epoch, RequestID: fmt.Sprintf("req_%d", w.reqs)}
+	return orchestration.NodeCall{
+		NodeID: d.NodeID, DispatchID: d.ID, Epoch: epoch, RequestID: fmt.Sprintf("req_%d", w.reqs),
+	}
 }
 
 func (w *blockedWorld) start(task string) (orchestration.Dispatch, int) {

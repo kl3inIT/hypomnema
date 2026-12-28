@@ -227,7 +227,8 @@ func TestThePushBlockedMigrationKeepsTheQueue(t *testing.T) {
 	version := migrationVersion(t, "_push_blocked.sql")
 	db, migrations := databaseAt(t, version-1)
 
-	_, err := db.ExecContext(ctx, `INSERT INTO push_outbox (seq, kind, item_id, created_at) VALUES (7, 'todo', 'tdo_1', 1)`)
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO push_outbox (seq, kind, item_id, created_at) VALUES (7, 'todo', 'tdo_1', 1)`)
 	require.NoError(t, err)
 	_, err = migrations.UpTo(ctx, version)
 	require.NoError(t, err)
@@ -266,7 +267,8 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 		{"StalledTasks", func() error { _, err := q.StalledTasks(ctx); return err },
 			[]string{"SEARCH d USING INDEX dispatches_status (status=?)"}},
 		{"OpenRunPullRequests", func() error { _, err := q.OpenRunPullRequests(ctx); return err },
-			[]string{"SEARCH t USING INDEX tasks_run_status (run_id=?)", "SEARCH d USING INDEX dispatches_task_created (task_id=?)",
+			[]string{"SEARCH t USING INDEX tasks_run_status (run_id=?)",
+				"SEARCH d USING INDEX dispatches_task_created (task_id=?)",
 				"SEARCH l USING", "SEARCH n USING INDEX pull_request_lookups_url (url=?)"}},
 		{"PushBlockTasks", func() error { _, err := q.PushBlockTasks(ctx); return err },
 			[]string{"SEARCH b USING", "SEARCH t USING"}},

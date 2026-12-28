@@ -721,8 +721,10 @@ func (w *waitBlocks) note(ctx context.Context, q *store.Queries, now int64, task
 			return err
 		}
 
-		row = store.PushBlock{Cause: blockedWait, Subject: task.ID, BotID: bot, Reason: reason, Since: w.since(now, task, reason)}
-		row.Item = waitItem(bot, reason)
+		row = store.PushBlock{
+			Cause: blockedWait, Subject: task.ID, Item: waitItem(bot, reason), BotID: bot, Reason: reason,
+			Since: w.since(now, task, reason),
+		}
 	case row.ToldAt.Valid && !row.ClearedAt.Valid, !row.ToldAt.Valid && row.Reason == reason:
 		return nil
 	case row.ToldAt.Valid:

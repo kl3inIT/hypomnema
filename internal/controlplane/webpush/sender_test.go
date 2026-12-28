@@ -2,7 +2,6 @@ package webpush_test
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"os"
 	"strings"
@@ -26,15 +25,17 @@ const publicURL = "https://hypo.example"
 
 // world is a control plane's orchestration and vault over a fresh database, a fake push service, and a sender.
 type world struct {
-	t      *testing.T
-	path   string
-	db     *sql.DB
-	svc    *orchestration.Service
-	vault  *vault.Service
-	keys   *webpush.Keys
-	push   *pushService
-	sender *webpush.Sender
-	chat   orchestration.Chat
+	t    *testing.T
+	path string
+	// exec changes the database directly, and restart makes the service again on it.
+	exec    func(query string, args ...any)
+	restart func() *orchestration.Service
+	svc     *orchestration.Service
+	vault   *vault.Service
+	keys    *webpush.Keys
+	push    *pushService
+	sender  *webpush.Sender
+	chat    orchestration.Chat
 }
 
 func newWorld(t *testing.T, url string) *world {
@@ -57,8 +58,15 @@ func newWorldAt(t *testing.T, url string, clock platform.Clock) *world {
 	keyring, err := vault.ParseKeyring(entry, "k1")
 	require.NoError(t, err)
 
-	w := &world{t: t, path: path, db: db, push: newPushService(t)}
-	w.svc = orchestration.New(db, clock, platform.NewID)
+	w := &world{t: t, path: path, push: newPushService(t)}
+	w.exec = func(query string, args ...any) {
+		t.Helper()
+
+		_, err := db.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+	}
+	w.restart = func() *orchestration.Service { return orchestration.New(db, clock, platform.NewID) }
+	w.svc = w.restart()
 	w.vault = vault.New(db, clock, platform.NewID, keyring, nil)
 	w.keys = webpush.NewKeys(w.vault)
 	w.sender = webpush.New(webpush.Config{
