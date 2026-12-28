@@ -421,7 +421,7 @@ func openedIssue(sh *evalkit.Shell, name string, args []string, stdin string) (s
 
 	posts := false
 
-	for i := 0; i < len(args); i++ {
+	for i := range args {
 		flag, value, joined := strings.Cut(args[i], "=")
 		if !strings.HasPrefix(flag, "-") {
 			continue
