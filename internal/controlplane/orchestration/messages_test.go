@@ -359,7 +359,9 @@ func TestNoMessageStaysPendingOnAStoppedDispatch(t *testing.T) {
 	t.Parallel()
 
 	for name, stop := range map[string]func(w *world, d Dispatch){
-		"cancel": func(w *world, d Dispatch) { require.NoError(w.t, w.s.CancelTask(w.t.Context(), d.TaskID, AddressOwner)) },
+		"cancel": func(w *world, d Dispatch) {
+			require.NoError(w.t, w.s.CancelTask(w.t.Context(), d.TaskID, AddressOwner))
+		},
 		"loop guard": func(w *world, d Dispatch) {
 			same := failing("make test", "no rule to make target")
 			w.tools(d, same, same, same)

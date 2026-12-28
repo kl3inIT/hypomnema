@@ -957,7 +957,7 @@ func TestAGitLabReviewClosesFindingsOnlyOfTheMergeRequestItWasGiven(t *testing.T
 	closing := "## Earlier findings\n\n- `" + w.findingIDs()[0] + "`: fixed " + statusHead
 
 	stray := w.tasks(NewTask{Ref: "stray", Profile: "reviewer",
-		Spec: "Review merge request: " + noteRepoURL + "/-/merge_requests/48\nHead: " + statusHead})[0]
+		Spec: "Review pull request: https://github.com/owner/repo/pull/48\nHead: " + statusHead})[0]
 	finishReview(w, stray.ID, "Review pull request: "+noteMR+"\nVerdict: correct\nHead: "+statusHead+"\n\n"+closing, nil)
 
 	g.push()
