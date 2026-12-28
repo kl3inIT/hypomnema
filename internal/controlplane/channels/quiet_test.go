@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -454,6 +455,90 @@ func TestALaterReplyDoesNotTakeAQuietTurnsCard(t *testing.T) {
 	}, eventual, tick, "sent: %v", w.lark.sent())
 	assert.Equal(t, "(no answer)", w.lark.cardAt(before).text)
 	assert.Equal(t, "Then this.", w.lark.cardAt(before+1).text)
+}
+
+// holdReading blocks the next listing of a chat's messages until release is called, and says when it is reached.
+func (w *world) holdReading(t *testing.T) (reached <-chan struct{}, release func()) {
+	t.Helper()
+
+	entered := make(chan struct{}, 1)
+	gate := make(chan struct{})
+
+	w.asks.mu.Lock()
+	w.asks.reading = func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-gate
+	}
+	w.asks.mu.Unlock()
+
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+
+	return entered, release
+}
+
+// Scenario (issue #2951): a quiet turn's card closes without wiping the text the next turn already streamed, so the
+// next turn's reply shows from its first word.
+func TestAQuietTurnClosesItsCardWithoutWipingTheNextTurnsText(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+	before := len(w.lark.sent())
+
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+
+	entered, release := w.holdReading(t)
+
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
+	require.NoError(t, err)
+	<-entered
+
+	w.pi.frame(chat, coordinator.FrameReset, nil)
+	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "First "})
+	release()
+
+	require.Eventually(t, func() bool { return w.lark.cardAt(before).closed }, eventual, tick)
+	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "second"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+2 }, eventual, tick, "sent: %v", w.lark.sent())
+	assert.Contains(t, w.lark.cardAt(before+1).text, "First second")
+	assert.Equal(t, "om_2", w.lark.cardAt(before+1).replyTo)
+}
+
+// Scenario (issue #2951): the quiet turn's tool frames stayed buffered while its quiet row and the next turn's reply
+// were kept: the quiet turn's card closes with no answer and the next reply is a card of its own.
+func TestBufferedQuietToolFramesCloseTheQuietTurnsCard(t *testing.T) {
+	t.Parallel()
+
+	w, chat := queuedBehind(t)
+	before := len(w.lark.sent())
+
+	entered, release := w.holdReading(t)
+
+	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
+		Role: orchestration.ChatCoordinator, Text: "Then this.",
+	})
+	require.NoError(t, err)
+	<-entered
+
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+	release()
+
+	require.Eventually(t, func() bool {
+		return len(w.lark.sent()) == before+2 && w.lark.cardAt(before+1).closed
+	}, eventual, tick, "sent: %v", w.lark.sent())
+	assert.Equal(t, "(no answer)", w.lark.cardAt(before).text)
+	assert.Equal(t, "om_1", w.lark.cardAt(before).replyTo)
+	assert.Equal(t, "Then this.", w.lark.cardAt(before+1).text)
+	assert.Equal(t, "om_2", w.lark.cardAt(before+1).replyTo)
+	require.Eventually(t, func() bool {
+		return len(w.lark.marked("om_1")) == 0 && len(w.lark.marked("om_2")) == 0
+	}, eventual, tick)
 }
 
 // gives has pi given the chat's message with the text, and no other.
