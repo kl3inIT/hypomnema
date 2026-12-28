@@ -339,11 +339,15 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 		{"ReviewerTasksOfOpenRuns", func() error { _, err := q.ReviewerTasksOfOpenRuns(ctx); return err },
 			[]string{"SEARCH t USING INDEX tasks_run_status (run_id=?)"}},
 		{"TasksPushingToOfOpenRuns", func() error {
-			_, err := q.TasksPushingToOfOpenRuns(ctx, store.TasksPushingToOfOpenRunsParams{RepoHost: "h", Repo: "r", Branch: "b"})
+			_, err := q.TasksPushingToOfOpenRuns(ctx, store.TasksPushingToOfOpenRunsParams{
+				RepoHost: "h", Repo: "r", Branch: "b",
+			})
 			return err
 		}, []string{"SEARCH t USING INDEX tasks_run_status (run_id=?)"}},
-		{"OpenReviewStallTodosOfRequest", func() error { _, err := q.OpenReviewStallTodosOfRequest(ctx, "x"); return err },
-			[]string{"SEARCH s USING", "SEARCH t USING"}},
+		{"OpenReviewStallTodosOfRequest", func() error {
+			_, err := q.OpenReviewStallTodosOfRequest(ctx, "x")
+			return err
+		}, []string{"SEARCH s USING", "SEARCH t USING"}},
 		{"LatestRunTaskEvent", func() error { _, err := q.LatestRunTaskEvent(ctx, nullString("x")); return err },
 			[]string{"SEARCH e USING INDEX"}},
 		{"LastDispatchOfTask", func() error {
@@ -363,7 +367,10 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 			assert.Contains(t, plan, use, tc.name)
 		}
 
-		for _, scan := range []string{"SCAN f\n", "SCAN d\n", "SCAN t\n", "SCAN l\n", "SCAN n\n", "SCAN m\n", "SCAN c\n", "SCAN e\n", "SCAN dispatches\n"} {
+		for _, scan := range []string{
+			"SCAN f\n", "SCAN d\n", "SCAN t\n", "SCAN l\n", "SCAN n\n", "SCAN m\n", "SCAN c\n",
+			"SCAN e\n", "SCAN dispatches\n",
+		} {
 			assert.NotContains(t, plan+"\n", scan, tc.name)
 		}
 	}
