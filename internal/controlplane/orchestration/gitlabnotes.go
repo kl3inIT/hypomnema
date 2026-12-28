@@ -123,8 +123,8 @@ func gitLabRequest(ctx context.Context, q *store.Queries, pr string) (githost.Re
 	return r, ok && kind == githost.GitLab
 }
 
-// assignedRequest reports whether review task was given pull request pr. A review's result may name another
-// (reviewReport), which is enough to record a verdict here but not to write under the Connection's account.
+// assignedRequest reports whether review task was given pull request pr. A verdict recorded before issue #2932 may be
+// on another, one its result named.
 func assignedRequest(ctx context.Context, q *store.Queries, task, pr string) (bool, error) {
 	t, err := q.GetTask(ctx, task)
 	if err != nil {
@@ -158,25 +158,8 @@ func assignedFindings(ctx context.Context, q *store.Queries, l findingLedger, pr
 	return out, nil
 }
 
-// mayCloseFindings reports whether review task may close pr's findings. While its repository's switch is on, a review
-// that was not given a GitLab merge request may not: the ledger decides which of its threads are resolved (issue
-// #2932).
-func mayCloseFindings(ctx context.Context, q *store.Queries, task, pr string) (bool, error) {
-	r, ok := gitLabRequest(ctx, q, pr)
-	if !ok {
-		return true, nil
-	}
-
-	on, err := gitLabCommentsEnabled(ctx, q, r.Repo)
-	if err != nil || !on {
-		return true, err
-	}
-
-	return assignedRequest(ctx, q, task, pr)
-}
-
-// queueGitLabNote queues the note of review task's verdict on head when pr is the merge request the Task was given,
-// of a repository whose switch is on.
+// queueGitLabNote queues the note of review task's verdict on head when pr is a merge request of a repository whose
+// switch is on.
 func queueGitLabNote(ctx context.Context, q *store.Queries, now int64, task, pr, head, verdict, result string) error {
 	if !fullSHA.MatchString(head) {
 		return nil
@@ -189,10 +172,6 @@ func queueGitLabNote(ctx context.Context, q *store.Queries, now int64, task, pr,
 
 	on, err := gitLabCommentsEnabled(ctx, q, r.Repo)
 	if err != nil || !on {
-		return err
-	}
-
-	if given, err := assignedRequest(ctx, q, task, pr); err != nil || !given {
 		return err
 	}
 
