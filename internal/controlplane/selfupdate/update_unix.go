@@ -281,7 +281,12 @@ func lock(path string) (func(), error) {
 		return nil, fmt.Errorf("locking %s: %w", path, err)
 	}
 
-	return func() { _ = f.Close() }, nil
+	return func() {
+		// A flock is the open file description's: a process another goroutine forks now holds a copy of it until
+		// its exec, so closing alone may leave the lock held.
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 type ids struct{ uid, gid int }
