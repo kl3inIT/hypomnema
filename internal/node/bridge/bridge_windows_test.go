@@ -3,6 +3,7 @@
 package bridge_test
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,6 +115,42 @@ func TestBridgeReadersRetryWindowsSharingViolation(t *testing.T) {
 	})
 }
 
+// Scenario (issue #2963): a mark or an acknowledgement replaces a file that a reader holds open with
+// FILE_SHARE_DELETE, as readFile does. The reader keeps the old content and the next read gets the new one.
+func TestBridgeRenameReplacesAFileAReaderHoldsOpen(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.Acknowledge(dir, "rep_1", "q_old"))
+
+	pathPtr, err := syscall.UTF16PtrFromString(filepath.Join(dir, "acks", "rep_1"))
+	require.NoError(t, err)
+
+	h, err := syscall.CreateFile(
+		pathPtr,
+		syscall.GENERIC_READ,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	require.NoError(t, err)
+
+	held := os.NewFile(uintptr(h), "held")
+	defer func() { _ = held.Close() }()
+
+	require.NoError(t, bridge.Acknowledge(dir, "rep_1", "q_new"))
+
+	old, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, "q_old", string(old))
+
+	got, ok := bridge.Acknowledged(dir, "rep_1")
+	assert.True(t, ok)
+	assert.Equal(t, "q_new", got)
+}
+
 // Scenario (issue #2736): concurrent rename-over writes and reads on Windows must neither fail the rename
 // nor return absent to the reader.
 func TestConcurrentBridgeRenameAndReadOnWindows(t *testing.T) {
@@ -161,12 +198,15 @@ func TestConcurrentBridgeRenameAndReadOnWindows(t *testing.T) {
 		}
 	}()
 
+	// Deferred so that a failed write does not leave the readers running over a removed directory.
+	defer func() {
+		close(done)
+		wg.Wait()
+	}()
+
 	for i := 1; i <= 100; i++ {
 		val := "q_" + strconv.Itoa(i)
 		require.NoError(t, bridge.Mark(dir, seq, "question", val))
 		require.NoError(t, bridge.Acknowledge(dir, "rep_1", val))
 	}
-
-	close(done)
-	wg.Wait()
 }
