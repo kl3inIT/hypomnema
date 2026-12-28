@@ -131,10 +131,8 @@ func (s *Server) usesAgy(ctx context.Context, provider string) bool {
 // order is the nodes to try for a conversation of an account: the node that served the conversation last, where its
 // agy session is kept, while it does not run the account; then those not running the account, as there its turn
 // does not wait for its one worker, then those with the most free places. A node known to lack agy is left out.
+// The caller holds mu.
 func (a *agyState) order(nodes []string, account, session string, now time.Time) []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	out := make([]string, 0, len(nodes))
 
 	for _, n := range nodes {
@@ -186,12 +184,22 @@ func (a *agyState) serve(node, account, session string, now time.Time) {
 	a.served[agyConversation{account, session}] = agyServed{node: node, at: now}
 }
 
-func (a *agyState) enter(node, account string) {
+// take chooses the first of the nodes in order and takes a turn's place on it in one step, so that a turn that
+// starts meanwhile sees the place taken and goes to another. False when no node is left to try.
+func (a *agyState) take(nodes []string, account, session string, now time.Time) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	ordered := a.order(nodes, account, session, now)
+	if len(ordered) == 0 {
+		return "", false
+	}
+
+	node := ordered[0]
 	a.load[node]++
 	a.accounts[agyTurnOf{node, account}]++
+
+	return node, true
 }
 
 func (a *agyState) leave(node, account string) {
@@ -273,7 +281,7 @@ func (s *Server) agyFailureResponse(f *nodeproto.AgyError) *http.Response {
 	return openAIError(af.Status, typeServer, af.Code, af.Message, 0)
 }
 
-// agyServe sends the turn to the nodes in order until one takes it: a node that has no agy, is busy or cannot be
+// agyServe sends the turn to the nodes, the best of those not yet tried first, until one takes it: a node that has no agy, is busy or cannot be
 // reached is passed over. It returns the answer once the first event shows the turn is alive, or the failure the
 // node reported before it, or no node's 503.
 func (s *Server) agyServe(
@@ -297,13 +305,21 @@ func (s *Server) agyServe(
 
 	var busy *nodeproto.AgyError
 
-	for _, node := range s.agy.order(nodes, token.AccountID, session, s.svc.clock.Now()) {
-		if err := s.checkAntigravityVerification(ctx, token); err != nil {
-			return nil, nil, err
+	untried := slices.Clone(nodes)
+
+	for {
+		node, ok := s.agy.take(untried, token.AccountID, session, s.svc.clock.Now())
+		if !ok {
+			break
 		}
 
-		// The node's place is taken while it is asked, so that a turn opened meanwhile goes to another.
-		s.agy.enter(node, token.AccountID)
+		untried = slices.DeleteFunc(untried, func(n string) bool { return n == node })
+
+		if err := s.checkAntigravityVerification(ctx, token); err != nil {
+			s.agy.leave(node, token.AccountID)
+
+			return nil, nil, err
+		}
 
 		stream, first, err := s.agyOpen(ctx, node, req)
 		if err != nil {

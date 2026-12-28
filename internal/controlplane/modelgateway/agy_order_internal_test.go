@@ -15,9 +15,9 @@ func TestAgyOrderTriesANodeNotRunningTheAccountFirst(t *testing.T) {
 	a := &agyState{load: map[string]int{}, accounts: map[agyTurnOf]int{}, missing: map[string]time.Time{}}
 	now := time.Now()
 
-	a.enter("nod_a", "acc_1")
-	a.enter("nod_b", "acc_2")
-	a.enter("nod_b", "acc_3")
+	a.take([]string{"nod_a"}, "acc_1", "", now)
+	a.take([]string{"nod_b"}, "acc_2", "", now)
+	a.take([]string{"nod_b"}, "acc_3", "", now)
 
 	assert.Equal(t, []string{"nod_b", "nod_a"}, a.order([]string{"nod_a", "nod_b"}, "acc_1", "", now))
 	assert.Equal(t, []string{"nod_a", "nod_b"}, a.order([]string{"nod_a", "nod_b"}, "acc_4", "", now))
@@ -44,7 +44,7 @@ func TestAgyOrderTriesTheConversationsNodeFirst(t *testing.T) {
 	assert.Equal(t, []string{"nod_a", "nod_b"}, a.order(nodes, "acc_1", "chat-1", now.Add(agySessionFor)),
 		"the node's worker, and its session, ended meanwhile")
 
-	a.enter("nod_b", "acc_1")
+	a.take([]string{"nod_b"}, "acc_1", "", now)
 	assert.Equal(t, []string{"nod_a", "nod_b"}, a.order(nodes, "acc_1", "chat-1", now),
 		"the account's worker there is busy: its turn would wait")
 	a.leave("nod_b", "acc_1")
