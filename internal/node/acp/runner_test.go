@@ -48,6 +48,10 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAgent(mode))
 	}
 
+	if spec := os.Getenv("FAKE_DAEMON"); spec != "" {
+		os.Exit(fakeDaemon(spec))
+	}
+
 	os.Exit(m.Run())
 }
 
@@ -130,6 +134,13 @@ func fakeAgent(mode string) int {
 
 		if m.Method != "" {
 			record(m.Method)
+		}
+
+		// A held request is answered once the test writes "gate", so a daemon can be restarted before the answer.
+		if m.Method != "" && m.Method == os.Getenv("FAKE_ACP_GATE") {
+			for _, err := os.Stat("gate"); err != nil; _, err = os.Stat("gate") {
+				time.Sleep(10 * time.Millisecond)
+			}
 		}
 
 		switch m.Method {

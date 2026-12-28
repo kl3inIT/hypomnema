@@ -40,7 +40,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   (including adopted workers), `worktree.Maker.VerifyAndRestoreReadOnly` checks whether `HEAD`, the index (including
   hidden index flags shared with worktree cleanup), or the working tree drifted from that baseline (for example, when
   a scratch copy made with `cp -a` shares a linked worktree's `.git` pointer and runs `git checkout`) and restores the
-  worktree to its pre-turn state so cleanup never keeps it as dirty.
+  worktree to its pre-turn state so cleanup never keeps it as dirty. When the baseline is missing (its snapshot
+  timed out) or the restore fails, and before each such Dispatch takes its baseline, a detached `HEAD` is attached to
+  the Task's branch without discarding any file's content (`worktree.Maker.AttachHead`, issue #2988).
 - **Managed CLIs and skills.** `internal/node/agentcli` installs and switches vendor CLI versions directed by the
   control plane; `internal/node/skills` fetches skill archives by digest (`internal/shared/skillpack`) and places them
   where each CLI reads them.
