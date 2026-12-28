@@ -78,6 +78,10 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			return err
 		}
 
+		if p.told, err = readWaitBlocks(ctx, q); err != nil {
+			return err
+		}
+
 		for g := nextQueue(queues, p.groups); g != nil; g = nextQueue(queues, p.groups) {
 			task := g.tasks[0]
 			g.tasks = g.tasks[1:]
@@ -280,6 +284,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		// one no provider offers now) waits with the reason, and the owner is told; the other Tasks of the pass go
 		// on, as a role entry that is unavailable does.
 		if unresolvable(err) {
+			if err := p.told.note(ctx, q, now, task, run, err.Error()); err != nil {
+				return err
+			}
 			return s.wait(ctx, q, now, task, err.Error(), out)
 		}
 		return err
@@ -332,6 +339,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
 			// When unset (or downgrading out of usage_limit), follow the holding Dispatch's own account and cooldown
 			// length rather than the runtime group (issue #2027). The other lines are made again each pass.
+			if err := p.noteBlocked(ctx, q, now, task, run, r, "", tried); err != nil {
+				return err
+			}
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
 			heldReason := ReasonAccountsCooling
 			if heldUsageLimit {
@@ -426,6 +436,16 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			if spec == nil {
 				cooling := p.gatewayCoolingUntil(r) != 0 && !r.loginRefused
+				blockedBy := reason
+				switch {
+				case r.loginRefused:
+					blockedBy = ReasonLoginRequired
+				case cooling || full:
+					blockedBy = ""
+				}
+				if err := p.noteBlocked(ctx, q, now, task, run, r, blockedBy, tried); err != nil {
+					return err
+				}
 				if full {
 					// Its own entry frees when one of its workers ends, whatever its chain found.
 					reason = p.fullReason(r)
@@ -486,6 +506,10 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 	id := s.newID("dsp")
 	if err := s.createDispatch(ctx, q, now, id, task, run, host, *spec, p, r); err != nil {
+		return err
+	}
+
+	if err := p.told.note(ctx, q, now, task, run, ""); err != nil {
 		return err
 	}
 

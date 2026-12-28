@@ -185,6 +185,23 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **Inbox (`internal/controlplane/inbox` + `orchestration/inboxstore`).** Separates store from logic: `inboxstore` owns
   to-do items, state transitions, and history; `inbox` reads owner chats as evidence and sends replies from Inbox items.
 
+## Notifications (`orchestration/push.go`, `orchestration/pushblocks.go`, `controlplane/webpush`)
+
+- **Outbox.** What waits on the owner queues a row of `push_outbox` in its own transaction; the sender reads the words
+  as it sends, and drops an item that no longer waits.
+- **Blocked work (issue #3023)** has no item of its own. `TellBlocked` runs every minute: it works out what is blocked
+  now from stored times, compares it with `push_blocks` (what was told of) and queues a push of kind `blocked` once a
+  block has lasted its wait (`limits.go`). It reads on the read pool and writes only on a change, and every read goes
+  by an index (`TestTheWatcherReadsByIndexes`): no scan of `events` or `chat_messages`.
+- **Only the scheduler knows why a Task waits**, so it keeps the `wait` rows (`waitBlocks.note`). A Task told of keeps
+  its notice when its reason changes, and for `UnplaceableAfter` after it stopped waiting. A wait that ends by itself
+  is not a block, except `nodes_low_disk` and a rest of every account with no other chain entry waiting for room.
+- **A pull request's state may be stale.** Only the newest Dispatch of a Run is read again, and none of a finished Run:
+  a state is told of only from an open Run and a read younger than `heldRequestFresh`. `green_at` and `head_at` of
+  `pull_request_lookups` say since when. A pull request only an outside review knows has no row and is not told of.
+- **`told_at = 0`** marks what is never told: over its wait before the watcher first ran (`push_settings.blocked_from`)
+  or while the switch was off. A notice dropped unsent clears its mark (`PushDropped`), so a block that returns is told.
+
 ## Routines (`internal/controlplane/routines`)
 
 - **Two execution modes.** A Routine runs either as a prompt turn delivered into its Bot's chat or as a script launched

@@ -58,6 +58,7 @@ type Store interface {
 	DeletePushSubscriptionByEndpoint(ctx context.Context, endpoint string) error
 	QueuedPushes(ctx context.Context) ([]orchestration.PushNotice, error)
 	PushSent(ctx context.Context, seq int64) error
+	PushDropped(ctx context.Context, seq int64) error
 	// Subscribe is signaled after commits (orchestration.Service.Subscribe).
 	Subscribe(ctx context.Context) <-chan struct{}
 }
@@ -170,7 +171,11 @@ func (s *Sender) drain(ctx context.Context) {
 // send pushes one notice to every browser, then takes it off the queue. A notice whose item no longer waits, or
 // with no browser to tell, is taken off unsent. An error leaves it queued for the next wake.
 func (s *Sender) send(ctx context.Context, n orchestration.PushNotice) error {
-	if !n.Waiting || !s.Available() {
+	if !n.Waiting {
+		return s.store.PushDropped(ctx, n.Seq)
+	}
+
+	if !s.Available() {
 		return s.store.PushSent(ctx, n.Seq)
 	}
 

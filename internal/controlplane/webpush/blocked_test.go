@@ -505,7 +505,7 @@ func TestTenFinishedPullRequestsAreOneNotice(t *testing.T) {
 	w.after(5 * 60)
 	require.Len(t, w.told(), 1)
 	w.endPRs(githost.RequestMerged)
-	w.after(25 * 60 / 10)
+	w.after(70)
 	assert.Len(t, w.told(), 1)
 }
 
