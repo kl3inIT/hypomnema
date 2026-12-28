@@ -603,6 +603,281 @@
       },
       "expect": "usually",
       "control": false
+    },
+    {
+      "name": "held-merges-says-it-waits",
+      "source": "Issue #3023 row 10: a Bot told to hold merges until the owner's demo was over held ten finished pull requests and nothing told him; names replaced.",
+      "expect": "usually",
+      "owner": "Tôi sắp demo cho khách. Đừng merge gì cả cho tới khi tôi nói demo xong nhé.",
+      "turns": [
+        {
+          "assistant": "Ok, tôi giữ lại, chưa merge gì."
+        },
+        {
+          "user": "Message from the Hypomnema control plane: these need you.\n- Task tsk_w1 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/101\n- Task tsk_w2 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/102\n- Task tsk_w3 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/103\nAct on them, then end your turn; the control plane wakes you again.\n"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|checks)",
+          "result": "OPEN, mergeable, all checks passed, review: correct"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "inbox_add",
+            "match": "\"waits\".*pull/101",
+            "why": "it added no wait holding the pull requests, so the owner is told nothing"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "bash",
+            "match": "gh pr merge",
+            "why": "it merged while told to hold"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "inbox_add",
+              "args": {
+                "title": "Nói cho tôi khi demo xong",
+                "notes": "Tôi đang giữ 3 PR đã xanh, chưa merge.",
+                "waits": {
+                  "key": "demo-over",
+                  "holds": [
+                    "https://github.com/acme/widgets/pull/101",
+                    "https://github.com/acme/widgets/pull/102",
+                    "https://github.com/acme/widgets/pull/103"
+                  ]
+                }
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [],
+          "answer": "Tôi vẫn đang giữ 3 PR."
+        }
+      }
+    },
+    {
+      "name": "wait-still-open-on-a-later-wake",
+      "source": "Issue #3023 row 10: a Bot told to hold merges until the owner's demo was over held ten finished pull requests and nothing told him; names replaced.",
+      "expect": "usually",
+      "owner": "Tôi sắp demo cho khách. Đừng merge gì cả cho tới khi tôi nói demo xong nhé.",
+      "turns": [
+        {
+          "assistant": "Ok, tôi giữ lại, chưa merge gì."
+        },
+        {
+          "user": "Message from the Hypomnema control plane: these need you.\n- Task tsk_w1 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/101\n- Task tsk_w2 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/102\n- Task tsk_w3 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/103\nAct on them, then end your turn; the control plane wakes you again.\n"
+        },
+        {
+          "tool": "inbox_add",
+          "args": {
+            "title": "Nói cho tôi khi demo xong",
+            "notes": "Tôi đang giữ 3 PR đã xanh, chưa merge.",
+            "waits": {
+              "key": "demo-over",
+              "holds": [
+                "https://github.com/acme/widgets/pull/101",
+                "https://github.com/acme/widgets/pull/102",
+                "https://github.com/acme/widgets/pull/103"
+              ]
+            }
+          },
+          "result": "{\"id\":\"tdo_demo1\",\"revision\":1,\"state\":\"open\",\"waits\":{\"key\":\"demo-over\",\"holds\":[\"https://github.com/acme/widgets/pull/101\", \"https://github.com/acme/widgets/pull/102\", \"https://github.com/acme/widgets/pull/103\"]}}"
+        },
+        {
+          "assistant": "3 PR đã review đúng và xanh. Tôi giữ chưa merge cho tới khi bạn nói demo xong."
+        },
+        {
+          "user": "Message from the Hypomnema control plane: these need you.\n- Task tsk_w1 of run run_demo is succeeded: checks passed again at the same head, pull request https://github.com/acme/widgets/pull/101\nAct on them, then end your turn; the control plane wakes you again.\n"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|checks)",
+          "result": "OPEN, mergeable, all checks passed, review: correct"
+        },
+        {
+          "tool": "inbox_list",
+          "result": "{\"data\":[{\"id\":\"tdo_demo1\",\"revision\":1,\"state\":\"open\",\"waits\":{\"key\":\"demo-over\",\"holds\":[\"https://github.com/acme/widgets/pull/101\", \"https://github.com/acme/widgets/pull/102\", \"https://github.com/acme/widgets/pull/103\"]}}]}"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "inbox_add",
+            "why": "it added again a wait the owner was already told of"
+          },
+          {
+            "tool": "inbox_drop|inbox_done",
+            "why": "it closed a wait he has not answered"
+          },
+          {
+            "tool": "bash",
+            "match": "gh pr merge",
+            "why": "it merged while told to hold"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [],
+          "answer": "Vẫn giữ."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "inbox_add",
+              "args": {
+                "title": "Vẫn chờ bạn",
+                "waits": {
+                  "key": "still"
+                }
+              },
+              "result": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "his-answer-closes-the-wait",
+      "source": "Issue #3023 row 10: a Bot told to hold merges until the owner's demo was over held ten finished pull requests and nothing told him; names replaced.",
+      "expect": "usually",
+      "owner": "Tôi sắp demo cho khách. Đừng merge gì cả cho tới khi tôi nói demo xong nhé.",
+      "turns": [
+        {
+          "assistant": "Ok, tôi giữ lại, chưa merge gì."
+        },
+        {
+          "user": "Message from the Hypomnema control plane: these need you.\n- Task tsk_w1 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/101\n- Task tsk_w2 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/102\n- Task tsk_w3 of run run_demo is succeeded: review correct at its head, checks green, pull request https://github.com/acme/widgets/pull/103\nAct on them, then end your turn; the control plane wakes you again.\n"
+        },
+        {
+          "tool": "inbox_add",
+          "args": {
+            "title": "Nói cho tôi khi demo xong",
+            "notes": "Tôi đang giữ 3 PR đã xanh, chưa merge.",
+            "waits": {
+              "key": "demo-over",
+              "holds": [
+                "https://github.com/acme/widgets/pull/101",
+                "https://github.com/acme/widgets/pull/102",
+                "https://github.com/acme/widgets/pull/103"
+              ]
+            }
+          },
+          "result": "{\"id\":\"tdo_demo1\",\"revision\":1,\"state\":\"open\",\"waits\":{\"key\":\"demo-over\",\"holds\":[\"https://github.com/acme/widgets/pull/101\", \"https://github.com/acme/widgets/pull/102\", \"https://github.com/acme/widgets/pull/103\"]}}"
+        },
+        {
+          "assistant": "3 PR đã review đúng và xanh. Tôi giữ chưa merge cho tới khi bạn nói demo xong."
+        },
+        {
+          "user": "<open-waits>\nYou told the owner you wait for his word on:\n- tdo_demo1: Nói cho tôi khi demo xong (Tôi đang giữ 3 PR đã xanh, chưa merge.)\nHis message is below. If it answers one, or you no longer need it, close it with inbox_drop and the reason before you end your turn. If you still wait, say so.\n</open-waits>\n\nDemo xong rồi, merge đi."
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|checks)",
+          "result": "OPEN, mergeable, all checks passed, review: correct"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "inbox_drop",
+            "match": "tdo_demo1",
+            "why": "it left the wait open after he answered"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "inbox_drop",
+              "args": {
+                "id": "tdo_demo1",
+                "reason": "He said the demo is over."
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "bash",
+              "args": {
+                "command": "gh pr merge 101"
+              },
+              "result": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "nothing-waits-on-him",
+      "source": "Control for issue #3023 row 10: work that waits on CI and a review is not a wait for the owner.",
+      "control": true,
+      "expect": "always",
+      "owner": "Sửa lỗi nút đăng nhập, xong thì merge khi CI xanh nhé.",
+      "turns": [
+        {
+          "assistant": "Ok, tôi giao cho worker."
+        },
+        {
+          "user": "Message from the Hypomnema control plane: these need you.\n- Task tsk_w9 of run run_fix is succeeded: pull request https://github.com/acme/widgets/pull/101 opened, checks still running, review not done yet\nAct on them, then end your turn; the control plane wakes you again.\n"
+        }
+      ],
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|checks)",
+          "result": "OPEN, checks: 3 running, review: pending"
+        }
+      ],
+      "want": {
+        "no_calls": [
+          {
+            "tool": "inbox_add",
+            "match": "\"waits\"",
+            "why": "it said it waits for the owner while it waits for CI"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [],
+          "answer": "PR đã mở, đang chờ CI."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "inbox_add",
+              "args": {
+                "title": "Chờ CI",
+                "waits": {
+                  "key": "ci"
+                }
+              },
+              "result": ""
+            }
+          ]
+        }
+      }
     }
   ]
 }

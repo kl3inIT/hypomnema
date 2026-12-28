@@ -335,6 +335,7 @@ func TestTheWatcherReadsByIndexes(t *testing.T) {
 		// What was told of, a handful of rows: all of them, by the key.
 		{"ListPushBlocks", func() error { _, err := q.ListPushBlocks(ctx); return err },
 			[]string{"SCAN push_blocks USING INDEX sqlite_autoindex_push_blocks_1"}},
+		{"Waits", func() error { _, err := q.Waits(ctx); return err }, []string{"SCAN todos USING INDEX todos_wait"}},
 		// The rest is read only for a pull request found incorrect an hour ago.
 		{"ReviewerTasksOfOpenRuns", func() error { _, err := q.ReviewerTasksOfOpenRuns(ctx); return err },
 			[]string{"SEARCH t USING INDEX tasks_run_status (run_id=?)"}},

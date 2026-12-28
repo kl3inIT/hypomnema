@@ -352,6 +352,8 @@ type Todo struct {
 	WhyOpen string
 	// Stale says it is a proposal nobody touched for StaleAfter, when it was read.
 	Stale bool
+	// Wait is set on an item a Bot added because it waits for the owner's word; nil for every other.
+	Wait *Wait
 	// Work is the Bot's attempt while doing or review.
 	Work *Work
 	// ApprovalID is the one pending Approval while review.
@@ -541,6 +543,9 @@ type NewTodo struct {
 	Priority       int    `json:",omitempty"`
 	PriorityReason string `json:",omitempty"`
 	Project        string `json:",omitempty"`
+	// Wait makes it the item of a Bot that waits for the owner's word (issue #3023). A Bot's open wait with the same
+	// key is updated instead of a second one added.
+	Wait *Wait `json:",omitempty"`
 	// IdempotencyKey, when given, makes a retried create return the first item.
 	IdempotencyKey string
 	// Chat is the chat with the owner a Bot adds the item in, as Change.Chat: taken from the Bot's session, never
@@ -622,6 +627,21 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 		return Todo{}, err
 	}
 
+	var (
+		wait       Wait
+		waitColumn sql.NullString
+	)
+
+	if n.Wait != nil {
+		if wait, err = checkWait(actor, n); err != nil {
+			return Todo{}, err
+		}
+
+		if waitColumn, err = waitJSON(wait); err != nil {
+			return Todo{}, err
+		}
+	}
+
 	if utf8.RuneCountInString(n.IdempotencyKey) > MaxKey {
 		return Todo{}, fmt.Errorf("%w: an idempotency key is at most %d characters", storeerr.ErrInvalid, MaxKey)
 	}
@@ -660,6 +680,17 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 					n.IdempotencyKey)
 			case !errors.Is(err, sql.ErrNoRows):
 				return fmt.Errorf("reading the to-do of the idempotency key: %w", err)
+			}
+		}
+
+		if waitColumn.Valid {
+			open, err := s.waitAgain(ctx, q, now, actor, n, wait)
+			if err != nil || open != "" {
+				if err == nil {
+					made, err = s.get(ctx, q, open)
+				}
+
+				return err
 			}
 		}
 
@@ -717,7 +748,7 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 			CreatedByKind: actor.Kind, CreatedBy: actor.ID, WhyOpen: nullString(n.WhyOpen),
 			Priority: int64(n.Priority), PriorityReason: n.PriorityReason, ProjectID: project,
 			IdempotencyKey: nullString(n.IdempotencyKey), IdempotencyHash: nullString(keyed(n.IdempotencyKey, hash)),
-			Now: now,
+			Wait: waitColumn, Now: now,
 		}); err != nil {
 			return fmt.Errorf("adding the to-do: %w", err)
 		}
@@ -765,7 +796,8 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 // #966): the owner adds open items by hand; a Bot adds open items in a chat with the owner; in a Routine's run or
 // from what it read of the owner's (FoundKinds, in any chat or run: issue #1105) it adds proposed ones (Plane's
 // intake: what is found waits as pending), or open ones when it says why (WhyOpen) and gives the quote and the
-// reference to the message.
+// reference to the message. A wait is the Bot's own, not something found, so a Routine's run opens it too
+// (checkWait checks it).
 func mayCreate(actor Actor, n NewTodo) error {
 	state, source := n.State, n.Source.Kind
 	found := source == FromRoutine || Found(source)
@@ -787,7 +819,7 @@ func mayCreate(actor Actor, n NewTodo) error {
 		return mayWait(actor, n)
 	case actor.Kind == Owner && state == Open && source == ByHand:
 		return nil
-	case actor.Kind == Bot && state == Open && source == FromChat:
+	case actor.Kind == Bot && state == Open && (source == FromChat || source == FromRoutine && n.Wait != nil):
 		return nil
 	case actor.Kind == Bot && state == Proposed && found:
 		return nil
@@ -1498,6 +1530,15 @@ func fromRow(r store.Todo, now time.Time) (Todo, error) {
 		PassedBy: r.PassedBy.String, NotPassed: r.NotPassed.String, Priority: int(r.Priority),
 		PriorityReason: r.PriorityReason, Project: r.ProjectID.String,
 		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
+	}
+
+	if r.Wait.Valid {
+		w, err := waitOf(r.Wait.String)
+		if err != nil {
+			return Todo{}, err
+		}
+
+		t.Wait = &w
 	}
 
 	if r.DueKind == DueInstant {

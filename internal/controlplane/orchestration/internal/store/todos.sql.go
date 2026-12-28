@@ -117,6 +117,7 @@ WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
   AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -212,6 +213,7 @@ WHERE (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
   AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -320,7 +322,7 @@ func (q *Queries) GetChatDepartment(ctx context.Context, arg GetChatDepartmentPa
 }
 
 const getTodo = `-- name: GetTodo :one
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE id = ?1
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE id = ?1
 `
 
 func (q *Queries) GetTodo(ctx context.Context, id string) (Todo, error) {
@@ -375,12 +377,13 @@ func (q *Queries) GetTodo(ctx context.Context, id string) (Todo, error) {
 		&i.PriorityReason,
 		&i.ProjectID,
 		&i.NotPassed,
+		&i.Wait,
 	)
 	return i, err
 }
 
 const getTodoByIdempotencyKey = `-- name: GetTodoByIdempotencyKey :one
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE idempotency_key = ?1
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE idempotency_key = ?1
 `
 
 func (q *Queries) GetTodoByIdempotencyKey(ctx context.Context, idempotencyKey sql.NullString) (Todo, error) {
@@ -435,6 +438,7 @@ func (q *Queries) GetTodoByIdempotencyKey(ctx context.Context, idempotencyKey sq
 		&i.PriorityReason,
 		&i.ProjectID,
 		&i.NotPassed,
+		&i.Wait,
 	)
 	return i, err
 }
@@ -499,7 +503,7 @@ func (q *Queries) GetTodoGitHubCall(ctx context.Context, delivery string) (TodoG
 }
 
 const getTodoOfApproval = `-- name: GetTodoOfApproval :one
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE approval_id = ?1 AND state = 'review'
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE approval_id = ?1 AND state = 'review'
 `
 
 // The item that waits for an Approval.
@@ -555,12 +559,13 @@ func (q *Queries) GetTodoOfApproval(ctx context.Context, approvalID sql.NullStri
 		&i.PriorityReason,
 		&i.ProjectID,
 		&i.NotPassed,
+		&i.Wait,
 	)
 	return i, err
 }
 
 const getTodoOfAttempt = `-- name: GetTodoOfAttempt :one
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE work_attempt = ?1 AND state IN ('doing', 'review')
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE work_attempt = ?1 AND state IN ('doing', 'review')
 `
 
 // The item a Bot's attempt is on.
@@ -616,6 +621,7 @@ func (q *Queries) GetTodoOfAttempt(ctx context.Context, workAttempt sql.NullStri
 		&i.PriorityReason,
 		&i.ProjectID,
 		&i.NotPassed,
+		&i.Wait,
 	)
 	return i, err
 }
@@ -624,10 +630,10 @@ const insertTodo = `-- name: InsertTodo :exec
 INSERT INTO todos (id, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind,
                    assignee, passed_by, state, source_kind, source_id, source_account, source_quote, source_ref,
                    created_by_kind, created_by, why_open, priority, priority_reason, project_id, idempotency_key,
-                   idempotency_hash, created_at, updated_at)
+                   idempotency_hash, wait, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
         ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-        ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?28)
+        ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?29)
 `
 
 type InsertTodoParams struct {
@@ -658,6 +664,7 @@ type InsertTodoParams struct {
 	ProjectID       sql.NullString
 	IdempotencyKey  sql.NullString
 	IdempotencyHash sql.NullString
+	Wait            sql.NullString
 	Now             int64
 }
 
@@ -690,6 +697,7 @@ func (q *Queries) InsertTodo(ctx context.Context, arg InsertTodoParams) error {
 		arg.ProjectID,
 		arg.IdempotencyKey,
 		arg.IdempotencyHash,
+		arg.Wait,
 		arg.Now,
 	)
 	return err
@@ -821,8 +829,22 @@ func (q *Queries) KeepGitHubReplyClose(ctx context.Context, arg KeepGitHubReplyC
 	return err
 }
 
+const lastPullRequestState = `-- name: LastPullRequestState :one
+SELECT state FROM pull_request_lookups
+WHERE url = CAST(?1 AS TEXT) COLLATE NOCASE AND url <> '' AND state <> ''
+ORDER BY read_at DESC LIMIT 1
+`
+
+// How the latest read of a pull request found it, whichever Dispatch read it.
+func (q *Queries) LastPullRequestState(ctx context.Context, url string) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastPullRequestState, url)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const latestTodoOfSource = `-- name: LatestTodoOfSource :one
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE source_kind = ?1 AND source_id = ?2
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE source_kind = ?1 AND source_id = ?2
 ORDER BY created_at DESC, id DESC
 LIMIT 1
 `
@@ -885,6 +907,7 @@ func (q *Queries) LatestTodoOfSource(ctx context.Context, arg LatestTodoOfSource
 		&i.PriorityReason,
 		&i.ProjectID,
 		&i.NotPassed,
+		&i.Wait,
 	)
 	return i, err
 }
@@ -940,7 +963,7 @@ func (q *Queries) ListGitHubCallsToReply(ctx context.Context, lim int64) ([]Todo
 }
 
 const listOpenTodos = `-- name: ListOpenTodos :many
-SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
+SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, t.wait, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
        CAST((t.state = 'open' AND t.assignee_kind = 'me' AND c.id IS NOT NULL) AS INTEGER) AS reply_to_coordinator
 FROM todos t LEFT JOIN review_stall_todos s ON s.todo_id = t.id
 LEFT JOIN runs r ON r.id = s.run_id AND r.status = 'open'
@@ -964,6 +987,7 @@ WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
   AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -1092,6 +1116,7 @@ func (q *Queries) ListOpenTodos(ctx context.Context, arg ListOpenTodosParams) ([
 			&i.Todo.PriorityReason,
 			&i.Todo.ProjectID,
 			&i.Todo.NotPassed,
+			&i.Todo.Wait,
 			&i.LongReport,
 			&i.ReplyToCoordinator,
 		); err != nil {
@@ -1109,7 +1134,7 @@ func (q *Queries) ListOpenTodos(ctx context.Context, arg ListOpenTodosParams) ([
 }
 
 const listOpenTodosOfBot = `-- name: ListOpenTodosOfBot :many
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos
 WHERE state NOT IN ('done', 'dropped', 'duplicate')
   AND ((created_by_kind = 'bot' AND created_by = ?1) OR (assignee_kind = 'bot' AND assignee = ?1))
 ORDER BY id
@@ -1174,6 +1199,7 @@ func (q *Queries) ListOpenTodosOfBot(ctx context.Context, bot string) ([]Todo, e
 			&i.PriorityReason,
 			&i.ProjectID,
 			&i.NotPassed,
+			&i.Wait,
 		); err != nil {
 			return nil, err
 		}
@@ -1284,7 +1310,7 @@ func (q *Queries) ListTodoEventsBy(ctx context.Context, arg ListTodoEventsByPara
 }
 
 const listTodos = `-- name: ListTodos :many
-SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
+SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, t.wait, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
        CAST((t.state = 'open' AND t.assignee_kind = 'me' AND c.id IS NOT NULL) AS INTEGER) AS reply_to_coordinator
 FROM todos t LEFT JOIN review_stall_todos s ON s.todo_id = t.id
 LEFT JOIN runs r ON r.id = s.run_id AND r.status = 'open'
@@ -1308,6 +1334,7 @@ WHERE (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
   AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -1441,6 +1468,7 @@ func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]ListTod
 			&i.Todo.PriorityReason,
 			&i.Todo.ProjectID,
 			&i.Todo.NotPassed,
+			&i.Todo.Wait,
 			&i.LongReport,
 			&i.ReplyToCoordinator,
 		); err != nil {
@@ -1458,7 +1486,7 @@ func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]ListTod
 }
 
 const listTodosOfWork = `-- name: ListTodosOfWork :many
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE work_kind = ?1 AND work_id = ?2 AND state IN ('doing', 'review') ORDER BY id
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos WHERE work_kind = ?1 AND work_id = ?2 AND state IN ('doing', 'review') ORDER BY id
 `
 
 type ListTodosOfWorkParams struct {
@@ -1525,6 +1553,88 @@ func (q *Queries) ListTodosOfWork(ctx context.Context, arg ListTodosOfWorkParams
 			&i.PriorityReason,
 			&i.ProjectID,
 			&i.NotPassed,
+			&i.Wait,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitsOfBot = `-- name: ListWaitsOfBot :many
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos
+WHERE wait IS NOT NULL AND state NOT IN ('done', 'dropped', 'duplicate') AND assignee_kind = 'me'
+  AND created_by_kind = 'bot' AND created_by = ?1
+ORDER BY created_at, id
+`
+
+// The open waits a Bot added (issue #3023), the oldest first.
+func (q *Queries) ListWaitsOfBot(ctx context.Context, bot string) ([]Todo, error) {
+	rows, err := q.db.QueryContext(ctx, listWaitsOfBot, bot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Todo{}
+	for rows.Next() {
+		var i Todo
+		if err := rows.Scan(
+			&i.ID,
+			&i.Revision,
+			&i.Title,
+			&i.Notes,
+			&i.DoneWhen,
+			&i.Draft,
+			&i.DueKind,
+			&i.DueDate,
+			&i.DueZone,
+			&i.DueAt,
+			&i.OverdueAt,
+			&i.AssigneeKind,
+			&i.Assignee,
+			&i.State,
+			&i.SnoozedUntil,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.SourceAccount,
+			&i.SourceQuote,
+			&i.SourceRef,
+			&i.CreatedByKind,
+			&i.CreatedBy,
+			&i.WorkAttempt,
+			&i.WorkKind,
+			&i.WorkID,
+			&i.WorkBot,
+			&i.WorkStartedAt,
+			&i.ApprovalID,
+			&i.DoneByKind,
+			&i.DoneBy,
+			&i.RecordedByKind,
+			&i.RecordedBy,
+			&i.ClosedHow,
+			&i.CloseReason,
+			&i.Evidence,
+			&i.ClosedAt,
+			&i.DuplicateOf,
+			&i.IdempotencyKey,
+			&i.IdempotencyHash,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.WhyOpen,
+			&i.ChatID,
+			&i.PassedBy,
+			&i.Priority,
+			&i.PriorityReason,
+			&i.ProjectID,
+			&i.NotPassed,
+			&i.Wait,
 		); err != nil {
 			return nil, err
 		}
@@ -1730,8 +1840,8 @@ SET revision = revision + 1, title = ?1, notes = ?2, done_when = ?3, draft = ?4,
     done_by = ?27, recorded_by_kind = ?28, recorded_by = ?29, closed_how = ?30,
     close_reason = ?31, evidence = ?32, closed_at = ?33, duplicate_of = ?34,
     priority = ?35, priority_reason = ?36, project_id = ?37, why_open = ?38,
-    not_passed = ?39, updated_at = ?40
-WHERE id = ?41 AND revision = ?42 AND state = ?43
+    not_passed = ?39, wait = ?40, updated_at = ?41
+WHERE id = ?42 AND revision = ?43 AND state = ?44
 `
 
 type UpdateTodoParams struct {
@@ -1774,6 +1884,7 @@ type UpdateTodoParams struct {
 	ProjectID      sql.NullString
 	WhyOpen        sql.NullString
 	NotPassed      sql.NullString
+	Wait           sql.NullString
 	Now            int64
 	ID             string
 	Revision       int64
@@ -1823,6 +1934,7 @@ func (q *Queries) UpdateTodo(ctx context.Context, arg UpdateTodoParams) (int64, 
 		arg.ProjectID,
 		arg.WhyOpen,
 		arg.NotPassed,
+		arg.Wait,
 		arg.Now,
 		arg.ID,
 		arg.Revision,

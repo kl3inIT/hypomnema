@@ -215,7 +215,7 @@ func (s *Store) changeTx(
 			RecordedByKind: next.RecordedByKind, RecordedBy: next.RecordedBy, ClosedHow: next.ClosedHow,
 			CloseReason: next.CloseReason, Evidence: next.Evidence, ClosedAt: next.ClosedAt,
 			DuplicateOf: next.DuplicateOf, Priority: next.Priority, PriorityReason: next.PriorityReason,
-			ProjectID: next.ProjectID, WhyOpen: next.WhyOpen, NotPassed: next.NotPassed, Now: now, ID: cur.ID,
+			ProjectID: next.ProjectID, WhyOpen: next.WhyOpen, NotPassed: next.NotPassed, Wait: next.Wait, Now: now, ID: cur.ID,
 			Revision: cur.Revision, FromState: cur.State,
 		})
 		if err != nil {
@@ -1158,7 +1158,9 @@ func (s *Store) Drop(ctx context.Context, c Change, reason string, evidence []Li
 					return nil, err
 				}
 
-				if !taken {
+				// A Bot that waits no more drops its own wait: nothing of the owner's is recorded.
+				ownWait := cur.Wait.Valid && cur.AssigneeKind == Me && cur.CreatedBy == c.Actor.ID
+				if !taken && !ownWait {
 					if err := ownersMessage(ctx, q, c, cur, evidence); err != nil {
 						return nil, err
 					}

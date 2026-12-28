@@ -1912,6 +1912,7 @@ type Todo struct {
 	PriorityReason  string
 	ProjectID       sql.NullString
 	NotPassed       sql.NullString
+	Wait            sql.NullString
 }
 
 type TodoChatDepartment struct {

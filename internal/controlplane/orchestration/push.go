@@ -407,6 +407,10 @@ func (s *Service) todoNotice(ctx context.Context, id string) (PushNotice, error)
 		}
 	}
 
+	if todo.Wait != nil {
+		return waitingNotice(todo, who, needs > 0), nil
+	}
+
 	if todo.Source.Kind == inboxstore.FromLook && todo.Source.ID != "" {
 		return s.lookTodoNotice(ctx, todo, who, now, needs > 0)
 	}
@@ -419,6 +423,21 @@ func (s *Service) todoNotice(ctx context.Context, id string) (PushNotice, error)
 	}
 
 	return PushNotice{Waiting: needs > 0, Title: who + " added a to-do", Body: todo.Title, Path: path}, nil
+}
+
+// waitingNotice says what a Bot waits for the owner's word on and why, and opens the chat it waits in.
+func waitingNotice(todo inboxstore.Todo, who string, waiting bool) PushNotice {
+	body := todo.Title
+	if notes := strings.TrimSpace(todo.Notes); notes != "" {
+		body += "\n" + notes
+	}
+
+	path := "/"
+	if todo.Wait.Chat != "" {
+		path = "/chats/" + todo.Wait.Chat
+	}
+
+	return PushNotice{Waiting: waiting, Title: who + " waits for you", Body: body, Path: path}
 }
 
 // lookTodoNotice builds the single push for one look's new suggestions, naming how many still wait (issue #1933).
