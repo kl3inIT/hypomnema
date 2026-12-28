@@ -1251,6 +1251,13 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return notFound(err, "task", d.TaskID)
 	}
 
+	// A cancel, and the control plane's stop of a loop or of no progress, give the next worker no message of this one.
+	if task.CancelRequestedAt.Valid || (to == DispatchFailed && d.StalledReason.Valid) {
+		if err := q.SupersedePendingMessagesOfDispatch(ctx, nullString(d.ID)); err != nil {
+			return fmt.Errorf("superseding pending messages of %s: %w", d.ID, err)
+		}
+	}
+
 	if task.CancelRequestedAt.Valid {
 		return cancelNow(ctx, q, now, d.TaskID, causeOfStop(d.StopReason.String))
 	}

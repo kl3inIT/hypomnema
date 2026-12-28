@@ -99,8 +99,11 @@ worker itself.
 
   Both close the Conversation, so the next worker starts a new session with the recovery text, never the hand-off's, which
   says that an account met its limit. A report that comes while the stop is pending only confirms it; one that comes
-  after `stop_unknown` is kept. A message to such a worker is refused. A cancel asked meanwhile takes the place of
-  `stop_reason`: the Task then ends `canceled`, with no next worker.
+  after `stop_unknown` is kept. A cancel asked meanwhile takes the place of `stop_reason`: the Task then ends
+  `canceled`, with no next worker.
+- **No message waits on a stopped Dispatch** (issue #3001). A message to a `stopping` Dispatch is refused unless the
+  stop is a steered restart, whose next worker gets it. When a Dispatch ends under a cancel, or fails by the control
+  plane's own stop (a loop, no progress), the messages still waiting on it are `superseded`.
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.
 - **A cancel says who and why.** A Task's `task.status` event to `canceled` carries `canceled_by` (`owner`,
@@ -289,6 +292,10 @@ worker itself.
   stays on its node, as a Kubernetes cordon leaves running pods. While the named node is offline or its machine is
   off, the Task waits with `named_node_offline:<name>`, which is not escalated and which a busy account does not
   hide (issue #2297).
+- **A review's pull request is the one its Task was given** (`specReviewTarget`, issue #2932): the spec's
+  `Review pull request:` line, else another stated `Review the PR <url>` line, the heading's URL, or the only URL in the
+  spec. A spec that names several without saying which, or none, records no verdict and no finding. The head comes from
+  the result; what the result or its evidence names as the pull request is not read.
 - **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
@@ -299,10 +306,8 @@ worker itself.
 - **A review's note and threads on a GitLab merge request.** `repos.gitlab_review_comments` (issue #2930), off by default and
   apart from `review_status`; on GitHub it does nothing. While it is on, each verdict on a full head SHA queues a row
   in `gitlab_review_notes` (`gitlabnotes.go`), so a verdict from before it was on is never posted, and turning it off
-  ends the waiting rows. A review's result may name another pull request than its Task was given, and its verdict is
-  recorded there; the note is queued only for the one in the Task's spec, and leaves out the findings of reviews given
-  another (`assignedRequest`). While the switch is on, such a review closes none of that merge request's findings
-  either (`mayCloseFindings`). Last before each write others can see, after the notes, drafts or thread it depends on
+  ends the waiting rows. The note leaves out the findings of reviews given another merge request (`assignedRequest`),
+  which verdicts recorded before issue #2932 may be on. Last before each write others can see, after the notes, drafts or thread it depends on
   are read, the merge request is read again: it must still be open at that head, and then the row must still wait as it
   was read (`ReviewNote.Due`). Only a change made during that check or the write itself can come too late; so can a
   person's answer in a thread that is being closed.

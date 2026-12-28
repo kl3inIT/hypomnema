@@ -248,9 +248,9 @@ func (s *Service) SendTaskMessage(ctx context.Context, taskID string, in SendMes
 				return fmt.Errorf("reading active dispatch of task %s: %w", taskID, err)
 			}
 
-			// Its next worker starts a new session, which gets no message of this one.
-			if stoppedForNoProgress(d) {
-				return fmt.Errorf("%w: the worker of task %s made no progress and is being stopped; it cannot take a message",
+			// No next worker gets a message of a stop other than a steered restart.
+			if DispatchStatus(d.Status) == DispatchStopping && d.StopReason.String != StopReasonSteeredRestart {
+				return fmt.Errorf("%w: the worker of task %s is being stopped; it cannot take a message",
 					ErrConflict, taskID)
 			}
 
