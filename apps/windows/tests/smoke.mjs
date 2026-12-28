@@ -115,9 +115,10 @@ function snapshotProcesses() {
 
 async function waitForAppTreeExit(rootPid, initialTree, timeout = 30_000) {
   let tree = initialTree;
+  const rootCreated = initialTree.get(rootPid)?.created;
   const deadline = Date.now() + timeout;
   for (;;) {
-    tree = collectAppTree(snapshotProcesses(), rootPid, tree);
+    tree = collectAppTree(snapshotProcesses(), rootPid, tree, rootCreated);
     if (tree.size === 0) {
       console.log("ok: app process tree exited");
       return;

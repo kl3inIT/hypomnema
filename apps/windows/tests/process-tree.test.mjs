@@ -31,3 +31,10 @@ test("a child whose parent exited between polls stays tracked", () => {
   const late = proc(300, 200, "crashpad.exe", 40);
   assert.deepEqual(pids(collectAppTree([late], ROOT, first)), [300]);
 });
+
+test("the root's own children are matched against its creation, after it exited too", () => {
+  const first = collectAppTree([app], ROOT, null);
+  const older = proc(400, ROOT, "msedgewebview2.exe", 5);
+  const late = proc(500, ROOT, "msedgewebview2.exe", 50);
+  assert.deepEqual(pids(collectAppTree([older, late], ROOT, first, app.created)), [500]);
+});

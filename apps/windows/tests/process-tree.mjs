@@ -2,7 +2,13 @@
 
 const OWNED_DIRECT_CHILDREN = new Set(["msedgewebview2.exe", "hypomnema-node.exe"]);
 
-export function collectAppTree(procs, rootPid, prevTree) {
+// Windows keeps a dead parent's pid in ParentProcessId and reuses pids, so a parent's pid alone does not make a child:
+// it must also be created no earlier than that parent, as psutil's Process.children() requires (issue #2980).
+const notBefore = (proc, parentCreated) =>
+  Boolean(proc.created && parentCreated) && BigInt(proc.created) >= BigInt(parentCreated);
+
+// rootCreated outlives the root, which the polls after its exit no longer see.
+export function collectAppTree(procs, rootPid, prevTree, rootCreated) {
   const tree = new Map();
   for (const proc of procs) {
     const known = prevTree?.get(proc.pid);
@@ -24,13 +30,14 @@ export function collectAppTree(procs, rootPid, prevTree) {
     for (const proc of procs) {
       if (tree.has(proc.pid)) continue;
       if (proc.ppid === rootPid) {
-        if (OWNED_DIRECT_CHILDREN.has(proc.name.toLowerCase())) {
+        if (OWNED_DIRECT_CHILDREN.has(proc.name.toLowerCase()) && notBefore(proc, rootCreated ?? tree.get(rootPid)?.created)) {
           tree.set(proc.pid, proc);
           added = true;
         }
         continue;
       }
-      if (tree.has(proc.ppid) || prevTree?.has(proc.ppid)) {
+      const parent = tree.get(proc.ppid) ?? prevTree?.get(proc.ppid);
+      if (parent && notBefore(proc, parent.created)) {
         tree.set(proc.pid, proc);
         added = true;
       }
