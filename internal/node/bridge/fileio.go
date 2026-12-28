@@ -1,12 +1,9 @@
 package bridge
 
-import (
-	"os"
-	"time"
-)
+import "time"
 
-// transientRetryDelays bounds retries on transient Windows file sharing/access violations while
-// a concurrent atomic rename-over is in flight (~91 ms total; issue #2736).
+// transientRetryDelays bounds retries on transient Windows file sharing/access violations, from a concurrent atomic
+// rename-over or a handle without FILE_SHARE_DELETE, such as an antivirus scan (~91 ms total; issue #2736).
 var transientRetryDelays = []time.Duration{
 	1 * time.Millisecond,
 	2 * time.Millisecond,
@@ -47,6 +44,6 @@ func readFile(path string) ([]byte, error) {
 
 func renameFile(oldpath, newpath string) error {
 	return retryTransient(func() error {
-		return os.Rename(oldpath, newpath)
+		return renameFileOnce(oldpath, newpath)
 	}, isTransientFileErr)
 }
