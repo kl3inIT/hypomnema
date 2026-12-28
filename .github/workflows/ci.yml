@@ -147,7 +147,9 @@ jobs:
               - 'deploy/profiles/*.yaml'
               - 'deploy/profiles/*.yml'
               - 'deploy/coordinator/AGENTS.md'
+              - 'deploy/coordinator/pi-compaction.mts'
               - 'internal/controlplane/clientcli/skills/hypomnema-coordinator/**'
+              - 'internal/controlplane/clientcli/skills/**/*.md'
               - 'internal/shared/agenttool/catalog.go'
               - 'internal/shared/agenttool/guide.go'
               - 'internal/shared/agenttool/serverguide.go'
@@ -155,6 +157,42 @@ jobs:
               - 'internal/shared/agenttool/memory.go'
               - 'internal/controlplane/agentapi/*.go'
               - 'internal/controlplane/clientcli/bots.go'
+              - 'internal/node/worktree/start.go'
+              - 'internal/node/runner/review_instructions.go'
+              - 'internal/node/runner/finish_nudge.go'
+              - 'internal/node/workertools/workertools.go'
+              - 'internal/node/acp/late_ask.go'
+              - 'internal/node/agy/segment.go'
+              - 'internal/node/agy/translate.go'
+              - 'internal/node/agy/turn.go'
+              - 'internal/node/agy/worker.go'
+              - 'internal/shared/agenttool/setup.go'
+              - 'internal/shared/devicetool/devicetool.go'
+              - 'internal/shared/devicetool/location.go'
+              - 'internal/shared/devicetool/video.go'
+              - 'internal/controlplane/coordinator/coordinator.go'
+              - 'internal/controlplane/coordinator/cutturns.go'
+              - 'internal/controlplane/orchestration/approvals.go'
+              - 'internal/controlplane/orchestration/background.go'
+              - 'internal/controlplane/orchestration/botasks.go'
+              - 'internal/controlplane/orchestration/chats.go'
+              - 'internal/controlplane/orchestration/chatsearch.go'
+              - 'internal/controlplane/orchestration/connectionrequests.go'
+              - 'internal/controlplane/orchestration/evidencereminder.go'
+              - 'internal/controlplane/orchestration/inboxwake.go'
+              - 'internal/controlplane/orchestration/memorystore/topics.go'
+              - 'internal/controlplane/orchestration/mergedci.go'
+              - 'internal/controlplane/orchestration/outsidereview.go'
+              - 'internal/controlplane/orchestration/pullrequests.go'
+              - 'internal/controlplane/orchestration/questions.go'
+              - 'internal/controlplane/orchestration/review.go'
+              - 'internal/controlplane/orchestration/reviewfindings.go'
+              - 'internal/controlplane/orchestration/reviewoutside.go'
+              - 'internal/controlplane/orchestration/reviewrounds.go'
+              - 'internal/controlplane/orchestration/reviewstart.go'
+              - 'internal/controlplane/orchestration/routine_events.go'
+              - 'internal/controlplane/orchestration/routines.go'
+              - 'internal/controlplane/orchestration/run_custody.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
   static:
@@ -773,6 +811,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Smoke test helpers
+        run: node --test ../tests/process-tree.test.mjs
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -918,8 +958,8 @@ jobs:
           done
 
   # A pull request that changes the prompt surface must carry an eval result in its Verification section (issue #2517,
-  # #945 piece 2). Comment-only diffs, non-prompt code in bots.go and agenttool, and agentapi code outside tool
-  # descriptions and schemas are exempt.
+  # #945 piece 2). Comment-only diffs, code of bots.go, agenttool and the other text writers outside their text
+  # (evals/promptcheck), and agentapi code outside tool descriptions and schemas are exempt.
   prompt-eval-check:
     name: prompt-eval-check
     needs: changes

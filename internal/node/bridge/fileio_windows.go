@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -46,4 +47,18 @@ func readFileOnce(path string) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 
 	return io.ReadAll(f)
+}
+
+// renameFileOnce renames oldpath over newpath, both in one folder, with POSIX semantics, so a reader holding newpath
+// open does not refuse it: os.Rename (MoveFileEx) does, share-delete or not (issue #2963). os.Root asks for those
+// semantics and os.Rename does not. Where the file system has none (such as FAT), it falls back to a plain replacing
+// rename, which fails with "Access is denied" while newpath is open and is retried like any transient error.
+func renameFileOnce(oldpath, newpath string) error {
+	root, err := os.OpenRoot(filepath.Dir(newpath))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	return root.Rename(filepath.Base(oldpath), filepath.Base(newpath))
 }
