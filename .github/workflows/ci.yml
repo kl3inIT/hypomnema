@@ -147,6 +147,7 @@ jobs:
               - 'deploy/profiles/*.yaml'
               - 'deploy/profiles/*.yml'
               - 'deploy/coordinator/AGENTS.md'
+              - 'deploy/coordinator/pi-compaction.mts'
               - 'internal/controlplane/clientcli/skills/hypomnema-coordinator/**'
               - 'internal/controlplane/clientcli/skills/**/*.md'
               - 'internal/shared/agenttool/catalog.go'

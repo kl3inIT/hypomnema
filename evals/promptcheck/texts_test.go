@@ -222,6 +222,10 @@ func TestCIFilterMatchesTheCheck(t *testing.T) {
 		want[p] = true
 	}
 
+	for p := range tsTextDecls {
+		want[p] = true
+	}
+
 	for p := range want {
 		assert.Contains(t, listed, p, "ci.yml's prompt_surface")
 	}
@@ -242,6 +246,23 @@ func TestTextDeclsExist(t *testing.T) {
 		require.NoError(t, err)
 
 		found, ok := extractTexts(p, src, decls)
+		require.True(t, ok)
+
+		var names []string
+		for _, f := range found {
+			names = append(names, f[0])
+		}
+
+		for name := range decls {
+			assert.Contains(t, names, name, p)
+		}
+	}
+
+	for p, decls := range tsTextDecls {
+		src, err := fs.ReadFile(repo, p)
+		require.NoError(t, err)
+
+		found, ok := extractTSTexts(src, decls)
 		require.True(t, ok)
 
 		var names []string
