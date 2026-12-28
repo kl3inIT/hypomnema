@@ -80,6 +80,9 @@ func reviewTargetValue(text string, kindOf func(string) (githost.Kind, bool)) st
 	return reviewRequest(text, kindOf)
 }
 
+// specReviewTarget is the pull request a reviewer Task's spec gives it: the one it states (its `Review pull request:`
+// line first), else the URL its heading is, else the only one it names. It is "" when the spec names none, or several
+// without saying which.
 func specReviewTarget(spec string, kindOf func(string) (githost.Kind, bool)) string {
 	if pr := statedReviewTarget(spec, kindOf); pr != "" {
 		return pr
@@ -120,21 +123,8 @@ func reviewReport(ctx context.Context, q *store.Queries, task store.Task, result
 	if !reviewerProfile(task.Profile) {
 		return ReviewStall{}, nil
 	}
-	kindOf := registeredKind(ctx, q)
-	pr := statedReviewTarget(result, kindOf)
-	if pr == "" {
-		var err error
-		pr, err = reviewEvidence(ctx, q, task.ID, kindOf)
-		if err != nil {
-			return ReviewStall{}, err
-		}
-	}
-	if pr == "" {
-		pr = reviewRequest(result, kindOf)
-	}
-	if pr == "" {
-		pr = specReviewTarget(task.Spec, kindOf)
-	}
+	// The pull request is the one the Task was given: a result may mention others (issue #2932).
+	pr := specReviewTarget(task.Spec, registeredKind(ctx, q))
 	if pr == "" {
 		return ReviewStall{}, nil
 	}
@@ -151,35 +141,6 @@ func reviewReport(ctx context.Context, q *store.Queries, task store.Task, result
 		Mergeable: reviewValue(result, "Mergeable", "MERGEABLE", "CONFLICTING", "UNKNOWN"),
 		Checks:    reviewValue(result, "Checks", "PASSING", "FAILING", "PENDING", "UNKNOWN"),
 	}, nil
-}
-
-func reviewEvidence(ctx context.Context, q *store.Queries, taskID string,
-	kindOf func(string) (githost.Kind, bool),
-) (string, error) {
-	dispatch, err := q.LastDispatchOfTask(ctx, taskID)
-	if err != nil {
-		return "", fmt.Errorf("reading review dispatch: %w", err)
-	}
-	var result Result
-	if !dispatch.Result.Valid {
-		return "", nil
-	}
-	if err := json.Unmarshal([]byte(dispatch.Result.String), &result); err != nil {
-		return "", fmt.Errorf("reading review evidence: %w", err)
-	}
-	target := ""
-	for _, evidence := range result.Evidence {
-		if evidence.Kind == "pull_request" || evidence.Kind == "merge_request" {
-			if pr := canonicalReviewRequest(evidence.Ref, kindOf); pr != "" {
-				if target != "" && !strings.EqualFold(target, pr) {
-					return "", nil
-				}
-				target = pr
-			}
-		}
-	}
-
-	return target, nil
 }
 
 func reviewValue(result, field string, allowed ...string) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -617,20 +618,23 @@ func TestNodeTokenAuthenticatesAndIsNotStored(t *testing.T) {
 func TestLoopPlacesANewTaskWhenWoken(t *testing.T) {
 	t.Parallel()
 
-	w := newSchedWorld(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
+	// In the bubble, synctest.Wait returns once the loop is idle again and no time passes, so no tick fires.
+	synctest.Test(t, func(t *testing.T) {
+		w := newSchedWorld(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
 
-	go func() { done <- w.s.Loop(ctx) }()
+		go func() { done <- w.s.Loop(ctx) }()
 
-	task := w.tasks(specs(1)...)[0]
+		synctest.Wait() // the first pass is over
+		task := w.tasks(specs(1)...)[0]
+		synctest.Wait()
 
-	require.Eventually(t, func() bool {
-		return w.task(task.ID).Status == TaskRunning
-	}, time.Second, 5*time.Millisecond)
+		assert.Equal(t, TaskRunning, w.task(task.ID).Status)
 
-	cancel()
-	require.NoError(t, <-done)
+		cancel()
+		require.NoError(t, <-done)
+	})
 }
 
 func TestMigrationMovesCooldownsToAccounts(t *testing.T) {

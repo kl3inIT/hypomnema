@@ -435,7 +435,7 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 			}
 
 			if err := recordPullRequestStateTx(ctx, q, now, row.RunID, row.TaskID, row.DispatchID, url,
-				"open", "", ""); err != nil {
+				"open", "", "", ""); err != nil {
 				return err
 			}
 

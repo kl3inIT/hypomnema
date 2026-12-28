@@ -28,9 +28,6 @@ const FrameUsage = "usage"
 // OpenMausBot gives its summary five minutes (WARM_SUMMARY_TIMEOUT_MS).
 const compactTimeout = 5 * time.Minute
 
-// compactFailedPrefix starts the row that says the owner's compaction failed.
-const compactFailedPrefix = "Context compaction failed: "
-
 // UsageFrame is the data of a usage frame, the API's ChatContextUsage.
 type UsageFrame struct {
 	ContextWindow int64    `json:"context_window"`
@@ -157,7 +154,7 @@ func (p *proc) compact(ctx context.Context) {
 	case err != nil:
 		reason := strings.TrimPrefix(err.Error(), "pi refused compact: ")
 		p.keepMessages(ctx, orchestration.NewChatMessage{
-			Role: orchestration.ChatSystem, Kind: orchestration.ChatFailed, Text: compactFailedPrefix + reason,
+			Role: orchestration.ChatSystem, Kind: orchestration.ChatFailed, Text: orchestration.ChatCompactFailedPrefix + reason,
 		})
 	}
 

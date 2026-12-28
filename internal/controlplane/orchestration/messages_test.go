@@ -352,3 +352,67 @@ func TestAMessagePromotedToAReviewsFollowUpCarriesTheOpenFindings(t *testing.T) 
 	assert.Contains(t, fups[0].Note, "## Open findings")
 	assert.Contains(t, fups[0].Note, "`"+l.findings[0].ID+"` P1 `internal/x/retry.go:42`")
 }
+
+// A Dispatch that is being stopped, and not to restart it with a message, ends without a next worker that would get
+// one: a message is refused meanwhile, and one accepted before is superseded, never left pending (issue #3001).
+func TestNoMessageStaysPendingOnAStoppedDispatch(t *testing.T) {
+	t.Parallel()
+
+	for name, stop := range map[string]func(w *world, d Dispatch){
+		"cancel": func(w *world, d Dispatch) {
+			require.NoError(w.t, w.s.CancelTask(w.t.Context(), d.TaskID, AddressOwner))
+		},
+		"loop guard": func(w *world, d Dispatch) {
+			same := failing("make test", "no rule to make target")
+			w.tools(d, same, same, same)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "build feature"})[0]
+			d, c := w.start(task.ID)
+			send := func(body string) error {
+				_, err := w.s.SendTaskMessage(t.Context(), task.ID, SendMessageInput{SenderKind: SenderOwner, Body: body})
+
+				return err
+			}
+			require.NoError(t, send("Before the stop."))
+
+			stop(w, d)
+			require.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
+			require.ErrorIs(t, send("During the stop."), ErrConflict)
+			require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
+
+			msgs, err := w.s.ListTaskMessages(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, MessageSuperseded, msgs[0].Status)
+		})
+	}
+}
+
+// A worker being stopped to restart with a message takes another one, and its next Dispatch gets both.
+func TestAMessageDuringASteeredRestartReachesTheNextWorker(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "build feature"})[0]
+	d, c := w.start(task.ID)
+
+	for _, body := range []string{"First.", "Second."} {
+		_, err := w.s.SendTaskMessage(t.Context(), task.ID, SendMessageInput{
+			SenderKind: SenderOwner, Body: body, Mode: MessageModeRestart,
+		})
+		require.NoError(t, err)
+		require.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
+	}
+
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
+
+	fups, err := w.s.ListFollowUps(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, fups, 1)
+	assert.Equal(t, "First.\n\nSecond.", fups[0].Note)
+}

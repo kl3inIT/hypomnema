@@ -871,6 +871,7 @@ func startBackgroundLoops(
 	bg.Go(ctx, "browser", d.media.shared.Run)
 	// What waits on the owner is pushed to his devices once its transaction commits (issue #1047).
 	bg.Go(ctx, "webpush", d.pusher.Run)
+	bg.Go(ctx, "tell_blocked", func(c context.Context) { d.svc.TellBlockedLoop(c, d.logger) })
 	// The GitHub App's calls are answered on GitHub once their Inbox item closes (issue #1232).
 	bg.Go(ctx, "githubapp", d.app.Run)
 

@@ -56,8 +56,9 @@ var retryWaits = []time.Duration{time.Second, 4 * time.Second}
 type Store interface {
 	ListPushSubscriptions(ctx context.Context) ([]orchestration.PushSubscription, error)
 	DeletePushSubscriptionByEndpoint(ctx context.Context, endpoint string) error
-	QueuedPushes(ctx context.Context) ([]orchestration.PushNotice, error)
+	QueuedPushes(ctx context.Context, limit int) ([]orchestration.PushNotice, error)
 	PushSent(ctx context.Context, seq int64) error
+	PushDropped(ctx context.Context, seq int64) error
 	// Subscribe is signaled after commits (orchestration.Service.Subscribe).
 	Subscribe(ctx context.Context) <-chan struct{}
 }
@@ -143,10 +144,11 @@ func (s *Sender) Run(ctx context.Context) {
 	}
 }
 
-// drain sends every queued push.
+// drain sends every queued push. Each is read just before it is sent: what was answered, or switched off, while the
+// one before it was being sent is dropped, as OpenClaw checks isCurrent at the send (src/gateway/event-web-push.ts).
 func (s *Sender) drain(ctx context.Context) {
 	for ctx.Err() == nil {
-		notices, err := s.store.QueuedPushes(ctx)
+		notices, err := s.store.QueuedPushes(ctx, 1)
 		if err != nil {
 			s.fail(ctx, "reading the queued pushes", err)
 
@@ -170,7 +172,11 @@ func (s *Sender) drain(ctx context.Context) {
 // send pushes one notice to every browser, then takes it off the queue. A notice whose item no longer waits, or
 // with no browser to tell, is taken off unsent. An error leaves it queued for the next wake.
 func (s *Sender) send(ctx context.Context, n orchestration.PushNotice) error {
-	if !n.Waiting || !s.Available() {
+	if !n.Waiting {
+		return s.store.PushDropped(ctx, n.Seq)
+	}
+
+	if !s.Available() {
 		return s.store.PushSent(ctx, n.Seq)
 	}
 

@@ -2789,7 +2789,7 @@ paths:
       summary: The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
       description: >-
         What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that
-        needs him) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a
+        needs him) and blocked work (PushSettings) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a
         browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the
         vault and never returned. Unavailable when the control plane has no https public URL.
       responses:
@@ -2819,6 +2819,32 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PushSubscription" }
+        default: { $ref: "#/components/responses/Error" }
+  /push/settings:
+    get:
+      operationId: GetPushSettings
+      summary: Which notifications the owner turned off; only the owner
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: PutPushSettings
+      summary: Turn a kind of notification on or off, on every device; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushSettings" }
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSettings" }
         default: { $ref: "#/components/responses/Error" }
   /push/subscriptions/{subscription_id}:
     parameters:
@@ -12488,6 +12514,17 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/PushSubscription" }
+    PushSettings:
+      type: object
+      required: [blocked]
+      additionalProperties: false
+      properties:
+        blocked:
+          type: boolean
+          description: >-
+            Tell of blocked work (issue #3023): a Bot that stopped on an error, Tasks that cannot start, a worker that
+            makes no progress, a pull request at its review limit, and finished pull requests nobody merged. On by
+            default. What came while it was off is not told of later.
     NewPushSubscription:
       type: object
       required: [endpoint, keys]

@@ -64,6 +64,27 @@ func (s *Server) ListPushSubscriptions(ctx context.Context, _ openapi.ListPushSu
 	return out, nil
 }
 
+// GetPushSettings says which kinds of push the owner turned off.
+func (s *Server) GetPushSettings(ctx context.Context, _ openapi.GetPushSettingsRequestObject,
+) (openapi.GetPushSettingsResponseObject, error) {
+	on, err := s.svc.BlockedPush(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.GetPushSettings200JSONResponse{Blocked: on}, nil
+}
+
+// PutPushSettings turns the push of blocked work on or off.
+func (s *Server) PutPushSettings(ctx context.Context, req openapi.PutPushSettingsRequestObject,
+) (openapi.PutPushSettingsResponseObject, error) {
+	if err := s.svc.SetBlockedPush(ctx, req.Body.Blocked); err != nil {
+		return nil, err
+	}
+
+	return openapi.PutPushSettings200JSONResponse{Blocked: req.Body.Blocked}, nil
+}
+
 // PutPushSubscription keeps this browser's subscription.
 func (s *Server) PutPushSubscription(ctx context.Context, req openapi.PutPushSubscriptionRequestObject,
 ) (openapi.PutPushSubscriptionResponseObject, error) {

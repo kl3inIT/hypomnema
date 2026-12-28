@@ -249,6 +249,8 @@ var policies = map[string]policy{
 	"DeleteRepo":              {scope: scopeOwner},
 	"GetGitSSHKey":            {scope: scopeOwner},
 	// Web Push (issue #1047): only the owner's own devices subscribe (owner, 2026-11-21).
+	"GetPushSettings":           {scope: scopeOwner},
+	"PutPushSettings":           {scope: scopeOwner},
 	"ListPushSubscriptions":     {scope: scopeOwner},
 	"PutPushSubscription":       {scope: scopeOwner},
 	"DeletePushSubscription":    {scope: scopeOwner},
