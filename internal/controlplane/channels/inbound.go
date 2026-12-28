@@ -297,6 +297,7 @@ func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channels
 	}
 
 	out.done = true
+	r.written(m.ID)
 
 	switch {
 	case !cn.all.coord.Enabled():
