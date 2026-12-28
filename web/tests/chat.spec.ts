@@ -2133,10 +2133,28 @@ test("tool calls shown off leave only the answers", async ({ page }) => {
   await shot(page, "chat-tools-off")
 })
 
+// Keeps the main frame's navigations and prints them when the test fails: something once navigated a second time
+// after page.reload() returned, and nothing said where to or when (issue #2966).
+const navigationLogged = test.extend<{ navigationLog: undefined }>({
+  navigationLog: [
+    async ({ page }, use, testInfo) => {
+      const navigations: string[] = []
+      page.on("framenavigated", (frame) => {
+        if (frame === page.mainFrame())
+          navigations.push(`${new Date().toISOString()} ${frame.url()}`)
+      })
+      await use(undefined)
+      if (testInfo.status !== testInfo.expectedStatus)
+        console.log(["navigations:", ...navigations].join("\n  "))
+    },
+    { auto: true },
+  ],
+})
+
 // Scenario: the owner writes in a chat, goes to another chat and comes back, then reloads (issue #433): what was
 // written is still there. Sent, the draft goes and a reload finds the box empty. In the empty box ↑ brings back
 // what the chat sent, newest first, and ↓ goes back to the empty box.
-test("a chat keeps its draft, and ↑ brings back what it sent", async ({ page }) => {
+navigationLogged("a chat keeps its draft, and ↑ brings back what it sent", async ({ page }) => {
   await fakeServer(page, (text) => ({ status: 201, body: message(2, { role: "owner", text }) }))
   // The other chat: another Bot's main chat (issue #471), listed beside this one, with no work of its own.
   const other = { ...chat, id: "cht_2", title: "login page", bot: "bot_reviewer" }
