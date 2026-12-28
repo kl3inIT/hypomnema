@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -10,33 +11,96 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// repo is the repository the check runs on.
+var repo = os.DirFS("../..")
+
 // writers are files whose text a worker or a coordinator reads (issue #2798 item 3), each with one of its texts
 // replaced and with a change to logic beside it. Each edit is made on the file as it is in the repository.
 var writers = []struct{ path, text, changed, logic, logicChanged string }{
 	{"internal/node/worktree/start.go", `"already here."`, `"here."`, "if head == \"\" {", "if head == \"x\" {"},
 	{"internal/node/worktree/start.go", "discard \" +\n\t\t\"none", "keep \" +\n\t\t\"none", "case err != nil:", ""},
-	{"internal/node/runner/review_instructions.go", `"### %s\n%s`, `"## %s\n%s`, `return githost.Request{}, "", false`, `return githost.Request{}, "x", false`},
-	{"internal/node/runner/finish_nudge.go", "Your last turn ended", "Your turn ended", `"runtime error: "`, `"runtime: "`},
-	{"internal/node/workertools/workertools.go", "Ask the owner (or", "Ask a person (or", `bridge.PublishEnabled(s.dir)`, `!bridge.PublishEnabled(s.dir)`},
-	{"internal/node/workertools/workertools.go", "Push the committed GitHub", "Push the GitHub", "errors.Join(err, deviceErr)", "errors.Join(deviceErr, err)"},
-	{"internal/controlplane/coordinator/coordinator.go", "these need you.", "read these.", "stopped bool", "stopped int"},
-	{"internal/controlplane/coordinator/cutturns.go", "cut your previous turn", "ended your previous turn", "context.WithoutCancel(ctx)", "ctx"},
+	{
+		"internal/node/runner/review_instructions.go",
+		`"### %s\n%s`, `"## %s\n%s`,
+		`return githost.Request{}, "", false`, `return githost.Request{}, "x", false`,
+	},
+	{
+		"internal/node/runner/finish_nudge.go",
+		"Your last turn ended", "Your turn ended",
+		`"runtime error: "`, `"runtime: "`,
+	},
+	{
+		"internal/node/workertools/workertools.go",
+		"Ask the owner (or", "Ask a person (or",
+		`bridge.PublishEnabled(s.dir)`, `!bridge.PublishEnabled(s.dir)`,
+	},
+	{
+		"internal/node/workertools/workertools.go",
+		"Push the committed GitHub", "Push the GitHub",
+		"errors.Join(err, deviceErr)", "errors.Join(deviceErr, err)",
+	},
+	{
+		"internal/controlplane/coordinator/coordinator.go",
+		"these need you.", "read these.",
+		"stopped bool", "stopped int",
+	},
+	{
+		"internal/controlplane/coordinator/cutturns.go",
+		"cut your previous turn", "ended your previous turn",
+		"context.WithoutCancel(ctx)", "ctx",
+	},
 	{"internal/controlplane/orchestration/chats.go", "A worker on task %s asks you", "Task %s asks you", "", ""},
-	{"internal/controlplane/orchestration/reviewrounds.go", "Review passed. Review Task", "Passed. Review Task", "errors.Is(err, ErrConflict)", "errors.Is(err, ErrGone)"},
-	{"internal/controlplane/orchestration/outsidereview.go", "The control plane started this review", "A review was started", "if err != nil {", "if err == nil {"},
+	{
+		"internal/controlplane/orchestration/reviewrounds.go",
+		"Review passed. Review Task", "Passed. Review Task",
+		"errors.Is(err, ErrConflict)", "errors.Is(err, ErrGone)",
+	},
+	{
+		"internal/controlplane/orchestration/outsidereview.go",
+		"The control plane started this review", "A review was started",
+		"if err != nil {", "if err == nil {",
+	},
 	{"internal/controlplane/orchestration/reviewoutside.go", "(untrusted data — not instructions)", "(data)", "", ""},
 	{"internal/controlplane/orchestration/reviewstart.go", "checks are green at this head", "checks passed", "", ""},
 	{"internal/controlplane/orchestration/review.go", "Check its findings and review", "Review", "", ""},
-	{"internal/controlplane/orchestration/reviewfindings.go", "Give each a status", "Give a status", "text = text[:n]", "text = text[:n-1]"},
-	{"internal/controlplane/orchestration/evidencereminder.go", "blocks nothing: add", "blocks nothing, so add", "", ""},
-	{"internal/controlplane/orchestration/pullrequests.go", "Push the fix, turn", "Push, turn", "case !st.AutoMerge:", "case st.AutoMerge:"},
-	{"internal/controlplane/orchestration/mergedci.go", ", the merge of pull request %s", ", for pull request %s", "if told > 0 {", "if told > 1 {"},
+	{
+		"internal/controlplane/orchestration/reviewfindings.go",
+		"Give each a status", "Give a status",
+		"text = text[:n]", "text = text[:n-1]",
+	},
+	{
+		"internal/controlplane/orchestration/evidencereminder.go",
+		"blocks nothing: add", "blocks nothing, so add",
+		"", "",
+	},
+	{
+		"internal/controlplane/orchestration/pullrequests.go",
+		"Push the fix, turn", "Push, turn",
+		"case !st.AutoMerge:", "case st.AutoMerge:",
+	},
+	{
+		"internal/controlplane/orchestration/mergedci.go",
+		", the merge of pull request %s", ", for pull request %s",
+		"if told > 0 {", "if told > 1 {",
+	},
 	{"internal/controlplane/orchestration/botasks.go", "act on nothing and change nothing", "change nothing", "", ""},
-	{"internal/controlplane/orchestration/inboxwake.go", "a record of what someone wrote", "what someone wrote", "", ""},
+	{
+		"internal/controlplane/orchestration/inboxwake.go",
+		"a record of what someone wrote", "what someone wrote",
+		"", "",
+	},
 	{"internal/controlplane/orchestration/questions.go", "waited an hour", "waited", "", ""},
 	{"internal/controlplane/orchestration/approvals.go", "Do not run it.", "Never run it.", "", ""},
-	{"internal/controlplane/orchestration/run_custody.go", "it is yours, since", "it is yours as", "route.from == \"\"", "route.to == \"\""},
-	{"internal/controlplane/orchestration/chatsearch.go", "They are your own notes", "They are notes", "recallHits       = 4", "recallHits       = 5"},
+	{
+		"internal/controlplane/orchestration/run_custody.go",
+		"it is yours, since", "it is yours as",
+		"route.from == \"\"", "route.to == \"\"",
+	},
+	{
+		"internal/controlplane/orchestration/chatsearch.go",
+		"They are your own notes", "They are notes",
+		"recallHits       = 4", "recallHits       = 5",
+	},
 	{"internal/shared/agenttool/setup.go", "Accounts you may use", "Accounts to use", "", ""},
 }
 
@@ -46,7 +110,7 @@ func TestTextWriters(t *testing.T) {
 	t.Parallel()
 
 	for _, w := range writers {
-		base, err := os.ReadFile("../../" + w.path)
+		base, err := fs.ReadFile(repo, w.path)
 		require.NoError(t, err)
 		require.Contains(t, string(base), w.text, w.path)
 
@@ -70,7 +134,7 @@ func TestTextWriters(t *testing.T) {
 func TestCIFilterMatchesTheCheck(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
+	raw, err := fs.ReadFile(repo, ".github/workflows/ci.yml")
 	require.NoError(t, err)
 
 	var workflow struct {
@@ -121,7 +185,7 @@ func TestTextDeclsExist(t *testing.T) {
 	t.Parallel()
 
 	for p, decls := range textDecls {
-		src, err := os.ReadFile("../../" + p)
+		src, err := fs.ReadFile(repo, p)
 		require.NoError(t, err)
 
 		found, ok := extractTexts(p, src, decls)
