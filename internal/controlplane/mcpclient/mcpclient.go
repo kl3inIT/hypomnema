@@ -266,6 +266,8 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 	}
 
 	client := mcp.NewClient(c.impl, opts)
+	client.AddSendingMiddleware(uncachedToolList)
+
 	if err := skills.AddMethods(client); err != nil {
 		return nil, err
 	}
@@ -357,6 +359,29 @@ func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 	return out, nil
 }
 
+// listTTL is where uncachedToolList leaves a page's ttlMs for List.
+const listTTL = "hypomnema/ttlMs"
+
+// uncachedToolList keeps the SDK from answering tools/list from its session's cache (go-sdk mcp/client.go,
+// ClientSession.ListTools): the cache has no switch and only the server's notice clears it, so a change that no
+// notice reached, or one that came while the old answer was in flight, would be served until the ttlMs ends, to the
+// owner's "Check again" too (#3048). Whoever lists keeps the tools for the ttlMs itself. The result is changed
+// before the SDK caches it.
+func uncachedToolList(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if list, ok := res.(*mcp.ListToolsResult); ok && err == nil {
+			if list.Meta == nil {
+				list.Meta = mcp.Meta{}
+			}
+
+			list.Meta[listTTL], list.TTLMs = list.TTLMs, 0
+		}
+
+		return res, err
+	}
+}
+
 // Listing is a server's tools as listed, and how long the list may be kept (issue #1772, decision 10).
 type Listing struct {
 	Tools []*mcp.Tool
@@ -410,7 +435,8 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 			return Listing{}, s.auth.explain("listing the tools", err)
 		}
 
-		ttl := time.Duration(max(res.TTLMs, 0)) * time.Millisecond
+		ttlMs, _ := res.Meta[listTTL].(int)
+		ttl := time.Duration(max(ttlMs, 0)) * time.Millisecond
 		if page == 0 || ttl < out.TTL {
 			out.TTL = ttl
 		}

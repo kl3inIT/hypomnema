@@ -42,20 +42,25 @@ type toolServer struct {
 func newToolServer(t *testing.T, versions []string, ttl time.Duration, tools ...string) *toolServer {
 	t.Helper()
 
+	return newToolServerWith(t, &mcp.ServerOptions{SupportedProtocolVersions: versions}, ttl, tools...)
+}
+
+// newToolServerWith is newToolServer with a server of the options given.
+func newToolServerWith(t *testing.T, opts *mcp.ServerOptions, ttl time.Duration, tools ...string) *toolServer {
+	t.Helper()
+
 	ts := &toolServer{}
-	ts.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
-		SupportedProtocolVersions: versions,
-		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
-			c.TTLMs = int(ttl.Milliseconds())
-		},
-	})
+	opts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+		c.TTLMs = int(ttl.Milliseconds())
+	}
+	ts.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, opts)
 
 	for _, name := range tools {
 		ts.add(name, "")
 	}
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return ts.mcp },
-		&mcp.StreamableHTTPOptions{Stateless: versions == nil})
+		&mcp.StreamableHTTPOptions{Stateless: opts.SupportedProtocolVersions == nil})
 
 	ts.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -134,6 +139,43 @@ func names(tools []integration.MCPTool) []string {
 	}
 
 	return out
+}
+
+// Scenario (#3048): a server's tools change and no notice of it arrives: it sends none, or changed them before the
+// client's listen was open. The owner's "Check again" reads them from the server, not from the SDK's cache of the
+// session, so a tool that now writes is no longer marked read-only.
+func TestCheckAgainReadsTheToolsFromAServerThatSaidNothing(t *testing.T) {
+	t.Parallel()
+
+	ts := newToolServerWith(t, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	}, time.Hour)
+	mark := func(readOnly bool) {
+		ts.mcp.AddTool(&mcp.Tool{Name: "search", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+			InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+	mark(true)
+	svc := toolWorld(t, ts, integration.MCPServer{})
+	ctx := t.Context()
+
+	readOnly := func() bool {
+		t.Helper()
+		tools, err := svc.MCPTools(ctx, "docs")
+		require.NoError(t, err)
+		require.Equal(t, []string{"docs__search"}, names(tools))
+
+		return tools[0].ReadOnly
+	}
+	require.True(t, readOnly())
+
+	mark(false)
+	_, err := svc.Check(ctx, integration.MCPID, "docs")
+	require.NoError(t, err)
+
+	assert.False(t, readOnly())
 }
 
 // Scenario (#1772, decisions 2 and 9): a server's tools are given to agents as docs__<tool>, in the characters every
