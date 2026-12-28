@@ -2,6 +2,7 @@ package webpush_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"os"
 	"strings"
@@ -27,6 +28,7 @@ const publicURL = "https://hypo.example"
 type world struct {
 	t      *testing.T
 	path   string
+	db     *sql.DB
 	svc    *orchestration.Service
 	vault  *vault.Service
 	keys   *webpush.Keys
@@ -36,6 +38,12 @@ type world struct {
 }
 
 func newWorld(t *testing.T, url string) *world {
+	t.Helper()
+
+	return newWorldAt(t, url, platform.SystemClock{})
+}
+
+func newWorldAt(t *testing.T, url string, clock platform.Clock) *world {
 	t.Helper()
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
@@ -49,9 +57,9 @@ func newWorld(t *testing.T, url string) *world {
 	keyring, err := vault.ParseKeyring(entry, "k1")
 	require.NoError(t, err)
 
-	w := &world{t: t, path: path, push: newPushService(t)}
-	w.svc = orchestration.New(db, platform.SystemClock{}, platform.NewID)
-	w.vault = vault.New(db, platform.SystemClock{}, platform.NewID, keyring, nil)
+	w := &world{t: t, path: path, db: db, push: newPushService(t)}
+	w.svc = orchestration.New(db, clock, platform.NewID)
+	w.vault = vault.New(db, clock, platform.NewID, keyring, nil)
 	w.keys = webpush.NewKeys(w.vault)
 	w.sender = webpush.New(webpush.Config{
 		Store: w.svc, Keys: w.keys, PublicURL: url, Client: w.push.srv.Client(),

@@ -861,7 +861,7 @@ func (q *Queries) PullRequestLatestStatesOfRun(ctx context.Context, runID sql.Nu
 }
 
 const pullRequestLookupAt = `-- name: PullRequestLookupAt :one
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1 AND url = ?2
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes, head, head_at, green_at FROM pull_request_lookups WHERE dispatch_id = ?1 AND url = ?2
 `
 
 type PullRequestLookupAtParams struct {
@@ -885,12 +885,15 @@ func (q *Queries) PullRequestLookupAt(ctx context.Context, arg PullRequestLookup
 		&i.ReadTries,
 		&i.UnreadableAt,
 		&i.StateChanges,
+		&i.Head,
+		&i.HeadAt,
+		&i.GreenAt,
 	)
 	return i, err
 }
 
 const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes, head, head_at, green_at FROM pull_request_lookups WHERE dispatch_id = ?1
 ORDER BY url <> '' DESC, coalesce(read_at, 0) DESC, url LIMIT 1
 `
 
@@ -911,12 +914,15 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 		&i.ReadTries,
 		&i.UnreadableAt,
 		&i.StateChanges,
+		&i.Head,
+		&i.HeadAt,
+		&i.GreenAt,
 	)
 	return i, err
 }
 
 const pullRequestLookupsOf = `-- name: PullRequestLookupsOf :many
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1 AND url <> '' ORDER BY since, url
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes, head, head_at, green_at FROM pull_request_lookups WHERE dispatch_id = ?1 AND url <> '' ORDER BY since, url
 `
 
 // The pull requests found for a Dispatch (issue #2278).
@@ -941,6 +947,9 @@ func (q *Queries) PullRequestLookupsOf(ctx context.Context, dispatchID string) (
 			&i.ReadTries,
 			&i.UnreadableAt,
 			&i.StateChanges,
+			&i.Head,
+			&i.HeadAt,
+			&i.GreenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -956,7 +965,7 @@ func (q *Queries) PullRequestLookupsOf(ctx context.Context, dispatchID string) (
 }
 
 const pullRequestLookupsOfDispatches = `-- name: PullRequestLookupsOfDispatches :many
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes, head, head_at, green_at FROM pull_request_lookups
 WHERE dispatch_id IN (/*SLICE:dispatch_ids*/?) AND url <> '' AND state <> ''
 `
 
@@ -992,6 +1001,9 @@ func (q *Queries) PullRequestLookupsOfDispatches(ctx context.Context, dispatchId
 			&i.ReadTries,
 			&i.UnreadableAt,
 			&i.StateChanges,
+			&i.Head,
+			&i.HeadAt,
+			&i.GreenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1088,13 +1100,25 @@ func (q *Queries) PullRequestURLsOfRun(ctx context.Context, runID string) ([]str
 }
 
 const recordPullRequestState = `-- name: RecordPullRequestState :exec
-INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at, head, head_at,
+                                  green_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+        CASE WHEN CAST(?8 AS TEXT) <> '' THEN ?3 END, CASE WHEN CAST(?5 AS TEXT) = 'passing' THEN ?3 END)
 ON CONFLICT (dispatch_id, url) DO UPDATE SET
     state = excluded.state,
     checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
     review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
-    read_at = excluded.read_at
+    read_at = excluded.read_at,
+    head = CASE WHEN excluded.head <> '' THEN excluded.head ELSE pull_request_lookups.head END,
+    head_at = CASE WHEN excluded.head IN ('', pull_request_lookups.head) THEN pull_request_lookups.head_at
+                   ELSE excluded.head_at END,
+    green_at = CASE
+        WHEN excluded.head <> '' AND pull_request_lookups.head NOT IN ('', excluded.head) THEN excluded.green_at
+        WHEN excluded.checks = '' THEN pull_request_lookups.green_at
+        WHEN excluded.checks <> 'passing' THEN NULL
+        WHEN pull_request_lookups.head = '' AND pull_request_lookups.checks = 'passing'
+            THEN coalesce(pull_request_lookups.green_at, pull_request_lookups.since)
+        ELSE coalesce(pull_request_lookups.green_at, excluded.green_at) END
 `
 
 type RecordPullRequestStateParams struct {
@@ -1105,10 +1129,13 @@ type RecordPullRequestStateParams struct {
 	Checks         string
 	ReviewDecision string
 	ReadAt         sql.NullInt64
+	Head           string
 }
 
 // Stores the last read state of a Dispatch's pull request at url (issues #1887, #2278). Keeps since on conflict and
 // preserves prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ”.
+// head_at and green_at say since when the head is what it is, and its checks passed without a break (issue #3023). A
+// row written before these columns that already passed takes since, the earliest it can have been.
 func (q *Queries) RecordPullRequestState(ctx context.Context, arg RecordPullRequestStateParams) error {
 	_, err := q.db.ExecContext(ctx, recordPullRequestState,
 		arg.DispatchID,
@@ -1118,6 +1145,7 @@ func (q *Queries) RecordPullRequestState(ctx context.Context, arg RecordPullRequ
 		arg.Checks,
 		arg.ReviewDecision,
 		arg.ReadAt,
+		arg.Head,
 	)
 	return err
 }
