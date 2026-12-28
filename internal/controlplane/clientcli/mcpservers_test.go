@@ -291,8 +291,8 @@ func TestReviewAddWaitsForConfiguredConnectTimeout(t *testing.T) {
 }
 
 // Scenario (#1772, decision 9): the owner adds a server whose tool he does not want agents to have, with --exclude.
-// Each tool agents are given is an action of mcp:docs, listed by `integrations actions`, which asks until he sets
-// another answer; he sets one to allow. The tool he excluded is no action, nor is a tool the server does not have;
+// Each tool agents are given is an action of mcp:docs, listed by `integrations actions`, which asks, unless the server
+// marks it read-only, until he sets another answer; he sets one to allow. The tool he excluded is no action, nor is a tool the server does not have;
 // --include gives only its tools, and the list shows both lists.
 func TestTheOwnerSetsWhatEachToolOfAnMCPServerMay(t *testing.T) {
 	t.Parallel()

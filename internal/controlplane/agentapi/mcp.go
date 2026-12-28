@@ -31,7 +31,8 @@ import (
 // servers of its user (sandbox/base.py:277-280). A call goes out from the control plane with the credential the vault
 // keeps (integration.Service.CallMCP), never from the agent, as Coder's chat loop and Onyx's MCP tool call a server.
 // Each tool is an action of its Connection, decided as the service proxy decides a request: allow, ask on the owner's
-// approval card, or never; a new tool asks (serviceproxy.MCPAction). A server's request for input during a call
+// approval card, or never; until the owner answers, a tool its server marks read-only is allowed and any other asks
+// (serviceproxy.MCPAction). A server's request for input during a call
 // (MRTR) is asked on the same card, and the call goes on with the answer, as go-sdk's client middleware answers it
 // and calls again (mcp/mrtr.go), at most as many rounds as it allows (maxMultiRoundTripRetries).
 
@@ -247,7 +248,7 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 	hash := sha256.Sum256([]byte(strings.Join([]string{label, tool.Tool, string(canonical)}, "\x00")))
 
 	if refusal, err := s.judgeMCP(ctx, opened, a, serviceproxy.Act{
-		Integration: integration.MCPID, Label: label, Action: tool.Tool, Subject: label,
+		Integration: integration.MCPID, Label: label, Action: tool.Tool, ReadOnly: tool.ReadOnly, Subject: label,
 		Fields: []orchestration.Field{
 			{Label: "Server", Value: orchestration.Use(integration.MCPID, label)},
 			{Label: "Tool", Value: tool.Tool},

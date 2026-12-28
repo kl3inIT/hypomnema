@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/coder/safedial"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -169,9 +170,12 @@ func TestAnMCPToolsMarkSetsItsDefaultAndTheOwnersAnswerStays(t *testing.T) {
 	_, err = integrations.Check(ctx, integration.MCPID, "docs")
 	require.NoError(t, err)
 
-	assert.Equal(t, map[string]string{
-		"pinned-read":  "needs_care allow default ask",
-		"free-read":    "needs_care ask default ask",
-		"pinned-write": "reads ask default allow",
-	}, listed())
+	// A listing already in flight serves the old list meanwhile.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Equal(c, map[string]string{
+			"pinned-read":  "needs_care allow default ask",
+			"free-read":    "needs_care ask default ask",
+			"pinned-write": "reads ask default allow",
+		}, listed())
+	}, 10*time.Second, 10*time.Millisecond)
 }

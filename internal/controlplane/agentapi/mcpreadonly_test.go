@@ -3,6 +3,7 @@ package agentapi_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,6 +42,14 @@ func (mw *mcpWorld) mark(tool string, readOnly bool) {
 
 	_, err := mw.integrations.Check(mw.t.Context(), integration.MCPID, "docs")
 	require.NoError(mw.t, err)
+	// A listing already in flight serves the old list meanwhile.
+	require.Eventually(mw.t, func() bool {
+		tools, err := mw.integrations.MCPTools(mw.t.Context(), "docs")
+
+		return err == nil && slices.ContainsFunc(tools, func(t integration.MCPTool) bool {
+			return t.Tool == tool && t.ReadOnly == readOnly
+		})
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 // called is the agent's call of a tool: whether it ran, or what the agent was told instead.

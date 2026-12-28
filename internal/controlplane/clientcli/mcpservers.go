@@ -423,8 +423,8 @@ func mcpServersCommands() []command {
 				fs.String("include", "", "the server's tools agents are given, comma-separated, and no other; empty "+
 					"gives every tool (default: the ones the name has, or every tool)")
 				fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
-					"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
-					"asks you until `integrations actions set` sets it")
+					"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>: one "+
+					"the server marks read-only runs, any other asks you, until `integrations actions set` sets it")
 				fs.String("events", "", "on or off: whether the server's events wake the Bots given it in their main "+
 					"chats, at most 20 times an hour (default: a new server starts off; one added again keeps its own)")
 				fs.String("workers", "", "on or off: whether every worker is given the server, beside its Run's "+

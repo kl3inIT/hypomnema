@@ -81,3 +81,17 @@ Craft gives opencode the same servers (`sandbox/base.py:277-280`). Hypomnema's w
 stdio is offered only where the agent runs on the user's own machine; no reference starts another user's stdio server
 on a shared server. Context7: `https://mcp.context7.com/mcp`, optional `Authorization: Bearer <key>` for higher
 limits, tools `resolve-library-id` and `query-docs` (upstash/context7 README).
+
+## 2026-12-28: a tool marked read-only runs without asking (issue #3038)
+
+Added after the fact; the tables above stay as read then. The owner decided that a tool its server marks read-only
+(`annotations.readOnlyHint` is `true`) runs without an approval card, and that a tool marked `false`, or not marked,
+asks. This replaces "new tools ask" above for read-only tools only.
+
+The Onyx row ("MCP tools ask by default") no longer holds. At `b384c53f9ecd43a319b6b5efdebf6bc813acdd79`,
+`default_action_policy` (`backend/onyx/integrations/models.py:39-51`) takes a stored answer, else allows a read-only
+tool, else asks; `mcp_tool_action_spec` (`backend/onyx/integrations/kinds/mcp_server.py`) reads
+`annotations.read_only_hint`; a tool no listing has confirmed asks (`backend/onyx/integrations/policy.py:127-136`).
+
+The mark is the server's own claim, which MCP says a client should not trust from an untrusted server; the owner
+accepts it for the servers he connects, and can set any tool to ask or never.

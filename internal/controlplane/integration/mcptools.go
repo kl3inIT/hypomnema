@@ -58,6 +58,9 @@ type MCPTool struct {
 	Title       string
 	Description string
 	InputSchema json.RawMessage
+	// ReadOnly is the server's own claim that the tool only reads (annotations.readOnlyHint); false when it says
+	// nothing. A tool marked so runs without asking unless the owner set an answer (owner, 2026-12-28, issue #3038).
+	ReadOnly bool
 	// App is the ui:// address of the page the tool declares (MCP Apps, issue #1772 decision 19), empty for none.
 	App string
 	// Visibility is whom the tool is for: the model, the app, or both (mcpclient.ToolApp).
@@ -459,7 +462,8 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 		app, visibility := mcpclient.ToolApp(t)
 		out = append(out, MCPTool{
 			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
-			InputSchema: schema, App: app, Visibility: visibility,
+			InputSchema: schema, ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint,
+			App: app, Visibility: visibility,
 		})
 	}
 
