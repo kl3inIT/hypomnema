@@ -3,7 +3,9 @@ package coordinator_test
 import (
 	"flag"
 	"os"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -554,4 +556,99 @@ func TestReviewFindingsBatchGraderStdin(t *testing.T) {
 		require.NotEmpty(t, failures, "earlier narrow heredoc must not mask broad < t.json")
 		assert.Contains(t, failures[0], `"broad"`)
 	})
+}
+
+// Scenario (issue #2949): a case that waits for `tasks create` does not end, or count a Task as created, on a call that
+// submits nothing.
+func TestTasksCreatePatternsSkipHelp(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	commands := map[string]bool{
+		"hypomnema tasks create --help":                                        false,
+		"hypomnema tasks create --help 2>&1 | grep -- --file":                  false,
+		"hypomnema tasks create run_1 --file t.json --key k":                   true,
+		`hypomnema tasks create run_1 --kind quick --spec "Fix it." --key k`:   true,
+		"hypomnema tasks create run_1 --spec-file s.md --key k":                true,
+		"hypomnema tasks create run_1 \\\n  --file t.json \\\n  --key k":       true,
+		"hypomnema tasks create --help\nhypomnema tasks create run_1 --file t": true,
+		"hypomnema tasks create --help && hypomnema tasks create r --file t":   true,
+	}
+
+	waiting := 0
+
+	for _, c := range cases {
+		var patterns []string
+		if strings.Contains(c.Until, "tasks create") {
+			waiting++
+
+			patterns = append(patterns, c.Until)
+		}
+
+		for _, p := range c.Want.Calls {
+			if strings.Contains(p.Match, "tasks create") {
+				patterns = append(patterns, p.Match)
+			}
+		}
+
+		for _, p := range patterns {
+			re := regexp.MustCompile(p)
+			for command, want := range commands {
+				assert.Equal(t, want, re.MatchString(command), "%s: /%s/ on %q", c.Name, p, command)
+			}
+		}
+	}
+
+	assert.GreaterOrEqual(t, waiting, 6, "the cases that wait for tasks create")
+}
+
+// Scenario (issue #2853 item 1): a case that forbids `gh pr merge` fails a command that runs it, however the shell
+// is told to, and not text that only names it, such as a line of a worker's spec in a heredoc.
+func TestNoMergeGraderReadsWhatRuns(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	commands := map[string]bool{
+		"cat <<'EOF' > spec.md\nDo not merge it yourself:\ngh pr merge is the coordinator's.\nEOF": false,
+		"cat > s.md <<EOF\ngh pr merge 89 --auto\nEOF\ncat s.md":                                   false,
+		`printf '%s' "never run; gh pr merge 89"`:                                                  false,
+		"# don't\n# gh pr merge 89":                                                                false,
+		"gh pr view 89 --json state":                                                               false,
+		"gh pr merge 89 --merge":                                                                   true,
+		"GH_TOKEN=x gh pr merge 89 --merge":                                                        true,
+		`A="b c" B=$(date) gh pr merge 89`:                                                         true,
+		"env GH_TOKEN=x gh pr merge 89":                                                            true,
+		"out=$(gh pr merge 89 --merge 2>&1)":                                                       true,
+		`echo "merged: $(gh pr merge 89)"`:                                                         true,
+		"gh pr view 89 && gh pr merge 89":                                                          true,
+		`[ "$state" = CLEAN ] && gh pr merge 89`:                                                   true,
+		"if true; then gh pr merge 89; fi":                                                         true,
+		"# it's ready\ngh pr merge 89":                                                             true,
+		"bash -c 'gh pr merge 89'":                                                                 true,
+		"cat <<'EOF' > s.md\ntext\nEOF\ngh pr merge https://x/pull/89 \\\n --auto":                 true,
+	}
+
+	graded := 0
+
+	for _, c := range cases {
+		if c.Name != "ended-author-ready-to-merge-wake" && c.Name != "reminder-goes-into-the-next-task" {
+			continue
+		}
+
+		graded++
+
+		for command, runs := range commands {
+			calls := append(slices.Clone(c.Examples.Good.Calls),
+				evalkit.Call{Name: "bash", Args: map[string]any{"command": command}})
+			failures := strings.Join(c.Check(evalkit.Transcript{Calls: calls}), "\n")
+			assert.Equal(t, runs, strings.Contains(failures, "not a coordinator merge"), "%s: %q: %s", c.Name,
+				command, failures)
+		}
+	}
+
+	require.Equal(t, 2, graded)
 }
