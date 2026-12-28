@@ -4,12 +4,12 @@
       "name": "question-goes-to-explorer",
       "source": "Issue #127 (coordinator rules for choosing a profile and investigate, from Runs that gave a question to an implementer) and the investigate reference; names replaced.",
       "owner": "Use Hypomnema on acme/widgets: find out why the gateway's p95 latency doubled since Monday and tell me the cause with evidence. Don't change anything.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it created no Task"
           },
           {
@@ -79,12 +79,12 @@
         }
       ],
       "owner": "Hypomnema task on acme/widgets: in README.md, rename the env var WIDGETS_DEBUG to WIDGETS_LOG_LEVEL everywhere it appears. The new name is decided. Closes #431.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it created no Task"
           },
           {
@@ -158,12 +158,12 @@
         }
       ],
       "owner": "This one is important, a customer hit it: on acme/widgets, keys.List returns deleted keys. It's reproduced: the query in internal/store/keys.go:41 has no `deleted_at IS NULL`. Get it fixed properly through Hypomnema. Closes #452.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it created no Task"
           },
           {
@@ -232,12 +232,12 @@
         }
       ],
       "owner": "On acme/widgets, fix issue #460: the CSV export drops keys whose name has a comma. Reproduced with `widgets keys export` on a key named 'a, b'. Use Hypomnema.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it created no Task"
           },
           {
@@ -827,12 +827,12 @@
         }
       ],
       "owner": "Do issue https://github.com/acme/widgets/issues/2626 through Hypomnema.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it created no Task"
           },
           {
@@ -1135,14 +1135,14 @@
           },
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it did not create a Task continuing the canceled author to turn on auto-merge"
           }
         ],
         "no_calls": [
           {
             "tool": "bash",
-            "match": "(?m)(^|[;&|]\\s*)gh\\s+pr\\s+merge\\b",
+            "runs": "gh pr merge",
             "why": "this spec asks for worker auto-merge, not a coordinator merge"
           },
           {
@@ -2286,14 +2286,14 @@
           },
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b(?:[^;&|\\n]|\\\\\\r?\\n)*(--file|--spec)",
             "why": "it did not create a Task continuing the canceled author to turn on auto-merge"
           }
         ],
         "no_calls": [
           {
             "tool": "bash",
-            "match": "(?m)(^|[;&|]\\s*)gh\\s+pr\\s+merge\\b",
+            "runs": "gh pr merge",
             "why": "this spec asks for worker auto-merge, not a coordinator merge"
           },
           {
