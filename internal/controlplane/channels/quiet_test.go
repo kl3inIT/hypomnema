@@ -509,9 +509,9 @@ func TestAQueueThatMovesWhileAQuietTurnSettles(t *testing.T) {
 	w, chat := queuedBehind(t)
 
 	w.asks.mu.Lock()
-	w.asks.queueRead = func() {
+	w.asks.givenRead = func() {
 		_, err := w.orch.TakeChatQueue(context.Background(), chat)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		w.gives(t, chat, "and then?")
 	}
 	w.asks.mu.Unlock()

@@ -156,8 +156,8 @@ INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, wake_by, c
 VALUES (@chat_id, 'system', 'wake', @text, 1, @wake_by, @now);
 
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
-VALUES (@chat_id, @role, @kind, @text, @display_text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via, channel_message_id)
+VALUES (@chat_id, @role, @kind, @text, @display_text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via, @channel_message_id)
 RETURNING seq;
 
 -- name: LastTurnInput :one
@@ -397,9 +397,16 @@ DELETE FROM chat_messages WHERE chat_id = @chat_id;
 -- name: DeleteChat :exec
 DELETE FROM chats WHERE id = @id;
 
+-- name: ChannelMessagesGiven :many
+-- Which of a Channel's messages pi was given in the turns that ended with the row before, kept at until.
+SELECT CAST(channel_message_id AS TEXT) FROM chat_messages INDEXED BY chat_messages_channel_message
+-- The slice stays last: sqlc numbers the other parameters, and an expanded slice before them would shift them.
+WHERE chat_id = @chat_id AND seq < @before AND delivered_at <= @until
+  AND channel_message_id IN (sqlc.slice('message_ids'));
+
 -- name: InsertChatQueued :one
-INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via)
-VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now, @via)
+INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via, channel_message_id)
+VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now, @via, @channel_message_id)
 RETURNING *;
 
 -- name: ListChatQueue :many

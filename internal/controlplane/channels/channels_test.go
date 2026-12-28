@@ -581,8 +581,9 @@ type asking struct {
 	writing func(ctx context.Context) error
 	// wrote, when set, is called once a person's message is committed and before the Channels are told.
 	wrote func()
-	// reading, when set, is called before the chat's messages are listed; queueRead after its queue is.
-	reading, queueRead func()
+	// reading, when set, is called before the chat's messages are listed; givenRead before what pi was given of a
+	// Channel's messages is read.
+	reading, givenRead func()
 	// failFinish is how many of the next marks of a Channel's message as done fail: the store fails, or the
 	// control plane stops before the mark.
 	failFinish int
@@ -720,19 +721,19 @@ func (a *asking) ListChatMessages(ctx context.Context, chatID string, after int6
 	return a.Service.ListChatMessages(ctx, chatID, after, limit)
 }
 
-func (a *asking) ChatQueue(ctx context.Context, chatID string) ([]orchestration.QueuedMessage, error) {
-	queue, err := a.Service.ChatQueue(ctx, chatID)
-
+func (a *asking) ChannelMessagesGiven(ctx context.Context, chatID string, messageIDs []string,
+	reply orchestration.ChatMessage,
+) ([]string, error) {
 	a.mu.Lock()
-	read := a.queueRead
-	a.queueRead = nil
+	read := a.givenRead
+	a.givenRead = nil
 	a.mu.Unlock()
 
 	if read != nil {
 		read()
 	}
 
-	return queue, err
+	return a.Service.ChannelMessagesGiven(ctx, chatID, messageIDs, reply)
 }
 
 // hold has what the hook is set on wait until the returned func is called.

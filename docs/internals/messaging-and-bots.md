@@ -43,7 +43,8 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `bot-quiet-result.ts`, Hermes `response_filters.py`). `coordinator/quiet.go` holds the marker back where pi's text
   is published and kept, so no reader strips it itself: the kept row has no words and one empty text part
   (`QuietReply`), which tells a Channel's relay the turn ended. The relay then takes the working mark off only the
-  messages pi was given in that turn; one queued behind it waits on (issue #2951). In a turn only the control plane's lines began, a
+  messages pi was given before the turn's row was kept, which each row's `channel_message_id` names; one queued
+  behind it waits on (issue #2951). In a turn only the control plane's lines began, a
   tool's status opens no message in a Channel. When a Bot stays quiet is its rules' (`deploy/coordinator/AGENTS.md`).
   The web client folds wake-ups and quiet turns into one line (`chat-state.ts` `foldQuiet`). A wake-up belongs to
   the first turn that ends after its `delivered_at`, not to the next reply in the chat, as it may arrive while an

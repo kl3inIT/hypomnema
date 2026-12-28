@@ -108,21 +108,6 @@ func (cn *conn) relayFor(ctx context.Context, chat channelstore.ChannelChat, wai
 	}
 }
 
-// rowsAfter is every kept message of the chat after seq.
-func (r *relay) rowsAfter(ctx context.Context, seq int64) ([]orchestration.ChatMessage, error) {
-	var out []orchestration.ChatMessage
-
-	for {
-		msgs, err := r.all.store.ListChatMessages(ctx, r.chat.ChatID, seq, orchestration.ChatPageDefault)
-		if err != nil || len(msgs) == 0 {
-			return out, err
-		}
-
-		out = append(out, msgs...)
-		seq = msgs[len(msgs)-1].Seq
-	}
-}
-
 func (cn *conn) latestSeq(ctx context.Context, chat channelstore.ChannelChat) int64 {
 	sent := chat.SentSeq
 	for {
@@ -203,6 +188,8 @@ type relay struct {
 	status  string
 	shown   string
 	updated time.Time
+	// openedAfter is the chat's last kept message when the reply was opened: a turn that ended later opened it.
+	openedAfter int64
 	// unasked says the turn whose tool last started is one no person asked for.
 	unasked bool
 
@@ -440,6 +427,8 @@ func (r *relay) show(ctx context.Context, now bool) {
 	defer cancel()
 
 	if r.reply == nil {
+		openedAfter := r.lastSeq(ctx)
+
 		reply, sentTo, err := r.conn.OpenReply(ctx, r.chat.ExternalChatID, r.replyTo(), body)
 		if err != nil {
 			r.failed(ctx, "opening a reply", err)
@@ -449,7 +438,7 @@ func (r *relay) show(ctx context.Context, now bool) {
 
 		r.named(ctx, sentTo)
 
-		r.reply, r.shown, r.updated = reply, body, r.all.now()
+		r.reply, r.shown, r.updated, r.openedAfter = reply, body, r.all.now(), openedAfter
 
 		return
 	}
@@ -491,6 +480,42 @@ func (r *relay) kept(ctx context.Context) {
 		if !r.send(ctx, slices.DeleteFunc(msgs, func(m orchestration.ChatMessage) bool { return m.Seq <= sent }), false) {
 			return
 		}
+	}
+}
+
+// lastSeq is the chat's last kept message.
+func (r *relay) lastSeq(ctx context.Context) int64 {
+	chat := r.chat
+	chat.SentSeq = r.sent
+
+	return r.cn.latestSeq(ctx, chat)
+}
+
+// laterTurn says a turn after the one the quiet row ended has shown something or kept a row of the Bot.
+func (r *relay) laterTurn(ctx context.Context, quiet int64) bool {
+	if r.status != "" || strings.TrimSpace(r.text.String()) != "" {
+		return true
+	}
+
+	for {
+		msgs, err := r.all.store.ListChatMessages(ctx, r.chat.ChatID, quiet, orchestration.ChatPageDefault)
+		if err != nil {
+			r.failed(ctx, "reading what came after a quiet turn", err)
+
+			return true
+		}
+
+		if len(msgs) == 0 {
+			return false
+		}
+
+		if slices.ContainsFunc(msgs, func(m orchestration.ChatMessage) bool {
+			return m.Role == orchestration.ChatCoordinator || m.Role == orchestration.ChatTool
+		}) {
+			return true
+		}
+
+		quiet = msgs[len(msgs)-1].Seq
 	}
 }
 
@@ -555,26 +580,18 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 			r.settle(ctx, false)
 		case m.Role == orchestration.ChatCoordinator && coordinator.QuietReply(m.Text, m.Parts):
 			// The turn ended with nothing to say: nothing is sent, and what it held waits no more. A reply that
-			// showed only what a tool did ends as one with no answer. Text or a status held now, or a Bot's row kept
-			// after this one, is a later turn's, whose own kept message ends the reply.
+			// showed only what a tool did ends as one with no answer. One opened after this row was kept is a later
+			// turn's when that turn has written, runs a tool or has a Bot's row: its own kept message ends it.
 			if !r.markSent(ctx, m.Seq) {
 				return false
 			}
 
-			later, err := r.rowsAfter(ctx, m.Seq)
-			if err != nil {
-				r.failed(ctx, "reading what came after a quiet turn", err)
-			}
-
-			ended = err == nil && r.status == "" && strings.TrimSpace(r.text.String()) == "" &&
-				!slices.ContainsFunc(later, func(l orchestration.ChatMessage) bool {
-					return l.Role == orchestration.ChatCoordinator || l.Role == orchestration.ChatTool
-				})
+			ended = r.reply != nil && (r.openedAfter < m.Seq || !r.laterTurn(ctx, m.Seq))
 			if ended {
 				r.finish(ctx, "")
 			}
 
-			r.settleHeld(ctx, m.Seq)
+			r.settleHeld(ctx, m)
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
 			if !r.markSent(ctx, m.Seq) {

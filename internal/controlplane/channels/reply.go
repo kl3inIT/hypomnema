@@ -15,8 +15,6 @@ import (
 // waiting is a message of a person the Bot has not answered.
 type waiting struct {
 	message string
-	// written says the chat has the message, as a row or in its queue: until then no turn can hold it.
-	written bool
 	unmark  func(context.Context) error
 }
 
@@ -26,18 +24,6 @@ func (r *relay) awaits(messageID string) {
 	r.mu.Lock()
 	r.waiting = append(r.waiting, waiting{message: messageID})
 	r.mu.Unlock()
-}
-
-// written records that the chat has a message that awaits a reply.
-func (r *relay) written(messageID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for i := range r.waiting {
-		if r.waiting[i].message == messageID {
-			r.waiting[i].written = true
-		}
-	}
 }
 
 // asked marks a message that awaits a reply as being worked on. When the
@@ -109,66 +95,33 @@ func (r *relay) settle(ctx context.Context, failed bool) {
 	r.unmark(ctx, waited, failed)
 }
 
-// settleHeld takes the mark off the messages the quiet turn held, which its kept row ends, and leaves the ones
-// queued behind it waiting. quiet is that row. Messages reach pi in the order they came, so the
-// held ones are the oldest: all but as many as the chat still has for pi, or gave it since. The owner writing in
-// the same chat on the web counts among those, which only leaves a mark for the next reply to take off.
-func (r *relay) settleHeld(ctx context.Context, quiet int64) {
-	// What waits is read before what is still for pi, so that a message written in between is never taken as held.
+// settleHeld takes the mark off the messages the quiet turn held, which its kept row ends, and leaves the others
+// waiting: those pi was given before the row was kept.
+func (r *relay) settleHeld(ctx context.Context, quiet orchestration.ChatMessage) {
 	r.mu.Lock()
-	written := 0
+	ids := make([]string, len(r.waiting))
 
-	for _, w := range r.waiting {
-		if w.written {
-			written++
-		}
+	for i, w := range r.waiting {
+		ids[i] = w.message
 	}
 	r.mu.Unlock()
 
-	// The queue is read first and the rows last: a message that moves on between two reads is counted twice, not
-	// missed.
-	queued, err := r.all.store.ChatQueue(ctx, r.chat.ChatID)
-	if err != nil {
-		r.failed(ctx, "reading the chat's queue", err)
-
+	if len(ids) == 0 {
 		return
 	}
 
-	undelivered, err := r.all.store.Undelivered(ctx, r.chat.ChatID)
+	given, err := r.all.store.ChannelMessagesGiven(ctx, r.chat.ChatID, ids, quiet)
 	if err != nil {
-		r.failed(ctx, "reading what pi has not had", err)
+		r.failed(ctx, "reading what a quiet turn held", err)
 
 		return
 	}
-
-	later, err := r.rowsAfter(ctx, quiet)
-	if err != nil {
-		r.failed(ctx, "reading what came after a quiet turn", err)
-
-		return
-	}
-
-	behind := len(queued)
-
-	for _, m := range undelivered {
-		if m.Role == orchestration.ChatOwner {
-			behind++
-		}
-	}
-
-	for _, m := range later {
-		if m.Role == orchestration.ChatOwner && m.DeliveredAt != nil {
-			behind++
-		}
-	}
-
-	held := written - behind
 
 	var waited []waiting
 
 	r.mu.Lock()
 	r.waiting = slices.DeleteFunc(r.waiting, func(w waiting) bool {
-		if !w.written || len(waited) >= held {
+		if !slices.Contains(given, w.message) {
 			return false
 		}
 

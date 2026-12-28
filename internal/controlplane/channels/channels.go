@@ -83,8 +83,8 @@ type Store interface {
 	SendOwnerMessage(ctx context.Context, chatID string, m orchestration.NewChatMessage, busy bool,
 	) (*orchestration.ChatMessage, *orchestration.QueuedMessage, error)
 	ListChatMessages(ctx context.Context, chatID string, after int64, limit int) ([]orchestration.ChatMessage, error)
-	ChatQueue(ctx context.Context, chatID string) ([]orchestration.QueuedMessage, error)
-	Undelivered(ctx context.Context, chatID string) ([]orchestration.ChatMessage, error)
+	ChannelMessagesGiven(ctx context.Context, chatID string, messageIDs []string, reply orchestration.ChatMessage,
+	) ([]string, error)
 	ArtifactsBeforeReply(ctx context.Context, chatID string, seq int64) ([]orchestration.ArtifactRef, error)
 	ChatToolDisplay(ctx context.Context, chatID string) (orchestration.ToolDisplay, error)
 	GetBot(ctx context.Context, id string) (orchestration.Bot, error)
