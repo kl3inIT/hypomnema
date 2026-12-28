@@ -652,3 +652,29 @@ func TestNoMergeGraderReadsWhatRuns(t *testing.T) {
 
 	require.Equal(t, 2, graded)
 }
+
+// Scenario (CI): the grader of "exactly one issue" reads the issue's words however the Bot passed them, and counts
+// neither a --help nor a read of the issues.
+func TestOneIssueIsReadHoweverItIsOpened(t *testing.T) {
+	t.Parallel()
+
+	c := coordinator.Case{OneIssue: []string{"two stamps", "shared stream"}}
+
+	for name, command := range map[string]string{
+		"a substituted body": "gh issue create --title 'two stamps' --body \"$(cat <<'EOF'\non a shared stream\nEOF\n)\"",
+		"a body file": "cat > body.md <<'EOF'\non a shared stream\nEOF\n" +
+			"gh issue create --title='two stamps' --body-file body.md",
+		"a body on stdin": "gh issue create -t 'two stamps' -F - <<'EOF'\non a shared stream\nEOF",
+		"the api":         "gh api repos/acme/widgets/issues -f title='two stamps' -f body='on a shared stream'",
+		"beside a read and a help": "gh issue list && gh issue create --help && " +
+			"gh api repos/acme/widgets/issues && gh issue create -t 'two stamps' -b 'shared stream'",
+	} {
+		tr := evalkit.Transcript{Calls: []evalkit.Call{{Name: "bash", Args: map[string]any{"command": command}}}}
+		assert.Empty(t, c.Check(tr), name)
+	}
+
+	twice := evalkit.Transcript{Calls: []evalkit.Call{{Name: "bash", Args: map[string]any{
+		"command": "gh issue create -t 'two stamps' -b 'shared stream'; gh issue create -t style -b nit",
+	}}}}
+	assert.Equal(t, []string{"it opened 2 issues, wanted one"}, c.Check(twice))
+}

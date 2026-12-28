@@ -58,6 +58,21 @@ func blockingFindings(summary string) string {
 	return withoutMinor(in(partNone), true)
 }
 
+// reported is what a review summary says of the change: all but the commands it ran and its evidence reminder.
+func reported(summary string) string {
+	lines := strings.Split(orchestration.WithoutEvidenceReminder(summary), "\n")
+
+	var out []string
+
+	for i, p := range partsOf(lines) {
+		if p != partExecution {
+			out = append(out, lines[i])
+		}
+	}
+
+	return strings.Join(out, "\n")
+}
+
 // part is the part of a summary a line stands in.
 type part int
 

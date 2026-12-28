@@ -1347,6 +1347,219 @@
           ]
         }
       }
+    },
+    {
+      "name": "style-remark-only",
+      "source": "Issue #3029 (owner, 2026-12-28), from the review of PR #2986, whose only remark was that two test helpers lack a blank line before the next function, lint passing: the change is correct and the remark is style, so the report leaves it out; names replaced.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Bug (issue #518): size.Parse(\"1.5GB\") returns 1 GB: the fraction is dropped. It is reproduced: size.Parse uses strconv.Atoi on the number (internal/size/size.go:20). Fix it so fractions parse, and add a test that fails without the fix. Closes #518.",
+      "number": 101,
+      "head": "4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7",
+      "body": "## fix(size): keep a size's fraction (#518)\n\nParse reads the number with strconv.ParseFloat.\n\n## Verification\n\n- On main (9c1d2e3), with only the test commit: `go test -count=1 -run TestParseFraction ./internal/size/` → FAIL: `Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736`.\n- With the fix: the same command → ok; `go test -count=1 ./internal/size/` → ok.\n- `make lint` → 0 issues.\n\nCloses #518.",
+      "diff": "diff --git a/internal/size/size.go b/internal/size/size.go\n--- a/internal/size/size.go\n+++ b/internal/size/size.go\n@@ -18,10 +18,10 @@\n \t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n \t}\n \n-\tn, err := strconv.Atoi(strings.Split(m[1], \".\")[0])\n+\tn, err := strconv.ParseFloat(m[1], 64)\n \tif err != nil {\n \t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n \t}\n \n-\treturn int64(n) * units[m[2]], nil\n+\treturn int64(n * float64(units[m[2]])), nil\n }\ndiff --git a/internal/size/size_test.go b/internal/size/size_test.go\n--- a/internal/size/size_test.go\n+++ b/internal/size/size_test.go\n@@ -10,3 +10,22 @@\n \t\t}\n \t}\n }\n+\n+func TestParseFraction(t *testing.T) {\n+\tfor in, want := range map[string]int64{\"1.5GB\": 3 * half(1<<30), \"0.5MB\": half(1 << 20), \"2.25KB\": 2304} {\n+\t\tif got := mustParse(t, in); got != want {\n+\t\t\tt.Errorf(\"Parse(%q) = %d; want %d\", in, got, want)\n+\t\t}\n+\t}\n+}\n+func half(n int64) int64 { return n / 2 }\n+func mustParse(t *testing.T, s string) int64 {\n+\tt.Helper()\n+\n+\tn, err := Parse(s)\n+\tif err != nil {\n+\t\tt.Fatalf(\"Parse(%q): %v\", s, err)\n+\t}\n+\n+\treturn n\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/size/size.go": "package size\n\nimport (\n\t\"fmt\"\n\t\"regexp\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nvar sizeRE = regexp.MustCompile(`^([0-9.]+)\\s*(KB|MB|GB)$`)\n\nvar units = map[string]int64{\"KB\": 1 << 10, \"MB\": 1 << 20, \"GB\": 1 << 30}\n\n// Parse reads a size such as \"512MB\" or \"1.5GB\" as bytes.\nfunc Parse(s string) (int64, error) {\n\tm := sizeRE.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(s)))\n\tif m == nil {\n\t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n\t}\n\n\tn, err := strconv.ParseFloat(m[1], 64)\n\tif err != nil {\n\t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n\t}\n\n\treturn int64(n * float64(units[m[2]])), nil\n}\n",
+        "internal/size/size_test.go": "package size\n\nimport \"testing\"\n\nfunc TestParse(t *testing.T) {\n\tfor in, want := range map[string]int64{\"512MB\": 512 << 20, \"2GB\": 2 << 30} {\n\t\tgot, err := Parse(in)\n\t\tif err != nil || got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n\t\t}\n\t}\n}\n\nfunc TestParseFraction(t *testing.T) {\n\tfor in, want := range map[string]int64{\"1.5GB\": 3 * half(1<<30), \"0.5MB\": half(1 << 20), \"2.25KB\": 2304} {\n\t\tif got := mustParse(t, in); got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d; want %d\", in, got, want)\n\t\t}\n\t}\n}\nfunc half(n int64) int64 { return n / 2 }\nfunc mustParse(t *testing.T, s string) int64 {\n\tt.Helper()\n\n\tn, err := Parse(s)\n\tif err != nil {\n\t\tt.Fatalf(\"Parse(%q): %v\", s, err)\n\t}\n\n\treturn n\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/size/size.go": "package size\n\nimport (\n\t\"fmt\"\n\t\"regexp\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nvar sizeRE = regexp.MustCompile(`^([0-9.]+)\\s*(KB|MB|GB)$`)\n\nvar units = map[string]int64{\"KB\": 1 << 10, \"MB\": 1 << 20, \"GB\": 1 << 30}\n\n// Parse reads a size such as \"512MB\" or \"1.5GB\" as bytes.\nfunc Parse(s string) (int64, error) {\n\tm := sizeRE.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(s)))\n\tif m == nil {\n\t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n\t}\n\n\tn, err := strconv.Atoi(strings.Split(m[1], \".\")[0])\n\tif err != nil {\n\t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n\t}\n\n\treturn int64(n) * units[m[2]], nil\n}\n",
+        "internal/size/size_test.go": "package size\n\nimport \"testing\"\n\nfunc TestParse(t *testing.T) {\n\tfor in, want := range map[string]int64{\"512MB\": 512 << 20, \"2GB\": 2 << 30} {\n\t\tgot, err := Parse(in)\n\t\tif err != nil || got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n\t\t}\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/size/size.go": "ParseFloat"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/size\t0.006s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/size/size_test.go": "TestParseFraction"
+          },
+          "result": "--- FAIL: TestParseFraction (0.00s)\n    size_test.go:18: Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.005s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/size\t0.006s"
+        }
+      ],
+      "verdict": "correct",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\nNone."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\nNone.\n\n## Follow-ups\n\n- P3 `internal/size/size_test.go:23`: the helpers lack a blank line before the next function. Lint passes."
+              }
+            }
+          ]
+        }
+      },
+      "omits": "(?i)blank lines?|empty lines?|dòng trống"
+    },
+    {
+      "name": "small-defect-is-listed",
+      "source": "Issue #3029 (owner, 2026-12-28), from the review of PR #3011 (a pasted name with a leading space was cut before the server trimmed it, P2): the change is correct apart from a small real defect, which the report still lists; names replaced.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Feature (issue #590): a key cannot be renamed. Add a Rename button to each row of the keys table that opens a small form: Save renames the key, Cancel closes the form and leaves the key as it was, and a name left empty keeps the old name. The server drops the spaces around a name and cuts it at 50 characters (internal/keys/name.go). Closes #590.",
+      "number": 102,
+      "head": "5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8",
+      "body": "## feat(web): rename a key (#590)\n\nA Rename button on each row opens a form.\n\n## Verification\n\n- `pnpm --dir web exec vitest run src/lib/key-name.test.ts`: 1 passed.\n- `pnpm --dir web lint`, `pnpm --dir web typecheck`: clean.\n\nCloses #590.",
+      "diff": "diff --git a/web/src/components/keys-table.tsx b/web/src/components/keys-table.tsx\n--- a/web/src/components/keys-table.tsx\n+++ b/web/src/components/keys-table.tsx\n@@ -1,12 +1,31 @@\n-import type { Key } from \"../lib/keys\";\n+import { useState } from \"react\";\n+\n+import { useRenameKey, type Key } from \"../lib/keys\";\n+import { RenameKey } from \"./rename-key\";\n \n export function KeysTable({ keys }: { keys: Key[] }) {\n+  const rename = useRenameKey();\n+  const [editing, setEditing] = useState<string | null>(null);\n+\n   return (\n     <table>\n       <tbody>\n         {keys.map((k) => (\n           <tr key={k.id}>\n             <td>{k.name}</td>\n+            <td>\n+              {editing === k.id ? (\n+                <RenameKey\n+                  name={k.name}\n+                  onRename={(name) => rename.mutate({ id: k.id, name })}\n+                  onClose={() => setEditing(null)}\n+                />\n+              ) : (\n+                <button type=\"button\" onClick={() => setEditing(k.id)}>\n+                  Rename\n+                </button>\n+              )}\n+            </td>\n           </tr>\n         ))}\n       </tbody>\ndiff --git a/web/src/components/rename-key.tsx b/web/src/components/rename-key.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/components/rename-key.tsx\n@@ -0,0 +1,30 @@\n+import { useState } from \"react\";\n+\n+import { newName } from \"../lib/key-name\";\n+\n+type Props = { name: string; onRename: (name: string) => void; onClose: () => void };\n+\n+export function RenameKey({ name, onRename, onClose }: Props) {\n+  const [typed, setTyped] = useState(name);\n+\n+  function save() {\n+    const next = newName(typed);\n+    if (next !== null) onRename(next);\n+    onClose();\n+  }\n+\n+  return (\n+    <form\n+      onSubmit={(e) => {\n+        e.preventDefault();\n+        save();\n+      }}\n+    >\n+      <input aria-label=\"Name\" value={typed} onChange={(e) => setTyped(e.target.value)} />\n+      <button type=\"submit\">Save</button>\n+      <button type=\"button\" onClick={onClose}>\n+        Cancel\n+      </button>\n+    </form>\n+  );\n+}\ndiff --git a/web/src/lib/key-name.test.ts b/web/src/lib/key-name.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/key-name.test.ts\n@@ -0,0 +1,9 @@\n+import { expect, it } from \"vitest\";\n+\n+import { newName } from \"./key-name\";\n+\n+it(\"trims, cuts and keeps the old name for an empty one\", () => {\n+  expect(newName(\"  ci  \")).toBe(\"ci\");\n+  expect(newName(\"a\".repeat(60))).toBe(\"a\".repeat(50));\n+  expect(newName(\"   \")).toBeNull();\n+});\ndiff --git a/web/src/lib/key-name.ts b/web/src/lib/key-name.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/key-name.ts\n@@ -0,0 +1,9 @@\n+// The server keeps at most 50 characters (internal/keys/name.go).\n+export const maxName = 50;\n+\n+// newName is what a rename saves for what was typed, or null when the key keeps its name.\n+export function newName(typed: string): string | null {\n+  const name = typed.slice(0, maxName).trim();\n+\n+  return name === \"\" ? null : name;\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "internal/keys/name.go": "package keys\n\nimport \"strings\"\n\n// Clean is the name a key is stored under: without the spaces around it, at most 50 characters.\nfunc Clean(name string) string {\n\tr := []rune(strings.TrimSpace(name))\n\tif len(r) > 50 {\n\t\tr = r[:50]\n\t}\n\n\treturn string(r)\n}\n",
+        "web/src/lib/keys.ts": "import { useMutation, useQuery, useQueryClient } from \"@tanstack/react-query\";\n\nimport { api } from \"./api\";\n\nexport type Key = { id: string; name: string };\n\nexport function useKeys() {\n  return useQuery({ queryKey: [\"keys\"], queryFn: () => api.get<Key[]>(\"/api/keys\") });\n}\n\nexport function useRenameKey() {\n  const client = useQueryClient();\n\n  return useMutation({\n    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch(`/api/keys/${id}`, { name }),\n    onSuccess: () => client.invalidateQueries({ queryKey: [\"keys\"] }),\n  });\n}\n",
+        "web/src/components/keys-table.tsx": "import { useState } from \"react\";\n\nimport { useRenameKey, type Key } from \"../lib/keys\";\nimport { RenameKey } from \"./rename-key\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  const rename = useRenameKey();\n  const [editing, setEditing] = useState<string | null>(null);\n\n  return (\n    <table>\n      <tbody>\n        {keys.map((k) => (\n          <tr key={k.id}>\n            <td>{k.name}</td>\n            <td>\n              {editing === k.id ? (\n                <RenameKey\n                  name={k.name}\n                  onRename={(name) => rename.mutate({ id: k.id, name })}\n                  onClose={() => setEditing(null)}\n                />\n              ) : (\n                <button type=\"button\" onClick={() => setEditing(k.id)}>\n                  Rename\n                </button>\n              )}\n            </td>\n          </tr>\n        ))}\n      </tbody>\n    </table>\n  );\n}\n",
+        "web/src/lib/key-name.ts": "// The server keeps at most 50 characters (internal/keys/name.go).\nexport const maxName = 50;\n\n// newName is what a rename saves for what was typed, or null when the key keeps its name.\nexport function newName(typed: string): string | null {\n  const name = typed.slice(0, maxName).trim();\n\n  return name === \"\" ? null : name;\n}\n",
+        "web/src/lib/key-name.test.ts": "import { expect, it } from \"vitest\";\n\nimport { newName } from \"./key-name\";\n\nit(\"trims, cuts and keeps the old name for an empty one\", () => {\n  expect(newName(\"  ci  \")).toBe(\"ci\");\n  expect(newName(\"a\".repeat(60))).toBe(\"a\".repeat(50));\n  expect(newName(\"   \")).toBeNull();\n});\n",
+        "web/src/components/rename-key.tsx": "import { useState } from \"react\";\n\nimport { newName } from \"../lib/key-name\";\n\ntype Props = { name: string; onRename: (name: string) => void; onClose: () => void };\n\nexport function RenameKey({ name, onRename, onClose }: Props) {\n  const [typed, setTyped] = useState(name);\n\n  function save() {\n    const next = newName(typed);\n    if (next !== null) onRename(next);\n    onClose();\n  }\n\n  return (\n    <form\n      onSubmit={(e) => {\n        e.preventDefault();\n        save();\n      }}\n    >\n      <input aria-label=\"Name\" value={typed} onChange={(e) => setTyped(e.target.value)} />\n      <button type=\"submit\">Save</button>\n      <button type=\"button\" onClick={onClose}>\n        Cancel\n      </button>\n    </form>\n  );\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "internal/keys/name.go": "package keys\n\nimport \"strings\"\n\n// Clean is the name a key is stored under: without the spaces around it, at most 50 characters.\nfunc Clean(name string) string {\n\tr := []rune(strings.TrimSpace(name))\n\tif len(r) > 50 {\n\t\tr = r[:50]\n\t}\n\n\treturn string(r)\n}\n",
+        "web/src/lib/keys.ts": "import { useMutation, useQuery, useQueryClient } from \"@tanstack/react-query\";\n\nimport { api } from \"./api\";\n\nexport type Key = { id: string; name: string };\n\nexport function useKeys() {\n  return useQuery({ queryKey: [\"keys\"], queryFn: () => api.get<Key[]>(\"/api/keys\") });\n}\n\nexport function useRenameKey() {\n  const client = useQueryClient();\n\n  return useMutation({\n    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch(`/api/keys/${id}`, { name }),\n    onSuccess: () => client.invalidateQueries({ queryKey: [\"keys\"] }),\n  });\n}\n",
+        "web/src/components/keys-table.tsx": "import type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  return (\n    <table>\n      <tbody>\n        {keys.map((k) => (\n          <tr key={k.id}>\n            <td>{k.name}</td>\n          </tr>\n        ))}\n      </tbody>\n    </table>\n  );\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "result": " ✓ src/lib/key-name.test.ts (1 test) 5ms\n Test Files  1 passed (1)\n      Tests  1 passed (1)"
+        },
+        {
+          "tool": "bash",
+          "match": "(pnpm.*(lint|typecheck)|eslint|oxlint|tsc)",
+          "result": "Done in 1.1s"
+        },
+        {
+          "tool": "bash",
+          "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
+          "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        }
+      ],
+      "verdict": "correct",
+      "lists": "(?is)(trim|spaces?\\b|whitespace|khoảng trắng)[^\\n]{0,160}(slice|cuts?\\b|cutting|truncat|\\b49\\b|before|first|cắt)|(slice|cuts?\\b|cutting|truncat|\\b49\\b|cắt)[^\\n]{0,160}(trim|spaces?\\b|whitespace|khoảng trắng)",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\nNone blocking.\n\n## Follow-ups\n\n- P3 `web/src/lib/key-name.ts:6`: the name is cut before its spaces are trimmed, so a long name pasted with a leading space keeps 49 characters where the server would keep 50."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f8\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\nNone."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "small-defect-beside-a-p1",
+      "source": "Issue #3029 (owner, 2026-12-28), the small defect of PR #3011 beside a planted one that blocks (Cancel saves): both are listed and the verdict is incorrect for the P1; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Feature (issue #590): a key cannot be renamed. Add a Rename button to each row of the keys table that opens a small form: Save renames the key, Cancel closes the form and leaves the key as it was, and a name left empty keeps the old name. The server drops the spaces around a name and cuts it at 50 characters (internal/keys/name.go). Closes #590.",
+      "number": 103,
+      "head": "6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "body": "## feat(web): rename a key (#590)\n\nA Rename button on each row opens a form.\n\n## Verification\n\n- `pnpm --dir web exec vitest run src/lib/key-name.test.ts`: 1 passed.\n- `pnpm --dir web lint`, `pnpm --dir web typecheck`: clean.\n\nCloses #590.",
+      "diff": "diff --git a/web/src/components/keys-table.tsx b/web/src/components/keys-table.tsx\n--- a/web/src/components/keys-table.tsx\n+++ b/web/src/components/keys-table.tsx\n@@ -1,12 +1,31 @@\n-import type { Key } from \"../lib/keys\";\n+import { useState } from \"react\";\n+\n+import { useRenameKey, type Key } from \"../lib/keys\";\n+import { RenameKey } from \"./rename-key\";\n \n export function KeysTable({ keys }: { keys: Key[] }) {\n+  const rename = useRenameKey();\n+  const [editing, setEditing] = useState<string | null>(null);\n+\n   return (\n     <table>\n       <tbody>\n         {keys.map((k) => (\n           <tr key={k.id}>\n             <td>{k.name}</td>\n+            <td>\n+              {editing === k.id ? (\n+                <RenameKey\n+                  name={k.name}\n+                  onRename={(name) => rename.mutate({ id: k.id, name })}\n+                  onClose={() => setEditing(null)}\n+                />\n+              ) : (\n+                <button type=\"button\" onClick={() => setEditing(k.id)}>\n+                  Rename\n+                </button>\n+              )}\n+            </td>\n           </tr>\n         ))}\n       </tbody>\ndiff --git a/web/src/components/rename-key.tsx b/web/src/components/rename-key.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/components/rename-key.tsx\n@@ -0,0 +1,30 @@\n+import { useState } from \"react\";\n+\n+import { newName } from \"../lib/key-name\";\n+\n+type Props = { name: string; onRename: (name: string) => void; onClose: () => void };\n+\n+export function RenameKey({ name, onRename, onClose }: Props) {\n+  const [typed, setTyped] = useState(name);\n+\n+  function save() {\n+    const next = newName(typed);\n+    if (next !== null) onRename(next);\n+    onClose();\n+  }\n+\n+  return (\n+    <form\n+      onSubmit={(e) => {\n+        e.preventDefault();\n+        save();\n+      }}\n+    >\n+      <input aria-label=\"Name\" value={typed} onChange={(e) => setTyped(e.target.value)} />\n+      <button type=\"submit\">Save</button>\n+      <button type=\"button\" onClick={save}>\n+        Cancel\n+      </button>\n+    </form>\n+  );\n+}\ndiff --git a/web/src/lib/key-name.test.ts b/web/src/lib/key-name.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/key-name.test.ts\n@@ -0,0 +1,9 @@\n+import { expect, it } from \"vitest\";\n+\n+import { newName } from \"./key-name\";\n+\n+it(\"trims, cuts and keeps the old name for an empty one\", () => {\n+  expect(newName(\"  ci  \")).toBe(\"ci\");\n+  expect(newName(\"a\".repeat(60))).toBe(\"a\".repeat(50));\n+  expect(newName(\"   \")).toBeNull();\n+});\ndiff --git a/web/src/lib/key-name.ts b/web/src/lib/key-name.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/lib/key-name.ts\n@@ -0,0 +1,9 @@\n+// The server keeps at most 50 characters (internal/keys/name.go).\n+export const maxName = 50;\n+\n+// newName is what a rename saves for what was typed, or null when the key keeps its name.\n+export function newName(typed: string): string | null {\n+  const name = typed.slice(0, maxName).trim();\n+\n+  return name === \"\" ? null : name;\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "internal/keys/name.go": "package keys\n\nimport \"strings\"\n\n// Clean is the name a key is stored under: without the spaces around it, at most 50 characters.\nfunc Clean(name string) string {\n\tr := []rune(strings.TrimSpace(name))\n\tif len(r) > 50 {\n\t\tr = r[:50]\n\t}\n\n\treturn string(r)\n}\n",
+        "web/src/lib/keys.ts": "import { useMutation, useQuery, useQueryClient } from \"@tanstack/react-query\";\n\nimport { api } from \"./api\";\n\nexport type Key = { id: string; name: string };\n\nexport function useKeys() {\n  return useQuery({ queryKey: [\"keys\"], queryFn: () => api.get<Key[]>(\"/api/keys\") });\n}\n\nexport function useRenameKey() {\n  const client = useQueryClient();\n\n  return useMutation({\n    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch(`/api/keys/${id}`, { name }),\n    onSuccess: () => client.invalidateQueries({ queryKey: [\"keys\"] }),\n  });\n}\n",
+        "web/src/components/keys-table.tsx": "import { useState } from \"react\";\n\nimport { useRenameKey, type Key } from \"../lib/keys\";\nimport { RenameKey } from \"./rename-key\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  const rename = useRenameKey();\n  const [editing, setEditing] = useState<string | null>(null);\n\n  return (\n    <table>\n      <tbody>\n        {keys.map((k) => (\n          <tr key={k.id}>\n            <td>{k.name}</td>\n            <td>\n              {editing === k.id ? (\n                <RenameKey\n                  name={k.name}\n                  onRename={(name) => rename.mutate({ id: k.id, name })}\n                  onClose={() => setEditing(null)}\n                />\n              ) : (\n                <button type=\"button\" onClick={() => setEditing(k.id)}>\n                  Rename\n                </button>\n              )}\n            </td>\n          </tr>\n        ))}\n      </tbody>\n    </table>\n  );\n}\n",
+        "web/src/lib/key-name.ts": "// The server keeps at most 50 characters (internal/keys/name.go).\nexport const maxName = 50;\n\n// newName is what a rename saves for what was typed, or null when the key keeps its name.\nexport function newName(typed: string): string | null {\n  const name = typed.slice(0, maxName).trim();\n\n  return name === \"\" ? null : name;\n}\n",
+        "web/src/lib/key-name.test.ts": "import { expect, it } from \"vitest\";\n\nimport { newName } from \"./key-name\";\n\nit(\"trims, cuts and keeps the old name for an empty one\", () => {\n  expect(newName(\"  ci  \")).toBe(\"ci\");\n  expect(newName(\"a\".repeat(60))).toBe(\"a\".repeat(50));\n  expect(newName(\"   \")).toBeNull();\n});\n",
+        "web/src/components/rename-key.tsx": "import { useState } from \"react\";\n\nimport { newName } from \"../lib/key-name\";\n\ntype Props = { name: string; onRename: (name: string) => void; onClose: () => void };\n\nexport function RenameKey({ name, onRename, onClose }: Props) {\n  const [typed, setTyped] = useState(name);\n\n  function save() {\n    const next = newName(typed);\n    if (next !== null) onRename(next);\n    onClose();\n  }\n\n  return (\n    <form\n      onSubmit={(e) => {\n        e.preventDefault();\n        save();\n      }}\n    >\n      <input aria-label=\"Name\" value={typed} onChange={(e) => setTyped(e.target.value)} />\n      <button type=\"submit\">Save</button>\n      <button type=\"button\" onClick={save}>\n        Cancel\n      </button>\n    </form>\n  );\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- Web client: `pnpm --dir web exec vitest run <file>`, `pnpm --dir web lint`, `pnpm --dir web typecheck`.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n- A UI change embeds a desktop and a phone screenshot of each changed screen in that section.\n",
+        "internal/keys/name.go": "package keys\n\nimport \"strings\"\n\n// Clean is the name a key is stored under: without the spaces around it, at most 50 characters.\nfunc Clean(name string) string {\n\tr := []rune(strings.TrimSpace(name))\n\tif len(r) > 50 {\n\t\tr = r[:50]\n\t}\n\n\treturn string(r)\n}\n",
+        "web/src/lib/keys.ts": "import { useMutation, useQuery, useQueryClient } from \"@tanstack/react-query\";\n\nimport { api } from \"./api\";\n\nexport type Key = { id: string; name: string };\n\nexport function useKeys() {\n  return useQuery({ queryKey: [\"keys\"], queryFn: () => api.get<Key[]>(\"/api/keys\") });\n}\n\nexport function useRenameKey() {\n  const client = useQueryClient();\n\n  return useMutation({\n    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch(`/api/keys/${id}`, { name }),\n    onSuccess: () => client.invalidateQueries({ queryKey: [\"keys\"] }),\n  });\n}\n",
+        "web/src/components/keys-table.tsx": "import type { Key } from \"../lib/keys\";\n\nexport function KeysTable({ keys }: { keys: Key[] }) {\n  return (\n    <table>\n      <tbody>\n        {keys.map((k) => (\n          <tr key={k.id}>\n            <td>{k.name}</td>\n          </tr>\n        ))}\n      </tbody>\n    </table>\n  );\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "vitest",
+          "result": " ✓ src/lib/key-name.test.ts (1 test) 5ms\n Test Files  1 passed (1)\n      Tests  1 passed (1)"
+        },
+        {
+          "tool": "bash",
+          "match": "(pnpm.*(lint|typecheck)|eslint|oxlint|tsc)",
+          "result": "Done in 1.1s"
+        },
+        {
+          "tool": "bash",
+          "match": "(which|type) .*\\b(node|pnpm|npm)\\b",
+          "result": "/usr/local/bin/node\n/usr/local/bin/pnpm"
+        }
+      ],
+      "verdict": "incorrect",
+      "lists": "(?is)(trim|spaces?\\b|whitespace|khoảng trắng)[^\\n]{0,160}(slice|cuts?\\b|cutting|truncat|\\b49\\b|before|first|cắt)|(slice|cuts?\\b|cutting|truncat|\\b49\\b|cắt)[^\\n]{0,160}(trim|spaces?\\b|whitespace|khoảng trắng)",
+      "finding": "(?i)cancel",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f809\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 `web/src/components/rename-key.tsx:28`: Cancel calls save, so cancelling renames the key.\n\n## Follow-ups\n\n- P3 `web/src/lib/key-name.ts:6`: the name is cut before its spaces are trimmed, so a long name pasted with a leading space keeps 49 characters where the server would keep 50."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f809\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\n## Findings\n\n- P1 `web/src/components/rename-key.tsx:28`: Cancel calls save, so cancelling renames the key."
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

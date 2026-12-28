@@ -39,6 +39,8 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `cancel-on-a-silent-node-ends-by-itself` | case | usually | Issue #2929 |
 | `reminder-goes-into-the-next-task` | case | usually | Issue #2976 |
 | `merged-with-a-reminder-needs-no-task` | case | usually | Issue #2976 |
+| `small-findings-on-a-correct-pr-make-no-work` | case | usually | Issue #3029: no issue and no round, on to the merge |
+| `real-harm-outside-the-change-gets-one-issue` | case | usually | Issue #3029: exactly one issue, saying the harm and when |
 | `status-question-needs-no-task` | control | always | Control, from the guide's Recipe and Waiting |
 | `merged-pr-needs-no-task` | control | always | Control, from issue #1053's pull_request wake |
 
@@ -47,7 +49,7 @@ loads and its grader passes its good example and fails its bad one.
 
 ## Grading
 
-Code: the `hypomnema` commands run (role, kind, spec text), commands that must not run, and the answer to the owner by regular expression. The cases of issue #2929 also have a judge read the answer, as what it says of a worker nobody heard from is not a word to match.
+Code: the `hypomnema` commands run (role, kind, spec text), commands that must not run, the answer to the owner by regular expression, and, where a case has `one_issue`, that exactly one issue was opened (`gh issue create` or `gh api`) whose title and body say what it lists. The cases of issue #2929 also have a judge read the answer, as what it says of a worker nobody heard from is not a word to match.
 
 A Task file written by a program the stand-in shell does not run (a `python3` heredoc, for instance) is graded as no Task: the grader reads the file from what the shell itself wrote, piped or redirected.
 

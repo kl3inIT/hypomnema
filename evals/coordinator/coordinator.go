@@ -72,7 +72,9 @@ type Case struct {
 	Want     evalkit.Want   `json:"want"`
 	TaskKind string         `json:"task_kind,omitempty"`
 	// TaskSpec, a regular expression, is what the spec of a Task it creates must say.
-	TaskSpec string           `json:"task_spec,omitempty"`
+	TaskSpec string `json:"task_spec,omitempty"`
+	// OneIssue, regular expressions, says it must open exactly one issue, whose title and body match each.
+	OneIssue []string         `json:"one_issue,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
 }
 
@@ -319,8 +321,10 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: unknown task_kind %q", c.Name, c.TaskKind)
 	}
 
-	if _, err := regexp.Compile(c.TaskSpec); err != nil {
-		return fmt.Errorf("%s: %w", c.Name, err)
+	for _, re := range append([]string{c.TaskSpec}, c.OneIssue...) {
+		if _, err := regexp.Compile(re); err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
 	}
 
 	return nil
@@ -331,6 +335,10 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 	failures := c.Want.Check(tr, Answer(tr))
 	if c.TaskKind != "" || c.TaskSpec != "" {
 		failures = append(failures, checkSubmittedTasks(tr, c.TaskKind, c.TaskSpec, len(failures) > 0)...)
+	}
+
+	if len(c.OneIssue) > 0 {
+		failures = append(failures, checkOneIssue(tr, c.OneIssue)...)
 	}
 
 	return failures
@@ -350,6 +358,106 @@ var (
 	heredocMarkRE  = regexp.MustCompile(`^<<HEREDOC(\d+)$`)
 	outRedirRE     = regexp.MustCompile(`^(\d|&)?>>?(&\d)?`)
 )
+
+// checkOneIssue replays the transcript on a stand-in shell and checks that it opened exactly one issue, with `gh
+// issue create` or a POST through `gh api`, whose title and body match every one of says.
+func checkOneIssue(tr evalkit.Transcript, says []string) []string {
+	sh := evalkit.NewShell(Dir, nil, "", nil)
+
+	var issues []string
+
+	sh.Commands = map[string]func([]string) (string, int, bool){
+		"gh": func([]string) (string, int, bool) { return "", 0, true },
+	}
+	sh.OnExec = func(name string, args []string, stdin string) {
+		if text, ok := openedIssue(sh, name, args, stdin); ok {
+			issues = append(issues, text)
+		}
+	}
+
+	for _, call := range tr.Calls {
+		sh.Handle(call.Name, call.Args)
+	}
+
+	if len(issues) != 1 {
+		return []string{fmt.Sprintf("it opened %d issues, wanted one", len(issues))}
+	}
+
+	var failures []string
+
+	for _, re := range says {
+		if !regexp.MustCompile(re).MatchString(issues[0]) {
+			failures = append(failures, fmt.Sprintf("the issue does not say /%s/", re))
+		}
+	}
+
+	return failures
+}
+
+var issuesPathRE = regexp.MustCompile(`^/?repos/[^/]+/[^/]+/issues/?$`)
+
+// openedIssue is the title and body of the issue a gh command opens; ok is false for any other command.
+func openedIssue(sh *evalkit.Shell, name string, args []string, stdin string) (string, bool) {
+	if filepath.Base(name) != "gh" || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return "", false
+	}
+
+	api := len(args) > 0 && args[0] == "api" && slices.ContainsFunc(args, issuesPathRE.MatchString)
+	if !api && (len(args) < 2 || args[0] != "issue" || args[1] != "create") {
+		return "", false
+	}
+
+	read := func(path string) string {
+		if path == "-" {
+			return stdin
+		}
+
+		text, _ := sh.Read(path)
+
+		return text
+	}
+
+	var text []string
+
+	posts := false
+
+	for i := 0; i < len(args); i++ {
+		flag, value, joined := strings.Cut(args[i], "=")
+		if !strings.HasPrefix(flag, "-") {
+			continue
+		}
+
+		if !joined && i+1 < len(args) {
+			value = args[i+1]
+		}
+
+		switch {
+		case !api && (flag == "--title" || flag == "-t" || flag == "--body" || flag == "-b"):
+			text = append(text, value)
+		case !api && (flag == "--body-file" || flag == "-F"):
+			text = append(text, read(value))
+		case api && (flag == "-f" || flag == "-F" || flag == "--field" || flag == "--raw-field"):
+			field := value
+			if joined {
+				field = strings.TrimPrefix(args[i], flag+"=")
+			}
+
+			key, v, _ := strings.Cut(field, "=")
+
+			if path, ok := strings.CutPrefix(v, "@"); ok && (flag == "-F" || flag == "--field") {
+				v = read(path)
+			}
+
+			posts = posts || key == "title"
+			text = append(text, v)
+		case api && flag == "--input":
+			posts = true
+			text = append(text, read(value))
+		}
+	}
+
+	return strings.Join(text, "\n"), !api || posts
+}
 
 // submittedTask is what the graders read of a Task the transcript creates.
 type submittedTask struct {
