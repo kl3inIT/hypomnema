@@ -127,8 +127,9 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    Otherwise the control plane sends the fix round itself, at once, without asking the owner (owner, 2026-11-18,
    issue #871; issue #2091): on its next read of the pull request it creates one Task with
    `"continues": "<task_id>"`, the author's profile, kind and routing, whose spec is the findings word for word, the
-   head they are of and the standing rules (fix every P1, test first, merge the base on a conflict, regenerate
-   generated files, do not merge). It pushes into the same branch and pull request (issue #690), and its new head
+   head they are of and the standing rules (fix every P1 and the small findings worth fixing, test first, merge the
+   base on a conflict, regenerate generated files, do not merge). It pushes into the same branch and pull request
+   (issue #690), and its new head
    gets its review once green (step 7). You are woken with a `review_round` escalation naming the fix Task, to know,
    not to act: do not send the findings again. It does nothing while a Task of an open Run already works on the
    pull request, so a fix you sent first is never doubled. Send the proven findings yourself only when that wake
@@ -191,4 +192,7 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    test first and a review of the diff only, and you record it as a comment on the hold item. A later round needs
    the owner's reply on that item.
 
-Other findings go into your report as follow-ups; they do not hold the pull request back.
+A finding that does not block never holds the pull request. A small one is no work of its own: go on with step 5,
+with no fix round, follow-up, Task or issue for it. It stays in the review on the pull request, and your report may
+name it. Only real harm that is not worth blocking, or is outside the pull request's scope, gets an issue: one per
+defect, saying what the harm is and when it happens (`gh issue create`).

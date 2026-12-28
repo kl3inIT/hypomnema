@@ -331,6 +331,20 @@ rule in `internal/node/runner/prompt.go`, and the reviewer checks it by `deploy/
 | **A UI change embeds desktop and phone screenshots** of each changed screen and state, taken by its scenario in `web/tests` ([Web client](#web-client)). | OpenClaw `AGENTS.md:94`; t3code `CONTRIBUTING.md:91-92`, `AGENTS.md:95`; desktop and phone: t3code, Omnigent |
 | **Missing evidence is a reminder, not a finding.** The reviewer lists it under `## Evidence reminder` and it does not change the verdict. Still a P1: a bug fix without its proof, a large prompt change without its live eval, and a stated result that is untrue. A broken repository rule about the work itself, such as a required step the change skipped, is a defect and not missing evidence. A Dependabot pull request is not asked for evidence, green CI is enough, and a real defect in it still blocks. Replaced on 2026-12-25 (issue #2976) the rule of 2026-11-27 (#1280) that all missing evidence blocks. | OpenClaw `.github/workflows/real-behavior-proof.yml:17-20` (bots are skipped), `CONTRIBUTING.md:117` (the description is edited) (d233548b1); omp `packages/coding-agent/src/prompts/agents/reviewer.md:129` (what does not block leaves the verdict) (3766207); owner, 2026-12-25 |
 
+## Review findings
+
+The owner, 2026-12-28 (issue #3029), for every Bot; replaces his rule of 2026-11-28 that a P2 becomes a follow-up
+issue after the merge. What blocks is the [reviewer profile](../deploy/profiles/reviewer.yaml)'s rule and does not
+change.
+
+| Finding | What happens | From |
+|---|---|---|
+| **Blocks** | Blocks, with a fix round. | the reviewer profile |
+| **Small, the change otherwise correct** | Merge. No extra round, no issue: it stays on the pull request. | Google eng-practices `review/reviewer/speed.md:88-102` (3bb3ec25); Codex `codex-rs/prompts/templates/review/rubric.md:62` (8eb11e41; the verdict ignores nits); OpenHands extensions `skills/github-pr-review/SKILL.md:70` (249254e3) |
+| **Small, beside a finding that blocks** | The author fixes those worth fixing in the same round and says in one line why each other one is left. | OpenClaw autoreview `skills/autoreview/SKILL.md:325-328` (agent-skills d8a6b692; decline with a one-line reason, no new round) |
+| **Real harm, not worth blocking or outside the pull request's scope** | One issue per defect, saying what the harm is and when it happens. | Google eng-practices `review/reviewer/pushback.md:59-63` (an issue for what lies outside the change) |
+| **Only style or taste** | The reviewer leaves it out. A real defect, however small, is still listed; a broken repository rule, cited by file and line, is not taste. | Codex `rubric.md:40` (8eb11e41); OpenHands extensions `skills/code-review/SKILL.md:23-28` (249254e3) |
+
 ## Web client
 
 How the references keep a UI consistent is in

@@ -111,6 +111,8 @@ func TestAnIncorrectVerdictGetsOneFixRoundContinuingTheAuthor(t *testing.T) {
 	assert.Contains(t, fix.Spec, "Pull request: "+startedPR+"\nHead: "+firstHead)
 	assert.Contains(t, fix.Spec, "## Findings (review Task "+review.ID+")\n\n"+fixFinding)
 	assert.Contains(t, fix.Spec, "Fix every P1 finding")
+	assert.Contains(t, fix.Spec, "Of the P2 and P3 findings, fix those worth fixing in this same round")
+	assert.Contains(t, fix.Spec, "why you left the others")
 	assert.Contains(t, fix.Spec, "Do not merge")
 	assert.Contains(t, fix.Spec, "Fix the duplicate retry; preserve the response shape.",
 		"the spec the change was made from")
