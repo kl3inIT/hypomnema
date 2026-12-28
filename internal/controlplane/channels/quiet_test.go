@@ -541,6 +541,72 @@ func TestBufferedQuietToolFramesCloseTheQuietTurnsCard(t *testing.T) {
 	}, eventual, tick)
 }
 
+// Scenario (issue #2951): a slow Channel reads a quiet row only once the next turn streamed its reply, kept it, ran
+// a tool and began another reply: each reply reaches the chat once, in order.
+func TestAReplyKeptBehindAQuietRowIsSentOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, card := range map[string]bool{"the quiet turn opened a card": true, "the quiet turn opened none": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w, chat := queuedBehind(t)
+			before := len(w.lark.sent())
+
+			var want []string
+
+			if card {
+				w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
+				require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
+				w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
+
+				want = []string{"(no answer)"}
+			}
+
+			entered, release := w.holdReading(t)
+
+			_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
+			require.NoError(t, err)
+			<-entered
+
+			says := func(text string) {
+				w.pi.frame(chat, coordinator.FrameReset, nil)
+				w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": text})
+
+				_, err := w.orch.AddChatMessage(t.Context(), chat, orchestration.ChatCoordinator, text)
+				require.NoError(t, err)
+			}
+
+			says("Later answer.")
+			w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t2", "name": "bash"})
+			w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t2"})
+			_, err = w.orch.AddChatMessages(t.Context(), chat, orchestration.NewChatMessage{
+				Role: orchestration.ChatTool, Text: "bash", Parts: json.RawMessage(`[{"type":"tool_result","id":"t2"}]`),
+			})
+			require.NoError(t, err)
+			says("Third answer.")
+			release()
+
+			want = append(want, "Later answer.", "Third answer.")
+
+			var got []string
+
+			ok := assert.Eventually(t, func() bool {
+				got = nil
+
+				for n := before; n < len(w.lark.sent()); n++ {
+					if c := w.lark.cardAt(n); c.closed {
+						got = append(got, c.text)
+					}
+				}
+
+				return len(w.lark.sent()) == before+len(want) && assert.ObjectsAreEqual(want, got)
+			}, eventual, tick)
+			require.True(t, ok, "closed: %q", got)
+		})
+	}
+}
+
 // gives has pi given the chat's message with the text, and no other.
 func (w *world) gives(t *testing.T, chat, text string) {
 	t.Helper()
