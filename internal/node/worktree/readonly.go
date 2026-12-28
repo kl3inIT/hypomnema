@@ -206,7 +206,9 @@ func (m Maker) AttachHead(ctx context.Context, path, branch string) (bool, error
 		return false, fmt.Errorf("the branch %s is not there to attach HEAD to", branch)
 	}
 
-	checkout := append(append([]string{}, checkpointLongPaths...), "checkout", "--quiet", branch, "--")
+	// Git overwrites ignored files on checkout unless told not to.
+	checkout := append(append([]string{}, checkpointLongPaths...),
+		"checkout", "--quiet", "--no-overwrite-ignore", branch, "--")
 	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, checkout...); err == nil {
 		return true, nil
 	}
