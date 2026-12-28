@@ -87,3 +87,31 @@ func TestTheOwnerKeepsTestsAndRemovesHisDevices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
 }
+
+// Scenario: the owner turns the notices of blocked work off (issue #3023), which are on until he does. A
+// coordinator's token may neither read nor change it.
+func TestTheOwnerSwitchesTheNoticesOfBlockedWork(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+	coordinator, _ := w.token("pi", bearertoken.Coordinator)
+
+	got, err := owner.GetPushSettingsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, got.StatusCode(), string(got.Body))
+	assert.True(t, got.JSON200.Blocked)
+
+	put, err := owner.PutPushSettingsWithResponse(ctx, openapi.PushSettings{Blocked: false})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, put.StatusCode(), string(put.Body))
+
+	got, err = owner.GetPushSettingsWithResponse(ctx)
+	require.NoError(t, err)
+	assert.False(t, got.JSON200.Blocked)
+
+	denied, err := coordinator.PutPushSettingsWithResponse(ctx, openapi.PushSettings{Blocked: true})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, denied.StatusCode())
+}

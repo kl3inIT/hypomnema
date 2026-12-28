@@ -9977,6 +9977,12 @@ type PullRequestState struct {
 // PullRequestStatus The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
 type PullRequestStatus string
 
+// PushSettings defines model for PushSettings.
+type PushSettings struct {
+	// Blocked Tell of blocked work (issue #3023): a Bot that stopped on an error, Tasks that cannot start, a worker that makes no progress, a pull request at its review limit, and finished pull requests nobody merged. On by default. What came while it was off is not told of later.
+	Blocked bool `json:"blocked"`
+}
+
 // PushSubscription defines model for PushSubscription.
 type PushSubscription struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -14517,6 +14523,9 @@ type SetProviderFreeJSONRequestBody = ProviderFree
 // SetProviderFreeModelsOnlyJSONRequestBody defines body for SetProviderFreeModelsOnly for application/json ContentType.
 type SetProviderFreeModelsOnlyJSONRequestBody = ProviderFreeModelsOnly
 
+// PutPushSettingsJSONRequestBody defines body for PutPushSettings for application/json ContentType.
+type PutPushSettingsJSONRequestBody = PushSettings
+
 // PutPushSubscriptionJSONRequestBody defines body for PutPushSubscription for application/json ContentType.
 type PutPushSubscriptionJSONRequestBody = NewPushSubscription
 
@@ -18310,9 +18319,28 @@ type ClientInterface interface {
 	// Corresponds with GET /pull-requests/ci (the `WaitPullRequestCI` operationId).
 	WaitPullRequestCI(ctx context.Context, params *WaitPullRequestCIParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetPushSettings Which notifications the owner turned off; only the owner
+	//
+	// Corresponds with GET /push/settings (the `GetPushSettings` operationId).
+	GetPushSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutPushSettingsWithBody Turn a kind of notification on or off, on every device; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+	PutPushSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutPushSettings Turn a kind of notification on or off, on every device; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+	PutPushSettings(ctx context.Context, body PutPushSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPushSubscriptions The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 	//
-	// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
+	// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) and blocked work (PushSettings) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
 	//
 	// Corresponds with GET /push/subscriptions (the `ListPushSubscriptions` operationId).
 	ListPushSubscriptions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27187,9 +27215,58 @@ func (c *Client) WaitPullRequestCI(ctx context.Context, params *WaitPullRequestC
 	return c.Client.Do(req)
 }
 
+// GetPushSettings Which notifications the owner turned off; only the owner
+//
+// Corresponds with GET /push/settings (the `GetPushSettings` operationId).
+func (c *Client) GetPushSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPushSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutPushSettingsWithBody Turn a kind of notification on or off, on every device; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+func (c *Client) PutPushSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutPushSettingsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutPushSettings Turn a kind of notification on or off, on every device; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+func (c *Client) PutPushSettings(ctx context.Context, body PutPushSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutPushSettingsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListPushSubscriptions The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 //
-// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
+// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) and blocked work (PushSettings) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
 //
 // Corresponds with GET /push/subscriptions (the `ListPushSubscriptions` operationId).
 func (c *Client) ListPushSubscriptions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -43947,6 +44024,73 @@ func NewWaitPullRequestCIRequest(server string, params *WaitPullRequestCIParams)
 	return req, nil
 }
 
+// NewGetPushSettingsRequest constructs an http.Request for the GetPushSettings method
+func NewGetPushSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/push/settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutPushSettingsRequest calls the generic PutPushSettings builder with application/json body
+func NewPutPushSettingsRequest(server string, body PutPushSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutPushSettingsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPutPushSettingsRequestWithBody constructs an http.Request for the PutPushSettings method, with any body, and a specified content type
+func NewPutPushSettingsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/push/settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListPushSubscriptionsRequest constructs an http.Request for the ListPushSubscriptions method
 func NewListPushSubscriptionsRequest(server string) (*http.Request, error) {
 	var err error
@@ -52062,9 +52206,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /pull-requests/ci (the `WaitPullRequestCI` operationId).
 	WaitPullRequestCIWithResponse(ctx context.Context, params *WaitPullRequestCIParams, reqEditors ...RequestEditorFn) (*WaitPullRequestCIResponse, error)
 
+	// GetPushSettingsWithResponse Which notifications the owner turned off; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /push/settings (the `GetPushSettings` operationId).
+	GetPushSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPushSettingsResponse, error)
+
+	// PutPushSettingsWithBodyWithResponse Turn a kind of notification on or off, on every device; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+	PutPushSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPushSettingsResponse, error)
+
+	// PutPushSettingsWithResponse Turn a kind of notification on or off, on every device; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+	PutPushSettingsWithResponse(ctx context.Context, body PutPushSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPushSettingsResponse, error)
+
 	// ListPushSubscriptionsWithResponse The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 	//
-	// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
+	// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) and blocked work (PushSettings) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -68016,6 +68181,102 @@ func (r WaitPullRequestCIResponse) ContentType() string {
 	return ""
 }
 
+type GetPushSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PushSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPushSettingsResponse) GetJSON200() *PushSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetPushSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPushSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPushSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPushSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPushSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutPushSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PushSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutPushSettingsResponse) GetJSON200() *PushSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PutPushSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutPushSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutPushSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutPushSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutPushSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPushSubscriptionsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -79137,9 +79398,48 @@ func (c *ClientWithResponses) WaitPullRequestCIWithResponse(ctx context.Context,
 	return ParseWaitPullRequestCIResponse(rsp)
 }
 
+// GetPushSettingsWithResponse Which notifications the owner turned off; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /push/settings (the `GetPushSettings` operationId).
+func (c *ClientWithResponses) GetPushSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPushSettingsResponse, error) {
+	rsp, err := c.GetPushSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPushSettingsResponse(rsp)
+}
+
+// PutPushSettingsWithBodyWithResponse Turn a kind of notification on or off, on every device; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+func (c *ClientWithResponses) PutPushSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPushSettingsResponse, error) {
+	rsp, err := c.PutPushSettingsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutPushSettingsResponse(rsp)
+}
+
+// PutPushSettingsWithResponse Turn a kind of notification on or off, on every device; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /push/settings (the `PutPushSettings` operationId).
+func (c *ClientWithResponses) PutPushSettingsWithResponse(ctx context.Context, body PutPushSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPushSettingsResponse, error) {
+	rsp, err := c.PutPushSettings(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutPushSettingsResponse(rsp)
+}
+
 // ListPushSubscriptionsWithResponse The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 //
-// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
+// What waits on the owner (a question for him, a pending Approval, a Connection request, an Inbox to-do that needs him) and blocked work (PushSettings) is pushed to every device listed here (issue #1047). public_key is the VAPID public key a browser subscribes with (its applicationServerKey), made on the first read; its private half is kept in the vault and never returned. Unavailable when the control plane has no https public URL.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -91220,6 +91520,72 @@ func ParseWaitPullRequestCIResponse(rsp *http.Response) (*WaitPullRequestCIRespo
 	return response, nil
 }
 
+// ParseGetPushSettingsResponse parses an HTTP response from a GetPushSettingsWithResponse call
+func ParseGetPushSettingsResponse(rsp *http.Response) (*GetPushSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPushSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PushSettings
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutPushSettingsResponse parses an HTTP response from a PutPushSettingsWithResponse call
+func ParsePutPushSettingsResponse(rsp *http.Response) (*PutPushSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutPushSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PushSettings
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPushSubscriptionsResponse parses an HTTP response from a ListPushSubscriptionsWithResponse call
 func ParseListPushSubscriptionsResponse(rsp *http.Response) (*ListPushSubscriptionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -95354,6 +95720,12 @@ type ServerInterface interface {
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(w http.ResponseWriter, r *http.Request, params WaitPullRequestCIParams)
+	// GetPushSettings Which notifications the owner turned off; only the owner
+	// (GET /push/settings)
+	GetPushSettings(w http.ResponseWriter, r *http.Request)
+	// PutPushSettings Turn a kind of notification on or off, on every device; only the owner
+	// (PUT /push/settings)
+	PutPushSettings(w http.ResponseWriter, r *http.Request)
 	// ListPushSubscriptions The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 	// (GET /push/subscriptions)
 	ListPushSubscriptions(w http.ResponseWriter, r *http.Request)
@@ -105273,6 +105645,34 @@ func (siw *ServerInterfaceWrapper) WaitPullRequestCI(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetPushSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetPushSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPushSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutPushSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutPushSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutPushSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPushSubscriptions operation middleware
 func (siw *ServerInterfaceWrapper) ListPushSubscriptions(w http.ResponseWriter, r *http.Request) {
 
@@ -108583,6 +108983,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/git/ssh-key", wrapper.GetGitSSHKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/push/subscriptions", wrapper.ListPushSubscriptions)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/push/subscriptions", wrapper.PutPushSubscription)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/push/settings", wrapper.GetPushSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/push/settings", wrapper.PutPushSettings)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/push/subscriptions/{subscription_id}", wrapper.DeletePushSubscription)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/push/subscriptions/{subscription_id}/test", wrapper.TestPushSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts", wrapper.ListAccounts)
@@ -121342,6 +121744,83 @@ func (response WaitPullRequestCIdefaultJSONResponse) VisitWaitPullRequestCIRespo
 	return err
 }
 
+type GetPushSettingsRequestObject struct {
+}
+
+type GetPushSettingsResponseObject interface {
+	VisitGetPushSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetPushSettings200JSONResponse PushSettings
+
+func (response GetPushSettings200JSONResponse) VisitGetPushSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetPushSettingsdefaultJSONResponse) VisitGetPushSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPushSettingsRequestObject struct {
+	Body *PutPushSettingsJSONRequestBody
+}
+
+type PutPushSettingsResponseObject interface {
+	VisitPutPushSettingsResponse(w http.ResponseWriter) error
+}
+
+type PutPushSettings200JSONResponse PushSettings
+
+func (response PutPushSettings200JSONResponse) VisitPutPushSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPushSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutPushSettingsdefaultJSONResponse) VisitPutPushSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPushSubscriptionsRequestObject struct {
 }
 
@@ -126315,6 +126794,12 @@ type StrictServerInterface interface {
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(ctx context.Context, request WaitPullRequestCIRequestObject) (WaitPullRequestCIResponseObject, error)
+	// GetPushSettings Which notifications the owner turned off; only the owner
+	// (GET /push/settings)
+	GetPushSettings(ctx context.Context, request GetPushSettingsRequestObject) (GetPushSettingsResponseObject, error)
+	// PutPushSettings Turn a kind of notification on or off, on every device; only the owner
+	// (PUT /push/settings)
+	PutPushSettings(ctx context.Context, request PutPushSettingsRequestObject) (PutPushSettingsResponseObject, error)
 	// ListPushSubscriptions The owner's devices that take Web Push notifications, with the key to subscribe; only the owner
 	// (GET /push/subscriptions)
 	ListPushSubscriptions(ctx context.Context, request ListPushSubscriptionsRequestObject) (ListPushSubscriptionsResponseObject, error)
@@ -135770,6 +136255,61 @@ func (sh *strictHandler) WaitPullRequestCI(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(WaitPullRequestCIResponseObject); ok {
 		if err := validResponse.VisitWaitPullRequestCIResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPushSettings operation middleware
+func (sh *strictHandler) GetPushSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetPushSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPushSettings(ctx, request.(GetPushSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPushSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPushSettingsResponseObject); ok {
+		if err := validResponse.VisitGetPushSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutPushSettings operation middleware
+func (sh *strictHandler) PutPushSettings(w http.ResponseWriter, r *http.Request) {
+	var request PutPushSettingsRequestObject
+
+	var body PutPushSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutPushSettings(ctx, request.(PutPushSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutPushSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutPushSettingsResponseObject); ok {
+		if err := validResponse.VisitPutPushSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

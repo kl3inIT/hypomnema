@@ -274,6 +274,19 @@ const (
 	// UnplaceableAfter: a ready Task with no node or account for this long is
 	// escalated (inferred).
 	UnplaceableAfter = 5 * time.Minute
+	// TellBlockedEvery is how often the control plane looks for blocked work to push to the owner. The waits before a
+	// push are the owner's (2026-12-27, issue #3023): a chat whose turn ended in an error, a Task that cannot start
+	// (UnplaceableAfter), and work that stands still, stalled, at the review limit or finished and held.
+	TellBlockedEvery    = time.Minute
+	TellFailedTurnAfter = 10 * time.Minute
+	TellHeldAfter       = 60 * time.Minute
+	// TellFinishedAgain: finished pull requests still held are told of again only with a new one, and not before.
+	TellFinishedAgain = 24 * time.Hour
+	// blockedTurnWindow bounds how far back failed turns are looked for (inferred).
+	blockedTurnWindow = 7 * 24 * time.Hour
+	// heldRequestFresh is how old the last read of a pull request may be for it to be told of: more than
+	// lookupRetryAfter, after which a read that failed is tried again (inferred).
+	heldRequestFresh = 15 * time.Minute
 	// EntryFullWait: how long a ready Task waits for a slot on a chain entry whose accounts are only busy with other
 	// workers, each at agyWorkersPerAccount, before it goes down its chain as a rate-limited entry does (issue #2067).
 	// From 9router-go's bounded wait for an Antigravity account's slot, antigravityQueueWait = 2 * time.Minute, after

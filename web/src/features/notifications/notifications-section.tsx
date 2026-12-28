@@ -15,6 +15,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field"
 import {
   Item,
   ItemActions,
@@ -24,9 +25,10 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { said } from "@/lib/said"
 
-import { usePush } from "./use-push"
+import { useBlockedPush, usePush } from "./use-push"
 
 type Push = ReturnType<typeof usePush>
 
@@ -34,7 +36,8 @@ const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
 
 // NotificationsSection is where the owner turns notifications on for the device in his hand and sees every device
 // that gets them (issue #1047): a device he removes and one he sends a test to, as Coder's devices and test push.
-// No switch per kind: everything pushed is something waiting on him (the owner's Second Bite has none either). It is
+// What waits on him has no switch (the owner's Second Bite has none either); blocked work, which waits on nobody by
+// name, has one, as OpenClaw switches each category on its own (src/infra/push-web-preferences.ts; issue #3023). It is
 // the last section of General (issue #1377), which the chat's offer and the test push open at it.
 export function NotificationsSection() {
   const push = usePush()
@@ -47,8 +50,35 @@ export function NotificationsSection() {
       note="Your devices are told when something waits on you: a question for you, an Approval, a Connection a Bot asks for, a to-do that needs you. They are told even when no Hypomnema tab is open."
     >
       <ThisDevice push={push} />
+      <BlockedWork />
       <Devices push={push} />
     </SettingsSection>
+  )
+}
+
+function BlockedWork() {
+  const { settings, save, on } = useBlockedPush()
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Field orientation="horizontal">
+        <FieldContent>
+          <FieldLabel htmlFor="push-blocked">Blocked or finished work</FieldLabel>
+          <FieldDescription>
+            Also tell when a Bot stopped on an error, Tasks cannot start, a worker or a review is
+            stuck, or finished pull requests wait to be merged. Each is told once, after it lasted a
+            while. For every device.
+          </FieldDescription>
+        </FieldContent>
+        <Switch
+          id="push-blocked"
+          checked={on ?? false}
+          disabled={on === undefined || save.isPending}
+          onCheckedChange={(next: boolean) => save.mutate(next)}
+        />
+      </Field>
+      <ErrorAlert error={settings.error ?? save.error} />
+    </div>
   )
 }
 
