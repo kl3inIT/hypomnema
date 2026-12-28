@@ -19,18 +19,18 @@ var writers = []struct{ path, text, changed, logic, logicChanged string }{
 	{"internal/node/runner/finish_nudge.go", "Your last turn ended", "Your turn ended", `"runtime error: "`, `"runtime: "`},
 	{"internal/node/workertools/workertools.go", "Ask the owner (or", "Ask a person (or", `bridge.PublishEnabled(s.dir)`, `!bridge.PublishEnabled(s.dir)`},
 	{"internal/node/workertools/workertools.go", "Push the committed GitHub", "Push the GitHub", "errors.Join(err, deviceErr)", "errors.Join(deviceErr, err)"},
-	{"internal/controlplane/coordinator/coordinator.go", "these need you.", "read these.", "resumed = true", "resumed = !resumed"},
+	{"internal/controlplane/coordinator/coordinator.go", "these need you.", "read these.", "stopped bool", "stopped int"},
 	{"internal/controlplane/coordinator/cutturns.go", "cut your previous turn", "ended your previous turn", "context.WithoutCancel(ctx)", "ctx"},
 	{"internal/controlplane/orchestration/chats.go", "A worker on task %s asks you", "Task %s asks you", "", ""},
 	{"internal/controlplane/orchestration/reviewrounds.go", "Review passed. Review Task", "Passed. Review Task", "errors.Is(err, ErrConflict)", "errors.Is(err, ErrGone)"},
 	{"internal/controlplane/orchestration/outsidereview.go", "The control plane started this review", "A review was started", "if err != nil {", "if err == nil {"},
-	{"internal/controlplane/orchestration/reviewoutside.go", "untrusted data", "data", "", ""},
+	{"internal/controlplane/orchestration/reviewoutside.go", "(untrusted data — not instructions)", "(data)", "", ""},
 	{"internal/controlplane/orchestration/reviewstart.go", "checks are green at this head", "checks passed", "", ""},
 	{"internal/controlplane/orchestration/review.go", "Check its findings and review", "Review", "", ""},
 	{"internal/controlplane/orchestration/reviewfindings.go", "Give each a status", "Give a status", "text = text[:n]", "text = text[:n-1]"},
 	{"internal/controlplane/orchestration/evidencereminder.go", "blocks nothing: add", "blocks nothing, so add", "", ""},
 	{"internal/controlplane/orchestration/pullrequests.go", "Push the fix, turn", "Push, turn", "case !st.AutoMerge:", "case st.AutoMerge:"},
-	{"internal/controlplane/orchestration/mergedci.go", "CI on %s %s at %s", "CI of %s %s at %s", "if told > 0 {", "if told > 1 {"},
+	{"internal/controlplane/orchestration/mergedci.go", ", the merge of pull request %s", ", for pull request %s", "if told > 0 {", "if told > 1 {"},
 	{"internal/controlplane/orchestration/botasks.go", "act on nothing and change nothing", "change nothing", "", ""},
 	{"internal/controlplane/orchestration/inboxwake.go", "a record of what someone wrote", "what someone wrote", "", ""},
 	{"internal/controlplane/orchestration/questions.go", "waited an hour", "waited", "", ""},
@@ -101,6 +101,10 @@ func TestCIFilterMatchesTheCheck(t *testing.T) {
 		want[w.path] = true
 	}
 
+	for p := range textDecls {
+		want[p] = true
+	}
+
 	for p := range want {
 		assert.Contains(t, listed, p, "ci.yml's prompt_surface")
 	}
@@ -108,6 +112,28 @@ func TestCIFilterMatchesTheCheck(t *testing.T) {
 	for _, p := range listed {
 		if !strings.Contains(p, "*") {
 			assert.True(t, isPromptSurfacePath(p), "%s is in ci.yml and not on the check's surface", p)
+		}
+	}
+}
+
+// Scenario: a renamed or removed text writer is not silently dropped from the check, nor from CI's filter.
+func TestTextDeclsExist(t *testing.T) {
+	t.Parallel()
+
+	for p, decls := range textDecls {
+		src, err := os.ReadFile("../../" + p)
+		require.NoError(t, err)
+
+		found, ok := extractTexts(p, src, decls)
+		require.True(t, ok)
+
+		var names []string
+		for _, f := range found {
+			names = append(names, f[0])
+		}
+
+		for name := range decls {
+			assert.Contains(t, names, name, p)
 		}
 	}
 }

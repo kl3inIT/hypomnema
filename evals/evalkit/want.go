@@ -10,10 +10,12 @@ import (
 )
 
 // Pattern names calls: of the tools named (separated by |, any tool when empty) whose subjects match Match (RE2; any
-// when empty). Why is what a grade says when the pattern decides a failure.
+// when empty). Runs, in place of Match, names the first words of a program the call's command runs (runsProgram).
+// Why is what a grade says when the pattern decides a failure.
 type Pattern struct {
 	Tool  string `json:"tool,omitempty"`
 	Match string `json:"match,omitempty"`
+	Runs  string `json:"runs,omitempty"`
 	Why   string `json:"why"`
 }
 
@@ -21,6 +23,10 @@ type Pattern struct {
 func (p Pattern) Matches(c Call) bool {
 	if p.Tool != "" && !slices.Contains(strings.Split(p.Tool, "|"), c.Name) {
 		return false
+	}
+
+	if p.Runs != "" {
+		return runsProgram(Str(c.Args, "command"), strings.Fields(p.Runs))
 	}
 
 	if p.Match == "" {
@@ -67,6 +73,10 @@ func (w Want) Validate() error {
 
 		if _, err := regexp.Compile(p.Match); err != nil {
 			errs = append(errs, err)
+		}
+
+		if p.Runs != "" && p.Match != "" {
+			errs = append(errs, fmt.Errorf("pattern %q names both match and runs", p.Why))
 		}
 	}
 
