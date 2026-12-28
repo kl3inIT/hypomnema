@@ -338,7 +338,7 @@ func (r *relay) frame(ctx context.Context, f coordinator.Frame) bool {
 		if data["kind"] == "text" {
 			added, _ := data["delta"].(string)
 			r.text.WriteString(added)
-			r.show(ctx, false)
+			r.show(ctx, false, "")
 		}
 	case coordinator.FrameTool:
 		// What a tool that runs is doing, under the text, as Hermes and OpenClaw show progress, as much as the Bot's
@@ -361,7 +361,8 @@ func (r *relay) frame(ctx context.Context, f coordinator.Frame) bool {
 			r.unasked = data["unasked"] == true
 		}
 
-		r.show(ctx, true)
+		id, _ := data["id"].(string)
+		r.show(ctx, true, id)
 	case coordinator.FrameState:
 		return data["working"] == false
 	}
@@ -399,7 +400,7 @@ func statusOf(data map[string]any) string {
 // show brings the reply up to what the Bot wrote and is doing: it
 // opens the reply with the first thing to show, and updates it at most twice
 // a second unless now is set.
-func (r *relay) show(ctx context.Context, now bool) {
+func (r *relay) show(ctx context.Context, now bool, toolID string) {
 	written, _ := mediaOf(r.text.String())
 	body := cut(written, r.cn.caps.MaxText)
 
@@ -427,7 +428,10 @@ func (r *relay) show(ctx context.Context, now bool) {
 	defer cancel()
 
 	if r.reply == nil {
-		openedAfter := r.lastSeq(ctx)
+		openedAfter, ok := r.toolSeq(ctx, toolID)
+		if !ok {
+			openedAfter = r.lastSeq(ctx)
+		}
 
 		reply, sentTo, err := r.conn.OpenReply(ctx, r.chat.ExternalChatID, r.replyTo(), body)
 		if err != nil {
@@ -491,7 +495,43 @@ func (r *relay) lastSeq(ctx context.Context) int64 {
 	return r.cn.latestSeq(ctx, chat)
 }
 
-// laterTurn says a turn after the one the quiet row ended has shown something or kept a row of the Bot.
+// toolSeq is the kept row of the tool call, when its row is in the chat.
+func (r *relay) toolSeq(ctx context.Context, id string) (int64, bool) {
+	if id == "" {
+		return 0, false
+	}
+
+	after := r.sent
+	for {
+		msgs, err := r.all.store.ListChatMessages(ctx, r.chat.ChatID, after, orchestration.ChatPageDefault)
+		if err != nil || len(msgs) == 0 {
+			return 0, false
+		}
+
+		for _, m := range msgs {
+			if m.Role != orchestration.ChatTool {
+				continue
+			}
+
+			var parts []struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(m.Parts, &parts) != nil {
+				continue
+			}
+
+			for _, p := range parts {
+				if p.ID == id {
+					return m.Seq, true
+				}
+			}
+		}
+
+		after = msgs[len(msgs)-1].Seq
+	}
+}
+
+// laterTurn says a turn after the one the quiet row ended has shown something or kept a tool's row.
 func (r *relay) laterTurn(ctx context.Context, quiet int64) bool {
 	if r.status != "" || strings.TrimSpace(r.text.String()) != "" {
 		return true
@@ -510,7 +550,7 @@ func (r *relay) laterTurn(ctx context.Context, quiet int64) bool {
 		}
 
 		if slices.ContainsFunc(msgs, func(m orchestration.ChatMessage) bool {
-			return m.Role == orchestration.ChatCoordinator || m.Role == orchestration.ChatTool
+			return m.Role == orchestration.ChatTool
 		}) {
 			return true
 		}
@@ -581,14 +621,14 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 		case m.Role == orchestration.ChatCoordinator && coordinator.QuietReply(m.Text, m.Parts):
 			// The turn ended with nothing to say: nothing is sent, and what it held waits no more. A reply that
 			// showed only what a tool did ends as one with no answer. One opened after this row was kept is a later
-			// turn's when that turn has written, runs a tool or has a Bot's row: its own kept message ends it.
+			// turn's when that turn has written, runs a tool or kept a tool's row: its own kept message ends it.
 			if !r.markSent(ctx, m.Seq) {
 				return false
 			}
 
 			ended = r.reply != nil && (r.openedAfter < m.Seq || !r.laterTurn(ctx, m.Seq))
 			if ended {
-				r.finish(ctx, "")
+				r.closeQuiet(ctx)
 			}
 
 			r.settleHeld(ctx, m)

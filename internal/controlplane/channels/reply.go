@@ -208,6 +208,21 @@ func (r *relay) finish(ctx context.Context, text string) {
 	r.reply, r.shown, r.status = nil, "", ""
 	r.text.Reset()
 
+	r.endReply(ctx, reply, replyTo, text)
+}
+
+// closeQuiet ends the reply a quiet turn opened, with no answer, keeping the text and status of a turn that started
+// after it for that turn's own reply.
+func (r *relay) closeQuiet(ctx context.Context) {
+	reply, replyTo := r.reply, r.replyTo()
+
+	r.reply, r.shown = nil, ""
+
+	r.endReply(ctx, reply, replyTo, "")
+}
+
+// endReply sends a reply's final text, opening one when there was none.
+func (r *relay) endReply(ctx context.Context, reply Reply, replyTo, text string) {
 	text, files := mediaOf(text)
 	defer r.attach(ctx, files)
 
