@@ -942,7 +942,8 @@ func (t *turn) State() []byte {
 
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
-		Session: t.session, Cwd: t.cwd, Resume: t.resume, Prompt: t.prompt, Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
+		Session: t.session, Cwd: t.cwd, Resume: t.resume, Prompt: t.prompt,
+		Model: t.model, Account: t.account, Text: t.text.String(), Done: t.done,
 		RefusedBeforeStart: t.refusedBeforeStart, Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
