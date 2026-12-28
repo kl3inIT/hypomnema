@@ -105,7 +105,7 @@ func TestReviewLimitReportsToTheOwnerInbox(t *testing.T) {
 			}
 
 			for index, spec := range []string{
-				"Earlier PR: https://github.com/owner/repo/pull/827\n\nReview this change:\n\n" + reviewPR,
+				"Earlier PR: https://github.com/owner/repo/pull/827\n\nReview the PR " + reviewPR,
 				reviewSpec, reviewSpec,
 			} {
 				review(t, index+1, spec, headOf(index+1))
@@ -293,41 +293,102 @@ func TestReviewStallOnRegisteredGitLabHost(t *testing.T) {
 	assert.Contains(t, wakes[0].Text, "mergeable: CONFLICTING")
 }
 
-func TestReviewStallFindsRequestInResultOrEvidence(t *testing.T) {
+// A review's verdict is recorded on the pull request its Task was given, whatever its result names (issue #2932).
+// The head stays the result's. A spec without a `Review pull request:` line gives the one specReviewTarget reads in it;
+// naming several without saying which, or none, it gives none.
+func TestAReviewIsRecordedOnThePullRequestItWasGiven(t *testing.T) {
 	t.Parallel()
 
-	const pr = "https://github.com/owner/repo/pull/840"
-	for _, source := range []string{"summary", "evidence", "implementer"} {
-		t.Run(source, func(t *testing.T) {
-			t.Parallel()
+	const (
+		github      = "https://github.com/owner/repo/pull/827"
+		otherGitHub = "https://github.com/owner/repo/pull/840"
+		gitlab      = "https://gitlab.company.example/team/app/-/merge_requests/25"
+		otherGitLab = "https://gitlab.company.example/team/app/-/merge_requests/26"
+		head        = "0123456789abcdef0123456789abcdef01234567"
+	)
 
-			world := newWorld(t)
-			profile := "reviewer"
-			if source == "implementer" {
-				profile = "implementer"
-			}
-			review := world.tasks(NewTask{Ref: "review", Profile: profile,
-				Spec: "Review pull request: https://github.com/owner/repo/pull/827"})[0]
-			summary := "Verdict: incorrect"
-			var evidence []Evidence
-			if source == "summary" {
-				summary += "\nReviewed [the PR](" + pr + ")."
-			} else if source == "evidence" {
-				evidence = []Evidence{{Kind: "pull_request", Ref: "owner/repo#840"}}
-			} else {
-				evidence = []Evidence{{Kind: "pull_request", Ref: pr}}
-			}
-			finishReview(world, review.ID, summary, evidence)
-			run, err := world.s.GetRun(t.Context(), world.run.ID)
-			require.NoError(t, err)
-			if source == "implementer" {
-				assert.Nil(t, run.ReviewStall)
-				return
-			}
-			require.NotNil(t, run.ReviewStall)
-			assert.Equal(t, pr, run.ReviewStall.PullRequest)
-		})
+	for _, host := range []struct{ name, given, other string }{
+		{"github", github, otherGitHub},
+		{"gitlab", gitlab, otherGitLab},
+	} {
+		for _, c := range []struct {
+			name, spec, result, want string
+			evidence                 []Evidence
+		}{
+			{
+				name: "stated line over a stated line in the result", spec: "Review pull request: " + host.given,
+				result: "Review pull request: " + host.other, want: host.given,
+			},
+			{
+				name: "stated line over a URL in the result", spec: "Review pull request: " + host.given,
+				result: "It repeats " + host.other + ".", want: host.given,
+			},
+			{
+				name: "stated line over evidence", spec: "Review pull request: " + host.given,
+				evidence: []Evidence{{Kind: "pull_request", Ref: host.other}}, want: host.given,
+			},
+			{
+				name: "hand-written spec with one URL", spec: "Look at " + host.given + " for races.",
+				result:   "Reviewed pull request " + host.other,
+				evidence: []Evidence{{Kind: "pull_request", Ref: host.other}}, want: host.given,
+			},
+			{
+				name: "hand-written spec with several URLs", spec: "Compare " + host.given + " with " + host.other,
+				result:   "Reviewed pull request " + host.other,
+				evidence: []Evidence{{Kind: "pull_request", Ref: host.given}},
+			},
+			{
+				name: "hand-written spec with no URL", spec: "Review the design.",
+				result:   "Reviewed pull request " + host.other,
+				evidence: []Evidence{{Kind: "pull_request", Ref: host.other}},
+			},
+		} {
+			t.Run(host.name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+
+				world := newWorld(t)
+				_, err := world.s.AddGitHost(t.Context(), "gitlab.company.example", githost.GitLab)
+				require.NoError(t, err)
+				review := world.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: c.spec})[0]
+				finishReview(world, review.ID, "Verdict: incorrect\nHead: "+head+"\n"+c.result, c.evidence)
+
+				for _, pr := range []string{host.given, host.other} {
+					verdicts, err := world.s.read().ListReviewVerdicts(t.Context(), pr)
+					require.NoError(t, err)
+
+					if pr != c.want {
+						assert.Empty(t, verdicts, "recorded on %s", pr)
+						continue
+					}
+
+					require.Len(t, verdicts, 1, "not recorded on %s", pr)
+					assert.Equal(t, head, verdicts[0].HeadSha)
+				}
+
+				run, err := world.s.GetRun(t.Context(), world.run.ID)
+				require.NoError(t, err)
+
+				if c.want == "" {
+					assert.Nil(t, run.ReviewStall)
+					return
+				}
+
+				require.NotNil(t, run.ReviewStall)
+				assert.Equal(t, c.want, run.ReviewStall.PullRequest)
+			})
+		}
 	}
+}
+
+func TestAnImplementersResultRecordsNoReview(t *testing.T) {
+	t.Parallel()
+
+	world := newWorld(t)
+	task := world.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: reviewSpec})[0]
+	finishReview(world, task.ID, "Verdict: incorrect", []Evidence{{Kind: "pull_request", Ref: reviewPR}})
+	run, err := world.s.GetRun(t.Context(), world.run.ID)
+	require.NoError(t, err)
+	assert.Nil(t, run.ReviewStall)
 }
 
 func TestReviewSpecSelectsStatedTargetInsteadOfFirstURL(t *testing.T) {

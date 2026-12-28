@@ -3,11 +3,14 @@ import { useEffect, useState } from "react"
 
 import "@/api/client"
 import {
+  getPushSettingsOptions,
+  getPushSettingsQueryKey,
   listPushSubscriptionsOptions,
   listPushSubscriptionsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
   deletePushSubscription,
+  putPushSettings,
   putPushSubscription,
   testPushSubscription,
 } from "@/api/generated/sdk.gen"
@@ -90,4 +93,17 @@ export function usePush() {
   })
 
   return { support, permission, devices, endpoint, here, turnOn, remove, test }
+}
+
+// useBlockedPush is the switch of the notices of blocked work (issue #3023), kept by the control plane for every
+// device. It shows what was asked for while it is saved.
+export function useBlockedPush() {
+  const queryClient = useQueryClient()
+  const settings = useQuery(getPushSettingsOptions())
+  const save = useMutation({
+    mutationFn: (blocked: boolean) => putPushSettings({ body: { blocked }, throwOnError: true }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: getPushSettingsQueryKey() }),
+  })
+
+  return { settings, save, on: save.isPending ? save.variables : settings.data?.blocked }
 }

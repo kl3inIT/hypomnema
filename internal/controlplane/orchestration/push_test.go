@@ -18,7 +18,7 @@ import (
 func queuedPushes(t *testing.T, s *Service) []PushNotice {
 	t.Helper()
 
-	n, err := s.QueuedPushes(t.Context())
+	n, err := s.QueuedPushes(t.Context(), 50)
 	require.NoError(t, err)
 
 	return n

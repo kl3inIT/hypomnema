@@ -1402,6 +1402,22 @@ type PullRequestLookup struct {
 	ReadTries      int64
 	UnreadableAt   sql.NullInt64
 	StateChanges   int64
+	Head           string
+	HeadAt         sql.NullInt64
+	GreenAt        sql.NullInt64
+}
+
+type PushBlock struct {
+	Cause      string
+	Subject    string
+	Mark       string
+	Item       string
+	BotID      string
+	Reason     string
+	Since      int64
+	ClearedAt  sql.NullInt64
+	ToldAt     sql.NullInt64
+	ToldBefore sql.NullInt64
 }
 
 type PushOutbox struct {
@@ -1409,6 +1425,12 @@ type PushOutbox struct {
 	Kind      string
 	ItemID    string
 	CreatedAt int64
+}
+
+type PushSetting struct {
+	ID          int64
+	Blocked     int64
+	BlockedFrom sql.NullInt64
 }
 
 type PushSubscription struct {

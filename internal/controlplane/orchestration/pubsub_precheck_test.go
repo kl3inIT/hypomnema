@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -137,39 +138,37 @@ func TestScheduleAndReapSkipWriteLockWhenIdle(t *testing.T) {
 func TestLoopWakesImmediatelyAndReapHandlesRealWork(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
+	// In the bubble, synctest.Wait returns once the loop is idle again and no time passes, so no tick fires.
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
 
-	loopCtx, stopLoop := context.WithCancel(t.Context())
-	loopDone := make(chan error, 1)
+		loopCtx, stopLoop := context.WithCancel(t.Context())
+		loopDone := make(chan error, 1)
 
-	go func() {
-		loopDone <- w.s.Loop(loopCtx)
-	}()
+		go func() {
+			loopDone <- w.s.Loop(loopCtx)
+		}()
 
-	// Creating a ready Task publishes TopicOrchestration and wakes Loop right away.
-	task := w.tasks(NewTask{Ref: "fast", Profile: "implementer", Spec: "do work"})[0]
+		synctest.Wait() // the first pass is over
 
-	var dispatchID string
+		// Creating a ready Task publishes TopicOrchestration and wakes Loop right away.
+		task := w.tasks(NewTask{Ref: "fast", Profile: "implementer", Spec: "do work"})[0]
 
-	require.Eventually(t, func() bool {
+		synctest.Wait()
+
 		d, err := w.s.LatestDispatch(t.Context(), task.ID)
-		if err != nil {
-			return false
-		}
+		require.NoError(t, err, "Loop must wake and schedule a ready task before ScheduleEvery")
+		assert.Equal(t, DispatchQueued, d.Status)
 
-		dispatchID = d.ID
+		stopLoop()
+		require.NoError(t, <-loopDone)
 
-		return d.Status == DispatchQueued
-	}, time.Second, 5*time.Millisecond, "Loop must wake and schedule ready task well before ScheduleEvery")
+		// Advance past QueueTimeout: Reap's ReadDB pre-check detects the queued
+		// Dispatch, enters s.write, and expires it.
+		w.advance(QueueTimeout + time.Second)
 
-	stopLoop()
-	require.NoError(t, <-loopDone)
-
-	// Advance past QueueTimeout: Reap's ReadDB pre-check detects the queued
-	// Dispatch, enters s.write, and expires it.
-	w.advance(QueueTimeout + time.Second)
-
-	reaped, err := w.s.Reap(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, []string{dispatchID}, reaped.Expired)
+		reaped, err := w.s.Reap(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []string{d.ID}, reaped.Expired)
+	})
 }

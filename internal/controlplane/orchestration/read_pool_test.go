@@ -45,8 +45,21 @@ func TestServiceConcurrentReadsProceedDuringActiveWrite(t *testing.T) {
 	_, err = tx.ExecContext(t.Context(), "UPDATE runs SET objective = 'uncommitted' WHERE id = ?", run.ID)
 	require.NoError(t, err)
 
-	readCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	// The transaction holds the writer pool's only connection, so a read that needs it is counted as waiting, and
+	// would wait for good: it is ended. How long a read takes says nothing on a loaded machine (issue #2942).
+	waited := pool.WriteDB().Stats().WaitCount
+	readCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+
+	go func() {
+		for readCtx.Err() == nil {
+			if pool.WriteDB().Stats().WaitCount > waited {
+				cancel()
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}()
 
 	const readers = 4
 
@@ -82,6 +95,8 @@ func TestServiceConcurrentReadsProceedDuringActiveWrite(t *testing.T) {
 	}
 
 	wg.Wait()
+
+	require.Equal(t, waited, pool.WriteDB().Stats().WaitCount, "a read waited for the writer's connection")
 
 	for i := range readers {
 		require.NoError(t, errs[i], "reader %d blocked or failed during active write", i)
