@@ -626,12 +626,14 @@ func (r *relay) send(ctx context.Context, msgs []orchestration.ChatMessage, one 
 				return false
 			}
 
-			ended = r.reply != nil && (r.openedAfter < m.Seq || !r.laterTurn(ctx, m.Seq))
-			if ended {
+			if r.reply != nil && (r.openedAfter < m.Seq || !r.laterTurn(ctx, m.Seq)) {
 				r.closeQuiet(ctx)
 			}
 
 			r.settleHeld(ctx, m)
+
+			// A quiet turn wrote no text, so it ends none: what keep holds is a later turn's, whose row is still ahead.
+			ended = false
 		case m.Kind == orchestration.ChatStopped:
 			// The server recorded that the person stopped the turn: it was stopped, not failed.
 			if !r.markSent(ctx, m.Seq) {
