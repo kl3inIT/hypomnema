@@ -314,8 +314,7 @@ func TestAQuietRowLeavesTheMarkToTheReplyBeingWritten(t *testing.T) {
 	w.pi.works(chat, true)
 
 	// The next reply's first words arrive before the relay reads the row.
-	release := w.asks.hold(&w.asks.reading)
-	t.Cleanup(release)
+	release := w.holdReading(t)
 
 	quiet, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
 	require.NoError(t, err)
@@ -380,16 +379,21 @@ func (w *world) answersTheQueued(t *testing.T, chat, quoted string) {
 
 	_, err = w.orch.AddChatMessage(t.Context(), chat, orchestration.ChatCoordinator, "Then this.")
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
+
+	var last card
+
+	ok := assert.Eventually(t, func() bool {
 		sent := len(w.lark.sent())
 		if sent == 0 {
 			return false
 		}
 
-		last := w.lark.cardAt(sent - 1)
+		last = w.lark.cardAt(sent - 1)
 
 		return last.closed && last.text == "Then this." && last.replyTo == quoted && len(w.lark.marked("om_2")) == 0
-	}, eventual, tick, "sent: %v", w.lark.sent())
+	}, eventual, tick)
+	require.True(t, ok, "sent: %v, the last answers %q (want %q), marks on om_2: %v",
+		w.lark.sent(), last.replyTo, quoted, w.lark.marked("om_2"))
 }
 
 // Scenario (issue #2951): a quiet turn ends while a person's message is queued behind it: only the mark of the
@@ -415,8 +419,7 @@ func TestAQuietRowLeavesALaterTurnsCardOpen(t *testing.T) {
 	w, chat := queuedBehind(t)
 	before := len(w.lark.sent())
 
-	release := w.asks.hold(&w.asks.reading)
-	t.Cleanup(release)
+	release := w.holdReading(t)
 
 	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
 		Role: orchestration.ChatTool, Text: "bash", Parts: json.RawMessage(`[{"type":"tool_result","id":"t1"}]`),
@@ -457,8 +460,10 @@ func TestALaterReplyDoesNotTakeAQuietTurnsCard(t *testing.T) {
 	assert.Equal(t, "Then this.", w.lark.cardAt(before+1).text)
 }
 
-// holdReading blocks the next listing of a chat's messages until release is called, and says when it is reached.
-func (w *world) holdReading(t *testing.T) (reached <-chan struct{}, release func()) {
+// holdReading stops the chat's relay before it lists the chat's messages, until release is called. It wakes the
+// relay and returns once it is stopped there: a listing already past the hook would otherwise read rows kept after
+// this returns, ahead of the frames the test sends for them, an order pi's supervisor never produces.
+func (w *world) holdReading(t *testing.T) (release func()) {
 	t.Helper()
 
 	entered := make(chan struct{}, 1)
@@ -477,7 +482,15 @@ func (w *world) holdReading(t *testing.T) (reached <-chan struct{}, release func
 	release = sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
 
-	return entered, release
+	w.asks.changed()
+
+	select {
+	case <-entered:
+	case <-time.After(eventual):
+		require.FailNow(t, "the relay did not list the chat's messages")
+	}
+
+	return release
 }
 
 // Scenario (issue #2951): a quiet turn's card closes without wiping the text the next turn already streamed, so the
@@ -492,11 +505,10 @@ func TestAQuietTurnClosesItsCardWithoutWipingTheNextTurnsText(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.lark.sent()) == before+1 }, eventual, tick)
 	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
 
-	entered, release := w.holdReading(t)
+	release := w.holdReading(t)
 
 	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
 	require.NoError(t, err)
-	<-entered
 
 	w.pi.frame(chat, coordinator.FrameReset, nil)
 	w.pi.frame(chat, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "First "})
@@ -517,13 +529,12 @@ func TestBufferedQuietToolFramesCloseTheQuietTurnsCard(t *testing.T) {
 	w, chat := queuedBehind(t)
 	before := len(w.lark.sent())
 
-	entered, release := w.holdReading(t)
+	release := w.holdReading(t)
 
 	_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow, orchestration.NewChatMessage{
 		Role: orchestration.ChatCoordinator, Text: "Then this.",
 	})
 	require.NoError(t, err)
-	<-entered
 
 	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "start", "id": "t1", "name": "bash"})
 	w.pi.frame(chat, coordinator.FrameTool, map[string]any{"phase": "end", "id": "t1"})
@@ -563,11 +574,10 @@ func TestAReplyKeptBehindAQuietRowIsSentOnce(t *testing.T) {
 				want = []string{"(no answer)"}
 			}
 
-			entered, release := w.holdReading(t)
+			release := w.holdReading(t)
 
 			_, err := w.orch.AddChatMessages(t.Context(), chat, quietRow)
 			require.NoError(t, err)
-			<-entered
 
 			says := func(text string) {
 				w.pi.frame(chat, coordinator.FrameReset, nil)
