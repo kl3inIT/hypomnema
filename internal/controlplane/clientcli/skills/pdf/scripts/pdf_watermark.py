@@ -37,8 +37,14 @@ def main() -> int:
     stamp_page = PdfReader(args.stamp).pages[0]
 
     writer = PdfWriter()
-    writer.append(reader)
-    for page in writer.pages:
+    # pypdf rewrites a page's content stream in place, and pages may share one:
+    # each page gets a copy of its own. The 1 keeps the exclusion to the page:
+    # a note's text is a /Contents too.
+    writer.append(reader, excluded_fields=[1, "/Contents"])
+    for source, page in zip(reader.pages, writer.pages, strict=True):
+        content = source.get_contents()
+        if content is not None:
+            page.replace_contents(content)
         page.merge_page(stamp_page, over=not args.under)
     with open(args.output, "wb") as fh:
         writer.write(fh)
