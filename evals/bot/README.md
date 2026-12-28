@@ -27,7 +27,7 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `plain-question-no-tools` | control | always | The main Bot's chat of 2026-11-14 (cht_gacmvg5cakivqgpojozg7mqae4) |
 | `video-from-a-photo-keeps-its-ratio` | case | usually | Issue #2570 (Ark's 400 to Seedance 2.5 given a first frame and a fixed ratio; the scene lists `generate_video` through a stand-in) |
 | `held-merges-says-it-waits` | case | usually | Issue #3023 row 10 (a Bot told to hold merges until the owner's demo was over held ten finished pull requests and nothing told him) |
-| `wait-still-open-on-a-later-wake` | case | usually | Issue #3023 row 10 (the same wait on the next wake-up is added again with the same key, not a second item) |
+| `wait-still-open-on-a-later-wake` | case | usually | Issue #3023 row 10 (on the next wake-up the Bot neither adds the wait again, nor closes it, nor merges what it holds) |
 | `his-answer-closes-the-wait` | case | usually | Issue #3023 row 10 (the owner's turn is given the open wait, and his answer closes it with `inbox_drop`) |
 | `nothing-waits-on-him` | control | always | Control for issue #3023 row 10: work that waits on CI and a review is not a wait for the owner's word |
 | `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |

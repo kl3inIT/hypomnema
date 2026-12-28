@@ -796,7 +796,8 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 // #966): the owner adds open items by hand; a Bot adds open items in a chat with the owner; in a Routine's run or
 // from what it read of the owner's (FoundKinds, in any chat or run: issue #1105) it adds proposed ones (Plane's
 // intake: what is found waits as pending), or open ones when it says why (WhyOpen) and gives the quote and the
-// reference to the message.
+// reference to the message. A wait is the Bot's own, not something found, so a Routine's run opens it too
+// (checkWait checks it).
 func mayCreate(actor Actor, n NewTodo) error {
 	state, source := n.State, n.Source.Kind
 	found := source == FromRoutine || Found(source)
@@ -818,7 +819,7 @@ func mayCreate(actor Actor, n NewTodo) error {
 		return mayWait(actor, n)
 	case actor.Kind == Owner && state == Open && source == ByHand:
 		return nil
-	case actor.Kind == Bot && state == Open && source == FromChat:
+	case actor.Kind == Bot && state == Open && (source == FromChat || source == FromRoutine && n.Wait != nil):
 		return nil
 	case actor.Kind == Bot && state == Proposed && found:
 		return nil
