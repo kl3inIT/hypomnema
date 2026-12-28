@@ -66,6 +66,7 @@ WHERE t.id = @id
     OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
     OR (t.assignee_kind = 'me' AND t.draft <> '')
     OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+    OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
     OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
     OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)));
 
@@ -80,5 +81,18 @@ WHERE t.source_kind = 'look' AND t.source_id = @look_id
     OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
     OR (t.assignee_kind = 'me' AND t.draft <> '')
     OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+    OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
     OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
     OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)));
+
+-- name: Waits :many
+-- Every wait for the owner's word, open and closed (issue #3023): the pull requests an open one holds are not told of
+-- as finished work, and their wait starts again when it closes.
+SELECT state, assignee_kind, CAST(wait AS TEXT) AS wait, closed_at FROM todos WHERE wait IS NOT NULL;
+
+-- name: OpenWaitsOfChat :many
+-- The open waits of the Bot in one chat (issue #3023), which the owner's turn there is told of.
+SELECT id, title, notes FROM todos
+WHERE wait IS NOT NULL AND state NOT IN ('done', 'dropped', 'duplicate') AND assignee_kind = 'me'
+  AND json_extract(wait, '$.chat') = CAST(@chat AS TEXT)
+ORDER BY created_at, id;

@@ -2,10 +2,10 @@
 INSERT INTO todos (id, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind,
                    assignee, passed_by, state, source_kind, source_id, source_account, source_quote, source_ref,
                    created_by_kind, created_by, why_open, priority, priority_reason, project_id, idempotency_key,
-                   idempotency_hash, created_at, updated_at)
+                   idempotency_hash, wait, created_at, updated_at)
 VALUES (@id, @title, @notes, @done_when, @draft, @due_kind, @due_date, @due_zone, @due_at, @overdue_at, @assignee_kind,
         @assignee, @passed_by, @state, @source_kind, @source_id, @source_account, @source_quote, @source_ref, @created_by_kind,
-        @created_by, @why_open, @priority, @priority_reason, @project_id, @idempotency_key, @idempotency_hash, @now, @now);
+        @created_by, @why_open, @priority, @priority_reason, @project_id, @idempotency_key, @idempotency_hash, @wait, @now, @now);
 
 -- name: GetTodo :one
 SELECT * FROM todos WHERE id = @id;
@@ -30,7 +30,7 @@ SET revision = revision + 1, title = @title, notes = @notes, done_when = @done_w
     done_by = @done_by, recorded_by_kind = @recorded_by_kind, recorded_by = @recorded_by, closed_how = @closed_how,
     close_reason = @close_reason, evidence = @evidence, closed_at = @closed_at, duplicate_of = @duplicate_of,
     priority = @priority, priority_reason = @priority_reason, project_id = @project_id, why_open = @why_open,
-    not_passed = @not_passed, updated_at = @now
+    not_passed = @not_passed, wait = @wait, updated_at = @now
 WHERE id = @id AND revision = @revision AND state = @from_state;
 
 -- name: GetTodoOfApproval :one
@@ -99,6 +99,7 @@ WHERE (CAST(@any_state AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_eac
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
   AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -132,6 +133,7 @@ WHERE (CAST(@any_state AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_eac
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
   AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -164,6 +166,7 @@ WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
   AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -197,6 +200,7 @@ WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
       OR (t.assignee_kind = 'me' AND t.draft <> '')
       OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND t.wait IS NOT NULL)
       OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
       OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
   AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
@@ -347,3 +351,10 @@ WHERE todo_id = @todo_id AND replied_at IS NULL AND closed_state IS NULL;
 SELECT t.id, q.id AS question_id, q.status AS question_status, q.answered_by, q.cancel_reason
 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
 WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open';
+
+-- name: ListWaitsOfBot :many
+-- The open waits a Bot added (issue #3023), the oldest first.
+SELECT * FROM todos
+WHERE wait IS NOT NULL AND state NOT IN ('done', 'dropped', 'duplicate') AND assignee_kind = 'me'
+  AND created_by_kind = 'bot' AND created_by = @bot
+ORDER BY created_at, id;

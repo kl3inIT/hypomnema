@@ -88,6 +88,27 @@ func (s *Supervisor) withRecall(ctx context.Context, chatID string, msgs []orche
 	return block + "\n\n" + text
 }
 
+// withOpenWaits puts in front of a turn of the owner's words what the Bot waits for his word on in this chat (issue
+// #3023), steer or not. A read that fails is logged and the turn goes without it.
+func (s *Supervisor) withOpenWaits(ctx context.Context, chatID string, msgs []orchestration.ChatMessage, text string,
+) string {
+	if recallText(msgs) == "" {
+		return text
+	}
+
+	block, err := s.svc.OpenWaits(ctx, chatID)
+	if err != nil {
+		s.cfg.Logger.WarnContext(ctx, "reading the Bot's open waits failed", slog.String("chat_id", chatID),
+			slog.String("event", "coordinator.open_waits_failed"), slog.String("error", err.Error()))
+	}
+
+	if block == "" {
+		return text
+	}
+
+	return block + "\n\n" + text
+}
+
 // recallRead forgets a chat's kept recall once pi has read its turn.
 func (s *Supervisor) recallRead(chatID string) {
 	s.mu.Lock()

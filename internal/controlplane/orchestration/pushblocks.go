@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
@@ -523,6 +525,11 @@ func heldRequests(ctx context.Context, q *store.Queries, now int64, limits bool)
 		}
 	}
 
+	waits, err := readWaits(ctx, q)
+	if err != nil {
+		return out, err
+	}
+
 	for _, key := range urls {
 		pr := byURL[key]
 
@@ -546,8 +553,9 @@ func heldRequests(ctx context.Context, q *store.Queries, now int64, limits bool)
 
 		if v := verdictOfHead(verdicts, pr.Head); v != nil && v.Verdict == "correct" {
 			held.block = block{cause: blockedFinished, subject: key, mark: pr.Head, bot: bot, wait: TellHeldAfter}
-			if pr.GreenAt.Valid {
-				held.since = max(pr.GreenAt.Int64, v.CreatedAt)
+			// While the Bot waits for the owner's word on it, he has that notice; its hour starts when the wait closes.
+			if pr.GreenAt.Valid && !waits.open[key] {
+				held.since = max(pr.GreenAt.Int64, v.CreatedAt, waits.closed[key])
 				held.due = fresh && now-held.since >= TellHeldAfter.Milliseconds()
 			}
 
@@ -583,6 +591,42 @@ func heldRequests(ctx context.Context, q *store.Queries, now int64, limits bool)
 				due: fresh && now-since >= TellHeldAfter.Milliseconds(),
 			}
 			out.limited = append(out.limited, held)
+		}
+	}
+
+	return out, nil
+}
+
+// waitedOn is the pull requests the Bots' waits for the owner's word hold, by address: those of an open wait, and
+// when the last wait on each closed.
+type waitedOn struct {
+	open   map[string]bool
+	closed map[string]int64
+}
+
+func readWaits(ctx context.Context, q *store.Queries) (waitedOn, error) {
+	out := waitedOn{open: map[string]bool{}, closed: map[string]int64{}}
+
+	rows, err := q.Waits(ctx)
+	if err != nil {
+		return out, fmt.Errorf("reading what the Bots wait for: %w", err)
+	}
+
+	for _, row := range rows {
+		var w inboxstore.Wait
+		if err := json.Unmarshal([]byte(row.Wait), &w); err != nil {
+			return out, fmt.Errorf("reading a wait: %w", err)
+		}
+
+		for _, address := range w.Holds {
+			key := strings.ToLower(address)
+
+			switch {
+			case row.ClosedAt.Valid:
+				out.closed[key] = max(out.closed[key], row.ClosedAt.Int64)
+			case row.AssigneeKind == inboxstore.Me:
+				out.open[key] = true
+			}
 		}
 	}
 

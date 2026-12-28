@@ -261,7 +261,7 @@ func (q *Queries) ListLookRunsOfBotSince(ctx context.Context, arg ListLookRunsOf
 }
 
 const listLookTodosOfBot = `-- name: ListLookTodosOfBot :many
-SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed, wait FROM todos
 WHERE source_kind = 'look' AND created_by_kind = 'bot' AND created_by = ?1
   AND (closed_at IS NULL OR closed_at >= ?2)
 ORDER BY created_at, id
@@ -332,6 +332,7 @@ func (q *Queries) ListLookTodosOfBot(ctx context.Context, arg ListLookTodosOfBot
 			&i.PriorityReason,
 			&i.ProjectID,
 			&i.NotPassed,
+			&i.Wait,
 		); err != nil {
 			return nil, err
 		}

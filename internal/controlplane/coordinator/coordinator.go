@@ -488,6 +488,8 @@ func (s *Supervisor) deliver(ctx context.Context, chatID string) error {
 		text = s.withRecall(ctx, chatID, msgs, seqs, text)
 	}
 
+	text = s.withOpenWaits(ctx, chatID, msgs, text)
+
 	return p.send(ctx, text, seqs)
 }
 

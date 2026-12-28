@@ -207,6 +207,13 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **Finished pull requests** share one notice a Bot. `told_at` of all it still holds is the last notice's time, which
   `TellFinishedAgain` runs from. A notice is sent only while a pull request new to it is still held past its wait.
 
+- **A Bot's wait for the owner's word** is a to-do (`todos.wait`, `inbox_add waits`; `inboxstore/wait.go`), so it
+  is pushed as a `todo`, not as `blocked`: the blocked-work switch does not silence it. A later add with the same key or
+  a held pull request updates the open one and queues nothing. The Bot closes it with `inbox_drop`, which needs no
+  message of the owner's for its own wait; `Supervisor.withOpenWaits` puts the open ones of a chat before his turn
+  there so that closing does not rest on its memory. The watcher leaves out only the pull requests an open wait lists,
+  and their hour starts again when it closes.
+
 ## Routines (`internal/controlplane/routines`)
 
 - **Two execution modes.** A Routine runs either as a prompt turn delivered into its Bot's chat or as a script launched

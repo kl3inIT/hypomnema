@@ -147,6 +147,19 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 		"waiting_on": waitingOnSchema(false),
 		"key": map[string]any{"type": "string", "maxLength": inboxstore.MaxKey,
 			"description": "The same key again returns the item it made."},
+		"waits": map[string]any{
+			"type": "object", "required": []string{"key"},
+			"description": "You end your turn waiting for the owner's word: the item is open and his, in Needs " +
+				"you, and pushed to him once. The title says what you wait for, notes why and what is held. The " +
+				"same wait added again updates the open item, with no second push.",
+			"properties": map[string]any{
+				"key": map[string]any{"type": "string", "maxLength": inboxstore.MaxKey,
+					"description": "A short name of the thing you wait for, such as demo-over."},
+				"holds": map[string]any{"type": "array", "maxItems": inboxstore.MaxWaitHolds,
+					"items": map[string]any{"type": "string"}, "description": "The addresses (https) of the " +
+						"finished pull requests held for it, every one of them."},
+			},
+		},
 	}
 	// Where it was read: the same in inbox_add and in inbox_update, which points an item at it.
 	read := map[string]any{
@@ -368,6 +381,8 @@ type inboxArgs struct {
 	State        string `json:"state"`
 	WhyOpen      string `json:"why_open"`
 	Key          string `json:"key"`
+	// Waits makes it the item of a Bot that waits for the owner's word (issue #3023).
+	Waits *inboxstore.Wait `json:"waits"`
 	// inbox_add and inbox_update: where it was read.
 	Source  *inboxSourceArgs `json:"source"`
 	Quote   string           `json:"quote"`
@@ -571,6 +586,12 @@ func (s *Server) inboxCall(w http.ResponseWriter, r *http.Request, a agent, call
 
 			return
 		}
+	}
+
+	if call.Tool != agenttool.ToolInboxAdd && in.Waits != nil {
+		answerTool(w, "only inbox_add takes waits", true)
+
+		return
 	}
 
 	ctx := r.Context()
@@ -793,6 +814,10 @@ func (s *Server) inboxAdd(ctx context.Context, a agent, c inboxCaller, in inboxA
 		n.DueIn = inboxChase(in)
 	}
 
+	if in.Waits != nil {
+		n.Wait = &inboxstore.Wait{Key: in.Waits.Key, Holds: in.Waits.Holds, Chat: a.chatID}
+	}
+
 	// Where it came from: what of the owner's the Bot read, in any of its chats or runs (issue #1105), or else the
 	// token's chat or Routine's run, and nothing else: a run naming a chat with the owner would open what it only
 	// infers (clientapi's newSource).
@@ -815,7 +840,7 @@ func (s *Server) inboxAdd(ctx context.Context, a agent, c inboxCaller, in inboxA
 	switch {
 	case in.State != "":
 		n.State = in.State
-	case n.WhyOpen != "" || n.Source.Kind == inboxstore.FromChat:
+	case n.Wait != nil || n.WhyOpen != "" || n.Source.Kind == inboxstore.FromChat:
 		n.State = inboxstore.Open
 	default:
 		n.State = inboxstore.Proposed
@@ -1026,6 +1051,7 @@ type todoOut struct {
 	Priority    string            `json:"priority,omitempty"`
 	PriorityWhy string            `json:"priority_reason,omitempty"`
 	Project     string            `json:"project,omitempty"`
+	Waits       *inboxstore.Wait  `json:"waits,omitempty"`
 	Source      map[string]any    `json:"source"`
 	WhyOpen     string            `json:"why_open,omitempty"`
 	CreatedBy   string            `json:"created_by"`
@@ -1053,7 +1079,7 @@ func who(kind, name string) string {
 func todoView(t inboxstore.Todo, events bool, projects map[string]string) todoOut {
 	out := todoOut{
 		ID: t.ID, Revision: t.Revision, Title: t.Title, State: t.State, Notes: t.Notes, DoneWhen: t.DoneWhen,
-		Draft: t.Draft, Assignee: who(t.Assignee.Kind, t.Assignee.Name), WhyOpen: t.WhyOpen,
+		Draft: t.Draft, Assignee: who(t.Assignee.Kind, t.Assignee.Name), WhyOpen: t.WhyOpen, Waits: t.Wait,
 		CreatedBy: who(t.CreatedBy.Kind, t.CreatedBy.ID), ApprovalID: t.ApprovalID, Snoozed: t.SnoozedUntil,
 		Stale: t.Stale, CloseReason: t.CloseReason, Evidence: t.Evidence, ClosedAt: t.ClosedAt,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
