@@ -193,7 +193,7 @@ final class LoadFailureScreenshotTests: XCTestCase {
                     .joined(separator: "\n")
             }
 
-            await eventually("the load fails", timeout: .seconds(3), report: report) { false }
+            await eventually("the load fails", report: report) { recovery.state == .failed(origin) }
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
