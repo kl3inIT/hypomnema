@@ -17,6 +17,7 @@ const publicKey =
 
 async function fakeServer(page: Page, start: PushSubscription[] = []) {
   let devices = start
+  let blocked = true
   const calls: string[] = []
 
   await page.route("**/api/v1/**", async (route) => {
@@ -37,6 +38,13 @@ async function fakeServer(page: Page, start: PushSubscription[] = []) {
 
     if (path.startsWith("/push/")) {
       calls.push(call)
+
+      if (path === "/push/settings") {
+        if (request.method() === "PUT")
+          ({ blocked } = request.postDataJSON() as { blocked: boolean })
+
+        return json({ blocked })
+      }
 
       if (call === "GET /push/subscriptions") return json({ public_key: publicKey, data: devices })
 
@@ -414,4 +422,27 @@ test.describe("on an iPhone in Safari", () => {
     expect(await page.evaluate("window.pushCalls")).toEqual([])
     await shot(page, "notifications-ios-install")
   })
+})
+
+// Scenario (issue #3023): the notices of blocked and finished work are on. The owner turns them off; the control plane
+// keeps it, so it is still off when the page opens again.
+test("the owner turns the notices of blocked work off", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  await page.addInitScript(stubPush)
+  const calls = await fakeServer(page, [laptop])
+  await page.goto("/settings/general#notifications")
+
+  const blocked = page.getByRole("switch", { name: "Blocked or finished work" })
+  await expect(blocked).toBeChecked()
+  await page.getByRole("heading", { name: "Notifications" }).scrollIntoViewIfNeeded()
+  await shot(page, "notifications-blocked-on")
+
+  await blocked.click()
+  await expect(blocked).not.toBeChecked()
+  await expect.poll(() => calls).toContain("PUT /push/settings")
+  await page.reload()
+  await expect(blocked).toBeVisible()
+  await expect(blocked).not.toBeChecked()
+  await expect(blocked).toBeEnabled()
+  await shot(page, "notifications-blocked-off")
 })

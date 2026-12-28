@@ -33,6 +33,8 @@ type pushService struct {
 	mu       sync.Mutex
 	answers  map[string][]int
 	received map[string][]received
+	// during runs once, while the next push is being answered.
+	during func()
 }
 
 type received struct {
@@ -55,7 +57,14 @@ func newPushService(t *testing.T) *pushService {
 		if a := p.answers[name]; len(a) > 0 {
 			status, p.answers[name] = a[0], a[1:]
 		}
+
+		during := p.during
+		p.during = nil
 		p.mu.Unlock()
+
+		if during != nil {
+			during()
+		}
 
 		w.WriteHeader(status)
 	}))

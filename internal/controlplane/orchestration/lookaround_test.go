@@ -541,7 +541,7 @@ func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
 		"Review PR #4", "Review PR #5")
 	require.Len(t, added.Added, 5)
 
-	pushes, err := w.s.QueuedPushes(ctx)
+	pushes, err := w.s.QueuedPushes(ctx, 50)
 	require.NoError(t, err)
 	require.Len(t, pushes, 1, "five new suggestions in one look queue one push")
 	assert.True(t, pushes[0].Waiting)
@@ -554,7 +554,7 @@ func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
 		ID: added.Added[0], Revision: 1}, "not needed", nil)
 	require.NoError(t, err)
 
-	pushes, err = w.s.QueuedPushes(ctx)
+	pushes, err = w.s.QueuedPushes(ctx, 50)
 	require.NoError(t, err)
 	require.Len(t, pushes, 1)
 	assert.True(t, pushes[0].Waiting)
@@ -568,7 +568,7 @@ func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	pushes, err = w.s.QueuedPushes(ctx)
+	pushes, err = w.s.QueuedPushes(ctx, 50)
 	require.NoError(t, err)
 	require.Len(t, pushes, 1)
 	assert.False(t, pushes[0].Waiting, "once every suggestion of the look is closed, the push no longer waits")
@@ -578,7 +578,7 @@ func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
 	single := w.suggest(DefaultBotID, "lka_push_1", true, "Merge PR #9")
 	require.Len(t, single.Added, 1)
 
-	pushes, err = w.s.QueuedPushes(ctx)
+	pushes, err = w.s.QueuedPushes(ctx, 50)
 	require.NoError(t, err)
 	require.Len(t, pushes, 1)
 	assert.True(t, pushes[0].Waiting)
@@ -590,7 +590,7 @@ func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
 	repeat := w.suggest(DefaultBotID, "lka_push_0", true, "Merge PR #9")
 	assert.Empty(t, repeat.Added)
 
-	pushes, err = w.s.QueuedPushes(ctx)
+	pushes, err = w.s.QueuedPushes(ctx, 50)
 	require.NoError(t, err)
 	assert.Empty(t, pushes, "a look that adds no new suggestions queues no push")
 }

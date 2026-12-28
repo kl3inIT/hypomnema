@@ -334,16 +334,34 @@ func (p *placement) withOwnLine(task store.Task, r resolved, holds bool, first s
 	return slices.Concat(tried[:at:at], []string{line}, tried[at:])
 }
 
+// What unplacedLine says of an entry, which entryFreesByItself reads back.
+const (
+	waitsForFirstAnswer = ": waits for the first answer to another Task's request"
+	nothingFits         = ": no node or account fits"
+)
+
+// entryFreesByItself reports whether a line of an entry that was tried says it only waits for room: its accounts are
+// taken, or its nodes full, busy or off. An entry that rests, was skipped, or finds no node or account does not.
+func entryFreesByItself(line string) bool {
+	_, wait, unplaced := strings.Cut(line, nothingFits)
+	if !unplaced {
+		return strings.HasSuffix(line, waitsForFirstAnswer)
+	}
+	wait = strings.TrimSuffix(strings.TrimPrefix(wait, " ("), ")")
+
+	return resolvesByItself(wait) && wait != ReasonNodesLowDisk
+}
+
 // unplacedLine is an entry that is not resting and still found no place: its model waits for another Task's first
 // request to be answered (asksAlone), or no node or account fits, with the scheduler's reason when it has one.
 func (p *placement) unplacedLine(name string, r resolved, wait string) string {
 	switch {
 	case wait == "" && p.asksAlone(r):
-		return name + ": waits for the first answer to another Task's request"
+		return name + waitsForFirstAnswer
 	case wait == "":
-		return name + ": no node or account fits"
+		return name + nothingFits
 	default:
-		return name + ": no node or account fits (" + wait + ")"
+		return name + nothingFits + " (" + wait + ")"
 	}
 }
 

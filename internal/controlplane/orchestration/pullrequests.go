@@ -164,7 +164,8 @@ func (s *Service) recordPullRequestState(ctx context.Context, runID, taskID, dis
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return recordPullRequestStateTx(ctx, q, now, runID, taskID, dispatchID, url, status, checks, review)
+		return recordPullRequestStateTx(ctx, q, now, runID, taskID, dispatchID, url, status, checks, review,
+			strings.ToLower(st.Head))
 	})
 	if err != nil {
 		return fmt.Errorf("recording pull request state of task %s: %w", taskID, err)
@@ -174,7 +175,7 @@ func (s *Service) recordPullRequestState(ctx context.Context, runID, taskID, dis
 }
 
 func recordPullRequestStateTx(ctx context.Context, q *store.Queries, now int64,
-	runID, taskID, dispatchID, url, status, checks, review string,
+	runID, taskID, dispatchID, url, status, checks, review, head string,
 ) error {
 	prev, err := q.PullRequestLookupAt(ctx, store.PullRequestLookupAtParams{DispatchID: dispatchID, Url: url})
 	hadPrev := err == nil
@@ -190,6 +191,7 @@ func recordPullRequestStateTx(ctx context.Context, q *store.Queries, now int64,
 		Checks:         checks,
 		ReviewDecision: review,
 		ReadAt:         sql.NullInt64{Int64: now, Valid: true},
+		Head:           head,
 	}); err != nil {
 		return err
 	}
@@ -1682,7 +1684,7 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 		}
 
 		if err := recordPullRequestStateTx(ctx, q, now, row.RunID, row.TaskID, row.DispatchID, row.URL,
-			requestStatusOf(st), "", ""); err != nil {
+			requestStatusOf(st), "", "", strings.ToLower(st.Head)); err != nil {
 			return err
 		}
 

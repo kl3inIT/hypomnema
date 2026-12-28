@@ -89,13 +89,27 @@ DELETE FROM pull_request_lookups WHERE dispatch_id = @dispatch_id AND url = '';
 -- name: RecordPullRequestState :exec
 -- Stores the last read state of a Dispatch's pull request at url (issues #1887, #2278). Keeps since on conflict and
 -- preserves prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ''.
-INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
-VALUES (@dispatch_id, @url, @now, @state, @checks, @review_decision, @read_at)
+-- head_at and green_at say since when the head is what it is, and its checks passed without a break (issue #3023). A
+-- row written before these columns that already passed takes since, the earliest it can have been.
+INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at, head, head_at,
+                                  green_at)
+VALUES (@dispatch_id, @url, @now, @state, @checks, @review_decision, @read_at, @head,
+        CASE WHEN CAST(@head AS TEXT) <> '' THEN @now END, CASE WHEN CAST(@checks AS TEXT) = 'passing' THEN @now END)
 ON CONFLICT (dispatch_id, url) DO UPDATE SET
     state = excluded.state,
     checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
     review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
-    read_at = excluded.read_at;
+    read_at = excluded.read_at,
+    head = CASE WHEN excluded.head <> '' THEN excluded.head ELSE pull_request_lookups.head END,
+    head_at = CASE WHEN excluded.head IN ('', pull_request_lookups.head) THEN pull_request_lookups.head_at
+                   ELSE excluded.head_at END,
+    green_at = CASE
+        WHEN excluded.head <> '' AND pull_request_lookups.head NOT IN ('', excluded.head) THEN excluded.green_at
+        WHEN excluded.checks = '' THEN pull_request_lookups.green_at
+        WHEN excluded.checks <> 'passing' THEN NULL
+        WHEN pull_request_lookups.head = '' AND pull_request_lookups.checks = 'passing'
+            THEN coalesce(pull_request_lookups.green_at, pull_request_lookups.since)
+        ELSE coalesce(pull_request_lookups.green_at, excluded.green_at) END;
 
 -- name: PullRequestLookupsOfDispatches :many
 -- Batch reads the pull request states of the latest Dispatches on a board (issue #1887).
