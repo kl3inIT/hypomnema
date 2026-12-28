@@ -364,7 +364,8 @@ func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) {
 }
 
 // tellsKeptFile, in the run directory, says the worker's prompt names commits the node kept beside its worktree and
-// was not sent yet. It is a file so that a daemon that adopts the worker before its prompt still knows.
+// was not sent yet. It is a file so that the mark is still cleared when the daemon that sends the prompt is not the one
+// that started the worker: a PromptLater turn's saved state holds the prompt until it is sent.
 const tellsKeptFile = "tells-kept"
 
 // Prompted records that the worker was sent its prompt: the kept commits it names are not told again.

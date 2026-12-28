@@ -203,6 +203,13 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		}
 	}
 
+	// A daemon that restarts during the handshake has this to send the prompt from: the journal holds no line yet.
+	if launch.PromptLater {
+		if err := saveCheckpoint(dir, 0, launch.Turn.State()); err != nil {
+			return fmt.Errorf("saving the turn's state: %w", err)
+		}
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
