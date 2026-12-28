@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -78,4 +81,51 @@ func TestABotSaysItWaitsForTheOwnersWord(t *testing.T) {
 	dropped := w.inbox(pi, agenttool.ToolInboxDrop, map[string]any{"id": item.ID, "reason": "He said it is over."})
 	assert.Equal(t, "dropped", dropped.State)
 	assert.Empty(t, w.inboxList(pi, map[string]any{"needs_you": true}))
+}
+
+// Scenario (issue #3023, row 10): a prompt Routine's run ends waiting for the owner's word. Its wait opens and is
+// pushed once, though what a run only found is proposed; the Bot drops it from the run.
+func TestARoutinesRunSaysItWaitsForTheOwnersWord(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldAt(t, newHeldClock(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)))
+	ctx := t.Context()
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "beyondpilot"})
+	require.NoError(t, err)
+
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	routine, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: bot.ID, Name: "merge-ready", Kind: routinestore.RoutinePrompt, Prompt: "Merge ready pull requests.",
+		EveryMinutes: 60,
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+
+	run, err := w.svc.RunRoutineNow(ctx, routine.ID)
+	require.NoError(t, err)
+
+	pi, err := w.svc.AddBotToken(ctx, "pi", run.Run.ChatID, bot.ID)
+	require.NoError(t, err)
+
+	item := w.inbox(pi, agenttool.ToolInboxAdd, map[string]any{
+		"title": "Say when your demo is over",
+		"waits": map[string]any{"key": "demo-over", "holds": []string{"https://github.com/kl3inIT/BeyondPilot/pull/1676"}},
+	})
+	assert.Equal(t, inboxstore.Open, item.State)
+	assert.Equal(t, inboxstore.FromRoutine, item.Source.Kind)
+	assert.Equal(t, []string{item.ID}, w.inboxList(pi, map[string]any{"needs_you": true}))
+
+	pushes, err := w.svc.QueuedPushes(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pushes, 1)
+	assert.Equal(t, "beyondpilot waits for you", pushes[0].Title)
+	assert.Equal(t, "/chats/"+run.Run.ChatID, pushes[0].Path)
+
+	_, text, failed := w.use(pi, agenttool.ToolInboxAdd, `{"title":"Merge the rest","state":"open"}`)
+	assert.True(t, failed, "a run opens no item it only found: %s", text)
+
+	dropped := w.inbox(pi, agenttool.ToolInboxDrop, map[string]any{"id": item.ID, "reason": "No longer needed."})
+	assert.Equal(t, "dropped", dropped.State)
 }
