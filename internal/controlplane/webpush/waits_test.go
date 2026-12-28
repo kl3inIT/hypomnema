@@ -9,6 +9,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // The scenarios of issue #3023, row 10: a Bot that waits for the owner's word tells him once, with what for and why.
@@ -124,8 +125,8 @@ func TestAWaitSilencesOnlyThePullRequestsItHolds(t *testing.T) {
 	assert.Len(t, other.told(), 2, "a wait about something else hides no finished work")
 }
 
-// Scenario: adding the wait again with more held, or with another name for the same pull requests, updates the open
-// one and pushes nothing; what it waits for next, after this one closed, is a new notice.
+// Scenario: adding the wait again, under the same key, updates the open one and pushes nothing; what it waits for
+// next, after this one closed, is a new notice.
 func TestAWaitIsOneForEachThingWaitedFor(t *testing.T) {
 	t.Parallel()
 
@@ -134,11 +135,9 @@ func TestAWaitIsOneForEachThingWaitedFor(t *testing.T) {
 	w.after(5)
 	require.Len(t, w.told(), 1)
 
-	more := w.wait("demo-over", 100, 101)
-	renamed := w.wait("after-the-demo", 101, 102)
+	more := w.wait("Demo-Over", 100, 101)
 	assert.Equal(t, item.ID, more.ID)
-	assert.Equal(t, item.ID, renamed.ID)
-	assert.Len(t, renamed.Wait.Holds, 2)
+	assert.Len(t, more.Wait.Holds, 2)
 	w.after(5)
 	require.Len(t, w.told(), 1)
 
@@ -146,6 +145,50 @@ func TestAWaitIsOneForEachThingWaitedFor(t *testing.T) {
 	assert.NotEqual(t, item.ID, w.wait("demo-over", 100).ID)
 	w.after(5)
 	assert.Len(t, w.told(), 2)
+}
+
+// Scenario: two waits for different things hold one same pull request. Each is told, and that pull request is not told
+// as finished work until both are closed.
+func TestTwoWaitsThatShareAPullRequestStayTwo(t *testing.T) {
+	t.Parallel()
+
+	w := holding(t, 2)
+	demo := w.wait("demo-over", 100, 101)
+	w.after(5)
+	price := w.wait("price", 100)
+	assert.NotEqual(t, demo.ID, price.ID)
+	w.after(5)
+	require.Len(t, w.told(), 2)
+
+	w.answered(demo)
+	w.after(70)
+	require.Len(t, w.told(), 3)
+	assert.Contains(t, w.told()[2].Notification.Body, "#101")
+	assert.NotContains(t, w.told()[2].Notification.Body, "#100")
+
+	w.answered(price)
+	w.after(70)
+	require.Len(t, w.told(), 4)
+	assert.Contains(t, w.told()[3].Notification.Body, "#100")
+}
+
+// Scenario: a wait added again with only the pull request finished since keeps the ones it held, and drops those the
+// last read found merged or closed.
+func TestAWaitAddedAgainKeepsWhatItHeld(t *testing.T) {
+	t.Parallel()
+
+	w := holding(t, 3)
+	w.wait("demo-over", 100, 101)
+	more := w.wait("demo-over", 102)
+	assert.Equal(t, []string{repoURL + "100", repoURL + "101", repoURL + "102"}, more.Wait.Holds)
+	w.after(90)
+	require.Len(t, w.told(), 1, "none is told as finished work")
+
+	w.prs[100].Status = githost.RequestMerged
+	w.prs[101].Status = githost.RequestClosed
+	w.after(90)
+
+	assert.Equal(t, []string{repoURL + "102"}, w.wait("demo-over").Wait.Holds)
 }
 
 // Scenario: the Bot needs it no more before the push is sent: none goes out.
