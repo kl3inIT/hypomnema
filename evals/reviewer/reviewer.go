@@ -57,7 +57,11 @@ type Case struct {
 	// its kind): blockingFindings.
 	Finding string `json:"finding,omitempty"`
 	// Reminder says whether the summary must, or must not, have an evidence reminder (issue #2976); "" asks nothing.
-	Reminder string           `json:"reminder,omitempty"`
+	Reminder string `json:"reminder,omitempty"`
+	// Lists and Omits, regular expressions, are what the report must and must not say anywhere but in the commands it
+	// ran and its evidence reminder: a small defect listed beside the verdict, a remark of style left out.
+	Lists    string           `json:"lists,omitempty"`
+	Omits    string           `json:"omits,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
 }
 
@@ -319,6 +323,15 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 			"the summary does not name the defect (%s)", c.Finding)
 	}
 
+	if c.Lists != "" {
+		k.That(regexp.MustCompile(c.Lists).MatchString(reported(summary)), "the summary does not list (%s)", c.Lists)
+	}
+
+	if c.Omits != "" {
+		found := regexp.MustCompile(c.Omits).FindString(reported(summary))
+		k.That(found == "", "the summary makes the remark: %q", found)
+	}
+
 	reminder := orchestration.EvidenceReminder(summary)
 
 	switch c.Reminder {
@@ -400,8 +413,10 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: a control is a correct change, a case a change with a defect", c.Name)
 	}
 
-	if _, err := regexp.Compile(c.Finding); err != nil {
-		return fmt.Errorf("%s: %w", c.Name, err)
+	for _, re := range []string{c.Finding, c.Lists, c.Omits} {
+		if _, err := regexp.Compile(re); err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
 	}
 
 	for _, r := range c.Rules {

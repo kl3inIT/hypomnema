@@ -538,6 +538,8 @@ func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Ta
 		"head. You continue Task %s's branch, so your commits go to that pull request.\n\n", review.ID, author.ID)
 	b.WriteString("## Rules\n\n" +
 		"- Fix every P1 finding.\n" +
+		"- Of the P2 and P3 findings, fix those worth fixing in this same round, and say in your report, in one " +
+		"line each, why you left the others.\n" +
 		"- For a bug, commit a test that fails without the fix first, then the fix.\n" +
 		"- If the pull request conflicts with its base, merge the base into the branch and resolve the conflict " +
 		"keeping the intent of both sides.\n" +
