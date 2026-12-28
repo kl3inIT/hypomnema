@@ -90,6 +90,7 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 		row, err := q.InsertChatQueued(ctx, store.InsertChatQueuedParams{
 			ChatID: chatID, Text: s.mask.String(m.Text), Attachments: files, SenderID: senderID, SenderName: senderName,
 			Via: nullString(string(m.Via)), Now: now,
+			ChannelMessageID: m.From.id(),
 		})
 		if err != nil {
 			return fmt.Errorf("queueing a message: %w", err)
@@ -233,6 +234,7 @@ func (s *Service) unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQ
 	seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 		ChatID: r.ChatID, Role: string(ChatOwner), Text: text, Attachments: r.Attachments,
 		SenderID: r.SenderID, SenderName: r.SenderName, Via: r.Via, Now: now,
+		ChannelMessageID: r.ChannelMessageID,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("inserting a queued message: %w", err)

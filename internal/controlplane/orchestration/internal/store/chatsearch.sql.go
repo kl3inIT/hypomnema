@@ -11,7 +11,7 @@ import (
 )
 
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq < ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq DESC LIMIT ?3
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text, channel_message_id FROM chat_messages WHERE chat_id = ?1 AND seq < ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq DESC LIMIT ?3
 `
 
 type ChatMessagesBeforeParams struct {
@@ -54,6 +54,7 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 			&i.Via,
 			&i.Kind,
 			&i.DisplayText,
+			&i.ChannelMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -69,7 +70,7 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 }
 
 const chatMessagesFrom = `-- name: ChatMessagesFrom :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq >= ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq LIMIT ?3
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text, channel_message_id FROM chat_messages WHERE chat_id = ?1 AND seq >= ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq LIMIT ?3
 `
 
 type ChatMessagesFromParams struct {
@@ -109,6 +110,7 @@ func (q *Queries) ChatMessagesFrom(ctx context.Context, arg ChatMessagesFromPara
 			&i.Via,
 			&i.Kind,
 			&i.DisplayText,
+			&i.ChannelMessageID,
 		); err != nil {
 			return nil, err
 		}

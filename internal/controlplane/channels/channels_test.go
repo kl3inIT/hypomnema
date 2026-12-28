@@ -579,6 +579,11 @@ type asking struct {
 	// writing, when set, is called before a person's message is written into a chat, and an error it returns is
 	// the write's: the store fails, or the control plane stops before the write.
 	writing func(ctx context.Context) error
+	// wrote, when set, is called once a person's message is committed and before the Channels are told.
+	wrote func()
+	// reading, when set, is called before the chat's messages are listed; givenRead before what pi was given of a
+	// Channel's messages is read.
+	reading, givenRead func()
 	// failFinish is how many of the next marks of a Channel's message as done fail: the store fails, or the
 	// control plane stops before the mark.
 	failFinish int
@@ -690,7 +695,57 @@ func (a *asking) SendOwnerMessage(ctx context.Context, chatID string, m orchestr
 		}
 	}
 
-	return a.Service.SendOwnerMessage(ctx, chatID, m, busy)
+	msg, queued, err := a.Service.SendOwnerMessage(ctx, chatID, m, busy)
+
+	a.mu.Lock()
+	wrote := a.wrote
+	a.mu.Unlock()
+
+	if wrote != nil {
+		wrote()
+	}
+
+	return msg, queued, err
+}
+
+func (a *asking) ListChatMessages(ctx context.Context, chatID string, after int64, limit int,
+) ([]orchestration.ChatMessage, error) {
+	a.mu.Lock()
+	reading := a.reading
+	a.mu.Unlock()
+
+	if reading != nil {
+		reading()
+	}
+
+	return a.Service.ListChatMessages(ctx, chatID, after, limit)
+}
+
+func (a *asking) ChannelMessagesGiven(ctx context.Context, chatID string, messageIDs []string,
+	reply orchestration.ChatMessage,
+) ([]string, error) {
+	a.mu.Lock()
+	read := a.givenRead
+	a.givenRead = nil
+	a.mu.Unlock()
+
+	if read != nil {
+		read()
+	}
+
+	return a.Service.ChannelMessagesGiven(ctx, chatID, messageIDs, reply)
+}
+
+// hold has what the hook is set on wait until the returned func is called.
+func (a *asking) hold(hook *func()) func() {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+
+	a.mu.Lock()
+	*hook = func() { <-gate }
+	a.mu.Unlock()
+
+	return release
 }
 
 func (a *asking) ask(q orchestration.Question) {

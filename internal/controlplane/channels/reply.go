@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // waiting is a message of a person the Bot has not answered.
@@ -90,6 +92,50 @@ func (r *relay) settle(ctx context.Context, failed bool) {
 	r.waiting = nil
 	r.mu.Unlock()
 
+	r.unmark(ctx, waited, failed)
+}
+
+// settleHeld takes the mark off the messages the quiet turn held, which its kept row ends, and leaves the others
+// waiting: those pi was given before the row was kept.
+func (r *relay) settleHeld(ctx context.Context, quiet orchestration.ChatMessage) {
+	r.mu.Lock()
+	ids := make([]string, len(r.waiting))
+
+	for i, w := range r.waiting {
+		ids[i] = w.message
+	}
+	r.mu.Unlock()
+
+	if len(ids) == 0 {
+		return
+	}
+
+	given, err := r.all.store.ChannelMessagesGiven(ctx, r.chat.ChatID, ids, quiet)
+	if err != nil {
+		r.failed(ctx, "reading what a quiet turn held", err)
+
+		return
+	}
+
+	var waited []waiting
+
+	r.mu.Lock()
+	r.waiting = slices.DeleteFunc(r.waiting, func(w waiting) bool {
+		if !slices.Contains(given, w.message) {
+			return false
+		}
+
+		waited = append(waited, w)
+
+		return true
+	})
+	r.mu.Unlock()
+
+	r.unmark(ctx, waited, false)
+}
+
+// unmark takes the mark off messages that no longer wait; with failed, the last one is marked as failed.
+func (r *relay) unmark(ctx context.Context, waited []waiting, failed bool) {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 
@@ -162,6 +208,21 @@ func (r *relay) finish(ctx context.Context, text string) {
 	r.reply, r.shown, r.status = nil, "", ""
 	r.text.Reset()
 
+	r.endReply(ctx, reply, replyTo, text)
+}
+
+// closeQuiet ends the reply a quiet turn opened, with no answer, keeping the text and status of a turn that started
+// after it for that turn's own reply.
+func (r *relay) closeQuiet(ctx context.Context) {
+	reply, replyTo := r.reply, r.replyTo()
+
+	r.reply, r.shown = nil, ""
+
+	r.endReply(ctx, reply, replyTo, "")
+}
+
+// endReply sends a reply's final text, opening one when there was none.
+func (r *relay) endReply(ctx context.Context, reply Reply, replyTo, text string) {
 	text, files := mediaOf(text)
 	defer r.attach(ctx, files)
 
