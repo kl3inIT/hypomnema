@@ -96,6 +96,33 @@ func TestARetriedRateLimitIsNotBlocked(t *testing.T) {
 	assert.Empty(t, w.blockedPushes())
 }
 
+// Scenario: a Task told of because every account rests starts when one is free, and the vendor refuses it at once: the
+// same block. The reviewer's case, a node's disk that fills again, is a new one (webpush/blocked_test.go).
+func TestAStartTheVendorRefusesIsTheSameBlock(t *testing.T) {
+	t.Parallel()
+
+	w := watched(t)
+	w.gatewayCooling("/v1/responses", codexSol, t0.Add(10*time.Hour))
+	w.gatewayCooling("/v1/messages", claudeOps, t0.Add(10*time.Hour))
+	w.tasks(NewTask{Ref: "refused", Kind: "narrow", Spec: "work"})
+	w.minutes(7)
+	told := w.blockedPushes()
+	require.Len(t, told, 1)
+	require.NoError(t, w.s.PushSent(t.Context(), told[0].Seq))
+
+	w.exec(`DELETE FROM gateway_model_cooling WHERE route = '/v1/messages'`)
+	w.advance(time.Minute)
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	started := w.begin(created[0])
+	w.gatewayCooling("/v1/messages", claudeOps, t0.Add(10*time.Hour))
+	require.NoError(t, w.finish(started, Outcome{Class: FailureRateLimited}))
+	w.minutes(30)
+	assert.Empty(t, w.blockedPushes())
+	assert.Equal(t, 1, w.count(`SELECT count(*) FROM push_blocks WHERE cleared_at IS NULL AND told_at > 0`))
+}
+
 func TestAnEntryThatOnlyWaitsForRoomKeepsATaskFromBeingBlocked(t *testing.T) {
 	t.Parallel()
 

@@ -363,6 +363,13 @@ func TestABlockIsToldOnceAfterItsWait(t *testing.T) {
 			title: "12 Tasks", body: "no connected node",
 		},
 		{
+			name:  "no account can run the Tasks",
+			begin: func(w *blockedWorld) { w.profile("implementer", "codex"); w.tasks(12) },
+			early: 4, late: 6,
+			end:   func(w *blockedWorld) { w.exec(`UPDATE tasks SET status = 'canceled'`) },
+			title: "12 Tasks", body: "no account can run it",
+		},
+		{
 			name:  "every node is low on disk",
 			begin: func(w *blockedWorld) { w.disk = 0; w.tasks(1) },
 			early: 4, late: 7,
@@ -531,6 +538,169 @@ func TestHeldPullRequestsAreToldAgainAfterADayWithANewOne(t *testing.T) {
 	assert.Contains(t, w.told()[1].Notification.Title, "2 finished pull requests")
 }
 
+// Scenario: A is held since its first notice, B joined it in a second one a day later and is merged. C, finished next,
+// waits for the day after the second notice, not the first.
+func TestTheDayRunsFromTheLastNotice(t *testing.T) {
+	t.Parallel()
+
+	w := newBlockedWorld(t)
+	correct := map[int]bool{100: true}
+	w.verdict = func(pr int) string {
+		if correct[pr] {
+			return "correct"
+		}
+
+		return ""
+	}
+	w.open(3)
+	w.run()
+	w.after(70)
+	require.Len(t, w.told(), 1)
+	w.clock.advance(24 * time.Hour)
+
+	correct[101] = true
+	w.after(70)
+	require.Len(t, w.told(), 2)
+
+	w.prs[101].Status = githost.RequestMerged
+	correct[102] = true
+	w.after(70)
+	require.Len(t, w.told(), 2, "an hour after the second notice")
+	w.clock.advance(24 * time.Hour)
+	w.after(5)
+	require.Len(t, w.told(), 3)
+	assert.Contains(t, w.told()[2].Notification.Title, "2 finished pull requests")
+}
+
+// Scenario: the pull request whose hour was over is merged before its notice is sent. One that was only counted with
+// it is told of when its own hour is over.
+func TestAFinishedNoticeIsDroppedWithThePullRequestItWasFor(t *testing.T) {
+	t.Parallel()
+
+	w := newBlockedWorld(t)
+	second := false
+	w.verdict = func(pr int) string {
+		if pr == 101 && !second {
+			return ""
+		}
+
+		return "correct"
+	}
+	w.open(2)
+	for range 40 {
+		w.pass()
+	}
+	second = true
+	for range 25 {
+		w.pass()
+	}
+	queued, err := w.svc.QueuedPushes(t.Context())
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	require.Contains(t, queued[0].Title, "2 finished pull requests")
+
+	w.prs[100].Status = githost.RequestMerged
+	w.pass()
+	w.run()
+	w.after(5)
+	require.Empty(t, w.told())
+	w.after(40)
+	require.Len(t, w.told(), 1)
+	assert.Contains(t, w.told()[0].Notification.Body, "#101")
+	assert.NotContains(t, w.told()[0].Notification.Body, "#100")
+}
+
+// Scenario: a notice dropped for the pull request it was for leaves the one told of a day before as it was: told of.
+func TestADroppedFinishedNoticeTellsNothingAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newBlockedWorld(t)
+	second := false
+	w.verdict = func(pr int) string {
+		if pr == 101 && !second {
+			return ""
+		}
+
+		return "correct"
+	}
+	w.open(2)
+	for range 65 {
+		w.pass()
+	}
+	queued, err := w.svc.QueuedPushes(t.Context())
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	require.NoError(t, w.svc.PushSent(t.Context(), queued[0].Seq))
+
+	w.clock.advance(24 * time.Hour)
+	second = true
+	for range 65 {
+		w.pass()
+	}
+	queued, err = w.svc.QueuedPushes(t.Context())
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	w.prs[101].Status = githost.RequestMerged
+	w.pass()
+	w.run()
+	w.after(120)
+	assert.Empty(t, w.told())
+}
+
+// Scenario: a Task told of for low disk waits for a slot once the disk is freed, and the disk fills again within
+// minutes: a new block, told of after its own wait.
+func TestABlockThatEndedAndCameBackIsToldAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newBlockedWorld(t)
+	w.run()
+	var (
+		running []orchestration.Dispatch
+		epochs  []int
+	)
+	for _, task := range w.tasks(4) {
+		d, epoch := w.start(task.ID)
+		running, epochs = append(running, d), append(epochs, epoch)
+	}
+	w.disk = 0
+	waiting, err := w.svc.CreateTasks(t.Context(), w.run1.ID, []orchestration.NewTask{
+		{Ref: "waits", Profile: "implementer", Kind: "narrow", Spec: "Wait for the disk"},
+	})
+	require.NoError(t, err)
+	reason := func() string {
+		task, err := w.svc.GetTask(t.Context(), waiting[0].ID)
+		require.NoError(t, err)
+
+		return task.WaitingReason
+	}
+	// A slot is free, so that only the disk is in the way.
+	free := func(i int) {
+		code := 0
+		require.NoError(t, w.svc.ReportFinished(t.Context(), w.call(running[i], epochs[i]), orchestration.Outcome{
+			Result: orchestration.Result{Summary: "Done.", Exit: orchestration.Exit{Kind: "exited", Code: &code}},
+		}))
+	}
+	free(0)
+	w.after(8)
+	require.Len(t, w.told(), 1)
+	require.Contains(t, reason(), orchestration.ReasonNodesLowDisk)
+
+	w.exec(`UPDATE nodes SET max_dispatches = 3`)
+	w.disk = 100 << 30
+	w.after(1)
+	require.Contains(t, reason(), orchestration.ReasonNodesFull)
+
+	w.exec(`UPDATE nodes SET max_dispatches = 4`)
+	w.disk = 0
+	w.after(4)
+	require.Contains(t, reason(), orchestration.ReasonNodesLowDisk)
+	require.Len(t, w.told(), 1, "the new wait is not over")
+	w.after(3)
+	require.Len(t, w.told(), 2)
+	w.after(60)
+	assert.Len(t, w.told(), 2)
+}
+
 // Scenario: work that goes on by itself says nothing: accounts that rest for less than the wait, a node that is off
 // by name, a node that is full, a limit whose retry runs.
 func TestWorkThatGoesOnIsNotTold(t *testing.T) {
@@ -653,6 +823,23 @@ func TestTheSwitchTurnsOnlyBlockedOff(t *testing.T) {
 	require.NoError(t, w.svc.SetBlockedPush(ctx, true))
 	w.after(60)
 	assert.Len(t, w.told(), 1)
+}
+
+// Scenario: the owner turns the switch off while an earlier push of the queue is being sent.
+func TestTheSwitchStopsAPushAlreadyInTheQueue(t *testing.T) {
+	t.Parallel()
+
+	w := newBlockedWorld(t)
+	w.approval("digest")
+	w.failTurn()
+	for range 12 {
+		w.pass()
+	}
+	w.push.during = func() { assert.NoError(t, w.svc.SetBlockedPush(context.WithoutCancel(t.Context()), false)) }
+	w.run()
+	w.sent()
+	require.Len(t, w.told(), 1)
+	assert.Contains(t, w.told()[0].Notification.Title, "approval")
 }
 
 // Scenario: the version with this kind starts on a database whose blocks are hours old: none of them is told, one
