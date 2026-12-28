@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
@@ -490,13 +491,13 @@ func TestAGitLabVerdictEndedWhileGitLabIsAskedIsNotPublished(t *testing.T) {
 	}
 }
 
-// Scenario: a review writes only on the merge request its Task was given. One given another, or none it can be held
-// to, posts nothing where its result says, and its findings stay out of that merge request's own note.
+// Scenario: a review writes only on the merge request its Task was given. One given another, or none, posts nothing
+// where its result says, and findings recorded there before issue #2932 stay out of that merge request's own note.
 func TestAGitLabReviewWritesOnlyOnTheMergeRequestItWasGiven(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct{ name, spec string }{
-		{"another", "Review merge request: " + noteRepoURL + "/-/merge_requests/48\nHead: " + statusHead},
+		{"another", "Review pull request: https://github.com/owner/repo/pull/48\nHead: " + statusHead},
 		{"none", "Review the change to the loader."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -504,11 +505,16 @@ func TestAGitLabReviewWritesOnlyOnTheMergeRequestItWasGiven(t *testing.T) {
 
 			w, g := noteWorld(t, true)
 			stray := w.tasks(NewTask{Ref: "stray", Profile: "reviewer", Spec: c.spec})[0]
-			finishReview(w, stray.ID, "Review pull request: "+noteMR+"\nVerdict: incorrect\nHead: "+statusHead+
-				"\n\n## Findings\n\n- P1 `a.go:1` of another change.", nil)
+			result := "Review pull request: " + noteMR + "\nVerdict: incorrect\nHead: " + statusHead +
+				"\n\n## Findings\n\n- P1 `a.go:1` of another change."
+			finishReview(w, stray.ID, result, nil)
 			require.NoError(t, w.s.PostGitLabNotes(t.Context(), g.host()))
 			assert.Zero(t, g.reads)
 			assert.Empty(t, g.notes)
+
+			require.NoError(t, w.s.write(t.Context(), func(q *store.Queries, now int64) error {
+				return recordFindings(t.Context(), q, now, stray.ID, noteMR, statusHead, result)
+			}))
 
 			g.head = statusNewHead
 			w.reviewMR("own", "correct", statusNewHead, "")
