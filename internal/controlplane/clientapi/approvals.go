@@ -210,8 +210,9 @@ func (s *Server) SetConnectionAction(ctx context.Context, req openapi.SetConnect
 	}
 
 	policy := string(req.Body.Policy)
-	if policy == action.Default() {
-		// The default is kept by keeping nothing: an action follows its default when that changes.
+	if policy == action.Default() && req.Integration != serviceproxy.MCPID {
+		// The default is kept by keeping nothing: an action follows its default when that changes. An MCP tool's
+		// default is its server's to change, so the owner's answer for one is always kept (issue #3038).
 		policy = ""
 	}
 
@@ -246,7 +247,7 @@ func (s *Server) mcpActions(ctx context.Context, label string) ([]serviceproxy.A
 
 	out := make([]serviceproxy.Action, 0, len(tools))
 	for _, t := range tools {
-		out = append(out, serviceproxy.MCPAction(t.Tool, t.Title, t.Description))
+		out = append(out, serviceproxy.MCPAction(t.Tool, t.Title, t.Description, t.ReadOnly))
 	}
 
 	return out, nil

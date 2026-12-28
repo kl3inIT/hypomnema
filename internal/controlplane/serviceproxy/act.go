@@ -24,6 +24,9 @@ type Act struct {
 	ChatID string
 	// Action is the id of the action, one of the Integration's catalog.
 	Action string
+	// ReadOnly says the MCP server marks this tool of its read-only, as found for this call: the catalog knows an MCP
+	// tool by its id alone, so without it the action asks.
+	ReadOnly bool
 	// Subject says which one it is, after the action's name in the Approval's title.
 	Subject string
 	// Fields are what the owner is shown.
@@ -54,6 +57,10 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 	action, ok := catalog.Action(a.Action)
 	if !ok {
 		return fmt.Errorf("%w: %s has no action %s", orchestration.ErrInvalid, a.Integration, a.Action)
+	}
+
+	if a.Integration == MCPID && a.ReadOnly {
+		action = MCPAction(a.Action, "", "", true)
 	}
 
 	s := session{

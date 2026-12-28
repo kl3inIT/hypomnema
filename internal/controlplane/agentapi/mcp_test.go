@@ -264,7 +264,7 @@ func TestAnAgentGivenAnMCPServerSeesItsTools(t *testing.T) {
 }
 
 // Scenario (#1772, decision 9): each tool is an action of mcp:docs. Set to allow, it runs at once. Set to never, it is
-// refused and the server is not called. A new tool asks: the call waits on the owner's approval card and the server is
+// refused and the server is not called. A new, unmarked tool asks: the call waits on the owner's approval card and the server is
 // called only once he approves.
 func TestAnMCPToolRunsAsTheOwnerSetIt(t *testing.T) {
 	t.Parallel()
@@ -288,7 +288,7 @@ func TestAnMCPToolRunsAsTheOwnerSetIt(t *testing.T) {
 	assert.False(t, isError, text)
 	assert.Equal(t, []string{"lookup"}, mw.ranTools(), "allow: it runs at once")
 
-	// No answer set: a new tool asks.
+	// No answer set: a new, unmarked tool asks.
 	mw.set("lookup", "")
 
 	type used struct {

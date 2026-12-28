@@ -19,9 +19,11 @@ const MCPInputSuffix = "#input"
 const maxMCPActionID = 128
 
 // MCPAction is a remote MCP server's tool as an action of its Connection (issue #1772, decision 9): its id is the
-// tool's own name, and it asks until the owner sets another answer, as Omnara asks for an MCP tool by default and
-// Onyx's actions that name no default ask. The tools are the server's, so the catalog names them as they come.
-func MCPAction(tool, title, description string) Action {
+// tool's own name. One its server marks read-only is a read, allowed by default; any other asks until the owner sets
+// another answer (owner, 2026-12-28, issue #3038; Onyx's default_action_policy, integrations/models.py). The tools
+// are the server's, so the catalog names them as they come, without their marks: who decides a call gives its mark
+// (Act.ReadOnly). The resource and prompt tools are Hypomnema's, which no server marks, and ask.
+func MCPAction(tool, title, description string, readOnly bool) Action {
 	if capability := integration.MCPCapabilityTitle(tool); capability != "" {
 		return Action{
 			ID: tool, Service: "Resources and prompts", Name: capability, Text: firstLine(description), Kind: NeedsCare,
@@ -33,7 +35,12 @@ func MCPAction(tool, title, description string) Action {
 		name = tool
 	}
 
-	return Action{ID: tool, Service: "Tools", Name: name, Text: firstLine(description), Kind: NeedsCare}
+	kind := NeedsCare
+	if readOnly {
+		kind = Reads
+	}
+
+	return Action{ID: tool, Service: "Tools", Name: name, Text: firstLine(description), Kind: kind}
 }
 
 // MCPInputAction is a server's request for input during a call of its tool (MRTR, resultType input_required): the
@@ -57,7 +64,7 @@ func mcpCatalog() Catalog {
 			return Action{}, false
 		}
 
-		return MCPAction(id, "", ""), true
+		return MCPAction(id, "", "", false), true
 	}}
 }
 
