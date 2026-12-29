@@ -139,6 +139,60 @@ func TestEndGroupUsageCooldownReleasesApprovedWriteWorkerHold(t *testing.T) {
 	assert.Equal(t, until, *w.task(cTask.ID).NotBefore)
 }
 
+// The group's rest keeps the latest reset, so a worker hold set by an earlier refusal names another time.
+func TestEndGroupUsageCooldownReleasesWorkerHoldsWithOtherResets(t *testing.T) {
+	t.Parallel()
+
+	w, accounts := newAgyWorld(t, 1)
+	ctx := t.Context()
+	id := accounts[0].ID
+	const claude = "claude-opus-4-6"
+
+	_, err := w.s.Profiles().ApplyProvider(ctx, "",
+		"name: ag\nkind: antigravity_subscription\nmodels: [gemini-4-neon-high, "+claude+"]\n")
+	require.NoError(t, err)
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "",
+		"name: agy-claude\ndescription: d\nruntime: agy\nmodel: {provider: ag, name: "+claude+"}\n")
+	require.NoError(t, err)
+
+	until := t0.Add(3 * time.Hour)
+	hold := func(ref, profile string) Task {
+		task := w.tasks(NewTask{Ref: ref, Profile: profile, Spec: "work"})[0]
+		out := w.schedule().Created
+		require.Len(t, out, 1)
+		call := w.begin(out[0])
+		w.approveRequestOf(task.ID, out[0], w.run.ID)
+		require.NoError(t, w.finish(call, Outcome{
+			Class:    FailureRateLimited,
+			Result:   Result{CoolingCode: CoolingUsageLimit, Summary: "quota exhausted"},
+			ResetsAt: &until,
+		}))
+		return w.task(task.ID)
+	}
+	gTask, cTask := hold("gemini-worker", "agy-worker"), hold("claude-worker", "agy-claude")
+	require.Equal(t, until, *gTask.NotBefore)
+	require.Equal(t, until, *cTask.NotBefore)
+
+	later := until.Add(time.Minute)
+	for _, group := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
+		require.NoError(t, w.s.CoolAntigravityGroup(ctx, id, group, later, "quota exhausted"))
+	}
+	seen := GroupCooldown{Runtime: "antigravity", AccountRef: id, QuotaGroup: agyquota.Gemini,
+		GroupRest: w.account(id).GroupCooling[agyquota.Gemini]}
+	require.Equal(t, later, seen.Until)
+
+	w.advance(time.Second)
+	ended, err := w.s.EndGroupUsageCooldown(ctx, seen, func(string) bool { return true })
+	require.NoError(t, err)
+	assert.Equal(t, EndedCooldown{Tasks: []string{gTask.ID}}, ended)
+	assert.Nil(t, w.task(gTask.ID).NotBefore)
+	assert.Equal(t, until, *w.task(cTask.ID).NotBefore)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, gTask.ID, w.dispatchOf(created[0]).TaskID)
+}
+
 func TestAntigravityComboFreedSinceRespectsQuotaGroup(t *testing.T) {
 	t.Parallel()
 
