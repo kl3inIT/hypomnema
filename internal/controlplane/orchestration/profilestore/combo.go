@@ -85,22 +85,33 @@ func gatewayTargetsTx(ctx context.Context, q *store.Queries, provider, model str
 	return targets, nil
 }
 
-// ComboRuntimesTx are the runtimes of the control plane's accounts the targets of the gateway model a provider and
-// model name are served under, each once, in the targets' order: an account of one freed early ends the model's wait
-// (issue #2868). None for a target with no accounts (OpenCode Free), and nil for an entry that names no model of the
-// gateway's table.
-func ComboRuntimesTx(ctx context.Context, q *store.Queries, provider, model string) ([]string, error) {
+// ComboTarget is the subscription runtime and upstream model of one target of a gateway combo (issue #2868, #3052).
+type ComboTarget struct {
+	Runtime       string
+	UpstreamModel string
+}
+
+// ComboTargetsTx are the subscription runtime and upstream model of each target of the gateway model a provider and
+// model name are served under, in the targets' order: an account of one freed early ends the model's wait (issue
+// #2868), scoped to the target's quota group when its runtime rests by group (issue #3052). None for a target with no
+// accounts (OpenCode Free), and nil for an entry that names no model of the gateway's table.
+func ComboTargetsTx(ctx context.Context, q *store.Queries, provider, model string) ([]ComboTarget, error) {
 	targets, err := gatewayTargetsTx(ctx, q, provider, model)
 	if err != nil {
 		return nil, err
 	}
-	var runtimes []string
+	var out []ComboTarget
 	for _, t := range targets {
-		if rt, ok := SubscriptionRuntime(t.Kind); ok && !slices.Contains(runtimes, rt) {
-			runtimes = append(runtimes, rt)
+		rt, ok := SubscriptionRuntime(t.Kind)
+		if !ok {
+			continue
+		}
+		target := ComboTarget{Runtime: rt, UpstreamModel: t.UpstreamModel}
+		if !slices.Contains(out, target) {
+			out = append(out, target)
 		}
 	}
-	return runtimes, nil
+	return out, nil
 }
 
 // EntryVendorTx is the vendor of a chain entry: its first target's for a combo, else EntryVendor.

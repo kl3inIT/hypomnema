@@ -36,6 +36,14 @@ type Cooldown struct {
 	Revision   int64
 }
 
+// GroupCooldown is an active group rest as read from an account.
+type GroupCooldown struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup agyquota.Group
+	GroupRest
+}
+
 // EndedCooldown is what ending a cooldown let go on: the gateway's models no longer held back on a route, and the
 // Tasks no longer waiting for the cooldown's time.
 type EndedCooldown struct {
@@ -93,7 +101,8 @@ func (s *Service) AccountCooldownForModel(ctx context.Context, runtime, id, mode
 		until := millis(row.Until)
 		if !ok || until.After(best.Until) {
 			best = Cooldown{
-				Runtime: row.Runtime, AccountRef: row.AccountRef, Until: until, Code: row.Code, Reason: row.Reason,
+				Runtime: row.Runtime, AccountRef: row.AccountRef, Until: until, Code: row.Code,
+				Reason: row.Reason, Revision: row.Revision,
 			}
 			ok = true
 		}
@@ -139,69 +148,160 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 			return ErrCooldownChanged
 		}
 
-		// A manually disabled account cannot serve models, so clearing its own cooldown must not clear
-		// model-wide waits or release tasks held on the gateway (issue #2433).
-		acct, err := q.GetAccount(ctx, seen.AccountRef)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("reading account %s: %w", seen.AccountRef, err)
-		}
-		if acct.Runtime != seen.Runtime || AccountStatus(acct.Status) != AccountActive {
-			return nil
-		}
-
-		// A Task's own wait for another time than this cooldown's is left here, and the account's freed time makes
-		// it stale in placement, which lets one Task ask (issue #1424, placement.freedSince).
-		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
-			Now: sql.NullInt64{Int64: now, Valid: true}, ID: seen.AccountRef,
-		}); err != nil {
-			return fmt.Errorf("recording that account %s serves again: %w", seen.AccountRef, err)
-		}
-
-		served := modelsServed{q: q, runtime: seen.Runtime, serves: serves, known: map[string]bool{}}
-
-		if ended.Models, err = endModelWaits(ctx, q, now, now+1, served); err != nil {
-			return err
-		}
-
-		waiting, err := q.ListGatewayTasksWaitingUntil(ctx, store.ListGatewayTasksWaitingUntilParams{
-			AccountRef: profilestore.GatewayAccountRef, ResetsAt: sql.NullInt64{Int64: until, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("reading the tasks waiting until %d: %w", until, err)
-		}
-
-		for _, w := range waiting {
-			ok, err := served.by(ctx, w.Model.String)
-			if err != nil {
-				return err
-			}
-
-			if !ok {
-				continue
-			}
-
-			if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{
-				ID: w.DispatchID, ResetsAt: sql.NullInt64{Int64: until, Valid: true},
-			}); err != nil {
-				return fmt.Errorf("ending the wait of dispatch %s: %w", w.DispatchID, err)
-			}
-
-			if err := q.ClearTaskNotBefore(ctx, store.ClearTaskNotBeforeParams{
-				Now: now, ID: w.TaskID, NotBefore: sql.NullInt64{Int64: until, Valid: true},
-			}); err != nil {
-				return fmt.Errorf("ending the wait of task %s: %w", w.TaskID, err)
-			}
-
-			ended.Tasks = append(ended.Tasks, w.TaskID)
-		}
-
-		return nil
+		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, agyquota.All, serves)
+		return err
 	})
 
 	return ended, err
+}
+
+// CoolAntigravityGroup records a usage limit met by the gateway in the worker's group cooldown store.
+func (s *Service) CoolAntigravityGroup(ctx context.Context, id string, group agyquota.Group, until time.Time,
+	reason string,
+) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.UpsertGroupCooldown(ctx, store.UpsertGroupCooldownParams{
+			Runtime: "antigravity", AccountRef: id, QuotaGroup: string(group),
+			Until: until.UnixMilli(), Code: CoolingUsageLimit, Reason: reason,
+		})
+	})
+}
+
+// EndGroupUsageCooldown ends the observed rest and releases gateway and worker waits for its quota group in the
+// same transaction.
+func (s *Service) EndGroupUsageCooldown(ctx context.Context, seen GroupCooldown, serves func(string) bool,
+) (EndedCooldown, error) {
+	if seen.Code != CoolingUsageLimit || (seen.QuotaGroup != agyquota.Gemini && seen.QuotaGroup != agyquota.ThirdParty) {
+		return EndedCooldown{}, ErrCooldownChanged
+	}
+
+	var ended EndedCooldown
+	until := seen.Until.UnixMilli()
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		n, err := q.DeleteGroupCooldownIfUnchanged(ctx, store.DeleteGroupCooldownIfUnchangedParams{
+			Runtime: seen.Runtime, AccountRef: seen.AccountRef, QuotaGroup: string(seen.QuotaGroup),
+			Until: until, Code: seen.Code, Reason: seen.Reason, Revision: seen.Revision,
+		})
+		if err != nil {
+			return fmt.Errorf("ending the %s cooldown of account %s: %w", seen.QuotaGroup, seen.AccountRef, err)
+		}
+		if n != 1 {
+			return ErrCooldownChanged
+		}
+
+		servesGroup := func(model string) bool {
+			return agyquota.ForModel(model) == seen.QuotaGroup && serves(model)
+		}
+		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, seen.QuotaGroup, servesGroup)
+		return err
+	})
+
+	return ended, err
+}
+
+func endUsageWaits(ctx context.Context, q *store.Queries, now int64, runtime, id string, until int64,
+	group agyquota.Group, serves func(string) bool,
+) (EndedCooldown, error) {
+	var ended EndedCooldown
+	acct, err := q.GetAccount(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ended, nil
+	}
+	if err != nil {
+		return ended, fmt.Errorf("reading account %s: %w", id, err)
+	}
+	if acct.Runtime != runtime || AccountStatus(acct.Status) != AccountActive {
+		return ended, nil
+	}
+
+	if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
+		Now: sql.NullInt64{Int64: now, Valid: true}, ID: id,
+	}); err != nil {
+		return ended, fmt.Errorf("recording that account %s serves again: %w", id, err)
+	}
+
+	_, err = q.GetCooldown(ctx, store.GetCooldownParams{Runtime: runtime, AccountRef: id, Now: now})
+	if err == nil {
+		return ended, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ended, fmt.Errorf("reading the cooldown of account %s: %w", id, err)
+	}
+
+	served, err := availableModels(ctx, q, runtime, id, now, serves)
+	if err != nil {
+		return ended, err
+	}
+	if ended.Models, err = endModelWaits(ctx, q, now, now+1, served); err != nil {
+		return ended, err
+	}
+	ended.Tasks, err = endUsageTasks(ctx, q, now, id, until, group, served)
+
+	return ended, err
+}
+
+func endUsageTasks(ctx context.Context, q *store.Queries, now int64, accountID string, until int64,
+	group agyquota.Group, served modelsServed,
+) ([]string, error) {
+	reset := sql.NullInt64{Int64: until, Valid: true}
+	waiting, err := q.ListGatewayTasksWaitingUntil(ctx, store.ListGatewayTasksWaitingUntilParams{
+		AccountRef: profilestore.GatewayAccountRef, ResetsAt: reset,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the tasks waiting until %d: %w", until, err)
+	}
+
+	var tasks []string
+	clearTask := func(taskID, dispatchID string, resetsAt, notBefore sql.NullInt64) error {
+		if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{
+			ID: dispatchID, ResetsAt: resetsAt,
+		}); err != nil {
+			return fmt.Errorf("ending the wait of dispatch %s: %w", dispatchID, err)
+		}
+		if err := q.ClearTaskNotBefore(ctx, store.ClearTaskNotBeforeParams{
+			Now: now, ID: taskID, NotBefore: notBefore,
+		}); err != nil {
+			return fmt.Errorf("ending the wait of task %s: %w", taskID, err)
+		}
+		tasks = append(tasks, taskID)
+		return nil
+	}
+
+	for _, w := range waiting {
+		ok, err := served.by(ctx, w.Model.String)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if err := clearTask(w.TaskID, w.DispatchID, reset, reset); err != nil {
+			return nil, err
+		}
+	}
+
+	if group != agyquota.All {
+		// The group's rest keeps the latest reset of its refusals, so a hold it covers may name an earlier one.
+		held, err := q.ListAccountTasksHeld(ctx, store.ListAccountTasksHeldParams{
+			AccountRef: accountID, Now: sql.NullInt64{Int64: now, Valid: true},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading the tasks account %s's limits hold: %w", accountID, err)
+		}
+		for _, w := range held {
+			acctRuntime, _ := accountsOf(w.Runtime)
+			// The Dispatch already used this account directly. Its model need not be in the gateway catalog.
+			if acctRuntime != served.runtime || agyquota.ForModel(w.Model.String) != group {
+				continue
+			}
+			if err := clearTask(w.TaskID, w.DispatchID, w.ResetsAt, w.NotBefore); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return tasks, nil
 }
 
 // AccountUsableAgain ends the gateway's waits that say every account of a model rests (gateway_model_cooling), for
@@ -237,7 +337,10 @@ func (s *Service) AccountUsableAgain(ctx context.Context, runtime, id string, re
 			return fmt.Errorf("reading the cooldown of account %s: %w", id, err)
 		}
 
-		served := modelsServed{q: q, runtime: runtime, serves: serves, known: map[string]bool{}}
+		served, err := availableModels(ctx, q, runtime, id, now, serves)
+		if err != nil {
+			return err
+		}
 		if ended.Models, err = endModelWaits(ctx, q, now, readAt.UnixMilli(), served); err != nil {
 			return err
 		}
@@ -359,6 +462,39 @@ type modelsServed struct {
 	runtime string
 	serves  func(upstream string) bool
 	known   map[string]bool
+}
+
+// availableModels checks the active group rests in the same transaction that releases the waits.
+func availableModels(ctx context.Context, q *store.Queries, runtime, id string, now int64,
+	serves func(string) bool,
+) (modelsServed, error) {
+	served := modelsServed{q: q, runtime: runtime, serves: serves, known: map[string]bool{}}
+	if runtime != "antigravity" {
+		return served, nil
+	}
+
+	var resting map[agyquota.Group]bool
+	for _, group := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
+		_, err := q.GetGroupCooldown(ctx, store.GetGroupCooldownParams{
+			Runtime: runtime, AccountRef: id, QuotaGroup: string(group), Now: now,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return modelsServed{}, fmt.Errorf("reading the %s cooldown of account %s: %w", group, id, err)
+		}
+		if resting == nil {
+			resting = map[agyquota.Group]bool{agyquota.All: true}
+		}
+		resting[group] = true
+	}
+
+	served.serves = func(model string) bool {
+		return !resting[agyquota.ForModel(model)] && serves(model)
+	}
+
+	return served, nil
 }
 
 func (m modelsServed) by(ctx context.Context, model string) (bool, error) {

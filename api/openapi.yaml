@@ -3107,8 +3107,10 @@ paths:
         For a quota that came back another way than a reset used here, such as
         one used on the vendor's site (issue #1438). The account's limits are
         read again first, and it is put back in use only when that reading is
-        made now, has windows and every window has quota left; the gateway's
-        and the Tasks' waits that its rest caused end with it. No reset is
+        made now, has windows and every window has quota left. For Antigravity
+        group cooldowns, each group's own windows determine whether it can serve
+        again. The gateway's and the Tasks' corresponding waits end with each
+        rest. No reset is
         used. An account that does not rest on a used-up limit, whose reading
         does not show its quota back, that met a limit again meanwhile, or
         whose vendor does not say its limits is 409, with why.
@@ -13218,6 +13220,13 @@ components:
           description: >-
             The provider's own words for why it rests, while it rests; rate_limited for an account a node's run
             cooled after a limit.
+        group_cooling:
+          type: array
+          items: { $ref: "#/components/schemas/AccountGroupCooling" }
+          description: Active cooldowns for the account's Antigravity quota groups.
+        account_wide_cooling:
+          type: boolean
+          description: True when the top-level cooldown covers the whole account alongside group cooldowns.
         off_code:
           type: string
           enum: [workspace_deactivated, account_refused]
@@ -13271,6 +13280,16 @@ components:
         egress_pinned:
           type: boolean
           description: Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+    AccountGroupCooling:
+      type: object
+      required: [quota_group, cooling_until, cooling_code]
+      properties:
+        quota_group:
+          type: string
+          enum: [gemini, "3p"]
+        cooling_until: { type: string, format: date-time }
+        cooling_code: { $ref: "#/components/schemas/CoolingCode" }
+        cooling_reason: { type: string }
     GatewayEgress:
       type: object
       required: [providers, nodes]

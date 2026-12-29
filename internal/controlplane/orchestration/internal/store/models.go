@@ -62,6 +62,7 @@ type AccountGroupCooldown struct {
 	Until      int64
 	Code       string
 	Reason     string
+	Revision   int64
 }
 
 type ActionPolicy struct {

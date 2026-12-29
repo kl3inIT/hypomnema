@@ -81,3 +81,24 @@ func TestAnAntigravityModelThatRestsSaysSo(t *testing.T) {
 	assert.Contains(t, providerCodes(peekBody(resp)), "model_resting")
 	require.NoError(t, resp.Body.Close())
 }
+
+func TestEndingAntigravityGroupUsageWaitPreservesOtherWaits(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	s := &Server{antigravity: newAntigravityState("", func() time.Time { return now })}
+	const gemini = "gemini-3.8-flash-high"
+	const claude = "claude-sonnet-5-5-high"
+	usage := Rest{Until: now.Add(time.Hour), Code: CoolingUsageLimit}
+	rate := Rest{Until: now.Add(time.Minute), Code: CoolingRateLimit}
+	s.antigravity.wait("first", gemini, usage)
+	s.antigravity.wait("first", claude, usage)
+	s.antigravity.wait("second", gemini, rate)
+
+	s.ClearAntigravityGroupWait("first", agyGroupGemini)
+	s.ClearAntigravityGroupWait("second", agyGroupGemini)
+
+	assert.Zero(t, s.antigravity.modelReset("first", gemini, now))
+	assert.Equal(t, usage, s.antigravity.modelReset("first", claude, now))
+	assert.Equal(t, rate, s.antigravity.modelReset("second", gemini, now))
+}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -232,6 +233,12 @@ func (g gatewayAccounts) CoolDown(
 	ctx context.Context, runtime, accountID string, until time.Time, code modelgateway.CoolingCode, reason string,
 ) error {
 	return g.subs.CoolDown(ctx, runtime, accountID, until, string(code), reason)
+}
+
+func (g gatewayAccounts) CoolAntigravityGroup(ctx context.Context, id string, group agyquota.Group, until time.Time,
+	reason string, remember func(),
+) error {
+	return g.subs.CoolAntigravityGroup(ctx, id, group, until, reason, remember)
 }
 
 // TakeWorkspaceOff takes an account and every account of its workspace out of use after the vendor said the workspace

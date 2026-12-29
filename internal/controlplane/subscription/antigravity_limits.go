@@ -192,7 +192,7 @@ func (s *Service) QuotaCutoffUntil(ctx context.Context, id, model string) time.T
 		return time.Time{}
 	}
 
-	limits, err := s.Limits(ctx, id, false)
+	limits, _, err := s.readLimits(ctx, id, false)
 	if err != nil || limits.Stale != nil {
 		return time.Time{}
 	}
@@ -202,7 +202,7 @@ func (s *Service) QuotaCutoffUntil(ctx context.Context, id, model string) time.T
 	var until time.Time
 
 	for _, w := range limits.Windows {
-		if !strings.HasSuffix(w.Name, " ("+group+")") || w.UsedPercent < 100-minRemainingPercent ||
+		if !strings.HasSuffix(w.Name, groupWindow("", group)) || w.UsedPercent < 100-minRemainingPercent ||
 			!w.ResetsAt.After(now) {
 			continue
 		}
@@ -229,7 +229,7 @@ func (s *Service) antigravityExhaustedWindow(id, model string, now time.Time) (W
 	)
 
 	for _, w := range latest.Windows {
-		if group != "" && !strings.HasSuffix(w.Name, " ("+group+")") {
+		if group != "" && !strings.HasSuffix(w.Name, groupWindow("", group)) {
 			continue
 		}
 
@@ -253,7 +253,7 @@ func (s *Service) UsedUpUntil(ctx context.Context, id, model string) time.Time {
 		return time.Time{}
 	}
 
-	limits, err := s.Limits(ctx, id, false)
+	limits, _, err := s.readLimits(ctx, id, false)
 	if err != nil {
 		return time.Time{}
 	}
@@ -263,7 +263,7 @@ func (s *Service) UsedUpUntil(ctx context.Context, id, model string) time.Time {
 	var until time.Time
 
 	for _, w := range limits.Windows {
-		if !strings.HasSuffix(w.Name, " ("+group+")") || w.UsedPercent < 100 || !w.ResetsAt.After(now) {
+		if !strings.HasSuffix(w.Name, groupWindow("", group)) || w.UsedPercent < 100 || !w.ResetsAt.After(now) {
 			continue
 		}
 

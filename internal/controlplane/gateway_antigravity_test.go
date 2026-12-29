@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
@@ -130,10 +131,12 @@ func newAntigravityWorldWithAgy(t *testing.T, agy modelgateway.AgyNodes, names .
 	require.NoError(t, err)
 
 	w.mux = http.NewServeMux()
-	modelgateway.NewServer(gateway, logger, modelgateway.Config{
+	server := modelgateway.NewServer(gateway, logger, modelgateway.Config{
 		Subscriptions: gatewayAccounts{subs: w.subs}, AntigravityBaseURL: backend.URL,
 		AntigravityManifestURL: backend.URL + "/manifest", Agy: agy,
-	}).Register(w.mux)
+	})
+	w.subs.WithGroupWaitClearer(server.ClearAntigravityGroupWait)
+	server.Register(w.mux)
 
 	return w
 }
@@ -466,4 +469,44 @@ func TestReviewAgyVerificationAdvancesRetryWindow(t *testing.T) {
 
 	a = w.account(t, w.accounts[0])
 	assert.Nil(t, a.Verification, "successful turn clears the verification mark")
+}
+
+func TestAntigravityGatewayRelocksAfterFalseQuotaRecovery(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, "first")
+	id := w.accounts[0]
+	reset := w.clock.Now().Add(90 * time.Hour)
+	w.setQuota(`{"groups":[{"displayName":"Gemini Models","buckets":[
+		{"bucketId":"gemini-weekly","window":"weekly","remainingFraction":1,
+		"resetTime":` + strconv.Quote(reset.Format(time.RFC3339)) + `}
+	]}]}`)
+	answer := func(resetDelay string) {
+		w.answer(googleAnswers(http.StatusTooManyRequests, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED",
+			"message":"You have exhausted your capacity on this model.","details":[
+				{"reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetDelay":`+strconv.Quote(resetDelay)+`}}]}}`))
+	}
+	answer("90h0m0s")
+	status, _, body := w.ask(t, "first request")
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	require.Contains(t, w.account(t, id).GroupCooling, agyquota.Gemini)
+
+	_, err := w.subs.Limits(t.Context(), id, true)
+	require.NoError(t, err)
+	require.NotContains(t, w.account(t, id).GroupCooling, agyquota.Gemini)
+
+	answer("90h3m0s")
+	status, _, body = w.ask(t, "retry after quota comes back")
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	require.Equal(t, 2, w.calls(), "clearing the stored rest must also remove the gateway's local rest")
+	require.Contains(t, w.account(t, id).GroupCooling, agyquota.Gemini)
+
+	for range 2 {
+		_, err := w.subs.Limits(t.Context(), id, true)
+		require.NoError(t, err)
+		require.Contains(t, w.account(t, id).GroupCooling, agyquota.Gemini)
+		status, _, body = w.ask(t, "a request after polling")
+		require.Equal(t, http.StatusTooManyRequests, status, body)
+		require.Equal(t, 2, w.calls(), "polling must keep the new refusal in the same quota cycle")
+	}
 }

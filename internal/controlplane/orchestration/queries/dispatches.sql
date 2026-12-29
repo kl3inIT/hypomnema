@@ -434,11 +434,17 @@ SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, 
 INSERT INTO account_group_cooldowns (runtime, account_ref, quota_group, until, code, reason)
 VALUES (@runtime, @account_ref, @quota_group, @until, @code, @reason)
 ON CONFLICT (runtime, account_ref, quota_group) DO UPDATE
-SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason;
+SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_group_cooldowns.revision + 1;
 
 -- name: GetGroupCooldown :one
 SELECT * FROM account_group_cooldowns
 WHERE runtime = @runtime AND account_ref = @account_ref AND quota_group = @quota_group AND until > @now;
+
+-- name: DeleteGroupCooldownIfUnchanged :execrows
+DELETE FROM account_group_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND quota_group = @quota_group
+  AND until = @until AND code = @code AND reason = @reason AND revision = @revision;
 
 -- name: DeleteGroupCooldownsByCode :exec
 DELETE FROM account_group_cooldowns
@@ -479,6 +485,18 @@ JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.i
 JOIN conversations c ON c.id = d.conversation_id
 WHERE t.status = 'ready' AND c.account_ref = @account_ref AND d.failure_class = 'rate_limited'
   AND d.resets_at = @resets_at
+ORDER BY t.id;
+
+-- name: ListAccountTasksHeld :many
+-- Ready Tasks whose last Dispatch ran on @account_ref and ended on a rate limit that still holds them after @now
+-- (afterSettle's not_before or dispatch resets_at). INDEXED BY: as in ListGatewayTasksHeld (issue #2972).
+SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.resets_at, d.model, c.runtime
+FROM tasks t INDEXED BY tasks_ready
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = @account_ref AND d.failure_class = 'rate_limited'
+  AND (d.resets_at > @now OR t.not_before > @now)
 ORDER BY t.id;
 
 -- name: ClearDispatchReset :exec

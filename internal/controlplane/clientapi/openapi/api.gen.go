@@ -78,6 +78,24 @@ func (e AccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for AccountGroupCoolingQuotaGroup.
+const (
+	Gemini AccountGroupCoolingQuotaGroup = "gemini"
+	N3p    AccountGroupCoolingQuotaGroup = "3p"
+)
+
+// Valid indicates whether the value is a known member of the AccountGroupCoolingQuotaGroup enum.
+func (e AccountGroupCoolingQuotaGroup) Valid() bool {
+	switch e {
+	case Gemini:
+		return true
+	case N3p:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccountLimitsUnavailable.
 const (
 	AccountLimitsUnavailableFailed               AccountLimitsUnavailable = "failed"
@@ -4736,6 +4754,9 @@ func (e ListStudioItemsParamsState) Valid() bool {
 
 // Account defines model for Account.
 type Account struct {
+	// AccountWideCooling True when the top-level cooldown covers the whole account alongside group cooldowns.
+	AccountWideCooling *bool `json:"account_wide_cooling,omitempty"`
+
 	// AppealUrl Google's link to appeal an account it suspended for its terms (issue #1841), kept on the account and shown here; never written to a log. Absent when Google suspended none, or named no link.
 	AppealUrl *string `json:"appeal_url,omitempty"`
 
@@ -4755,8 +4776,11 @@ type Account struct {
 	// EgressPinned Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
 	EgressPinned *bool   `json:"egress_pinned,omitempty"`
 	Email        *string `json:"email,omitempty"`
-	Id           string  `json:"id"`
-	Label        string  `json:"label"`
+
+	// GroupCooling Active cooldowns for the account's Antigravity quota groups.
+	GroupCooling *[]AccountGroupCooling `json:"group_cooling,omitempty"`
+	Id           string                 `json:"id"`
+	Label        string                 `json:"label"`
 
 	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
@@ -4792,6 +4816,18 @@ type AccountSignIn string
 
 // AccountStatus defines model for Account.Status.
 type AccountStatus string
+
+// AccountGroupCooling defines model for AccountGroupCooling.
+type AccountGroupCooling struct {
+	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+	CoolingCode   CoolingCode                   `json:"cooling_code"`
+	CoolingReason *string                       `json:"cooling_reason,omitempty"`
+	CoolingUntil  time.Time                     `json:"cooling_until"`
+	QuotaGroup    AccountGroupCoolingQuotaGroup `json:"quota_group"`
+}
+
+// AccountGroupCoolingQuotaGroup defines model for AccountGroupCooling.QuotaGroup.
+type AccountGroupCoolingQuotaGroup string
 
 // AccountLimitReset defines model for AccountLimitReset.
 type AccountLimitReset struct {
@@ -14987,7 +15023,7 @@ type ClientInterface interface {
 
 	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
 	//
-	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left. For Antigravity group cooldowns, each group's own windows determine whether it can serve again. The gateway's and the Tasks' corresponding waits end with each rest. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
 	//
 	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
 	EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -19463,7 +19499,7 @@ func (c *Client) GetAccountLimits(ctx context.Context, accountId AccountID, para
 
 // EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
 //
-// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left. For Antigravity group cooldowns, each group's own windows determine whether it can serve again. The gateway's and the Tasks' corresponding waits end with each rest. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
 //
 // Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
 func (c *Client) EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -48538,7 +48574,7 @@ type ClientWithResponsesInterface interface {
 
 	// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
 	//
-	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left. For Antigravity group cooldowns, each group's own windows determine whether it can serve again. The gateway's and the Tasks' corresponding waits end with each rest. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -73078,7 +73114,7 @@ func (c *ClientWithResponses) GetAccountLimitsWithResponse(ctx context.Context, 
 
 // EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
 //
-// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left. For Antigravity group cooldowns, each group's own windows determine whether it can serve again. The gateway's and the Tasks' corresponding waits end with each rest. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -103,7 +103,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
   (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
   A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
-  now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+  now" (#1438, `subscription.afterReading`). Antigravity quota refusals with a known group also write to
+  `account_group_cooldowns`, the same store workers use. The owner or a fresh reading can end each group's
+  `usage_limit` rest once its own windows have quota left. The release compares the stored revision and clears that
+  group's waits. Automatic release allows one attempt for the same reset window, with five minutes of tolerance
+  for relative reset times, until a fresh reading observes exhaustion or a new reset cycle (#3052).
+  Refusal-time readings (`RefreshLimits`, `QuotaCutoffUntil`, `UsedUpUntil`) leave cooldowns alone.
 - **A warm Claude conversation stays on its account** (issue #2547). Its account leaves it only on a refusal or a
   used-up window; the reserve steers only new conversations (`subscription/rank.go`; other runtimes keep omp's
   reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`

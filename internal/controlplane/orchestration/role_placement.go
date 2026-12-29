@@ -248,7 +248,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		// An earlier entry whose rate limit kept moving is not gone back to, unless its account was freed or its rest
 		// ended since, as placeEarlierEntry does (#1827, #2666).
 		e, moving := exhausted[entry]
-		if moving && index < current.routingAt && !(backup.gateway && p.freedSince(backup.freedBy(), e.settledAt)) &&
+		if moving && index < current.routingAt && !(backup.gateway && p.freedSince(backup, e.settledAt)) &&
 			!e.restEndedSince(last.SettledAt.Int64, p.now) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue

@@ -4743,6 +4743,14 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
+   * Active cooldowns for the account's Antigravity quota groups.
+   */
+  group_cooling?: Array<AccountGroupCooling>;
+  /**
+   * True when the top-level cooldown covers the whole account alongside group cooldowns.
+   */
+  account_wide_cooling?: boolean;
+  /**
    * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
    */
   off_code?: 'workspace_deactivated' | 'account_refused';
@@ -4785,6 +4793,13 @@ export type Account = {
    * Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
    */
   egress_pinned?: boolean;
+};
+
+export type AccountGroupCooling = {
+  quota_group: 'gemini' | '3p';
+  cooling_until: string;
+  cooling_code: CoolingCode;
+  cooling_reason?: string;
 };
 
 export type GatewayEgress = {

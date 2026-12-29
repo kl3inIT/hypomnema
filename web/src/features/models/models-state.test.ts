@@ -20,6 +20,7 @@ import {
   until,
   workspaceGroups,
   usageLimitRest,
+  restingQuotaBack,
 } from "./models-state"
 
 const now = new Date("2026-11-12T10:00:00Z").getTime()
@@ -434,6 +435,45 @@ describe("a provider's row (issue #1401)", () => {
 })
 
 describe("an account the owner may use again now", () => {
+  it("can end a group usage limit even when the latest rest is a rate limit", () => {
+    const rests = {
+      runtime: "antigravity",
+      cooling_until: later,
+      cooling_code: "rate_limit",
+      group_cooling: [{ quota_group: "gemini", cooling_code: "usage_limit", cooling_until: later }],
+    } as const
+    const row = { ...rests, group_cooling: [...rests.group_cooling] }
+    expect(usageLimitRest(account("a", row), now)).toBe(true)
+  })
+
+  it("rereads accounts only when the resting scope has quota left", () => {
+    const group = {
+      quota_group: "gemini",
+      cooling_code: "usage_limit",
+      cooling_until: later,
+    } as const
+    const agy = account("a", { runtime: "antigravity", ...group, group_cooling: [group] })
+    const limits = {
+      windows: [
+        { name: "week (Gemini)", used_percent: 100 },
+        { name: "5 hours (Gemini)", used_percent: 0 },
+        { name: "week (Claude & GPT)", used_percent: 0 },
+      ],
+    }
+    expect(restingQuotaBack(agy, limits, now)).toBe(false)
+    expect(restingQuotaBack(agy, { windows: limits.windows.slice(2) }, now)).toBe(false)
+
+    limits.windows[0]!.used_percent = 0
+    limits.windows[2]!.used_percent = 100
+    expect(restingQuotaBack(agy, limits, now)).toBe(true)
+    expect(restingQuotaBack(agy, { ...limits, unavailable: "failed" }, now)).toBe(false)
+
+    const whole = account("b", { cooling_code: "usage_limit", cooling_until: later })
+    expect(restingQuotaBack(whole, limits, now)).toBe(false)
+    limits.windows[2]!.used_percent = 0
+    expect(restingQuotaBack(whole, limits, now)).toBe(true)
+  })
+
   it("is one in use that rests on a used-up limit", () => {
     const rests = { cooling_until: later, cooling_code: "usage_limit" } as const
     expect(usageLimitRest(account("a", rests), now)).toBe(true)

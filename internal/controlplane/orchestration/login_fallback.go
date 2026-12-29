@@ -271,5 +271,5 @@ func refusedLoginsOfTask(ctx context.Context, q *store.Queries, task store.Task,
 // loginStillRefused reports whether an entry whose login was refused at a moment, 0 for never, has had no account
 // signed in, added or turned on since.
 func (p *placement) loginStillRefused(r resolved, at int64) bool {
-	return at != 0 && !p.freedSince(r.freedBy(), at)
+	return at != 0 && !p.freedSince(r, at)
 }

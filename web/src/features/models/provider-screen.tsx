@@ -80,6 +80,7 @@ import {
   apiProviderState,
   apiProvidersOf,
   freeProvidersOf,
+  groupCoolingStates,
   inUse,
   lifetime,
   limitsWhy,
@@ -92,7 +93,7 @@ import {
   type Tone,
   until,
   usageLimitRest,
-  quotaLeft,
+  restingQuotaBack,
   workspaceGroups,
   workspaceOff,
   workspaceWords,
@@ -616,6 +617,18 @@ function AccountRow({
                   {state.label}
                 </Badge>
               )}
+              {groupCoolingStates(account).map((group) => (
+                <span
+                  key={group.group}
+                  className="inline-flex flex-wrap items-center gap-x-2 gap-y-1"
+                >
+                  <Badge variant={group.tone} title={group.why}>
+                    <StateIcon tone={group.tone} />
+                    {group.label}
+                  </Badge>
+                  <time dateTime={group.until}>{group.resetLabel}</time>
+                </span>
+              ))}
               {account.plan && <Fact icon={Crown}>{planName(account.plan)}</Fact>}
               <Fact icon={here ? KeyRound : MonitorSmartphone}>
                 {here ? "Signed in here" : "Signed in on a machine"}
@@ -998,10 +1011,7 @@ function LimitBars({ account }: { account: Account }) {
   const limits = useAccountLimits(account.id, account.sign_in === "active")
   const refresh = useRefreshLimits(account.id)
   const data = limits.data
-  useRereadFreedAccount(
-    usageLimitRest(account) && data !== undefined && quotaLeft(data),
-    data?.read_at,
-  )
+  useRereadFreedAccount(data !== undefined && restingQuotaBack(account, data), data?.read_at)
 
   if (!data || data.unavailable === "not_given" || data.unavailable === "sign_in") return null
   if (data.unavailable === "verification" && account.verification) return null
@@ -1107,7 +1117,12 @@ function UseAgain({ account }: { account: Account }) {
 
   const end = useMutation({
     mutationFn: () => endAccountUsageLimit({ path: { account_id: account.id } }),
-    onSuccess: () => said(`${account.label} is in use again`),
+    onSuccess: () =>
+      said(
+        account.group_cooling?.length
+          ? `Quota available again for ${account.label}`
+          : `${account.label} is in use again`,
+      ),
     // A refusal reads the accounts again too: an account already back in use then loses this button and its error
     // with it, before the error is shown (issue #3003).
     onSettled: () => Promise.all([refresh(), reread(account.id)]),
@@ -1121,7 +1136,11 @@ function UseAgain({ account }: { account: Account }) {
           variant="outline"
           size="xs"
           aria-label={`Use ${account.label} again now`}
-          title="Reads the limits again, and uses the account now if every window has quota left"
+          title={
+            account.group_cooling?.length
+              ? "Reads the limits again and ends each group’s usage limit if all of its windows have quota left"
+              : "Reads the limits again, and uses the account now if every window has quota left"
+          }
           focusableWhenDisabled={end.isPending}
           disabled={end.isPending}
           onClick={() => end.mutate()}

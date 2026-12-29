@@ -242,9 +242,10 @@ const (
 
 // GroupRest is a cooldown of one quota group of an account.
 type GroupRest struct {
-	Until  time.Time
-	Code   string
-	Reason string
+	Until    time.Time
+	Code     string
+	Reason   string
+	Revision int64
 }
 
 // Account is one credential a runtime runs under. It holds no secret.
