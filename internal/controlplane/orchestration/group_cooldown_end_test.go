@@ -111,7 +111,7 @@ func TestEndGroupUsageCooldownReleasesApprovedWriteWorkerHold(t *testing.T) {
 	seen := GroupCooldown{Runtime: "antigravity", AccountRef: id, QuotaGroup: agyquota.Gemini,
 		GroupRest: w.account(id).GroupCooling[agyquota.Gemini]}
 	w.advance(time.Second)
-	ended, err := w.s.EndGroupUsageCooldown(ctx, seen, func(string) bool { return true })
+	ended, err := w.s.EndGroupUsageCooldown(ctx, seen, func(string) bool { return false })
 	require.NoError(t, err)
 	assert.Equal(t, EndedCooldown{Tasks: []string{gTask.ID}}, ended)
 	assert.Nil(t, w.task(gTask.ID).NotBefore)

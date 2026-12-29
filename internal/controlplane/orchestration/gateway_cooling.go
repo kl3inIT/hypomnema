@@ -107,33 +107,35 @@ func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 // control plane, not resting, not waiting to be verified. One still resting stays resting. Whether its vendor's
 // list has the model, or its sign-in is still accepted, only the gateway knows: the Task that asks finds out.
 func (p *placement) freedSince(r resolved, at int64) bool {
-	runtimes := r.freedBy()
-	if len(runtimes) == 0 {
+	targets := r.freedBy()
+	if len(targets) == 0 {
 		return false
 	}
-	// A combo name does not identify its targets' upstream quota groups.
-	var upstream string
-	if r.accounts == "antigravity" {
-		_, upstream, _ = strings.Cut(r.model, "/")
-	}
 	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
-		if !slices.Contains(runtimes, a.Runtime) || AccountStatus(a.Status) != AccountActive || runsOnNode(a) ||
+		if AccountStatus(a.Status) != AccountActive || runsOnNode(a) ||
 			!a.FreedAt.Valid || a.FreedAt.Int64 <= at || a.VerifyAskedAt.Valid {
 			return false
 		}
-		_, _, _, resting := p.accountCoolingFor(a.Runtime, a.ID, upstream)
-		return !resting
+		return slices.ContainsFunc(targets, func(t profilestore.ComboTarget) bool {
+			if t.Runtime != a.Runtime {
+				return false
+			}
+			_, _, _, resting := p.accountCoolingFor(a.Runtime, a.ID, t.UpstreamModel)
+			return !resting
+		})
 	})
 }
 
-// freedBy are the runtimes whose accounts, freed early, end a wait of the entry's model: its subscription's, or
-// every target's of a combo (issue #2868), so that a combo's wait ends as a subscription model's does (#1424). The
-// combo still needs none of them to be placed (gatewayHasAccount): a target such as OpenCode Free has no account.
-func (r resolved) freedBy() []string {
+// freedBy are the subscription runtimes and upstream models whose accounts, freed early, end a wait of the entry's
+// model: its subscription's, or every target's of a combo (issue #2868, #3052), so that a combo's wait ends as a
+// subscription model's does (#1424) while preserving per-group cooldown isolation. The combo still needs none of them
+// to be placed (gatewayHasAccount): a target such as OpenCode Free has no account.
+func (r resolved) freedBy() []profilestore.ComboTarget {
 	if r.accounts != "" {
-		return []string{r.accounts}
+		_, upstream, _ := strings.Cut(r.model, "/")
+		return []profilestore.ComboTarget{{Runtime: r.accounts, UpstreamModel: upstream}}
 	}
-	return r.comboAccounts
+	return r.comboTargets
 }
 
 // mayAsk reports whether a Task may go past a stale wait of the gateway's model found at a moment: a model answered a

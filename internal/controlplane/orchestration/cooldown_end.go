@@ -148,7 +148,7 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 			return ErrCooldownChanged
 		}
 
-		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, serves)
+		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, agyquota.All, serves)
 		return err
 	})
 
@@ -167,7 +167,8 @@ func (s *Service) CoolAntigravityGroup(ctx context.Context, id string, group agy
 	})
 }
 
-// EndGroupUsageCooldown ends the observed rest and releases waits for its quota group in the same transaction.
+// EndGroupUsageCooldown ends the observed rest and releases gateway and worker waits for its quota group in the
+// same transaction.
 func (s *Service) EndGroupUsageCooldown(ctx context.Context, seen GroupCooldown, serves func(string) bool,
 ) (EndedCooldown, error) {
 	if seen.Code != CoolingUsageLimit || (seen.QuotaGroup != agyquota.Gemini && seen.QuotaGroup != agyquota.ThirdParty) {
@@ -189,9 +190,10 @@ func (s *Service) EndGroupUsageCooldown(ctx context.Context, seen GroupCooldown,
 			return ErrCooldownChanged
 		}
 
-		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, func(model string) bool {
+		servesGroup := func(model string) bool {
 			return agyquota.ForModel(model) == seen.QuotaGroup && serves(model)
-		})
+		}
+		ended, err = endUsageWaits(ctx, q, now, seen.Runtime, seen.AccountRef, until, seen.QuotaGroup, servesGroup)
 		return err
 	})
 
@@ -199,7 +201,7 @@ func (s *Service) EndGroupUsageCooldown(ctx context.Context, seen GroupCooldown,
 }
 
 func endUsageWaits(ctx context.Context, q *store.Queries, now int64, runtime, id string, until int64,
-	serves func(string) bool,
+	group agyquota.Group, serves func(string) bool,
 ) (EndedCooldown, error) {
 	var ended EndedCooldown
 	acct, err := q.GetAccount(ctx, id)
@@ -234,12 +236,14 @@ func endUsageWaits(ctx context.Context, q *store.Queries, now int64, runtime, id
 	if ended.Models, err = endModelWaits(ctx, q, now, now+1, served); err != nil {
 		return ended, err
 	}
-	ended.Tasks, err = endUsageTasks(ctx, q, now, until, served)
+	ended.Tasks, err = endUsageTasks(ctx, q, now, id, until, group, served)
 
 	return ended, err
 }
 
-func endUsageTasks(ctx context.Context, q *store.Queries, now, until int64, served modelsServed) ([]string, error) {
+func endUsageTasks(ctx context.Context, q *store.Queries, now int64, accountID string, until int64,
+	group agyquota.Group, served modelsServed,
+) ([]string, error) {
 	reset := sql.NullInt64{Int64: until, Valid: true}
 	waiting, err := q.ListGatewayTasksWaitingUntil(ctx, store.ListGatewayTasksWaitingUntilParams{
 		AccountRef: profilestore.GatewayAccountRef, ResetsAt: reset,
@@ -249,6 +253,19 @@ func endUsageTasks(ctx context.Context, q *store.Queries, now, until int64, serv
 	}
 
 	var tasks []string
+	clearTask := func(taskID, dispatchID string) error {
+		if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{ID: dispatchID, ResetsAt: reset}); err != nil {
+			return fmt.Errorf("ending the wait of dispatch %s: %w", dispatchID, err)
+		}
+		if err := q.ClearTaskNotBefore(ctx, store.ClearTaskNotBeforeParams{
+			Now: now, ID: taskID, NotBefore: reset,
+		}); err != nil {
+			return fmt.Errorf("ending the wait of task %s: %w", taskID, err)
+		}
+		tasks = append(tasks, taskID)
+		return nil
+	}
+
 	for _, w := range waiting {
 		ok, err := served.by(ctx, w.Model.String)
 		if err != nil {
@@ -257,16 +274,28 @@ func endUsageTasks(ctx context.Context, q *store.Queries, now, until int64, serv
 		if !ok {
 			continue
 		}
+		if err := clearTask(w.TaskID, w.DispatchID); err != nil {
+			return nil, err
+		}
+	}
 
-		if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{ID: w.DispatchID, ResetsAt: reset}); err != nil {
-			return nil, fmt.Errorf("ending the wait of dispatch %s: %w", w.DispatchID, err)
+	if group != agyquota.All {
+		accountWaiting, err := q.ListAccountTasksWaitingUntil(ctx, store.ListAccountTasksWaitingUntilParams{
+			AccountRef: accountID, Until: reset,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading the tasks of account %s waiting until %d: %w", accountID, until, err)
 		}
-		if err := q.ClearTaskNotBefore(ctx, store.ClearTaskNotBeforeParams{
-			Now: now, ID: w.TaskID, NotBefore: reset,
-		}); err != nil {
-			return nil, fmt.Errorf("ending the wait of task %s: %w", w.TaskID, err)
+		for _, w := range accountWaiting {
+			acctRuntime, _ := accountsOf(w.Runtime)
+			// The Dispatch already used this account directly. Its model need not be in the gateway catalog.
+			if acctRuntime != served.runtime || agyquota.ForModel(w.Model.String) != group {
+				continue
+			}
+			if err := clearTask(w.TaskID, w.DispatchID); err != nil {
+				return nil, err
+			}
 		}
-		tasks = append(tasks, w.TaskID)
 	}
 
 	return tasks, nil

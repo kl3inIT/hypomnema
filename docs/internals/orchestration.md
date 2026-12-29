@@ -175,8 +175,8 @@ worker itself.
   the combo's targets inside one request ([model gateway](model-gateway.md)); the Dispatch fails `rate_limited`, and
   the Task goes down its chain, only on the gateway's 429 once every target is exhausted. A combo's wait
   (`gateway_model_cooling`, a rate-limited Task's `not_before`, an exhausted entry) ends early when an account of any
-  target's runtime is freed (`resolved.comboAccounts`, `freedBy`, `freedSince`), while placing it needs none of them
-  (`gatewayHasAccount`), as a target such as OpenCode Free has no account.
+  target's runtime is freed and can serve that target's quota group (`resolved.comboTargets`, `freedSince`).
+  Placing the combo needs none of those accounts (`gatewayHasAccount`), as a target such as OpenCode Free has no account.
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with
   cooling code `auth` (agy's ban, a disabled or unverified account) cools its account for `auth` and takes that one
   account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, without
