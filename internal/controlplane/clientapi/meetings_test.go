@@ -133,6 +133,7 @@ func TestTheOwnerUploadsAMeetingAndPlaysItBack(t *testing.T) {
 	assert.Equal(t, "0123", string(part))
 	assert.Equal(t, "audio/mpeg", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "bytes 4-7/14", resp.Header.Get("Content-Range"))
+	assert.Equal(t, "inline", resp.Header.Get("Content-Disposition"))
 
 	named, err := owner.NameMeetingSpeakerWithResponse(ctx, m.Id, "2", nil, openapi.SpeakerName{Name: "Laura"})
 	require.NoError(t, err)
@@ -150,7 +151,7 @@ func TestTheOwnerUploadsAMeetingAndPlaysItBack(t *testing.T) {
 }
 
 // Scenario: a page uploaded as a recording, declared text/html. It is kept as application/octet-stream, and played
-// back with nosniff, a sandboxing policy and an inline disposition with its name, so that the control plane's origin
+// back with nosniff, a sandboxing policy and an inline disposition, so that the control plane's origin
 // never renders it as a page; a real recording keeps the sound type its bytes show.
 func TestARecordingIsNeverServedAsAPage(t *testing.T) {
 	t.Parallel()
@@ -193,7 +194,7 @@ func TestARecordingIsNeverServedAsAPage(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", resp.Header.Get("Content-Type"))
 	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 	assert.Equal(t, "sandbox; default-src 'none'", resp.Header.Get("Content-Security-Policy"))
-	assert.Equal(t, `inline; filename="x\".html"`, resp.Header.Get("Content-Disposition"))
+	assert.Equal(t, "inline", resp.Header.Get("Content-Disposition"))
 
 	for declared, want := range map[string]string{
 		"audio/mp4":                "audio/mp4",

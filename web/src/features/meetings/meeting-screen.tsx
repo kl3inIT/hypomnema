@@ -44,6 +44,7 @@ import {
   clock,
   percent,
   providerName,
+  recordingFilename,
   sameVoice,
   stageOf,
   stepsOf,
@@ -104,7 +105,11 @@ export function MeetingScreen({ id, line }: { id: string; line?: number }) {
               <Live detail={d} />
             </>
           ) : (
-            <PlayerProvider src={recordingUrl(id)} durationMs={d.meeting.duration_ms}>
+            <PlayerProvider
+              src={recordingUrl(id)}
+              filename={recordingFilename(d.meeting)}
+              durationMs={d.meeting.duration_ms}
+            >
               {(player) => (
                 <>
                   <Head meeting={d.meeting} />

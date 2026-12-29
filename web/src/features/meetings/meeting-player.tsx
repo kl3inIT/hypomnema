@@ -1,8 +1,9 @@
-import { Pause, Play } from "lucide-react"
+import { Download, Pause, Play } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 import { clock } from "./meetings-state"
 import { PlayerContext, useSeek } from "./player-context"
@@ -16,10 +17,12 @@ import { PlayerContext, useSeek } from "./player-context"
 // the page seeks it through PlayerContext.
 export function PlayerProvider({
   src,
+  filename,
   durationMs,
   children,
 }: {
   src: string
+  filename: string
   durationMs: number
   children: (player: ReactNode) => ReactNode
 }) {
@@ -49,7 +52,7 @@ export function PlayerProvider({
   const player = (
     <div
       data-slot="meeting-player"
-      className="flex w-full items-center gap-3 rounded-xl border bg-card px-3 py-2"
+      className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-card px-3 py-2"
     >
       <Button
         variant="secondary"
@@ -83,8 +86,23 @@ export function PlayerProvider({
           }}
         />
       </div>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <a
+              href={src}
+              download={filename}
+              aria-label="Download audio"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
+            />
+          }
+        >
+          <Download aria-hidden />
+        </TooltipTrigger>
+        <TooltipContent>Download audio</TooltipContent>
+      </Tooltip>
       {broken && (
-        <span role="alert" className="shrink-0 text-xs text-muted-foreground">
+        <span role="alert" className="basis-full text-xs text-muted-foreground">
           Can&apos;t play this recording
         </span>
       )}

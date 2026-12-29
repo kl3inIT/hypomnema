@@ -17,6 +17,37 @@ export type Day = "Today" | "Yesterday" | "Earlier"
 
 const dayMs = 24 * 60 * 60 * 1000
 
+const recordingExtensions = new Map([
+  ["application/ogg", "ogg"],
+  ["audio/aac", "aac"],
+  ["audio/flac", "flac"],
+  ["audio/mp4", "m4a"],
+  ["audio/mpeg", "mp3"],
+  ["audio/ogg", "ogg"],
+  ["audio/wav", "wav"],
+  ["audio/wave", "wav"],
+  ["audio/webm", "webm"],
+  ["audio/x-m4a", "m4a"],
+  ["audio/x-wav", "wav"],
+  ["video/mp4", "mp4"],
+  ["video/quicktime", "mov"],
+  ["video/webm", "webm"],
+])
+
+export function recordingFilename({
+  title,
+  created_at,
+  file_name,
+  media_type,
+}: Pick<Meeting, "title" | "created_at" | "file_name" | "media_type">) {
+  const name = title.replace(/[<>:"/\\|?*\p{Cc}]/gu, "").replace(/^[.\s]+|[.\s]+$/g, "")
+  const uploaded = /[^/\\]\.([a-z0-9]+)$/i.exec(file_name)?.[1]
+  const [type = ""] = media_type.toLowerCase().split(";", 1)
+  const extension = uploaded ?? recordingExtensions.get(type.trim()) ?? "bin"
+
+  return `${name || "Meeting recording"} - ${created_at.slice(0, 10)}.${extension}`
+}
+
 function startOfDay(t: number) {
   const d = new Date(t)
   d.setHours(0, 0, 0, 0)

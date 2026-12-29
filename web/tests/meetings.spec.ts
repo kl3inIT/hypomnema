@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises"
+import { createServer, get } from "node:http"
+
 import { expect, test, type Page } from "@playwright/test"
 
 import { shot } from "./shot.js"
@@ -963,6 +966,97 @@ test("the owner reads a meeting's notes and marks an action done", async ({ page
   await shot(page, "meeting-failed")
 })
 
+for (const playable of [true, false]) {
+  test(`the owner downloads a ${playable ? "playable" : "browser-incompatible"} meeting recording`, async ({
+    page,
+    isMobile,
+    baseURL,
+  }) => {
+    await page.setViewportSize(
+      isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    )
+    const { world } = await fakeServer(page)
+    const meeting = world.meetings.find((m) => m.id === "mtg_weekly")!
+    const extension = playable ? "wav" : "caf"
+    Object.assign(meeting, {
+      title: "Họp tuần 12",
+      created_at: "2026-12-29T09:00:00Z",
+      file_name: `uploaded.${extension}`,
+      media_type: playable ? "audio/wav" : "audio/x-caf",
+    })
+    const bytes = playable ? silence() : Buffer.from("caff: unsupported audio")
+    const url = "/api/v1/meetings/mtg_weekly/recording"
+    if (!baseURL) throw new Error("Expected the Playwright preview URL")
+    // Chromium can fetch the download outside Playwright's page routing. Serve the bytes over HTTP on the app's origin.
+    await using server = createServer((request, response) => {
+      if (request.url === url) {
+        const range = /^bytes=(\d+)-$/.exec(request.headers.range ?? "")
+        const start = range ? Number(range[1]) : 0
+        const body = bytes.subarray(start)
+        response.writeHead(range ? 206 : 200, {
+          "Content-Type": meeting.media_type,
+          "Content-Disposition": "inline",
+          "Content-Length": body.length,
+          "Accept-Ranges": "bytes",
+          ...(range
+            ? { "Content-Range": `bytes ${start}-${bytes.length - 1}/${bytes.length}` }
+            : {}),
+        })
+        response.end(body)
+        return
+      }
+      get(baseURL, { path: request.url }, (upstream) => {
+        response.writeHead(upstream.statusCode ?? 502, upstream.headers)
+        upstream.pipe(response)
+      }).on("error", () => response.destroy())
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Expected a loopback TCP listener")
+    await page.route(`**${url}`, (route) => route.continue())
+    await page.goto(`http://127.0.0.1:${address.port}/meetings/mtg_weekly`)
+
+    const player = page.locator("[data-slot=meeting-player]")
+    const audio = player.locator("audio")
+    const seek = player.getByRole("slider")
+    if (playable) {
+      await expect(page.getByTestId("player-time")).toHaveText("0:00 / 0:01")
+      await audio.evaluate((element) => {
+        Object.assign(element, { currentTime: 0.5 })
+      })
+      await expect(audio).toHaveJSProperty("currentTime", 0.5)
+    } else {
+      await expect(page.getByRole("alert")).toHaveText("Can't play this recording")
+      await expect(page.getByRole("button", { name: "Play", exact: true })).toBeDisabled()
+      await expect(seek).toBeDisabled()
+    }
+
+    const link = page.getByRole("link", { name: "Download audio" })
+    const filename = `Họp tuần 12 - 2026-12-29.${extension}`
+    await expect(link).toBeEnabled()
+    await expect(link).toHaveAttribute("href", url)
+    await expect(audio).toHaveAttribute("src", url)
+    await expect(link).toHaveAttribute("download", filename)
+    expect(await fits(page)).toBe(true)
+    await shot(page, playable ? "meeting-download" : "meeting-download-unplayable")
+    if (!isMobile && playable) {
+      await link.hover()
+      await expect(page.getByText("Download audio", { exact: true })).toBeVisible()
+    }
+
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      isMobile ? link.tap() : link.click(),
+    ])
+    expect(download.suggestedFilename()).toBe(filename)
+    expect(await readFile(await download.path())).toEqual(bytes)
+    if (playable) {
+      await expect(audio).toHaveJSProperty("currentTime", 0.5)
+      await expect(audio).toHaveJSProperty("paused", true)
+    }
+  })
+}
+
 // Scenario: a meeting recorded live online was heard by ElevenLabs, first in the speech-to-text order (issue #1732):
 // its page says so under the transcript and beside where it came from, on the light theme as on the dark.
 test("a meeting recorded live says which provider heard it", async ({ page }) => {
@@ -1349,6 +1443,9 @@ test.describe("recording a meeting live", () => {
   // transcript's turn layout with its voice's badge. Stopping asks first, keeps the last words and ends the meeting,
   // which lands transcribed, its notes being written, with the player.
   test("the owner records a meeting in person and stops it", async ({ page, isMobile }) => {
+    await page.setViewportSize(
+      isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    )
     const { calls, sockets } = await fakeServer(page)
     await page.goto("/meetings")
 
@@ -1382,6 +1479,7 @@ test.describe("recording a meeting live", () => {
     ])
     await expect(transcript.getByTestId("transcript-turn")).toContainText("Speaker 1")
     await expect(page.locator("[data-slot=meeting-player]")).toHaveCount(0)
+    await expect(page.getByRole("link", { name: "Download audio" })).toHaveCount(0)
     await expect(transcript.getByTestId("transcript-preview")).toHaveCount(0)
     expect(calls).toContain("POST /meetings/live in_person en Kai,Laura")
     expect(sockets).toEqual([expect.stringMatching(/^mtg_live\d+ mic 0$/)])
@@ -1393,6 +1491,7 @@ test.describe("recording a meeting live", () => {
 
     await expect(page.getByRole("region", { name: "Recording" })).toHaveCount(0)
     await expect(page.locator("[data-slot=meeting-player]")).toBeVisible()
+    await expect(page.getByRole("link", { name: "Download audio" })).toBeVisible()
     const progress = page.getByTestId("meeting-progress")
     await expect(progress).toContainText("Recorded")
     await expect(progress).toContainText("Writing notes")
