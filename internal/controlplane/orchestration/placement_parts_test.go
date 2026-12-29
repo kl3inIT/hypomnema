@@ -63,7 +63,9 @@ func TestEachReaderOfThePlacementGivesWhatItGave(t *testing.T) {
 			w.restGroup(accounts[0].ID, t0)
 		}, available: profilestore.Availability{Available: true}},
 		"group resting": {set: func(w *world, accounts []Account) { w.restGroup(accounts[0].ID, reset) },
-			groups:    map[agyquota.Group]GroupRest{agyquota.Gemini: {Until: reset, Code: CoolingUsageLimit, Reason: "group"}},
+			groups: map[agyquota.Group]GroupRest{
+				agyquota.Gemini: {Until: reset, Code: CoolingUsageLimit, Reason: "group", Revision: 1},
+			},
 			available: profilestore.Availability{Reason: ReasonAccountsCooling, At: &reset}},
 		"login needed": {set: needsLogin, available: profilestore.Availability{Reason: ReasonLoginRequired}},
 		"login needed and resting": {set: func(w *world, accounts []Account) {

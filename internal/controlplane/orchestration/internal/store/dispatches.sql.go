@@ -321,6 +321,38 @@ func (q *Queries) DeleteExpiredGroupCooldowns(ctx context.Context, now int64) (i
 	return result.RowsAffected()
 }
 
+const deleteGroupCooldownIfUnchanged = `-- name: DeleteGroupCooldownIfUnchanged :execrows
+DELETE FROM account_group_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND quota_group = ?3
+  AND until = ?4 AND code = ?5 AND reason = ?6 AND revision = ?7
+`
+
+type DeleteGroupCooldownIfUnchangedParams struct {
+	Runtime    string
+	AccountRef string
+	QuotaGroup string
+	Until      int64
+	Code       string
+	Reason     string
+	Revision   int64
+}
+
+func (q *Queries) DeleteGroupCooldownIfUnchanged(ctx context.Context, arg DeleteGroupCooldownIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGroupCooldownIfUnchanged,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.QuotaGroup,
+		arg.Until,
+		arg.Code,
+		arg.Reason,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteGroupCooldownsByCode = `-- name: DeleteGroupCooldownsByCode :exec
 DELETE FROM account_group_cooldowns
 WHERE runtime = ?1 AND account_ref = ?2 AND code = ?3
@@ -549,7 +581,7 @@ func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) 
 }
 
 const getGroupCooldown = `-- name: GetGroupCooldown :one
-SELECT runtime, account_ref, quota_group, until, code, reason FROM account_group_cooldowns
+SELECT runtime, account_ref, quota_group, until, code, reason, revision FROM account_group_cooldowns
 WHERE runtime = ?1 AND account_ref = ?2 AND quota_group = ?3 AND until > ?4
 `
 
@@ -575,6 +607,7 @@ func (q *Queries) GetGroupCooldown(ctx context.Context, arg GetGroupCooldownPara
 		&i.Until,
 		&i.Code,
 		&i.Reason,
+		&i.Revision,
 	)
 	return i, err
 }
@@ -2617,7 +2650,8 @@ const upsertGroupCooldown = `-- name: UpsertGroupCooldown :exec
 INSERT INTO account_group_cooldowns (runtime, account_ref, quota_group, until, code, reason)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 ON CONFLICT (runtime, account_ref, quota_group) DO UPDATE
-SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason
+SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_group_cooldowns.revision + 1
 `
 
 type UpsertGroupCooldownParams struct {

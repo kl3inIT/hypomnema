@@ -27,7 +27,7 @@ type placement struct {
 	groups         map[string]int
 	accounts       []store.Account
 	cooling        map[[2]string]int64
-	groupCooling   map[[3]string]int64
+	groupCooling   map[[3]string]store.AccountGroupCooldown
 	loginRequired  map[string]bool // account ids whose login the vendor refused for good (issue #2724)
 	gatewayCooling map[[2]string]storedWait
 	// told is what the owner's push keeps of the Tasks that wait (issue #3023), nil until its watcher first ran.
@@ -42,10 +42,8 @@ type placement struct {
 	readAnswered func(model string) (int64, error)
 	answeredErr  error
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
-	reasons      map[[2]string]string
-	codes        map[[2]string]string
-	groupReasons map[[3]string]string
-	groupCodes   map[[3]string]string
+	reasons map[[2]string]string
+	codes   map[[2]string]string
 	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
 	// account runs at most agyWorkersPerAccount agy workers at once, on any node.
 	held map[string]int
@@ -258,9 +256,8 @@ func (s *Service) writeWithVPA(
 func loadParts(ctx context.Context, q *store.Queries, now int64, parts ...placementPart) (*placement, error) {
 	p := &placement{
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{},
-		cooling: map[[2]string]int64{}, groupCooling: map[[3]string]int64{},
+		cooling: map[[2]string]int64{}, groupCooling: map[[3]string]store.AccountGroupCooldown{},
 		reasons: map[[2]string]string{}, codes: map[[2]string]string{},
-		groupReasons: map[[3]string]string{}, groupCodes: map[[3]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
 		answered: map[string]int64{}, held: map[string]int{}, loginRequired: map[string]bool{},
 	}
@@ -347,7 +344,7 @@ func (p *placement) loadAccounts(ctx context.Context, q *store.Queries) error {
 
 	for _, c := range groupCooldowns {
 		key := [3]string{c.Runtime, c.AccountRef, c.QuotaGroup}
-		p.groupCooling[key], p.groupReasons[key], p.groupCodes[key] = c.Until, c.Reason, c.Code
+		p.groupCooling[key] = c
 	}
 
 	return nil
@@ -751,8 +748,8 @@ func (p *placement) accountCoolingFor(runtime, id, model string) (until int64, c
 
 	checkGroup := func(g agyquota.Group) {
 		gk := [3]string{accounts, id, string(g)}
-		if u, exists := p.groupCooling[gk]; exists && (!ok || u > until) {
-			until, code, reason, ok = u, p.groupCodes[gk], p.groupReasons[gk], true
+		if rest, exists := p.groupCooling[gk]; exists && (!ok || rest.Until > until) {
+			until, code, reason, ok = rest.Until, rest.Code, rest.Reason, true
 		}
 	}
 
@@ -1599,13 +1596,13 @@ func (p *placement) accountOut(a store.Account) Account {
 	if accounts == "antigravity" {
 		for _, g := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
 			gk := [3]string{accounts, a.ID, string(g)}
-			if u, ok := p.groupCooling[gk]; ok {
+			if rest, ok := p.groupCooling[gk]; ok {
 				if out.GroupCooling == nil {
 					out.GroupCooling = map[agyquota.Group]GroupRest{}
 				}
 
-				out.GroupCooling[g] = GroupRest{Until: millis(u), Code: p.groupCodes[gk],
-					Reason: p.groupReasons[gk]}
+				out.GroupCooling[g] = GroupRest{Until: millis(rest.Until), Code: rest.Code,
+					Reason: rest.Reason, Revision: rest.Revision}
 			}
 		}
 	}

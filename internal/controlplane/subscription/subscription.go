@@ -189,6 +189,7 @@ type Accounts interface {
 	) (time.Time, error)
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
+	CoolAntigravityGroup(ctx context.Context, id string, group agyquota.Group, until time.Time, reason string) error
 	ReplaceUsageCooldown(ctx context.Context, runtime, id string, until time.Time, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
 	TakeAccountOff(
@@ -205,6 +206,9 @@ type Accounts interface {
 	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
+	EndGroupUsageCooldown(
+		ctx context.Context, seen orchestration.GroupCooldown, serves func(upstream string) bool,
 	) (orchestration.EndedCooldown, error)
 	AccountUsableAgain(
 		ctx context.Context, runtime, id string, readAt time.Time, serves func(upstream string) bool,
@@ -260,7 +264,11 @@ type Service struct {
 	limits   map[string]limitsEntry
 	limitsMu sync.Mutex
 	// limitHistory is set before the service starts serving requests.
-	limitHistory *limitHistory
+	limitHistory    *limitHistory
+	groupCooldownMu sync.Mutex
+	groupCleared    map[groupRestKey]time.Time
+	// Set before serving requests.
+	clearGroupWait func(string, agyquota.Group)
 	// pins is the account each conversation is on, prefixes the account each prefix digest was served on, and
 	// pinsPruned when both were last pruned (rank.go, pins.go); pinsMu guards them.
 	pins       map[string]pin
@@ -318,7 +326,7 @@ func New(
 		accounts: accounts, vault: v, clock: clock, logger: logger, vendors: map[string]Vendor{}, after: time.After,
 		rr: map[string]int{}, left: map[string]quotaReading{}, limits: map[string]limitsEntry{}, pins: map[string]pin{},
 		prefixes: map[string]pin{}, served: map[string]servedReading{}, servedWait: servedWait,
-		firstGood: map[string]servedView{},
+		firstGood: map[string]servedView{}, groupCleared: map[groupRestKey]time.Time{},
 	}
 	for _, vendor := range vendors {
 		s.vendors[vendor.Runtime()] = vendor
@@ -1678,7 +1686,7 @@ func WithFreeModel(ctx context.Context) context.Context {
 const usageLimitCode = "usage_limit"
 
 // groupRestOf is until when an Antigravity account rests for the quota group of model, from the control plane's
-// Dispatch cooldowns (orchestration.Account.GroupCooling); nil when it does not or the model has no known group.
+// stored cooldowns (orchestration.Account.GroupCooling); nil when it does not or the model has no known group.
 func groupRestOf(a Account, runtime, model string, now time.Time) (*time.Time, orchestration.GroupRest) {
 	if runtime != antigravityRuntime || model == "" || len(a.GroupCooling) == 0 {
 		return nil, orchestration.GroupRest{}

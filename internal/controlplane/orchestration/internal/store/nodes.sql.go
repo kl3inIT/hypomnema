@@ -941,34 +941,26 @@ func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]ListAct
 }
 
 const listActiveGroupCooldowns = `-- name: ListActiveGroupCooldowns :many
-SELECT runtime, account_ref, quota_group, until, reason, code FROM account_group_cooldowns WHERE until > ?1
+SELECT runtime, account_ref, quota_group, until, code, reason, revision FROM account_group_cooldowns WHERE until > ?1
 `
 
-type ListActiveGroupCooldownsRow struct {
-	Runtime    string
-	AccountRef string
-	QuotaGroup string
-	Until      int64
-	Reason     string
-	Code       string
-}
-
-func (q *Queries) ListActiveGroupCooldowns(ctx context.Context, now int64) ([]ListActiveGroupCooldownsRow, error) {
+func (q *Queries) ListActiveGroupCooldowns(ctx context.Context, now int64) ([]AccountGroupCooldown, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveGroupCooldowns, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListActiveGroupCooldownsRow{}
+	items := []AccountGroupCooldown{}
 	for rows.Next() {
-		var i ListActiveGroupCooldownsRow
+		var i AccountGroupCooldown
 		if err := rows.Scan(
 			&i.Runtime,
 			&i.AccountRef,
 			&i.QuotaGroup,
 			&i.Until,
-			&i.Reason,
 			&i.Code,
+			&i.Reason,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}

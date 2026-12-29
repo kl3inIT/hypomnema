@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/antigravity"
 )
@@ -67,11 +68,9 @@ type antigravitySubscription struct{}
 
 func (antigravitySubscription) declared() bool { return false }
 
-// antigravityState is what the gateway remembers of Antigravity accounts
-// while it runs: the quota groups (gemini, 3p, all) that wait. It is in
-// memory, as in every reference: a restart forgets it and the backend says it
-// again. It keeps no count of requests in flight: an account takes any number
-// at once, and a 429 rests its quota group and moves the request to the next
+// antigravityState keeps local waits for Antigravity accounts by quota group. Usage-limit waits for known
+// groups are also stored with the worker's cooldowns. An account takes any number of requests at once.
+// A 429 rests its quota group and moves the request to the next
 // account (owner, 2026-12-05, issue #1959; #2127).
 type antigravityState struct {
 	identity *cloudcode.Identity
@@ -146,6 +145,38 @@ func (a *antigravityState) wait(account, model string, rest Rest) {
 	if key := agyCooldownKey(account, antigravityQuotaGroup(model)); rest.Until.After(a.waiting[key].Until) {
 		a.waiting[key] = rest
 	}
+}
+
+// ClearAntigravityGroupWait ends the gateway's usage-limit wait for one group.
+func (s *Server) ClearAntigravityGroupWait(account string, group agyquota.Group) {
+	a := s.antigravity
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	key := agyCooldownKey(account, group)
+	if a.waiting[key].Code == CoolingUsageLimit {
+		delete(a.waiting, key)
+	}
+}
+
+type antigravityGroupCooling interface {
+	CoolAntigravityGroup(context.Context, string, agyquota.Group, time.Time, string, func()) error
+}
+
+func (s *Server) restAntigravityGroup(ctx context.Context, account, model string, rest Rest) {
+	group := agyquota.ForModel(model)
+	remember := func() { s.antigravity.wait(account, model, rest) }
+	if store, ok := s.accounts.(antigravityGroupCooling); ok && rest.Code == CoolingUsageLimit && group != agyquota.All {
+		err := store.CoolAntigravityGroup(context.WithoutCancel(ctx), account, group, rest.Until,
+			persistedUpstreamText(ctx, rest.Reason), remember)
+		if err == nil {
+			return
+		}
+		s.logger.WarnContext(ctx, "could not store an Antigravity group rest",
+			slog.String("account_id", account), slog.String("quota_group", string(group)), slog.String("error", err.Error()))
+	}
+
+	remember()
 }
 
 func (a *antigravityState) modelReset(account, model string, now time.Time) Rest {
@@ -510,8 +541,9 @@ func (s *Server) antigravityRefused(
 		return antigravityResting()
 	case !usedUp.IsZero():
 		wait = usedUp.Sub(now)
-		s.antigravity.wait(token.AccountID, model, Rest{Until: usedUp, Code: antigravityRestCode(f, CoolingUsageLimit),
-			Reason: f.Message})
+		s.restAntigravityGroup(ctx, token.AccountID, model, Rest{
+			Until: usedUp, Code: antigravityRestCode(f, CoolingUsageLimit), Reason: f.Message,
+		})
 	case f.Reason == antigravity.ReasonNoCapacity:
 		// Nothing of the account's is used up: Google has no room for the model.
 	case f.Status != http.StatusTooManyRequests:
@@ -532,7 +564,7 @@ func (s *Server) antigravityRefused(
 			wait = ownersWait(now, now.Add(wait))
 		}
 
-		s.antigravity.wait(token.AccountID, model, Rest{Until: now.Add(wait), Code: code, Reason: f.Message})
+		s.restAntigravityGroup(ctx, token.AccountID, model, Rest{Until: now.Add(wait), Code: code, Reason: f.Message})
 	default:
 		if wait <= 0 {
 			wait = antigravityRateWait

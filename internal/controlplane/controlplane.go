@@ -533,6 +533,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		EgressRelayProxy:       relayProxy.URL,
 		Agy:                    agy,
 	})
+	gw.subscriptions.WithGroupWaitClearer(gatewayServer.ClearAntigravityGroupWait)
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
 	// gateway is made after the search it serves, before anything is served.

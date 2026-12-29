@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -89,7 +90,7 @@ func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 	} {
 		switch {
 		case wait.until <= p.now:
-		case p.freedSince(r.freedBy(), wait.observed):
+		case p.freedSince(r, wait.observed):
 			staleUntil, staleSince = max(staleUntil, wait.until), max(staleSince, wait.observed)
 		default:
 			until = max(until, wait.until)
@@ -105,14 +106,23 @@ func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 // a moment (freed_at: added, signed in again, enabled, or its rest ended early) and can now: active, kept on the
 // control plane, not resting, not waiting to be verified. One still resting stays resting. Whether its vendor's
 // list has the model, or its sign-in is still accepted, only the gateway knows: the Task that asks finds out.
-func (p *placement) freedSince(runtimes []string, at int64) bool {
+func (p *placement) freedSince(r resolved, at int64) bool {
+	runtimes := r.freedBy()
 	if len(runtimes) == 0 {
 		return false
 	}
+	// A combo name does not identify its targets' upstream quota groups.
+	var upstream string
+	if r.accounts == "antigravity" {
+		_, upstream, _ = strings.Cut(r.model, "/")
+	}
 	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
-		_, resting := p.cooling[[2]string{a.Runtime, a.ID}]
-		return slices.Contains(runtimes, a.Runtime) && AccountStatus(a.Status) == AccountActive && !runsOnNode(a) &&
-			a.FreedAt.Valid && a.FreedAt.Int64 > at && !resting && !a.VerifyAskedAt.Valid
+		if !slices.Contains(runtimes, a.Runtime) || AccountStatus(a.Status) != AccountActive || runsOnNode(a) ||
+			!a.FreedAt.Valid || a.FreedAt.Int64 <= at || a.VerifyAskedAt.Valid {
+			return false
+		}
+		_, _, _, resting := p.accountCoolingFor(a.Runtime, a.ID, upstream)
+		return !resting
 	})
 }
 

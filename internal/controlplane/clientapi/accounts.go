@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -539,15 +540,30 @@ func dollarsOrNil(micros *int64) *float64 {
 	return &d
 }
 
+func accountCoolingCode(value string) openapi.CoolingCode {
+	code := openapi.CoolingCode(value)
+	if !code.Valid() {
+		return openapi.CoolingUnknown
+	}
+	return code
+}
+
 func toAccount(a subscription.Account) openapi.Account {
-	// An Antigravity model's limit rests one quota group (GroupCooling); the list shows the latest such end when
-	// no rest covers the whole account.
-	if a.CoolingUntil == nil {
-		for _, g := range a.GroupCooling {
-			if a.CoolingUntil == nil || g.Until.After(*a.CoolingUntil) {
-				until := g.Until
-				a.CoolingUntil, a.CoolingCode, a.CoolingReason = &until, g.Code, g.Reason
-			}
+	accountWide := a.CoolingUntil != nil
+	var groups []openapi.AccountGroupCooling
+	for _, group := range []agyquota.Group{agyquota.Gemini, agyquota.ThirdParty} {
+		rest, ok := a.GroupCooling[group]
+		if !ok {
+			continue
+		}
+		groups = append(groups, openapi.AccountGroupCooling{
+			QuotaGroup: openapi.AccountGroupCoolingQuotaGroup(group), CoolingUntil: rest.Until,
+			CoolingCode: accountCoolingCode(rest.Code), CoolingReason: ptr(rest.Reason),
+		})
+
+		// Keep the latest group rest as the account summary for older clients.
+		if !accountWide && (a.CoolingUntil == nil || rest.Until.After(*a.CoolingUntil)) {
+			a.CoolingUntil, a.CoolingCode, a.CoolingReason = &rest.Until, rest.Code, rest.Reason
 		}
 	}
 
@@ -556,14 +572,12 @@ func toAccount(a subscription.Account) openapi.Account {
 		Position: a.Position, CoolingUntil: a.CoolingUntil, TokenExpiresAt: a.AccessTokenExpiresAt,
 		CreatedAt: a.CreatedAt,
 	}
-
+	if len(groups) > 0 {
+		out.GroupCooling = &groups
+		out.AccountWideCooling = ptr(accountWide)
+	}
 	if a.CoolingUntil != nil {
-		// Why it rests, in one closed set (issue #1305); unknown for a cooldown that names none.
-		code := openapi.CoolingCode(a.CoolingCode)
-		if !code.Valid() {
-			code = openapi.CoolingUnknown
-		}
-
+		code := accountCoolingCode(a.CoolingCode)
 		out.CoolingCode = &code
 	}
 

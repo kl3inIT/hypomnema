@@ -1,4 +1,10 @@
-import type { Account, AccountLimits, CoolingCode, Provider } from "@/api/generated/types.gen"
+import type {
+  Account,
+  AccountGroupCooling,
+  AccountLimits,
+  CoolingCode,
+  Provider,
+} from "@/api/generated/types.gen"
 
 // What the Models page shows, worked out from what the server lists (issue #199). The references that keep
 // subscription accounts put an account under its provider (9router's providers/[id]/ConnectionRow.js, OpenClaw's
@@ -231,26 +237,61 @@ export function workspaceGroups(accounts: Account[]): WorkspaceGroup[] {
 }
 
 // resting reports whether an account waits for a usage limit to end.
-function resting(account: Account, now = Date.now()) {
+function resting(account: Pick<Account, "cooling_until">, now = Date.now()) {
   return account.cooling_until !== undefined && new Date(account.cooling_until).getTime() > now
 }
 
-// usageLimitRest reports whether an account rests on a used-up limit: the owner may put it back in use when its quota
-// came back another way than a reset used here (issue #1438). A rest for any other reason is not ended by hand.
+const quotaGroupLabel: Record<AccountGroupCooling["quota_group"], string> = {
+  gemini: "Gemini",
+  "3p": "Claude & GPT",
+}
+
+function activeGroupRests(account: Account, now: number) {
+  return (account.group_cooling ?? []).filter((group) => resting(group, now))
+}
+
+function accountWideRest(account: Account, now: number) {
+  return (account.account_wide_cooling || !account.group_cooling?.length) && resting(account, now)
+}
+
+export function groupCoolingStates(account: Account, now = Date.now()) {
+  return activeGroupRests(account, now).map((group) => ({
+    group: group.quota_group,
+    label: `${quotaGroupLabel[group.quota_group]}: ${restWords[group.cooling_code]}`,
+    tone: restTone(group.cooling_code),
+    why: group.cooling_reason,
+    until: group.cooling_until,
+    resetLabel: `${group.cooling_code === "usage_limit" ? "Resets" : "Until"} ${until(group.cooling_until, now)}`,
+  }))
+}
+
 export function usageLimitRest(account: Account, now = Date.now()) {
   return (
-    account.status === "active" && account.cooling_code === "usage_limit" && resting(account, now)
+    account.status === "active" &&
+    ((account.cooling_code === "usage_limit" && accountWideRest(account, now)) ||
+      activeGroupRests(account, now).some((group) => group.cooling_code === "usage_limit"))
   )
 }
 
-// quotaLeft reports whether a reading made now has windows and quota left in every one, as the server asks of the
-// reading that ends a used-up limit's rest (quotaBack).
-export function quotaLeft(limits: AccountLimits) {
-  return (
-    !limits.unavailable &&
+// A window in another group gives no evidence that a resting group can serve again.
+export function restingQuotaBack(account: Account, limits: AccountLimits, now = Date.now()) {
+  if (account.status !== "active" || limits.unavailable) return false
+
+  if (
+    account.cooling_code === "usage_limit" &&
+    accountWideRest(account, now) &&
     limits.windows.length > 0 &&
     limits.windows.every((window) => window.used_percent < 100)
-  )
+  ) {
+    return true
+  }
+
+  return activeGroupRests(account, now).some((group) => {
+    if (group.cooling_code !== "usage_limit") return false
+    const suffix = ` (${quotaGroupLabel[group.quota_group]})`
+    const windows = limits.windows.filter((window) => window.name.endsWith(suffix))
+    return windows.length > 0 && windows.every((window) => window.used_percent < 100)
+  })
 }
 
 // accountState is the one thing wrong with an account, the worst first: off, needing a sign-in, needing Google's
@@ -296,7 +337,7 @@ export function accountState(account: Account, now = Date.now()): AccountState {
     }
   }
 
-  if (resting(account, now)) {
+  if (accountWideRest(account, now)) {
     return {
       label: restLabel(account.cooling_code, account.cooling_until!, now, account.cooling_reason),
       tone: restTone(account.cooling_code),
@@ -315,7 +356,7 @@ export function tryDue(verification: { next_try_at: string }, now = Date.now()) 
 
 // serves reports whether the gateway can use an account now.
 function serves(account: Account, now = Date.now()) {
-  return accountState(account, now) === null
+  return accountState(account, now) === null && activeGroupRests(account, now).length < 2
 }
 
 // subscriptionState is a subscription's badge: whether any of its accounts can serve now, and if none why.

@@ -192,9 +192,15 @@ type limitsEntry struct {
 //
 // A reading the vendor gave now is acted on as the account's own rest (afterReading).
 func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, error) {
-	limits, read, err := s.readLimits(ctx, id, fresh)
+	ctx = WithAccount(ctx, id)
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Limits{}, err
+	}
+
+	limits, read, err := s.readAccountLimits(ctx, a, fresh)
 	if err == nil && read {
-		s.afterReading(ctx, id, limits)
+		s.afterReading(ctx, a, limits)
 	}
 
 	return limits, err
@@ -209,6 +215,12 @@ func (s *Service) readLimits(ctx context.Context, id string, fresh bool) (_ Limi
 		return Limits{}, false, err
 	}
 
+	return s.readAccountLimits(ctx, a, fresh)
+}
+
+// a includes the group cooldowns as seen before the vendor call.
+func (s *Service) readAccountLimits(ctx context.Context, a Account, fresh bool) (_ Limits, read bool, _ error) {
+	id := a.ID
 	reader, ok := s.vendors[a.Runtime].(LimitReader)
 	if !ok {
 		return Limits{}, false, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
@@ -387,9 +399,17 @@ func orElse(limits Limits, err error) (Limits, bool, error) { return limits, fal
 // (restUntilWindowReset), which the scheduler and `accounts list` read, not only this service's view of it (List).
 //
 // What it could not do is logged: the reading stands.
-func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
-	a, err := s.Get(ctx, id)
-	if err != nil || (a.Runtime != claudeRuntime && a.Runtime != codexRuntime) {
+func (s *Service) afterReading(ctx context.Context, before Account, limits Limits) {
+	a, err := s.Get(ctx, before.ID)
+	if err != nil {
+		return
+	}
+	switch a.Runtime {
+	case antigravityRuntime:
+		s.afterAntigravityReading(ctx, a, before, limits)
+		return
+	case claudeRuntime, codexRuntime:
+	default:
 		return
 	}
 
@@ -418,7 +438,13 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 // usableAfter tells orchestration that an active account read as usable at readAt, clearing any stale model-wide
 // waits and releasing held tasks (issues #2401, #2433).
 func (s *Service) usableAfter(ctx context.Context, a Account, readAt time.Time, by string) {
-	ended, err := s.accounts.AccountUsableAgain(ctx, a.Runtime, a.ID, readAt, s.servesUpstream(a))
+	s.usableModelsAfter(ctx, a, readAt, by, s.servesUpstream(a))
+}
+
+func (s *Service) usableModelsAfter(ctx context.Context, a Account, readAt time.Time, by string,
+	serves func(string) bool,
+) {
+	ended, err := s.accounts.AccountUsableAgain(ctx, a.Runtime, a.ID, readAt, serves)
 	if err != nil {
 		s.logger.WarnContext(ctx, "the waits of an account's models were not ended after a "+by,
 			slog.String("event", "subscription.waits_kept"), slog.String("account_id", a.ID),

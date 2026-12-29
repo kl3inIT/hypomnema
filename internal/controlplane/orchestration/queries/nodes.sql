@@ -318,7 +318,7 @@ WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
 SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > @now;
 
 -- name: ListActiveGroupCooldowns :many
-SELECT runtime, account_ref, quota_group, until, reason, code FROM account_group_cooldowns WHERE until > @now;
+SELECT * FROM account_group_cooldowns WHERE until > @now;
 
 -- name: CountAccountsFreeAfterForGroup :one
 -- Active accounts of a runtime that a worker can run under, with no account-wide or matching-group cooldown lasting past @after.

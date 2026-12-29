@@ -1873,7 +1873,7 @@ export const redeemAccountLimitReset = <ThrowOnError extends boolean = true>(opt
 /**
  * Use an account again now that rests on a used-up limit whose quota came back; only the owner
  *
- * For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+ * For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left. For Antigravity group cooldowns, each group's own windows determine whether it can serve again. The gateway's and the Tasks' corresponding waits end with each rest. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
  */
 export const endAccountUsageLimit = <ThrowOnError extends boolean = true>(options: Options<EndAccountUsageLimitData, ThrowOnError>): RequestResult<EndAccountUsageLimitResponses, EndAccountUsageLimitErrors, ThrowOnError> => (options.client ?? client).post<EndAccountUsageLimitResponses, EndAccountUsageLimitErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

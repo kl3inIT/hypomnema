@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agyquota"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
@@ -267,21 +269,54 @@ func (s *Service) EndUsageLimit(ctx context.Context, id string) (Account, error)
 		return Account{}, err
 	}
 
-	if !cooling || seen.Code != usageLimitCode {
+	accountWide := cooling && seen.Code == usageLimitCode
+	groups := usageGroupRests(a)
+	if !accountWide && len(groups) == 0 {
 		return Account{}, ErrNotResting
 	}
 
-	limits, _, err := s.readLimits(ctx, id, true)
-	if why := quotaBack(limits, err); why != nil {
+	limits, _, readErr := s.readLimits(ctx, id, true)
+	if a.Runtime == antigravityRuntime {
+		current, err := s.Get(ctx, id)
+		if err != nil {
+			return Account{}, err
+		}
+		if !slices.Equal(groups, usageGroupRests(current)) {
+			return Account{}, orchestration.ErrCooldownChanged
+		}
+	}
+
+	var why error
+	released := false
+
+	if accountWide {
+		why = quotaBack(limits, readErr)
+		if why == nil {
+			ended, err := s.accounts.EndUsageCooldown(ctx, seen, s.servesUpstream(a))
+			if err != nil {
+				return Account{}, err
+			}
+			s.logEnded(ctx, a, "owner", ended)
+			released = true
+		}
+	}
+
+	for _, seen := range groups {
+		if err := quotaBackForGroup(limits, readErr, seen.QuotaGroup); err != nil {
+			if why == nil {
+				why = err
+			}
+			continue
+		}
+		if err := s.endGroupRest(ctx, a, seen, "owner"); err != nil {
+			return Account{}, err
+		}
+		released = true
+	}
+
+	if !released {
 		return Account{}, why
 	}
-
-	ended, err := s.accounts.EndUsageCooldown(ctx, seen, s.servesUpstream(a))
-	if err != nil {
-		return Account{}, err
-	}
-
-	s.logEnded(ctx, a, "owner", ended)
 
 	return s.Get(ctx, id)
 }
@@ -315,10 +350,17 @@ func (s *Service) servesUpstream(a Account) func(string) bool {
 	return func(model string) bool { return !perAccount[a.Runtime] || s.hasModel(a.ID, model) }
 }
 
-func (s *Service) logEnded(ctx context.Context, a Account, by string, ended orchestration.EndedCooldown) {
-	s.logger.InfoContext(ctx, "an account is in use again before its cooldown's time",
+func (s *Service) logEnded(ctx context.Context, a Account, by string, ended orchestration.EndedCooldown,
+	groups ...agyquota.Group,
+) {
+	attrs := []slog.Attr{
 		slog.String("event", "subscription.cooldown_ended"), slog.String("account_id", a.ID), slog.String("by", by),
-		slog.Any("models", ended.Models), slog.Any("tasks", ended.Tasks))
+		slog.Any("models", ended.Models), slog.Any("tasks", ended.Tasks),
+	}
+	if len(groups) > 0 {
+		attrs = append(attrs, slog.String("quota_group", string(groups[0])))
+	}
+	s.logger.LogAttrs(ctx, slog.LevelInfo, "an account is in use again before its cooldown's time", attrs...)
 }
 
 // chooseReset is the reset to use (issue #841). One asked for by its id is

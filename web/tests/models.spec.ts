@@ -2861,72 +2861,80 @@ for (const viewport of [
   })
 }
 
-test("Antigravity shows and ends the rests of its quota groups", async ({ page }, testInfo) => {
-  await page.setViewportSize(
-    testInfo.project.name === "phone" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-  )
-  await page.addInitScript(() => localStorage.setItem("theme", "light"))
-  const resets = iso(Date.now() + 90 * 3_600_000)
-  const group = (quota_group: "gemini" | "3p") => ({
-    quota_group,
-    cooling_code: "usage_limit" as const,
-    cooling_until: resets,
+test.describe("Antigravity quota group cooldowns", () => {
+  test.use({ deviceScaleFactor: 1 })
+
+  test("Antigravity shows and ends the rests of its quota groups", async ({ page }, testInfo) => {
+    await page.setViewportSize(
+      testInfo.project.name === "phone"
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+    )
+    await page.addInitScript(() => localStorage.setItem("theme", "light"))
+    const resets = iso(Date.now() + 90 * 3_600_000)
+    const group = (quota_group: "gemini" | "3p") => ({
+      quota_group,
+      cooling_code: "usage_limit" as const,
+      cooling_until: resets,
+    })
+    let groups = [group("gemini"), group("3p")]
+    const base = {
+      id: "acc_agy_rest",
+      runtime: "antigravity",
+      label: "Google Ultra",
+      status: "active",
+      position: 1,
+      created_at: added,
+      sign_in: "active",
+    } as const
+    const account = () => ({
+      ...base,
+      cooling_code: groups[0]?.cooling_code,
+      cooling_until: groups[0]?.cooling_until,
+      group_cooling: groups,
+    })
+    await fakeServer(page, [account()])
+    await page.route("**/api/v1/accounts", (route) =>
+      route.fulfill({ json: { data: [account()] } }),
+    )
+    await page.route("**/api/v1/accounts/acc_agy_rest/limits", (route) =>
+      route.fulfill({
+        json: {
+          windows: [
+            { name: "week (Gemini)", used_percent: groups.length ? 100 : 0, resets_at: resets },
+            { name: "week (Claude & GPT)", used_percent: 0, resets_at: resets },
+          ],
+          read_at: iso(Date.now()),
+        },
+      }),
+    )
+    await page.route("**/api/v1/accounts/acc_agy_rest/limits/back", (route) => {
+      expect(route.request().method()).toBe("POST")
+      groups = groups.length === 2 ? [group("gemini")] : []
+      return route.fulfill({ json: account() })
+    })
+
+    await page.goto("/settings/models")
+    const google = await card(page, "Antigravity")
+    const row = google.getByLabel("Antigravity account Google Ultra")
+    const gemini = row.getByText(/^Gemini: Usage limit/)
+    const thirdParty = row.getByText(/^Claude & GPT: Usage limit/)
+    const useAgain = row.getByRole("button", { name: "Use Google Ultra again now" })
+
+    await expect(gemini).toBeVisible()
+    await expect(thirdParty).toBeVisible()
+    await expect(useAgain).toBeVisible()
+    await row.scrollIntoViewIfNeeded()
+    await shot(page, "both-groups-resting")
+
+    await useAgain.click()
+    await expect(thirdParty).toHaveCount(0)
+    await expect(gemini).toBeVisible()
+    await shot(page, "gemini-resting")
+
+    await useAgain.click()
+    await expect(gemini).toHaveCount(0)
+    await expect(useAgain).toHaveCount(0)
+    await shot(page, "groups-cleared")
   })
-  let groups = [group("gemini"), group("3p")]
-  const base = {
-    id: "acc_agy_rest",
-    runtime: "antigravity",
-    label: "Google Ultra",
-    status: "active",
-    position: 1,
-    created_at: added,
-    sign_in: "active",
-  } as const
-  const account = () => ({
-    ...base,
-    cooling_code: groups[0]?.cooling_code,
-    cooling_until: groups[0]?.cooling_until,
-    group_cooling: groups,
-  })
-  await fakeServer(page, [account()])
-  await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { data: [account()] } }))
-  await page.route("**/api/v1/accounts/acc_agy_rest/limits", (route) =>
-    route.fulfill({
-      json: {
-        windows: [
-          { name: "week (Gemini)", used_percent: groups.length ? 100 : 0, resets_at: resets },
-          { name: "week (Claude & GPT)", used_percent: 0, resets_at: resets },
-        ],
-        read_at: iso(Date.now()),
-      },
-    }),
-  )
-  await page.route("**/api/v1/accounts/acc_agy_rest/limits/back", (route) => {
-    expect(route.request().method()).toBe("POST")
-    groups = groups.length === 2 ? [group("gemini")] : []
-    return route.fulfill({ json: account() })
-  })
-
-  await page.goto("/settings/models")
-  const google = await card(page, "Antigravity")
-  const row = google.getByLabel("Antigravity account Google Ultra")
-  const gemini = row.getByText(/^Gemini: Usage limit/)
-  const thirdParty = row.getByText(/^Claude & GPT: Usage limit/)
-  const useAgain = row.getByRole("button", { name: "Use Google Ultra again now" })
-
-  await expect(gemini).toBeVisible()
-  await expect(thirdParty).toBeVisible()
-  await expect(useAgain).toBeVisible()
-  await row.scrollIntoViewIfNeeded()
-  await shot(page, "both-groups-resting")
-
-  await useAgain.click()
-  await expect(thirdParty).toHaveCount(0)
-  await expect(gemini).toBeVisible()
-  await shot(page, "gemini-resting")
-
-  await useAgain.click()
-  await expect(gemini).toHaveCount(0)
-  await expect(useAgain).toHaveCount(0)
-  await shot(page, "groups-cleared")
 })

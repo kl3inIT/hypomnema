@@ -434,11 +434,17 @@ SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, 
 INSERT INTO account_group_cooldowns (runtime, account_ref, quota_group, until, code, reason)
 VALUES (@runtime, @account_ref, @quota_group, @until, @code, @reason)
 ON CONFLICT (runtime, account_ref, quota_group) DO UPDATE
-SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason;
+SET until = max(account_group_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_group_cooldowns.revision + 1;
 
 -- name: GetGroupCooldown :one
 SELECT * FROM account_group_cooldowns
 WHERE runtime = @runtime AND account_ref = @account_ref AND quota_group = @quota_group AND until > @now;
+
+-- name: DeleteGroupCooldownIfUnchanged :execrows
+DELETE FROM account_group_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND quota_group = @quota_group
+  AND until = @until AND code = @code AND reason = @reason AND revision = @revision;
 
 -- name: DeleteGroupCooldownsByCode :exec
 DELETE FROM account_group_cooldowns

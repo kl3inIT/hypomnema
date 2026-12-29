@@ -29,7 +29,8 @@ func TestAccountJSONIncludesAntigravityGroups(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &result))
 	require.JSONEq(t, `"usage_limit"`, string(result["cooling_code"]))
 	require.JSONEq(t, `[
-		{"quota_group":"gemini","cooling_until":"2026-12-30T12:00:00Z","cooling_code":"usage_limit","cooling_reason":"quota exhausted"},
+		{"quota_group":"gemini","cooling_until":"2026-12-30T12:00:00Z",
+		 "cooling_code":"usage_limit","cooling_reason":"quota exhausted"},
 		{"quota_group":"3p","cooling_until":"2026-12-30T11:00:00Z","cooling_code":"rate_limit"}
 	]`, string(result["group_cooling"]))
 }
