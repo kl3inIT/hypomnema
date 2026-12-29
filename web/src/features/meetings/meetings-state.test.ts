@@ -10,6 +10,7 @@ import {
   listOf,
   ownWords,
   prepNoteSchema,
+  recordingFilename,
   cutQuestion,
   cutUserName,
   putAnswer,
@@ -55,6 +56,27 @@ function meeting(over: Partial<Meeting> = {}): Meeting {
 }
 
 describe("meetings", () => {
+  it.each([
+    [
+      '  ..Họp tuần 12: <>"/\\|?*\u0000\u001f\u007f\u0085..  ',
+      "sync.m4a",
+      "audio/mp4",
+      "Họp tuần 12",
+      "m4a",
+    ],
+    ["Họp tuần 12", "some.path/sync.MP3", "audio/wav", "Họp tuần 12", "MP3"],
+    ["Town hall", "town.hall.webm", "audio/wav", "Town hall", "webm"],
+    ["Roadmap", "recording.mov", "video/quicktime", "Roadmap", "mov"],
+    ["", "meeting", "audio/ogg; codecs=opus", "Meeting recording", "ogg"],
+    [" .? ", "folder.v2/meeting", "audio/x-wav", "Meeting recording", "wav"],
+    ["Planning", "meeting.", "audio/mp4", "Planning", "m4a"],
+    ["Planning", ".recording", "application/octet-stream", "Planning", "bin"],
+  ])("names a recording titled %j uploaded as %j", (title, file_name, media_type, name, ext) => {
+    expect(recordingFilename(meeting({ title, file_name, media_type }))).toBe(
+      `${name} - 2026-11-17.${ext}`,
+    )
+  })
+
   // The list groups meetings under Today, Yesterday and Earlier, as Granola and Otter do, keeping their order.
   it("groups meetings by day", () => {
     const now = new Date(2026, 10, 17, 18, 0).getTime()

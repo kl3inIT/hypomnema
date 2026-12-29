@@ -3,7 +3,6 @@ package clientapi
 import (
 	"context"
 	"fmt"
-	"mime"
 	"net/http"
 	"os"
 	"slices"
@@ -217,7 +216,8 @@ func (r recordingResponse) VisitGetMeetingRecordingResponse(w http.ResponseWrite
 	h.Set("Content-Type", meetings.MediaType(r.meeting.MediaType, r.meeting.MediaType))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": r.meeting.FileName}))
+	// A filename here would override the meeting page's download attribute.
+	h.Set("Content-Disposition", "inline")
 	h.Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, req, r.meeting.FileName, r.meeting.CreatedAt, r.file)
 
