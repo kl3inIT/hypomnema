@@ -434,6 +434,17 @@ describe("a provider's row (issue #1401)", () => {
 })
 
 describe("an account the owner may use again now", () => {
+  it("can end a group usage limit even when the latest rest is a rate limit", () => {
+    const rests = {
+      runtime: "antigravity",
+      cooling_until: later,
+      cooling_code: "rate_limit",
+      group_cooling: [{ quota_group: "gemini", cooling_code: "usage_limit", cooling_until: later }],
+    } as const
+    const row = { ...rests, group_cooling: [...rests.group_cooling] }
+    expect(usageLimitRest(account("a", row), now)).toBe(true)
+  })
+
   it("is one in use that rests on a used-up limit", () => {
     const rests = { cooling_until: later, cooling_code: "usage_limit" } as const
     expect(usageLimitRest(account("a", rests), now)).toBe(true)

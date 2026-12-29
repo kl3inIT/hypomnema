@@ -2,6 +2,7 @@ package subscription_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -374,6 +375,7 @@ func (g *google) set(change func(*google)) {
 }
 
 type antigravityWorld struct {
+	db     *sql.DB
 	t      *testing.T
 	google *google
 	clock  *fakeClock
@@ -395,7 +397,7 @@ func newAntigravityWorld(t *testing.T) *antigravityWorld {
 	keys, err := vault.ParseKeyring(entry, "k1")
 	require.NoError(t, err)
 
-	w := &antigravityWorld{t: t, google: newGoogle(t), clock: &fakeClock{now: t0}}
+	w := &antigravityWorld{db: db, t: t, google: newGoogle(t), clock: &fakeClock{now: t0}}
 	orch := orchestration.New(db, w.clock, platform.NewID)
 	w.orch = orch
 	w.vault = vault.New(db, w.clock, platform.NewID, keys, orch.AccountsUsingSecretRef)
