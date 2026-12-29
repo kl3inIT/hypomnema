@@ -937,43 +937,47 @@ func (q *Queries) LatestPublishedPRBodyOfTask(ctx context.Context, arg LatestPub
 	return i, err
 }
 
-const listAccountTasksWaitingUntil = `-- name: ListAccountTasksWaitingUntil :many
-SELECT t.id AS task_id, d.id AS dispatch_id, d.model, c.runtime
+const listAccountTasksHeld = `-- name: ListAccountTasksHeld :many
+SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.resets_at, d.model, c.runtime
 FROM tasks t INDEXED BY tasks_ready
 JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
                              ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
 JOIN conversations c ON c.id = d.conversation_id
 WHERE t.status = 'ready' AND c.account_ref = ?1 AND d.failure_class = 'rate_limited'
-  AND (d.resets_at = ?2 OR t.not_before = ?2)
+  AND (d.resets_at > ?2 OR t.not_before > ?2)
 ORDER BY t.id
 `
 
-type ListAccountTasksWaitingUntilParams struct {
+type ListAccountTasksHeldParams struct {
 	AccountRef string
-	Until      sql.NullInt64
+	Now        sql.NullInt64
 }
 
-type ListAccountTasksWaitingUntilRow struct {
+type ListAccountTasksHeldRow struct {
 	TaskID     string
+	NotBefore  sql.NullInt64
 	DispatchID string
+	ResetsAt   sql.NullInt64
 	Model      sql.NullString
 	Runtime    string
 }
 
-// Ready Tasks whose last Dispatch ran on @account_ref and ended on a rate limit holding them until @until
+// Ready Tasks whose last Dispatch ran on @account_ref and ended on a rate limit that still holds them after @now
 // (afterSettle's not_before or dispatch resets_at). INDEXED BY: as in ListGatewayTasksHeld (issue #2972).
-func (q *Queries) ListAccountTasksWaitingUntil(ctx context.Context, arg ListAccountTasksWaitingUntilParams) ([]ListAccountTasksWaitingUntilRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAccountTasksWaitingUntil, arg.AccountRef, arg.Until)
+func (q *Queries) ListAccountTasksHeld(ctx context.Context, arg ListAccountTasksHeldParams) ([]ListAccountTasksHeldRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAccountTasksHeld, arg.AccountRef, arg.Now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListAccountTasksWaitingUntilRow{}
+	items := []ListAccountTasksHeldRow{}
 	for rows.Next() {
-		var i ListAccountTasksWaitingUntilRow
+		var i ListAccountTasksHeldRow
 		if err := rows.Scan(
 			&i.TaskID,
+			&i.NotBefore,
 			&i.DispatchID,
+			&i.ResetsAt,
 			&i.Model,
 			&i.Runtime,
 		); err != nil {

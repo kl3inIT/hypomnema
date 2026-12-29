@@ -253,12 +253,14 @@ func endUsageTasks(ctx context.Context, q *store.Queries, now int64, accountID s
 	}
 
 	var tasks []string
-	clearTask := func(taskID, dispatchID string) error {
-		if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{ID: dispatchID, ResetsAt: reset}); err != nil {
+	clearTask := func(taskID, dispatchID string, resetsAt, notBefore sql.NullInt64) error {
+		if err := q.ClearDispatchReset(ctx, store.ClearDispatchResetParams{
+			ID: dispatchID, ResetsAt: resetsAt,
+		}); err != nil {
 			return fmt.Errorf("ending the wait of dispatch %s: %w", dispatchID, err)
 		}
 		if err := q.ClearTaskNotBefore(ctx, store.ClearTaskNotBeforeParams{
-			Now: now, ID: taskID, NotBefore: reset,
+			Now: now, ID: taskID, NotBefore: notBefore,
 		}); err != nil {
 			return fmt.Errorf("ending the wait of task %s: %w", taskID, err)
 		}
@@ -274,25 +276,26 @@ func endUsageTasks(ctx context.Context, q *store.Queries, now int64, accountID s
 		if !ok {
 			continue
 		}
-		if err := clearTask(w.TaskID, w.DispatchID); err != nil {
+		if err := clearTask(w.TaskID, w.DispatchID, reset, reset); err != nil {
 			return nil, err
 		}
 	}
 
 	if group != agyquota.All {
-		accountWaiting, err := q.ListAccountTasksWaitingUntil(ctx, store.ListAccountTasksWaitingUntilParams{
-			AccountRef: accountID, Until: reset,
+		// The group's rest keeps the latest reset of its refusals, so a hold it covers may name an earlier one.
+		held, err := q.ListAccountTasksHeld(ctx, store.ListAccountTasksHeldParams{
+			AccountRef: accountID, Now: sql.NullInt64{Int64: now, Valid: true},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("reading the tasks of account %s waiting until %d: %w", accountID, until, err)
+			return nil, fmt.Errorf("reading the tasks account %s's limits hold: %w", accountID, err)
 		}
-		for _, w := range accountWaiting {
+		for _, w := range held {
 			acctRuntime, _ := accountsOf(w.Runtime)
 			// The Dispatch already used this account directly. Its model need not be in the gateway catalog.
 			if acctRuntime != served.runtime || agyquota.ForModel(w.Model.String) != group {
 				continue
 			}
-			if err := clearTask(w.TaskID, w.DispatchID); err != nil {
+			if err := clearTask(w.TaskID, w.DispatchID, w.ResetsAt, w.NotBefore); err != nil {
 				return nil, err
 			}
 		}
