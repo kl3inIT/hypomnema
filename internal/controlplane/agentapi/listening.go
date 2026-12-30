@@ -117,8 +117,9 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			`"max_results":{"type":"integer","minimum":1,"maximum":` + strconv.Itoa(listening.MaxResults) + `,` +
 			`"description":"How many items each subquery reads from each source; ` +
 			strconv.Itoa(listening.DefaultResults) + ` when left out."},` +
-			`"language":{"type":"string","description":"The language of the posts wanted, an ISO 639 code (vi, en); ` +
-			`X keeps to it. Leave it out for posts in any language."},` +
+			`"language":{"type":"string","description":"The language of the posts wanted, an ISO 639 code (vi, en), ` +
+			`given here and never as lang: in a query, which other sources would search as a word; X keeps to it. ` +
+			`Leave it out for posts in any language."},` +
 			`"backends":{"type":"object","additionalProperties":{"type":"string"},"description":"Pin a source to ` +
 			`one of its backends, as the coverage names them; leave it out to let each source try its own in order."},` +
 			`"depth":{"type":"string","enum":["quick","standard","deep"],"description":"quick: ` +

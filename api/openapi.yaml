@@ -3934,7 +3934,8 @@ paths:
       summary: Switch a social listening source on or off; only the owner
       description: >-
         A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does
-        not offer it.
+        not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key
+        of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
       requestBody:
         required: true
         content:
@@ -4111,7 +4112,8 @@ paths:
       description: >-
         A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under
         its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is
-        not checked when saved: the next search reads with it, and the backend's rest ends.
+        not checked when saved: the next search reads with it, and the backend's rest ends. A key that several
+        sources read with (treg.to's, issue #3058) is kept once for all of them.
       requestBody:
         required: true
         content:

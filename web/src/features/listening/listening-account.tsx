@@ -34,7 +34,7 @@ import { BrowserSignInDialog } from "@/features/browser/browser-sign-in-dialog"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
 
-import { accountState, signedStep, stoppedUntil } from "./listening-state"
+import { accountState, readThroughTreg, signedStep, stoppedUntil } from "./listening-state"
 
 // The account of a signed-in source (issue #1291), on its card: its consent card before anything, then a sign-in in
 // the owner's tab of the shared browser, as the Muse page adds an account (muse-screen.tsx AddAccountDialog), or a
@@ -57,7 +57,9 @@ export function AccountPanel({ source }: { source: ListeningSource }) {
     return (
       <div className="relative z-20 flex flex-col gap-2 rounded-lg border border-dashed px-3 py-2.5 text-xs">
         <span className="text-muted-foreground">
-          Read as one of your accounts. Off until you read what that risks and agree.
+          {source.on || readThroughTreg(source)
+            ? "Its account is not read until you read what that risks and agree."
+            : "Read as one of your accounts. Off until you read what that risks and agree."}
         </span>
         <span>
           <ConsentDialog source={source} />
@@ -91,7 +93,7 @@ export function AccountPanel({ source }: { source: ListeningSource }) {
         </>
       ) : (
         <span className="text-muted-foreground">
-          No account is signed in: its web search reads it meanwhile.
+          No account is signed in: its other backends read it meanwhile.
         </span>
       )}
       {stopped && (
@@ -143,7 +145,7 @@ export function ConsentDialog({
       {trigger === "button" ? (
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
           <ShieldAlert data-icon="inline-start" />
-          Read the risks and turn on
+          {source.on ? "Read the risks and agree" : "Read the risks and turn on"}
         </Button>
       ) : (
         <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
@@ -154,8 +156,10 @@ export function ConsentDialog({
         <DialogHeader>
           <DialogTitle>Read {source.label} as your account?</DialogTitle>
           <DialogDescription>
-            Agreeing turns {source.label} on. You then sign its account in yourself; nothing types
-            your password.
+            {source.on
+              ? `${source.label} is on without an account.`
+              : `Agreeing turns ${source.label} on.`}{" "}
+            You then sign its account in yourself; nothing types your password.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -168,7 +172,8 @@ export function ConsentDialog({
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Not now</DialogClose>
           <Button onClick={() => agree.mutate()} disabled={agree.isPending}>
-            {agree.isPending && <Spinner data-icon="inline-start" />}I understand, turn it on
+            {agree.isPending && <Spinner data-icon="inline-start" />}
+            {source.on ? "I understand" : "I understand, turn it on"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -415,7 +420,7 @@ function SignOut({ source }: { source: ListeningSource }) {
         </Button>
       }
       title={`Sign ${source.label}'s account out?`}
-      consequence={`Hypomnema removes its cookies from the vault, closes its tab and clears ${source.label}'s cookies from the shared browser, no other site's. ${source.label} stays on, read by its web search.`}
+      consequence={`Hypomnema removes its cookies from the vault, closes its tab and clears ${source.label}'s cookies from the shared browser, no other site's. ${source.label} stays on, read by its other backends.`}
       action="Sign out"
       run={async () => {
         const { data } = await signOutListeningAccount({ path: { source: source.name } })

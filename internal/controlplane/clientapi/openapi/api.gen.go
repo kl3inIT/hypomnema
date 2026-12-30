@@ -16355,7 +16355,7 @@ type ClientInterface interface {
 
 	// SetListeningSourceWithBody Switch a social listening source on or off; only the owner
 	//
-	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -16364,7 +16364,7 @@ type ClientInterface interface {
 
 	// SetListeningSource Switch a social listening source on or off; only the owner
 	//
-	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16398,7 +16398,7 @@ type ClientInterface interface {
 
 	// SetListeningKeyWithBody Keep the API key a source's backend reads with, in place of the one before; only the owner
 	//
-	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -16407,7 +16407,7 @@ type ClientInterface interface {
 
 	// SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
 	//
-	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22819,7 +22819,7 @@ func (c *Client) GetListening(ctx context.Context, reqEditors ...RequestEditorFn
 
 // SetListeningSourceWithBody Switch a social listening source on or off; only the owner
 //
-// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 //
 // Takes any type of body and a specified content type.
 //
@@ -22838,7 +22838,7 @@ func (c *Client) SetListeningSourceWithBody(ctx context.Context, source string, 
 
 // SetListeningSource Switch a social listening source on or off; only the owner
 //
-// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22912,7 +22912,7 @@ func (c *Client) PasteListeningCookies(ctx context.Context, source string, body 
 
 // SetListeningKeyWithBody Keep the API key a source's backend reads with, in place of the one before; only the owner
 //
-// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 //
 // Takes any type of body and a specified content type.
 //
@@ -22931,7 +22931,7 @@ func (c *Client) SetListeningKeyWithBody(ctx context.Context, source string, bac
 
 // SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
 //
-// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -49853,7 +49853,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetListeningSourceWithBodyWithResponse Switch a social listening source on or off; only the owner
 	//
-	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49862,7 +49862,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetListeningSourceWithResponse Switch a social listening source on or off; only the owner
 	//
-	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+	// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49898,7 +49898,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetListeningKeyWithBodyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
 	//
-	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49907,7 +49907,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetListeningKeyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
 	//
-	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -75425,7 +75425,7 @@ func (c *ClientWithResponses) GetListeningWithResponse(ctx context.Context, reqE
 
 // SetListeningSourceWithBodyWithResponse Switch a social listening source on or off; only the owner
 //
-// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75440,7 +75440,7 @@ func (c *ClientWithResponses) SetListeningSourceWithBodyWithResponse(ctx context
 
 // SetListeningSourceWithResponse Switch a social listening source on or off; only the owner
 //
-// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+// A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75500,7 +75500,7 @@ func (c *ClientWithResponses) PasteListeningCookiesWithResponse(ctx context.Cont
 
 // SetListeningKeyWithBodyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
 //
-// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75515,7 +75515,7 @@ func (c *ClientWithResponses) SetListeningKeyWithBodyWithResponse(ctx context.Co
 
 // SetListeningKeyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
 //
-// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
