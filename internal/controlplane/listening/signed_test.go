@@ -855,3 +855,22 @@ func TestPacerReadAddsACooldownAfterEveryFiveReads(t *testing.T) {
 		10 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second, 40 * time.Second, 10 * time.Second,
 	}, waits, "the sixth read waits the gap and the cooldown")
 }
+
+// Review of PR #3074: X's own search keeps to the plan's language, in X's code for it, as treg's does.
+func TestXSearchKeepsToTheLanguage(t *testing.T) {
+	t.Parallel()
+
+	r := newSignedRig(t)
+	r.signInX(t)
+
+	p := plan([]string{listening.SourceX}, "jakarta")
+	p.Language = "id"
+	_, err := r.svc.Search(t.Context(), p, listening.Caller{Web: r.web})
+	require.NoError(t, err)
+
+	r.x.mu.Lock()
+	defer r.x.mu.Unlock()
+
+	require.NotEmpty(t, r.x.asked)
+	assert.Contains(t, r.x.asked[len(r.x.asked)-1], "jakarta lang:in since:")
+}

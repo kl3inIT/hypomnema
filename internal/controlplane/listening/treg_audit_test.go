@@ -137,3 +137,21 @@ func TestVerifyOpen403ReturnsBlockError(t *testing.T) {
 	var blk *blockError
 	assert.ErrorAs(t, err, &blk, "HTTP 403 must stop the host lane")
 }
+
+// Review of PR #3074: a search's coverage and Settings give one step when treg and TikTok both refuse: the account's,
+// else its own route's, else treg's.
+func TestTikTokRefusalHasOneFix(t *testing.T) {
+	t.Parallel()
+
+	refused := func(backend string) Attempt { return Attempt{Backend: backend, Result: string(CodeRefused)} }
+
+	for want, tried := range map[string][]Attempt{
+		"sign in again": {refused(BackendTreg), refused(BackendWebAPI), refused(BackendYtDlp)},
+		"yt-dlp":        {refused(BackendTreg), refused(BackendYtDlp)},
+		"treg key":      {refused(BackendTreg)},
+	} {
+		c := Coverage{Source: SourceTikTok, Streams: []Stream{{Code: CodeRefused, Tried: tried}}}.settle()
+		assert.Contains(t, c.Fix, want)
+		assert.Equal(t, c.Fix, coverageReading(c).fix())
+	}
+}

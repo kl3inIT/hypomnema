@@ -20,6 +20,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
 // Issue #3058: X, TikTok, Threads, LinkedIn and Instagram read through treg's free calls, against a fake treg.to that
@@ -260,7 +261,7 @@ func TestTregReadsEachSource(t *testing.T) {
 			asked: tregAsked{method: "POST", id: "treg.tiktok.search.videos:free", body: `{"limit":10,"q":"toll tags"}`},
 			id:    "1900000000000000001", url: "https://www.tiktok.com/@example_user1/video/1900000000000000001",
 			author: "example_user1", at: "2026-12-21T08:00:00Z",
-			engagement: map[string]float64{"views": 20, "likes": 20, "comments": 20, "shares": 20},
+			engagement: map[string]float64{"views": 20, "likes": 20, "comments": 20, "shares": 20, "saves": 20},
 		},
 		listening.SourceLinkedIn: {
 			asked: tregAsked{method: "POST", id: "treg.linkedin.search.posts:free",
@@ -274,14 +275,14 @@ func TestTregReadsEachSource(t *testing.T) {
 			asked: tregAsked{method: "POST", id: "treg.instagram.search.reels:free", body: `{"q":"toll tags"}`},
 			id:    "EXAMPLE0001", url: "https://www.instagram.com/reel/EXAMPLE0001/", author: "example_user1",
 			at:         time.Unix(1798003600, 0).UTC().Format(time.RFC3339),
-			engagement: map[string]float64{"likes": 20, "comments": 20, "views": 20},
+			engagement: map[string]float64{"likes": 20, "comments": 20, "views": 20, "shares": 20},
 		},
 		listening.SourceThreads: {
 			asked: tregAsked{method: "GET", id: "scrapecreators.v1-threads-search:free",
 				query: "end_date=2026-12-30&query=toll+tags&start_date=2025-12-30"},
 			id: "EXAMPLE0001", url: "https://www.threads.com/@example_user1/post/EXAMPLE0001", author: "example_user1",
 			at:         time.Unix(1798003600, 0).UTC().Format(time.RFC3339),
-			engagement: map[string]float64{"likes": 10, "replies": 1, "reposts": 2, "quotes": 4},
+			engagement: map[string]float64{"likes": 10, "replies": 1, "reposts": 2, "quotes": 4, "shares": 3},
 		},
 	}
 	require.ElementsMatch(t, tregSourceNames, slices.Collect(maps.Keys(want)))
@@ -492,15 +493,25 @@ func TestTregFailuresKeepTheirCodes(t *testing.T) {
 		assert.Equal(t, listening.StateNoResults, coverageOf(t, a, listening.SourceThreads).State)
 	})
 
-	t.Run("a Threads answer that says it failed", func(t *testing.T) {
-		t.Parallel()
+	post := `{"url":"https://www.threads.com/@a/post/EXAMPLE0000","taken_at":1798000000,"caption":{"text":"Example"}}`
 
-		w := newTreg(t, true)
-		w.turnOn(t, listening.SourceThreads)
-		w.answers(func(string) tregReply { return tregJSON(200, `{"success":false,"posts":[]}`) })
-		a := w.search(t, tregPlan([]string{listening.SourceThreads}, "toll tags"))
-		assert.Equal(t, listening.CodeBroken, coverageOf(t, a, listening.SourceThreads).Code)
-	})
+	for name, body := range map[string]string{
+		"says it failed":                 `{"success":false,"posts":[]}`,
+		"says it failed beside posts":    `{"success":false,"posts":[` + post + `]}`,
+		"has no list of posts":           `{"success":true}`,
+		"has null for its list of posts": `{"success":true,"posts":null}`,
+	} {
+		t.Run("a Threads answer that "+name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTreg(t, true)
+			w.turnOn(t, listening.SourceThreads)
+			w.answers(func(string) tregReply { return tregJSON(200, body) })
+			a := w.search(t, tregPlan([]string{listening.SourceThreads}, "toll tags"))
+			assert.Equal(t, listening.CodeBroken, coverageOf(t, a, listening.SourceThreads).Code)
+			assert.Empty(t, a.Items)
+		})
+	}
 }
 
 // Do 2: every id the backend holds is a free one, and an id without the suffix is not sent.
@@ -729,6 +740,8 @@ func TestOnlyXIsAskedInItsOwnOperators(t *testing.T) {
 		"inside a word":           {"toll tag", "", "toll tags", `toll tags`},
 		"no topic":                {"", "en", "toll tags broken", `toll tags broken lang:en`},
 		"its own language":        {"", "vi", "VETC lang:en", `VETC lang:en`},
+		"X's code for Indonesian": {"", "id", "jakarta", `jakarta lang:in`},
+		"X's code for Hebrew":     {"", "he", "VETC", `VETC lang:iw`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -851,4 +864,158 @@ func TestTregStopsAtTheHourAndTheDay(t *testing.T) {
 
 	w.clock.at = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	assert.Equal(t, "ok", call().Result, "a new day")
+}
+
+// Review of PR #3074: treg's failure stays the source's state when the backends asked after it find nothing, on the
+// search that met it and on the next, which skips treg.
+func TestTregsFailureOutlivesAnEmptyFallback(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		reply tregReply
+		code  listening.Code
+		until time.Duration
+	}{
+		"used up": {
+			tregJSON(429, `{"detail":{"error":"sponsored_refused","limit_scope":"team"}}`,
+				"X-Treg-Error-Code", "sponsored_refused", "Retry-After", "3600"),
+			listening.CodeLimitReached, time.Hour,
+		},
+		"a rate limit":    {tregJSON(429, `{"error":"slow down"}`, "Retry-After", "60"), listening.CodeRateLimited, time.Minute},
+		"the key refused": {tregJSON(401, `{"detail":"bad key"}`), listening.CodeRefused, 6 * time.Hour},
+		"a route stopped part way": {
+			tregJSON(200, `{"output":{"posts":[]},"_treg":{"outcome":"miss","limit_scope":"team","retry_after_s":600}}`,
+				"X-Treg-Route-Stopped", "free_call_limit"),
+			listening.CodeLimitReached, 10 * time.Minute,
+		},
+		"an unknown shape": {tregJSON(200, `{"output":{}}`), listening.CodeBroken, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTreg(t, true)
+			w.turnOn(t, listening.SourceX)
+			w.answers(func(string) tregReply { return tc.reply })
+
+			for _, search := range []string{"the search that met it", "the next, treg resting"} {
+				a, err := w.Search(t.Context(), plan([]string{listening.SourceX}, "toll tags"), listening.Caller{
+					Web: func(context.Context, string, int) (websearch.Answer, error) {
+						return websearch.Answer{}, websearch.ErrNoResults
+					},
+				})
+				require.NoError(t, err)
+
+				cov := coverageOf(t, a, listening.SourceX)
+				tried := cov.Streams[0].Tried
+				require.Equal(t, string(listening.CodeNoResults), tried[len(tried)-1].Result, "%s: %+v", search, tried)
+				assert.Equal(t, listening.StateNotRead, cov.State, search)
+				assert.Equal(t, tc.code, cov.Code, search)
+				assert.Contains(t, cov.Fix, "treg", search)
+
+				if tc.until > 0 {
+					assert.Contains(t, cov.Fix, tregNow.Add(tc.until).Format("15:04 UTC, Jan 2"), "%s: when it lifts", search)
+				}
+			}
+
+			st := stateOf(t, w.Service, listening.SourceX)
+			assert.Equal(t, listening.GroupBroken, st.Group)
+			assert.Equal(t, tc.code, st.Code)
+		})
+	}
+}
+
+// Review of PR #3074: X's posts from the web search are of any language, and the coverage says so.
+func TestAWebFallbackSaysTheLanguageWasNotApplied(t *testing.T) {
+	t.Parallel()
+
+	for language, want := range map[string]bool{"vi": true, "": false} {
+		w := newTreg(t, true)
+		w.turnOn(t, listening.SourceX)
+		w.answers(func(string) tregReply { return tregJSON(502, `{}`) })
+
+		p := plan([]string{listening.SourceX}, "toll tags")
+		p.Language = language
+
+		a, err := w.Search(t.Context(), p, listening.Caller{
+			Web: func(context.Context, string, int) (websearch.Answer, error) {
+				return websearch.Answer{Provider: "fake", Results: []websearch.Result{{
+					URL: "https://x.com/someone/status/" + snowflake(tregNow.Add(-48*time.Hour)), Title: "a post",
+					Snippet: "Toll tags fail again",
+				}}}, nil
+			},
+		})
+		require.NoError(t, err)
+		require.Len(t, a.Items, 1)
+
+		tried := coverageOf(t, a, listening.SourceX).Streams[0].Tried
+		assert.Equal(t, want, strings.Contains(tried[len(tried)-1].Detail, "any language"), "%q: %+v", language, tried)
+	}
+}
+
+// Review of PR #3074: while a limit of treg's holds for the whole team, Settings shows each source's treg resting until
+// it lifts, not only the one that met it.
+func TestSettingsShowsTheTeamsLimitOnEverySource(t *testing.T) {
+	t.Parallel()
+
+	w := newTreg(t, true)
+	w.turnOn(t, tregSourceNames...)
+	w.answers(func(string) tregReply {
+		return tregJSON(429, `{"detail":{"error":"sponsored_refused","limit_scope":"team"}}`,
+			"X-Treg-Error-Code", "sponsored_refused", "Retry-After", "3600")
+	})
+
+	resting := func(source string) *listening.SourceError {
+		return stateOf(t, w.Service, source).Backends[0].Resting
+	}
+
+	assert.Nil(t, resting(listening.SourceThreads))
+
+	_ = w.search(t, tregPlan([]string{listening.SourceX}, "toll tags"))
+
+	for _, s := range tregSourceNames {
+		if r := resting(s); assert.NotNil(t, r, s) {
+			assert.Equal(t, listening.CodeLimitReached, r.Code, s)
+			assert.Equal(t, tregNow.Add(time.Hour), r.Until, s)
+		}
+	}
+
+	w.clock.Advance(time.Hour)
+
+	for _, s := range tregSourceNames {
+		assert.Nil(t, resting(s), "%s: lifted", s)
+	}
+}
+
+// Review of PR #3074: a LinkedIn row is a post only by a post's address; a profile's is not evidence of one.
+func TestTregReadsOnlyLinkedInPosts(t *testing.T) {
+	t.Parallel()
+
+	for path, id := range map[string]string{
+		"/posts/example-user_example-activity-7400000000000000001-abcd": "urn:li:activity:7400000000000000001",
+		"/feed/update/urn:li:activity:7400000000000000001/":             "urn:li:activity:7400000000000000001",
+		"/feed/update/urn:li:ugcPost:7400000000000000001":               "urn:li:activity:7400000000000000001",
+		"/in/example-user":              "",
+		"/company/example/posts/":       "",
+		"/feed/update/urn:li:member:12": "",
+		"/feed/":                        "",
+	} {
+		w := newTreg(t, true)
+		w.turnOn(t, listening.SourceLinkedIn)
+		w.answers(func(string) tregReply {
+			return tregJSON(200, `{"output":{"posts":[{"url":"https://www.linkedin.com`+path+`","text":"Example",`+
+				`"author_name":"Example User","posted_at":"2026-12-20T08:00:00Z"}]},"_treg":{"outcome":"hit"}}`)
+		})
+
+		a := w.search(t, tregPlan([]string{listening.SourceLinkedIn}, "toll tags"))
+		if id == "" {
+			assert.Empty(t, a.Items, path)
+			assert.Equal(t, listening.CodeBroken, coverageOf(t, a, listening.SourceLinkedIn).Code, path)
+
+			continue
+		}
+
+		if assert.Len(t, a.Items, 1, path) {
+			assert.Equal(t, id, a.Items[0].NativeID, path)
+		}
+	}
 }
