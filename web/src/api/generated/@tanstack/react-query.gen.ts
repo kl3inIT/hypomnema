@@ -3965,7 +3965,7 @@ export const getListeningOptions = (options?: Options<GetListeningData>) => quer
 /**
  * Switch a social listening source on or off; only the owner
  *
- * A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it.
+ * A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does not offer it. A signed-in source is switched on after its consent, or without it once the vault holds the key of a backend that reads it without the account (treg.to's, issue #3058); its account is then not read.
  */
 export const setListeningSourceMutation = (options?: Partial<Options<SetListeningSourceData>>): UseMutationOptions<SetListeningSourceResponse, SetListeningSourceError, Options<SetListeningSourceData>> => {
   const mutationOptions: UseMutationOptions<SetListeningSourceResponse, SetListeningSourceError, Options<SetListeningSourceData>> = {
@@ -4117,7 +4117,7 @@ export const pasteListeningCookiesMutation = (options?: Partial<Options<PasteLis
 /**
  * Keep the API key a source's backend reads with, in place of the one before; only the owner
  *
- * A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+ * A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them; while the control plane has `HYPOMNEMA_TREG_TOKEN`, treg.to is called with that one and not with the key kept here.
  */
 export const setListeningKeyMutation = (options?: Partial<Options<SetListeningKeyData>>): UseMutationOptions<SetListeningKeyResponse, SetListeningKeyError, Options<SetListeningKeyData>> => {
   const mutationOptions: UseMutationOptions<SetListeningKeyResponse, SetListeningKeyError, Options<SetListeningKeyData>> = {

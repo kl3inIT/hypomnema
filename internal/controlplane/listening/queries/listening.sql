@@ -3,9 +3,11 @@
 -- name: ListListeningSources :many
 SELECT * FROM listening_sources ORDER BY source;
 
+-- The owner's switch alone sets switched_on: a reading, an error or an order leaves it (issue #3058).
 -- name: SetListeningSourceOff :exec
-INSERT INTO listening_sources (source, off, updated_at) VALUES (@source, @off, @now)
-ON CONFLICT (source) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at;
+INSERT INTO listening_sources (source, off, switched_on, updated_at) VALUES (@source, @off, @switched_on, @now)
+ON CONFLICT (source) DO UPDATE SET off = excluded.off, switched_on = excluded.switched_on,
+    updated_at = excluded.updated_at;
 
 -- name: ListeningSourceIsOff :one
 SELECT COUNT(*) FROM listening_sources WHERE source = @source AND off = 1;

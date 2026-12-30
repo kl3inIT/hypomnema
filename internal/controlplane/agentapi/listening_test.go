@@ -180,6 +180,7 @@ func TestListenSearchAnswersItemsClustersAndCoverage(t *testing.T) {
 	assert.Contains(t, string(def.InputSchema), `"enum":["web","reddit"]`)
 	assert.Contains(t, string(def.InputSchema), `"depth":{"type":"string","enum":["quick","standard","deep"]`)
 	assert.Contains(t, def.Description, "`pass`")
+	assert.Contains(t, string(def.InputSchema), `"language":{"type":"string"`)
 
 	call := func(key, arguments string) (string, bool) {
 		status, body := w.call(http.MethodPost, agenttool.PathToolsCall, key,
@@ -247,4 +248,16 @@ func TestListenSearchAnswersItemsClustersAndCoverage(t *testing.T) {
 	assert.Equal(t, listening.Limits{Depth: listening.DepthQuick, Pool: 15, Shortlist: 15, Read: 2}, bounded.Limits)
 	assert.Equal(t, listening.StepFallback, bounded.Pass.Rerank.State, "this test's service has no model")
 	assert.NotEmpty(t, bounded.Pass.Rerank.Reason)
+
+	// The language of the posts wanted is a code: another word is the tool's error, naming it (issue #3058).
+	text, isError = call(pi, `{"language":"vi","subqueries":[{"query":"VETC","sources":["web"]}]}`)
+	assert.False(t, isError, text)
+
+	text, isError = call(pi, `{"language":"Vietnamese","subqueries":[{"query":"VETC","sources":["web"]}]}`)
+	assert.True(t, isError)
+	assert.Contains(t, text, "language is an ISO 639 code")
+
+	text, isError = call(pi, `{"lang":"vi","subqueries":[{"query":"VETC","sources":["web"]}]}`)
+	assert.True(t, isError)
+	assert.Contains(t, text, "language,", "the arguments it takes are named")
 }

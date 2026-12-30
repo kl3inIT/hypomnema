@@ -56,6 +56,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/speech"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
@@ -459,10 +460,10 @@ func initServiceProxyAndInbox(
 }
 
 // initListening wires social listening sources (keyless, Muse, signed-in,
-// Chinese sites, and pinned yt-dlp) and returns the listening service.
+// Chinese sites, treg's free calls, and pinned yt-dlp) and returns the listening service.
 func initListening(
 	ctx context.Context, cfg Config, pool *sqlite.DB, secrets *vault.Service,
-	media mediaStack, tellListening *func(context.Context, listening.Broken), logger *slog.Logger,
+	media mediaStack, tregClient *treg.Client, tellListening *func(context.Context, listening.Broken), logger *slog.Logger,
 ) *listening.Service {
 	// Facebook, Instagram and Threads through the Muse pool (issue #1292), then X, LinkedIn and TikTok as the owner's
 	// signed-in accounts (issues #1291 and #1294), and Zhihu, Weibo, Douyin and Xiaohongshu the same way (issue #1362),
@@ -481,7 +482,7 @@ func initListening(
 	listenBrowser, listenSecrets := listeningAccounts(cfg, secrets, media.shared)
 
 	return listening.New(listening.Config{
-		Platforms: listenPlatforms,
+		Platforms: listening.WithTreg(listenPlatforms, tregClient),
 		Logger:    logger, DB: pool.WriteDB(),
 		ReviewModel: cfg.ListeningReviewModel, ReadModel: cfg.ListeningReadModel,
 		Browser: listenBrowser, Secrets: listenSecrets, SecretName: listeningSecretName,

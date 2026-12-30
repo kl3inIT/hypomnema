@@ -275,7 +275,7 @@ func (x *xReader) search(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 
-	query := strings.TrimSpace(r.Query + " " + xDateFilters(r.From, r.To))
+	query := strings.TrimSpace(xLanguage(r.Query, r.Language) + " " + xDateFilters(r.From, r.To))
 
 	var (
 		res     Result
