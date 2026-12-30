@@ -254,7 +254,7 @@ func TestTheCoreEndsAModulesLoop(t *testing.T) {
 				API: clientapi.Feature{Mount: func(clientapi.Mount) {}}, Tools: []agentapi.ModuleTool{{Name: "looper_tool"}},
 				Run: func(ctx context.Context) {
 					<-ctx.Done()
-					time.Sleep(50 * time.Millisecond)
+					time.Sleep(2 * time.Second) // Longer than the rest of the stop takes.
 					ended.Store(true)
 				},
 			}, nil
