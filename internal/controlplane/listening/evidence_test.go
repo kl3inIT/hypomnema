@@ -682,6 +682,20 @@ func evRoutes() map[string]evRoute {
 		},
 	}
 
+	for _, source := range tregSourceNames {
+		rows["treg's free calls of "+source] = evRoute{
+			routes: []string{route(source, listening.BackendTreg)}, want: always(direct),
+			run: func(t *testing.T) listening.Answer {
+				t.Helper()
+
+				w := newTreg(t, true)
+				w.turnOn(t, source)
+
+				return w.search(t, tregPlan([]string{source}, "toll tags"))
+			},
+		}
+	}
+
 	for site := range siteSearchLinks {
 		source := map[string]string{
 			"site:x.com": listening.SourceX, "site:linkedin.com/posts": listening.SourceLinkedIn,

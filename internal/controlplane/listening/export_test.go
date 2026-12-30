@@ -59,3 +59,47 @@ func NotReadyInTurn(ctx context.Context, s *Service, source string) map[string]*
 
 // Unset says the failure is a setup never done (SourceError.unset).
 func Unset(f *SourceError) bool { return f != nil && f.unset }
+
+// The treg backend's ids and limits, for the tests of issue #3058.
+const (
+	TregHourCalls = tregHourCalls
+	TregDayCalls  = tregDayCalls
+)
+
+// TregIDs are the ids of every call the treg backend can make, by source.
+func TregIDs() map[string]string {
+	out := map[string]string{}
+	for source, t := range tregSources {
+		out[source] = t.id
+	}
+
+	return out
+}
+
+// TregCallOf sends one call with an id of the test's choosing.
+func TregCallOf(ctx context.Context, c Treg, id string) error {
+	_, err := tregCall(ctx, c, id, tregSource{}, Request{})
+
+	return err
+}
+
+// RecordReading keeps a reading of source, passed or failed, as a search or a live test does.
+func RecordReading(ctx context.Context, s *Service, source string, passed bool) {
+	r := sourceRead{source: source, result: resultPassed, items: 1}
+	if !passed {
+		r = sourceRead{source: source, result: resultFailed, code: CodeBroken, detail: "broken", backend: BackendTreg}
+	}
+
+	s.record(ctx, r)
+}
+
+// SignedBackend is the backend that reads a source as its account.
+func SignedBackend(source string) string {
+	for _, p := range SignedSources(Endpoints{}, nil) {
+		if p.Name == source {
+			return p.Signed.Backend
+		}
+	}
+
+	return ""
+}

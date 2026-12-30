@@ -72,7 +72,7 @@ func (s *Server) ToolUnavailability(ctx context.Context, runtime string) map[str
 					continue
 				}
 			case "treg":
-				if s.hasTregTools(a) {
+				if s.hasTregTools(ctx, a) {
 					continue
 				}
 			case "superset":

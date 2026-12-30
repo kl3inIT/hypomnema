@@ -62,6 +62,7 @@ export function codeLabel(code: string) {
 
 // The names of the backends as a person reads them; an unknown one keeps its own.
 const backends: Record<string, string> = {
+  treg: "treg.to's free calls, with your key",
   web_search: "Web search, keyless",
   reddit_json: "Reddit's public JSON",
   web_arctic: "Web search + Arctic Shift archive",
@@ -98,6 +99,12 @@ export function backendName(name: string) {
 // backendNamed says the backend has a name of its own above, not its id with spaces.
 export function backendNamed(name: string) {
   return Object.hasOwn(backends, name)
+}
+
+// readThroughTreg says treg.to is asked for the source: its search words leave to treg.to and its providers, which the
+// owner is told before he turns it on (issue #3058).
+export function readThroughTreg(source: ListeningSource) {
+  return source.backends.some((b) => b.name === "treg" && b.key?.present)
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })

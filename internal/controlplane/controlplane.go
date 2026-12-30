@@ -89,8 +89,9 @@ type Config struct {
 	// bound to its chat and Bot (issue #260): the Runs it creates are this
 	// token's.
 	CoordinatorToken string
-	// TregToken enables the optional, opt-in treg.to integration (issue #2392),
-	// from HYPOMNEMA_TREG_TOKEN; empty leaves treg off.
+	// TregToken is treg.to's key (issues #2392, #3057), from HYPOMNEMA_TREG_TOKEN.
+	// Set, it wins over the vault's secret treg-api-key, as HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_ID
+	// overrides its default; with neither, treg is off.
 	TregToken string
 	// RoutineCommand runs a script Routine for the Bot's name and the
 	// Routine's id appended to it, from HYPOMNEMA_ROUTINE_COMMAND as a JSON
@@ -571,7 +572,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Social listening (issues #1287, #1290): the owner is told when a source breaks once the Channels below exist.
 	var tellListening func(ctx context.Context, b listening.Broken)
 
-	listen := initListening(ctx, cfg, pool, secrets, media, &tellListening, logger)
+	// treg's key is the environment's or, read at each use, the vault's (issue #3057); without either, no tools.
+	// Social listening reads five sources with the same client (issue #3058).
+	tregConfig := treg.Config{Token: cfg.TregToken, Logger: logger}
+	if cfg.VaultKeys != nil {
+		tregConfig.Secrets = secrets
+	}
+
+	tregClient := treg.New(tregConfig)
+	listen := initListening(ctx, cfg, pool, secrets, media, tregClient, &tellListening, logger)
 
 	agents.WithWeb(agentsWeb).
 		WithListening(agentListening{
@@ -590,10 +599,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		}).
-		WithVideoGeneration(media.videoGen)
-	if cfg.TregToken != "" {
-		agents.WithTreg(treg.New(treg.Config{Token: cfg.TregToken, Logger: logger}))
-	}
+		WithVideoGeneration(media.videoGen).
+		WithTreg(tregClient)
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.

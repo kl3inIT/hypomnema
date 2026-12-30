@@ -20,6 +20,7 @@ import {
 } from "@/api/generated/@tanstack/react-query.gen"
 import { setListeningOrder, setListeningSource, testListeningSource } from "@/api/generated/sdk.gen"
 import type { Listening, ListeningGroup, ListeningSource } from "@/api/generated/types.gen"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage, SettingsTabs } from "@/components/settings-page"
 import { INTEGRATIONS_TABS } from "@/components/settings-search"
@@ -52,6 +53,7 @@ import {
   moved,
   needsYou,
   readLine,
+  readThroughTreg,
   shownSources,
   signedStep,
 } from "./listening-state"
@@ -653,8 +655,28 @@ function InUse({
 }) {
   const id = `listen-${source.name}`
 
-  // A signed-in source is turned on through its consent card, never by the switch alone (issue #1291).
-  if (signedStep(source) === "consent") {
+  // A source treg.to reads is turned on once the owner read where its search words go (issue #3058).
+  if (!source.on && readThroughTreg(source)) {
+    return (
+      <ConfirmDialog
+        trigger={
+          <Button variant="ghost" size="sm">
+            Turn on
+          </Button>
+        }
+        title={`Turn ${source.label} on, read through treg.to?`}
+        consequence={`The search words go to treg.to and its providers, which find the posts. Only its free calls are used.${
+          signedStep(source) === "consent" ? ` Your ${source.label} account is not read.` : ""
+        }`}
+        action="Turn on"
+        variant="default"
+        run={() => toggle.mutateAsync(true)}
+      />
+    )
+  }
+
+  // Another signed-in source is turned on through its consent card, never by the switch alone (issue #1291).
+  if (!source.on && signedStep(source) === "consent") {
     return <ConsentDialog source={source} trigger="switch" />
   }
 

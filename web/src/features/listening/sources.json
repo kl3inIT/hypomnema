@@ -92,32 +92,32 @@
   {
     "name": "instagram",
     "label": "Instagram",
-    "adds": "Instagram posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote.",
-    "backends": ["muse"]
+    "adds": "Instagram posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote. With a treg.to key they are read through its free calls first: the search words go to treg.to and its providers.",
+    "backends": ["treg", "muse"]
   },
   {
     "name": "threads",
     "label": "Threads",
-    "adds": "Threads posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote.",
-    "backends": ["muse"]
+    "adds": "Threads posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote. With a treg.to key they are read through its free calls first: the search words go to treg.to and its providers.",
+    "backends": ["treg", "muse"]
   },
   {
     "name": "x",
     "label": "X",
-    "adds": "Posts on X with their author, date and likes, reposts and replies, searched as your account; without one, X's posts the web search finds.",
-    "backends": ["graphql", "site_search"]
+    "adds": "Posts on X with their author, date and likes, reposts and replies, searched as your account; without one, X's posts the web search finds. With a treg.to key they are read through its free calls first: the search words go to treg.to and its providers.",
+    "backends": ["treg", "graphql", "site_search"]
   },
   {
     "name": "linkedin",
     "label": "LinkedIn",
-    "adds": "LinkedIn posts from its Posts search, read as your account; without one, LinkedIn posts the web search finds.",
-    "backends": ["rendered_page", "site_search"]
+    "adds": "LinkedIn posts from its Posts search, read as your account; without one, LinkedIn posts the web search finds. With a treg.to key they are read through its free calls first: the search words go to treg.to and its providers.",
+    "backends": ["treg", "rendered_page", "site_search"]
   },
   {
     "name": "tiktok",
     "label": "TikTok",
-    "adds": "TikTok videos with their author, date, views, likes, comments and shares, and the top comments of the most watched, searched as your account. yt-dlp reads videos the web search finds when the account state allows it. While the account is refused or waiting, only web search cards are available.",
-    "backends": ["web_api", "yt_dlp", "site_search"]
+    "adds": "TikTok videos with their author, date, views, likes, comments and shares, and the top comments of the most watched, searched as your account. yt-dlp reads videos the web search finds when the account state allows it. While the account is refused or waiting, only web search cards are available. With a treg.to key they are read through its free calls first: the search words go to treg.to and its providers.",
+    "backends": ["treg", "web_api", "yt_dlp", "site_search"]
   },
   {
     "name": "zhihu",

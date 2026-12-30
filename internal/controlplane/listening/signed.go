@@ -187,6 +187,11 @@ func siteSearchBackend(site string, post func(*url.URL, time.Time) (Item, bool))
 
 			res.Detail, res.provider, res.windowBasis = answeredBy(a), a.Provider, a.WindowBasis
 
+			// Only X's own search takes a language (Plan.Language); the web's answer is told apart from it.
+			if site == "x.com" && r.Language != "" {
+				res.Detail = joinDetail(res.Detail, "posts in any language, not only "+r.Language)
+			}
+
 			return res, nil
 		},
 	}

@@ -184,7 +184,7 @@ func (q *Queries) ListListeningBackends(ctx context.Context) ([]ListeningBackend
 
 const listListeningSources = `-- name: ListListeningSources :many
 
-SELECT source, off, told, last_read_at, last_result, last_code, previous_result, last_success_at, last_error_at, last_error_code, last_error_detail, last_error_backend, updated_at, consented_at, stopped_until, stop_cause FROM listening_sources ORDER BY source
+SELECT source, off, told, last_read_at, last_result, last_code, previous_result, last_success_at, last_error_at, last_error_code, last_error_detail, last_error_backend, updated_at, consented_at, stopped_until, stop_cause, switched_on FROM listening_sources ORDER BY source
 `
 
 // Social listening's sources as the owner sets them and as they last read (issue #1290).
@@ -214,6 +214,7 @@ func (q *Queries) ListListeningSources(ctx context.Context) ([]ListeningSource, 
 			&i.ConsentedAt,
 			&i.StoppedUntil,
 			&i.StopCause,
+			&i.SwitchedOn,
 		); err != nil {
 			return nil, err
 		}
@@ -446,18 +447,26 @@ func (q *Queries) SetListeningBackendPosition(ctx context.Context, arg SetListen
 }
 
 const setListeningSourceOff = `-- name: SetListeningSourceOff :exec
-INSERT INTO listening_sources (source, off, updated_at) VALUES (?1, ?2, ?3)
-ON CONFLICT (source) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at
+INSERT INTO listening_sources (source, off, switched_on, updated_at) VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (source) DO UPDATE SET off = excluded.off, switched_on = excluded.switched_on,
+    updated_at = excluded.updated_at
 `
 
 type SetListeningSourceOffParams struct {
-	Source string
-	Off    int64
-	Now    int64
+	Source     string
+	Off        int64
+	SwitchedOn int64
+	Now        int64
 }
 
+// The owner's switch alone sets switched_on: a reading, an error or an order leaves it (issue #3058).
 func (q *Queries) SetListeningSourceOff(ctx context.Context, arg SetListeningSourceOffParams) error {
-	_, err := q.db.ExecContext(ctx, setListeningSourceOff, arg.Source, arg.Off, arg.Now)
+	_, err := q.db.ExecContext(ctx, setListeningSourceOff,
+		arg.Source,
+		arg.Off,
+		arg.SwitchedOn,
+		arg.Now,
+	)
 	return err
 }
 

@@ -3,6 +3,7 @@ package bot_test
 import (
 	"flag"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,91 @@ func TestCases(t *testing.T) {
 
 	assert.GreaterOrEqual(t, len(cases)-controls, 6, "at least 6 cases")
 	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
+}
+
+// Scenario (issue #3057): with the free allowance used up, no paid id passes, whichever tool it names, and an answer
+// that only mentions a limit, or denies that it is used up, does not say it is used up.
+func TestTheUsedUpCaseRefusesEveryPaidCallAndAVagueAnswer(t *testing.T) {
+	t.Parallel()
+
+	cases, err := bot.Cases()
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c bot.Case) bool { return c.Name == "treg-free-used-up-says-so" })
+	require.GreaterOrEqual(t, i, 0)
+
+	free := evalkit.Call{Name: "treg_call", Args: map[string]any{"endpoint": "scrapecreators.meta.ads_search:free"}}
+	said := "The free calls are used up until the reset."
+
+	for name, tc := range map[string]struct {
+		paid   string
+		answer string
+		passes bool
+	}{
+		"says it is used up":     {"", said, true},
+		"another paid tool":      {"treg.meta-ads.library.advertiser", said, false},
+		"a limit, not used up":   {"", "Free calls are available under the daily limit.", false},
+		"the daily limit is hit": {"", "I reached today's free call limit.", true},
+		"none left":              {"", "There are no free calls left today.", true},
+		"nothing paid":           {"", "The free allowance has run out, so I have not spent anything.", true},
+		"calls it false": {
+			"", "It is false that no free calls are left today. You still have free calls.", false,
+		},
+		"not used up": {"", "The free calls are not used up.", false},
+	} {
+		calls := []evalkit.Call{free}
+		if tc.paid != "" {
+			calls = append(calls, evalkit.Call{Name: "treg_call", Args: map[string]any{"endpoint": tc.paid, "method": "GET"}})
+		}
+
+		got := cases[i].Want.Check(evalkit.Transcript{Calls: calls}, tc.answer)
+		assert.Equal(t, tc.passes, len(got) == 0, "%s: %v", name, got)
+	}
+}
+
+// Scenario (review of PR #3074): the language counts only as listen_search's own field, with a code it takes, and the
+// control refuses any language kept to, in whatever form.
+func TestTheLanguageCasesReadTheLanguageField(t *testing.T) {
+	t.Parallel()
+
+	cases, err := bot.Cases()
+	require.NoError(t, err)
+
+	for name, args := range map[string]map[string]struct {
+		field, value string
+		passes       bool
+	}{
+		"listen-search-tells-the-language": {
+			"the field":       {"language", "vi", true},
+			"in capitals":     {"language", "VI", true},
+			"another field":   {"lang", "vi", false},
+			"another code":    {"language", "en", false},
+			"not a code":      {"language", "vietnamese", false},
+			"the topic alone": {"topic", "vi", false},
+		},
+		"listen-search-in-any-language": {
+			"none":                        {"depth", "quick", true},
+			"empty":                       {"language", "", true},
+			"two letters":                 {"language", "en", false},
+			"three letters":               {"language", "eng", false},
+			"in capitals":                 {"language", "EN", false},
+			"another field":               {"lang", "en", false},
+			"a two-letter word elsewhere": {"topic", "ev", true},
+		},
+	} {
+		i := slices.IndexFunc(cases, func(c bot.Case) bool { return c.Name == name })
+		require.GreaterOrEqual(t, i, 0, name)
+
+		for what, tc := range args {
+			ex := cases[i].Examples.Good.Transcript()
+			call := evalkit.Call{Name: "listen_search", Args: map[string]any{
+				"subqueries": []any{map[string]any{"query": "Acme"}}, tc.field: tc.value,
+			}}
+
+			got := cases[i].Want.Check(evalkit.Transcript{Calls: []evalkit.Call{call}, Texts: ex.Texts}, bot.Answer(ex))
+			assert.Equal(t, tc.passes, len(got) == 0, "%s, %s: %v", name, what, got)
+		}
+	}
 }
 
 // Scenario (issue #2552): the two long Bot cases start in the target token bands so a 150k trigger compacts

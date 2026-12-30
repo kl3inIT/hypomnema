@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
@@ -51,8 +52,8 @@ func (s *Service) hasKey(ctx context.Context, k *APIKey) bool {
 	return err == nil && !info.KeyMissing && info.Kind == vault.KindGeneric
 }
 
-// SetKey keeps a key for a source's keyed backend in the vault, in place of the one before, and ends the backend's
-// rest, so the next search asks it with the new key. The key is never logged nor in an error.
+// SetKey keeps a key for a source's keyed backend in the vault, in place of the one before, and ends the rest of every
+// backend that reads with it, so the next search asks them with the new key. The key is never logged nor in an error.
 func (s *Service) SetKey(ctx context.Context, source, backend, key string) error {
 	key = strings.TrimSpace(key)
 
@@ -92,9 +93,21 @@ func (s *Service) SetKey(ctx context.Context, source, backend, key string) error
 	}
 
 	s.mu.Lock()
-	delete(s.resting, source+"/"+backend)
-	s.keys[source+"/"+backend]++
+
+	for _, p := range s.platforms {
+		for _, b := range p.Backends {
+			if b.Key != nil && b.Key.Secret == k.Secret {
+				delete(s.resting, p.Name+"/"+b.Name)
+				s.keys[p.Name+"/"+b.Name]++
+			}
+		}
+	}
+
 	s.mu.Unlock()
+
+	if k.Secret == treg.KeySecret {
+		s.treg.newKey()
+	}
 
 	return nil
 }

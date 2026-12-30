@@ -84,7 +84,9 @@ function KeyDialog({
       ).data,
     onSuccess: (listening) => {
       queryClient.setQueryData(getListeningQueryKey(), listening)
-      said(`${source.label}'s key is kept in the vault as ${keyed.secret}`)
+      said(
+        `${backend.name === "treg" ? "treg.to" : source.label}'s key is kept in the vault as ${keyed.secret}`,
+      )
     },
   })
   const form = useForm({
@@ -129,7 +131,9 @@ function KeyDialog({
           <DialogDescription>
             {keyed.present
               ? "A new key takes the place of the one kept; the next search reads with it."
-              : `With a key, ${source.label} is read through its API first.`}{" "}
+              : backend.name === "treg"
+                ? keyed.adds
+                : `With a key, ${source.label} is read through its API first.`}{" "}
             <a
               href={keyed.get_url}
               target="_blank"

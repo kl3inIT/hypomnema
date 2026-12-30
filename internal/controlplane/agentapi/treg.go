@@ -14,14 +14,14 @@ import (
 
 // Treg is the control plane's optional, opt-in treg.to client (issue #2392).
 type Treg interface {
-	Enabled() bool
-	SearchCatalog(ctx context.Context, query string, limit int) (treg.Answer, error)
+	Enabled(ctx context.Context) bool
+	SearchCatalog(ctx context.Context, query string, limit int, free bool) (treg.Answer, error)
 	GetEndpoint(ctx context.Context, endpointID string) (treg.Answer, error)
 	Balance(ctx context.Context) (treg.Answer, error)
 	Call(ctx context.Context, req treg.CallRequest) (treg.Answer, error)
 }
 
-// WithTreg enables the optional treg_* tools when the client has a configured token.
+// WithTreg enables the optional treg_* tools while the client has a key.
 func (s *Server) WithTreg(t Treg) *Server {
 	s.treg = t
 
@@ -34,40 +34,43 @@ var tregToolNames = []string{
 	agenttool.ToolTregCall,
 }
 
-func (s *Server) hasTregTools(a agent) bool {
-	return s.treg != nil && s.treg.Enabled() && a.hasAgentTools()
+func (s *Server) hasTregTools(ctx context.Context, a agent) bool {
+	return s.treg != nil && a.hasAgentTools() && s.treg.Enabled(ctx)
 }
 
 func tregToolList() []agenttool.BrowserTool {
 	return []agenttool.BrowserTool{
 		{
 			Name: agenttool.ToolTregCatalog,
-			Description: "Search treg.to's endpoint catalog by task or inspect one endpoint ID for its parameters, " +
-				"price per call, and measured reliability (free, read-only).",
+			Description: "Search treg.to's endpoint catalog by task, or inspect one endpoint ID, for its parameters, " +
+				"price per call, measured reliability and daily_free, the free calls left (free, read-only).",
 			InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
 					"query": {"type": "string", "description": "Task description to search for (e.g. 'meta ad library', 'tiktok video search')."},
-					"endpoint": {"type": "string", "description": "Exact endpoint ID to inspect (e.g. 'tikhub.x.search'). Takes precedence over query."},
+					"endpoint": {"type": "string", "description": "Exact endpoint ID to inspect (e.g. 'tikhub.x.search', or its ':free' form). Takes precedence over query."},
+					"free": {"type": "boolean", "description": "Search only tools with free calls."},
 					"limit": {"type": "integer", "description": "Max catalog results (default 10, max 50)."}
 				}
 			}`),
 		},
 		{
 			Name:        agenttool.ToolTregBalance,
-			Description: "Check the remaining prepaid treg.to balance (free, read-only).",
+			Description: "Check the remaining prepaid treg.to credit (free, read-only). Free calls do not use it.",
 			InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
 		},
 		{
 			Name: agenttool.ToolTregCall,
-			Description: "Call a paid treg.to endpoint (e.g. Meta Ad Library, keyword volume, SERP, AI visibility, " +
-				"or social fallback) under a hard per-call cost cap (default $0.05, ceiling $0.25). Always inspect the " +
-				"endpoint with treg_catalog first and request only the rows you need.",
+			Description: "Call a treg.to endpoint (e.g. Meta Ad Library, keyword volume, SERP, AI visibility, or " +
+				"social fallback). Use `<id>:free` first: it costs nothing and never turns into a paid call. When the " +
+				"free allowance is used up, say so. Call the paid id, without `:free`, only when the task was asked " +
+				"for knowing that it costs; it runs under a hard per-call cost cap (default $0.05, ceiling $0.25). " +
+				"Inspect the endpoint with treg_catalog first and request only the rows you need.",
 			InputSchema: json.RawMessage(`{
 				"type": "object",
 				"required": ["endpoint"],
 				"properties": {
-					"endpoint": {"type": "string", "description": "Endpoint ID from treg_catalog."},
+					"endpoint": {"type": "string", "description": "Endpoint ID from treg_catalog; add ':free' for a free call."},
 					"method": {"type": "string", "enum": ["GET", "POST"], "description": "HTTP method (defaults to POST when body is set, else GET)."},
 					"query": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Query parameters."},
 					"body": {"description": "JSON request body for POST endpoints."},
@@ -92,13 +95,14 @@ func (s *Server) tregCall(w http.ResponseWriter, r *http.Request, a agent, call 
 			Query    string `json:"query"`
 			Endpoint string `json:"endpoint"`
 			Limit    int    `json:"limit"`
+			Free     bool   `json:"free"`
 		}
 
 		dec := json.NewDecoder(strings.NewReader(string(orEmpty(call.Arguments))))
 		dec.DisallowUnknownFields()
 
 		if decErr := dec.Decode(&in); decErr != nil {
-			answerTool(w, "treg_catalog takes {query, endpoint, limit}: "+decErr.Error(), true)
+			answerTool(w, "treg_catalog takes {query, endpoint, limit, free}: "+decErr.Error(), true)
 
 			return
 		}
@@ -106,7 +110,7 @@ func (s *Server) tregCall(w http.ResponseWriter, r *http.Request, a agent, call 
 		if strings.TrimSpace(in.Endpoint) != "" {
 			ans, err = s.treg.GetEndpoint(r.Context(), in.Endpoint)
 		} else {
-			ans, err = s.treg.SearchCatalog(r.Context(), in.Query, in.Limit)
+			ans, err = s.treg.SearchCatalog(r.Context(), in.Query, in.Limit, in.Free)
 		}
 	case agenttool.ToolTregBalance:
 		ans, err = s.treg.Balance(r.Context())
@@ -138,7 +142,7 @@ func (s *Server) tregCall(w http.ResponseWriter, r *http.Request, a agent, call 
 
 	switch {
 	case err == nil:
-	case errors.Is(err, treg.ErrInvalid), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, treg.ErrInvalid), errors.Is(err, treg.ErrTeam), errors.Is(err, context.DeadlineExceeded):
 		answerTool(w, err.Error(), true)
 
 		return

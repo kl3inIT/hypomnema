@@ -108,14 +108,24 @@ func (c Coverage) settle() Coverage {
 		c.Code = slices.MinFunc(failed, func(a, b Code) int { return specificity(a) - specificity(b) })
 		c.Fix = Fix(c.Source, c.Code, c.until())
 
+		if _, backend := attemptFailure(c.Streams, c.Code); backend == BackendTreg {
+			c.Fix = tregFix(c.Source, c.Code, c.until())
+		}
+
+		// The same cause Settings names (tiktokCause): the account's refusal, else its routes', else treg's.
 		if c.Source == SourceTikTok && c.Code == CodeRefused {
-			if _, routes, until, _ := tiktokRefusal(c.Streams); len(routes) > 0 {
+			_, routes, until, ok := tiktokRefusal(c.Streams)
+
+			switch {
+			case len(routes) > 0:
 				var tried []Attempt
 				for _, st := range c.Streams {
 					tried = append(tried, st.Tried...)
 				}
 
 				c.Fix = tiktokRouteFix(routes, restWhen(until, " after its rest"), otherBackends(tried, routes))
+			case ok:
+				c.Fix = Fix(c.Source, c.Code, time.Time{})
 			}
 		}
 	}
