@@ -129,7 +129,9 @@ func (w *tregWorld) serve(t *testing.T, rw http.ResponseWriter, r *http.Request)
 	assert.True(t, strings.HasSuffix(id, ":free"), "a request left without :free: %s", r.URL.Path)
 
 	body, err := io.ReadAll(r.Body)
-	assert.NoError(t, err)
+	if err != nil {
+		t.Errorf("reading a request: %v", err)
+	}
 
 	source := ""
 	for s, known := range listening.TregIDs() {
@@ -141,7 +143,9 @@ func (w *tregWorld) serve(t *testing.T, rw http.ResponseWriter, r *http.Request)
 	w.mu.Lock()
 	w.running++
 	w.most = max(w.most, w.running)
-	w.asked = append(w.asked, tregAsked{method: r.Method, id: id, query: r.URL.RawQuery, body: string(body), at: w.clock.Now()})
+	w.asked = append(w.asked, tregAsked{
+		method: r.Method, id: id, query: r.URL.RawQuery, body: string(body), at: w.clock.Now(),
+	})
 	answer := w.shapes[source]
 
 	if w.reply != nil {
@@ -432,7 +436,8 @@ func TestTregFailuresKeepTheirCodes(t *testing.T) {
 			listening.CodeLimitReached, 0,
 		},
 		"a provider failed on the way": {
-			tregJSON(200, miss(`,"incomplete":true,"tried":[{"provider":"a","outcome":"error"},{"provider":"b","outcome":"miss"}]`)),
+			tregJSON(200, miss(`,"incomplete":true,"tried":[{"provider":"a","outcome":"error"},`+
+				`{"provider":"b","outcome":"miss"}]`)),
 			listening.CodeBroken, 2 * time.Minute,
 		},
 		"a provider skipped": {
