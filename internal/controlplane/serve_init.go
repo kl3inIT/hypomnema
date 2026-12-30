@@ -31,7 +31,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/lookaround"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/machines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
@@ -672,7 +671,6 @@ type clientAPIDeps struct {
 	// zaloSettings are the Zalo Channels' (issue #2267).
 	zaloSettings   *zalochannel.Service
 	routineRunner  *routines.Runner
-	looks          *lookaround.Runner
 	meetingWork    *meetings.Service
 	media          mediaStack
 	listen         *listening.Service
@@ -707,7 +705,6 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).
 		WithRoutines(d.routineRunner).
-		WithLookAround(d.looks).
 		WithMeetings(d.meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: d.media.metered, Chats: d.sup}).
 		WithWebSearch(webSearchSettings{web: d.media.webSearch, gateway: d.gw.gateway}).
@@ -769,7 +766,6 @@ type backgroundLoopDeps struct {
 	listen        *listening.Service
 	alerts        *alerting.Alerting
 	routineRunner *routines.Runner
-	looks         *lookaround.Runner
 	runtime       *channels.Channels
 	meetingWork   *meetings.Service
 	media         mediaStack
@@ -863,7 +859,6 @@ func startBackgroundLoops(
 	// The asks of a Bot to another Bot are settled when the asked Bot's turn ends (issue #2250).
 	botAsks := botasks.New(d.svc, botasks.Config{Coordinator: d.sup, Logger: d.logger})
 	bg.Go(ctx, "botasks", func(c context.Context) { _ = botAsks.Run(c) })
-	bg.Go(ctx, "lookaround", func(c context.Context) { _ = d.looks.Run(c) })
 	bg.Go(ctx, "channels", func(c context.Context) { _ = d.runtime.Run(c) })
 	// The meetings' recordings are heard and their notes written; a step the last stop interrupted is taken up again.
 	bg.Go(ctx, "meetings", d.meetingWork.Run)

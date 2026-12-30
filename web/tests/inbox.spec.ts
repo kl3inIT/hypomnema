@@ -78,6 +78,7 @@ function world({
   described = false,
   longThread = false,
   telegram = false,
+  suggested = false,
 }: {
   review?: boolean
   sources?: boolean
@@ -91,6 +92,7 @@ function world({
   described?: boolean
   longThread?: boolean
   telegram?: boolean
+  suggested?: boolean
 } = {}) {
   let release = () => {}
   let held: Promise<void> | undefined
@@ -157,6 +159,14 @@ function world({
         assignee: { kind: "bot", name: "thu-ky" },
         source: { kind: "chat", id: "cht_1" },
         updated_at: at(-10 * 60_000),
+      }),
+    )
+  if (suggested)
+    todos.push(
+      todo("tdo_look", "Review pull request 12", {
+        state: "proposed",
+        source: { kind: "look", id: "lka_1" },
+        created_by: { kind: "bot", id: "thu-ky" },
       }),
     )
   if (sources)
@@ -1479,6 +1489,27 @@ test("a mail opens in Gmail and a meeting's action at its line", async ({ page }
   const meeting = detail.getByRole("link", { name: "Open meeting" })
   await expect(meeting).toHaveAttribute("href", "/meetings/mtg_1?line=12")
   await shot(page, "inbox-meeting")
+})
+
+// Scenario: issue #3055. A stored item of source "look", which nothing makes any more, is listed and opens, its
+// source named Suggestion.
+test("an item of an earlier suggestion is listed and opens", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  const w = world({ suggested: true })
+  await w.serve(page)
+
+  await page.goto("/inbox")
+  const row = page.getByText("Review pull request 12").first()
+  await expect(row).toBeVisible()
+  await shot(page, "inbox-suggestion")
+
+  await row.click()
+  const detail = item(page)
+  await expect(
+    detail.getByRole("heading", { name: "Review pull request 12", exact: true }),
+  ).toBeVisible()
+  await expect(detail.locator('[data-source="look"]')).toHaveAttribute("aria-label", "Suggestion")
+  await shot(page, "inbox-suggestion-item")
 })
 
 // Scenario: the owner allows an Approval from the Inbox, the same call as its card in the chat: it leaves Needs

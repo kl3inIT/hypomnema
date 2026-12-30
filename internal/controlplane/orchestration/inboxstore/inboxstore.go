@@ -131,6 +131,8 @@ const (
 	// FromMeeting: a meeting the owner recorded (issue #1105): ID the meeting and Ref, when the action has one, its
 	// line, a LinkMeetingLine "<meeting>/<line>". It names no account: meetings are the control plane's own.
 	FromMeeting = "meeting"
+	// FromLook: an earlier suggestion of a Bot; nothing makes one any more, and stored ones are still read.
+	FromLook = "look"
 )
 
 // sourceMessage is the kind of Link a source a Bot reads at a service names its message by, which it must give.

@@ -420,6 +420,27 @@ func TestARoutineBotOpensOnlyWhatIsClear(t *testing.T) {
 	assert.Equal(t, openapi.TodoSource{Kind: openapi.TodoSourceKindRoutine, Id: &started.Run.ID}, r.JSON201.Source)
 }
 
+// Scenario: issue #3055. A stored item of source look, which nothing makes any more, is still read and listed.
+func TestAStoredLookItemIsReadAndListed(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newInboxWorld(t)
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	w.exec(`INSERT INTO todos (id, title, state, source_kind, source_id, created_by_kind, created_by, created_at,
+		updated_at) VALUES ('tdo_look', 'Review PR #12', 'proposed', 'look', 'lka_1', 'bot', '` +
+		orchestration.DefaultBotID + `', ` + now + `, ` + now + `)`)
+
+	source := openapi.TodoSource{Kind: openapi.TodoSourceKindLook, Id: ptr("lka_1")}
+	assert.Equal(t, source, w.get(t, "tdo_look").Source)
+
+	list, err := w.owner.ListTodosWithResponse(ctx, &openapi.ListTodosParams{SourceKind: &source.Kind})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, list.StatusCode(), string(list.Body))
+	require.Len(t, list.JSON200.Data, 1)
+	assert.Equal(t, source, list.JSON200.Data[0].Source)
+}
+
 // movedClock is the wall clock moved by an offset.
 type movedClock struct{ by atomic.Int64 }
 

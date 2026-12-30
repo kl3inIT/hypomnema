@@ -35,7 +35,6 @@ import (
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/lookaround"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
@@ -389,9 +388,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return err
 	}
 
-	// The owner's time zone (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC), shared by Look around (issue #1811)
-	// and system Inbox items due today (issue #2833).
-	ownerZone, err := orchestration.LookZone(cfg.BrowserTimeZone, nil)
+	// The owner's time zone (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC), for system Inbox items due today (issue
+	// #2833).
+	ownerZone, err := orchestration.ZoneNamed(cfg.BrowserTimeZone, nil)
 	if err != nil {
 		ownerZone = time.UTC
 	}
@@ -665,14 +664,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 
-	// Look around (issue #1811): a few times a day, each Bot whose look is on reads what waits on the owner, has the
-	// explorer role's chain group and word it with no tool, and suggests up to five next steps in his Inbox. Its
-	// hours are read in the Bot's zone, else the control plane's (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC).
 	prFollower := tokens.pullRequests(cfg.PublicURL, logger)
-	looks := lookaround.New(svc, lookaround.Config{
-		Models: gatewayServer, Keys: gw.gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: ownerZone,
-		Logger: logger,
-	})
 	agents.WithGitSSHKey(sshKey.Pair)
 	agents.WithGitHubApp(app)
 
@@ -699,7 +691,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		cfg: cfg, svc: svc, secrets: secrets, referrers: referrers, sup: sup, gw: gw, gatewayServer: gatewayServer,
 		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
 		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
-		whatsAppSettings: whatsAppSettings, zaloSettings: zaloSettings, routineRunner: routineRunner, looks: looks,
+		whatsAppSettings: whatsAppSettings, zaloSettings: zaloSettings, routineRunner: routineRunner,
 		meetingWork: meetingWork, media: media, listen: listen,
 		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
 		logger: logger,
@@ -715,7 +707,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	stopShareViews := startBackgroundLoops(ctx, bg, backgroundLoopDeps{
 		cfg: cfg, svc: svc, tokens: tokens, integrations: integrations, gw: gw, machineMgr: machineMgr,
 		prFollower: prFollower, sup: sup, listen: listen, alerts: alerts, routineRunner: routineRunner,
-		looks: looks, runtime: runtime, meetingWork: meetingWork, media: media, pusher: pusher, app: app,
+		runtime: runtime, meetingWork: meetingWork, media: media, pusher: pusher, app: app,
 		agents: agents, coordSync: coordSync, logger: logger,
 	})
 	defer stopShareViews()

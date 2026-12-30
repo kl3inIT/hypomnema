@@ -241,12 +241,6 @@ func (s *Service) MeetingsKey(ctx context.Context) (string, error) {
 	return s.ownerKey(ctx, meetingsKeyName, EndpointAudio)
 }
 
-// LookAroundKey returns the id of the key a Bot's Look around asks its model on (issue #1811), made the first time
-// as the meetings' is: the looks' cost is read apart from every chat's.
-func (s *Service) LookAroundKey(ctx context.Context) (string, error) {
-	return s.ownerKey(ctx, "look-around")
-}
-
 func (s *Service) VideosKey(ctx context.Context) (string, error) {
 	return s.ownerKey(ctx, "videos", EndpointAudio)
 }

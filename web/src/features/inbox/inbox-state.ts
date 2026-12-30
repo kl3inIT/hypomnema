@@ -455,7 +455,7 @@ export function nextAfter(keys: readonly string[], key: string): string | undefi
 // and a meeting have their own source kinds (issue #1105); an item a Routine's run found before them is named by its
 // reference. Telegram is a source of the chats the secretary reads (issue #1184) and of an item's (issue #1410).
 // An item about the owner's subscription accounts, such as a deactivated workspace, is the control plane's own (issue
-// #1414). A next step a Bot's Look around suggested is its own source too (issue #1811).
+// #1414). "look" is an earlier suggestion of a Bot; nothing makes one any more, and stored ones still show.
 export type Source =
   | "zalo"
   | "whatsapp"
@@ -479,7 +479,7 @@ export const sourceNames: Record<Source, string> = {
   meeting: "Meeting",
   github: "GitHub",
   account: "Accounts",
-  look: "Look around",
+  look: "Suggestion",
   chat: "Chat",
   hand: "Added by you",
   routine: "Routine",
