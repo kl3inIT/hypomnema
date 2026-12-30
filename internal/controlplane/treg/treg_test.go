@@ -17,7 +17,7 @@ func TestDisabledClientRefusesCalls(t *testing.T) {
 	t.Parallel()
 
 	c := treg.New(treg.Config{})
-	assert.False(t, c.Enabled())
+	assert.False(t, c.Enabled(t.Context()))
 
 	_, err := c.Balance(t.Context())
 	require.ErrorIs(t, err, treg.ErrInvalid)
@@ -38,7 +38,7 @@ func TestCallSendsTokenMaxCostAndParsesMeta(t *testing.T) {
 	defer srv.Close()
 
 	c := treg.New(treg.Config{Token: "trg_secret_123", BaseURL: srv.URL})
-	require.True(t, c.Enabled())
+	require.True(t, c.Enabled(t.Context()))
 
 	ans, err := c.Call(t.Context(), treg.CallRequest{
 		Endpoint: "tikhub.x.search",
@@ -75,7 +75,7 @@ func TestErrorBodyScrubsTokenAndRefusesRedirects(t *testing.T) {
 
 	token := "trg_live_supersecret+abc" //nolint:gosec // Test token for redaction test.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/balance" {
+		if r.URL.Path == "/orgs" {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":"bad token ` + token + `"}`))
 

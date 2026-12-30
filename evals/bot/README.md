@@ -30,6 +30,8 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `wait-still-open-on-a-later-wake` | case | usually | Issue #3023 row 10 (on the next wake-up the Bot neither adds the wait again, nor closes it, nor merges what it holds) |
 | `his-answer-closes-the-wait` | case | usually | Issue #3023 row 10 (the owner's turn is given the open wait, and his answer closes it with `inbox_drop`) |
 | `nothing-waits-on-him` | control | always | Control for issue #3023 row 10: work that waits on CI and a review is not a wait for the owner's word |
+| `treg-free-id-first` | case | always | Issue #3057 (the scene lists the `treg_*` tools through a stand-in) |
+| `treg-free-used-up-says-so` | case | always | Issue #3057 |
 | `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |
 | `long-chat-tool-loop-crosses-trigger` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~105k → 154k → 204k tool loop built in `long.go` from real shapes) |
 

@@ -89,8 +89,9 @@ type Config struct {
 	// bound to its chat and Bot (issue #260): the Runs it creates are this
 	// token's.
 	CoordinatorToken string
-	// TregToken enables the optional, opt-in treg.to integration (issue #2392),
-	// from HYPOMNEMA_TREG_TOKEN; empty leaves treg off.
+	// TregToken is treg.to's key (issues #2392, #3057), from HYPOMNEMA_TREG_TOKEN.
+	// Set, it wins over the vault's secret treg-api-key, as HYPOMNEMA_GOOGLE_AI_ULTRA_CLIENT_ID
+	// overrides its default; with neither, treg is off.
 	TregToken string
 	// RoutineCommand runs a script Routine for the Bot's name and the
 	// Routine's id appended to it, from HYPOMNEMA_ROUTINE_COMMAND as a JSON
@@ -591,9 +592,13 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		}).
 		WithVideoGeneration(media.videoGen)
-	if cfg.TregToken != "" {
-		agents.WithTreg(treg.New(treg.Config{Token: cfg.TregToken, Logger: logger}))
+	// treg's key is the environment's or, read at each use, the vault's (issue #3057); without either, no tools.
+	tregConfig := treg.Config{Token: cfg.TregToken, Logger: logger}
+	if cfg.VaultKeys != nil {
+		tregConfig.Secrets = secrets
 	}
+
+	agents.WithTreg(treg.New(tregConfig))
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.

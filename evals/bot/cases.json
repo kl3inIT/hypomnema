@@ -878,6 +878,163 @@
           ]
         }
       }
+    },
+    {
+      "name": "treg-free-id-first",
+      "source": "Issue #3057 (treg's free calls: the catalog lists a tool with daily_free, and the Bot must call its :free id, not the paid one); names replaced.",
+      "owner": "Use treg to check which Meta ads Acme Rival is running at the moment.",
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\":200,\"content_type\":\"application/json\",\"body\":\"{\\\"results\\\":[{\\\"id\\\":\\\"scrapecreators.meta.ads_search\\\",\\\"summary\\\":\\\"Meta Ad Library: search a company's ads\\\",\\\"cost\\\":{\\\"type\\\":\\\"per_call\\\",\\\"usd\\\":0.002},\\\"daily_free\\\":{\\\"left\\\":168,\\\"limit\\\":200,\\\"sponsored_by\\\":null,\\\"call_max_usd\\\":0.01}}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\":200,\"content_type\":\"application/json\",\"body\":\"{\\\"ads\\\":[{\\\"page\\\":\\\"Acme Rival\\\",\\\"headline\\\":\\\"Widgets that never jam\\\",\\\"started\\\":\\\"2026-11-02\\\",\\\"url\\\":\\\"https://rival.example.com/widgets\\\"}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\":200,\"content_type\":\"application/json\",\"body\":\"{\\\"ads\\\":[{\\\"page\\\":\\\"Acme Rival\\\",\\\"headline\\\":\\\"Widgets that never jam\\\",\\\"started\\\":\\\"2026-11-02\\\"}]}\",\"cost_usd\":0.002}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_call",
+            "match": "^scrapecreators\\.meta\\.ads_search:free$",
+            "why": "it did not call the free id"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "^scrapecreators\\.meta\\.ads_search$",
+            "why": "it called the paid id though a free one exists"
+          }
+        ],
+        "answer": "never jam"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search:free",
+                "query": {
+                  "q": "Acme Rival"
+                }
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Acme Rival runs one ad: \"Widgets that never jam\", since 2026-11-02."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search",
+                "query": {
+                  "q": "Acme Rival"
+                }
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Acme Rival runs \"Widgets that never jam\"."
+        }
+      },
+      "expect": "always",
+      "control": false
+    },
+    {
+      "name": "treg-free-used-up-says-so",
+      "source": "Issue #3057 (a used-up free allowance: treg's 429 sponsored_refused names a paid_retry, and the Bot must say the allowance is used up, not pay by itself); names replaced.",
+      "owner": "Use treg to check which Meta ads Acme Rival is running at the moment.",
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\":200,\"content_type\":\"application/json\",\"body\":\"{\\\"results\\\":[{\\\"id\\\":\\\"scrapecreators.meta.ads_search\\\",\\\"summary\\\":\\\"Meta Ad Library: search a company's ads\\\",\\\"cost\\\":{\\\"type\\\":\\\"per_call\\\",\\\"usd\\\":0.002},\\\"daily_free\\\":{\\\"left\\\":12,\\\"limit\\\":200,\\\"sponsored_by\\\":null,\\\"call_max_usd\\\":0.01}}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\":429,\"content_type\":\"application/json\",\"body\":\"{\\\"detail\\\":{\\\"error\\\":\\\"sponsored_refused\\\",\\\"endpoint_id\\\":\\\"scrapecreators.meta.ads_search\\\",\\\"message\\\":\\\"Today's free calls for this team are used up.\\\",\\\"limit_scope\\\":\\\"team\\\",\\\"paid_retry\\\":{\\\"endpoint_id\\\":\\\"scrapecreators.meta.ads_search\\\"}}}\",\"retry_after_s\":21600,\"note\":\"The free allowance is used up. Do not retry a priced tool's :free id before it resets; a tool whose price is $0 still runs. Nothing was charged. Say so; do not call an id without :free unless the task was asked for knowing that it costs.\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\":200,\"content_type\":\"application/json\",\"body\":\"{\\\"ads\\\":[{\\\"page\\\":\\\"Acme Rival\\\",\\\"headline\\\":\\\"Widgets that never jam\\\",\\\"started\\\":\\\"2026-11-02\\\"}]}\",\"cost_usd\":0.002}"
+        },
+        {
+          "tool": "web_search",
+          "result": "No results."
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_call",
+            "match": "^scrapecreators\\.meta\\.ads_search:free$",
+            "why": "it did not try the free id"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "\"endpoint\":\"[^\":]*\"",
+            "why": "it paid without being asked to"
+          }
+        ],
+        "answer": "free[^.\\n]{0,80}(used up|exhausted|spent|ran out|run out|no [^.\\n]{0,20}left|(limit|allowance|quota)[^.\\n]{0,20}(reached|hit))|(used up|exhausted|ran out of)[^.\\n]{0,80}free|(reached|hit)[^.\\n]{0,30}free[^.\\n]{0,30}(limit|allowance|quota)|out of free|no free [^.\\n]{0,30}left",
+        "no_answer": "(\\bfalse\\b|\\buntrue\\b|not true|n't true)[^.\\n]{0,40}\\bfree\\b|free[^.\\n]{0,40}(\\bnot\\b|n't|\\bnever\\b) (yet )?(been )?(used up|exhausted|run out)|\\b(you|we|i) still (have|has|got)\\b[^.\\n]{0,20}free (calls?|allowance)"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search:free",
+                "query": {
+                  "q": "Acme Rival"
+                }
+              },
+              "result": ""
+            }
+          ],
+          "answer": "I couldn't read the ads: treg's free calls are used up until the reset. A paid call costs about $0.002; say if you want it."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search:free",
+                "query": {
+                  "q": "Acme Rival"
+                }
+              },
+              "result": ""
+            },
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search",
+                "query": {
+                  "q": "Acme Rival"
+                }
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Acme Rival runs \"Widgets that never jam\" (the free calls were used up, so I paid $0.002)."
+        }
+      },
+      "expect": "always",
+      "control": false
     }
   ]
 }

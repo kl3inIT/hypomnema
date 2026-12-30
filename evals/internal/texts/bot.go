@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -123,7 +124,7 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	api := agentapi.New(svc, func(context.Context, string, string) (agentapi.Token, error) {
 		return agentapi.Token{AccessToken: "eval", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{}).
-		WithVideoGeneration(noVideo{})
+		WithVideoGeneration(noVideo{}).WithTreg(noTreg{})
 
 	mux := http.NewServeMux()
 	api.Register(mux)
@@ -248,3 +249,19 @@ type noVideo struct{}
 func (noVideo) Generate(context.Context, videogen.Request) (videogen.Job, error) {
 	return videogen.Job{}, nil
 }
+
+// noTreg lists the treg_* tools, which a main Bot has where the owner keeps a treg key (issue #3057); a case scripts
+// their answers.
+type noTreg struct{}
+
+func (noTreg) Enabled(context.Context) bool { return true }
+
+func (noTreg) SearchCatalog(context.Context, string, int, bool) (treg.Answer, error) {
+	return treg.Answer{}, nil
+}
+
+func (noTreg) GetEndpoint(context.Context, string) (treg.Answer, error) { return treg.Answer{}, nil }
+
+func (noTreg) Balance(context.Context) (treg.Answer, error) { return treg.Answer{}, nil }
+
+func (noTreg) Call(context.Context, treg.CallRequest) (treg.Answer, error) { return treg.Answer{}, nil }
