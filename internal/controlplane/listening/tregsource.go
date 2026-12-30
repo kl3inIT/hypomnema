@@ -42,10 +42,10 @@ const (
 	// a UTC day (issue #3058).
 	tregHourCalls = 50
 	tregDayCalls  = 200
-	// tregSearchCalls is the most calls one search makes: two for each of the five sources, a fifth of the hour, and
+	// MaxTregCalls is the most calls one search makes: two for each of the five sources, a fifth of the hour, and
 	// with a 30 s timeout and tregGap each, about six minutes at worst, inside the tool's seven. The number is
 	// inference; last30days caps a run's calls too (lib/treg.py DEFAULT_CAPS).
-	tregSearchCalls = 10
+	MaxTregCalls = 10
 	// tregTikTokLimit is the most videos asked: above it treg goes on to a second, slow provider (its catalog,
 	// adapters.yaml), which its 30 s may not hold.
 	tregTikTokLimit = 10

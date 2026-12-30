@@ -62,9 +62,8 @@ func Unset(f *SourceError) bool { return f != nil && f.unset }
 
 // The treg backend's ids and limits, for the tests of issue #3058.
 const (
-	TregHourCalls   = tregHourCalls
-	TregDayCalls    = tregDayCalls
-	TregSearchCalls = tregSearchCalls
+	TregHourCalls = tregHourCalls
+	TregDayCalls  = tregDayCalls
 )
 
 // TregIDs are the ids of every call the treg backend can make, by source.

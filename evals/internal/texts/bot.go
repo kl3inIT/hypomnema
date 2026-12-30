@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
@@ -124,7 +125,7 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	api := agentapi.New(svc, func(context.Context, string, string) (agentapi.Token, error) {
 		return agentapi.Token{AccessToken: "eval", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{}).
-		WithVideoGeneration(noVideo{}).WithTreg(noTreg{})
+		WithVideoGeneration(noVideo{}).WithTreg(noTreg{}).WithListening(noListening{})
 
 	mux := http.NewServeMux()
 	api.Register(mux)
@@ -265,3 +266,15 @@ func (noTreg) GetEndpoint(context.Context, string) (treg.Answer, error) { return
 func (noTreg) Balance(context.Context) (treg.Answer, error) { return treg.Answer{}, nil }
 
 func (noTreg) Call(context.Context, treg.CallRequest) (treg.Answer, error) { return treg.Answer{}, nil }
+
+// noListening lists listen_search over every source, as a main Bot has it where the owner keeps them all on (issue
+// #3058); a case scripts its answer.
+type noListening struct{}
+
+func (noListening) Search(context.Context, agentapi.Who, listening.Plan) (listening.Answer, error) {
+	return listening.Answer{}, nil
+}
+
+func (noListening) SourceNames(context.Context) []string {
+	return listening.New(listening.Config{}).SourceNames()
+}

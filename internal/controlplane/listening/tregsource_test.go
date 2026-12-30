@@ -779,7 +779,7 @@ func TestTregCallsAreSpacedAndASearchHasACap(t *testing.T) {
 	wg.Wait()
 
 	calls := w.calls()
-	require.Len(t, calls, 2*listening.TregSearchCalls)
+	require.Len(t, calls, 2*listening.MaxTregCalls)
 	assert.Equal(t, 1, w.most, "one at a time")
 
 	for i := 1; i < len(calls); i++ {
@@ -791,11 +791,11 @@ func TestTregCallsAreSpacedAndASearchHasACap(t *testing.T) {
 			cov := coverageOf(t, a, s)
 			assert.Equal(t, listening.StatePartial, cov.State, "%s was read, then left out at the cap", s)
 			assert.Equal(t, listening.CodeRateLimited, cov.Code, s)
-			assert.Contains(t, attemptOf(t, a, s).Detail, strconv.Itoa(listening.TregSearchCalls))
+			assert.Contains(t, attemptOf(t, a, s).Detail, strconv.Itoa(listening.MaxTregCalls))
 		}
 	}
 
-	assert.LessOrEqual(t, listening.TregSearchCalls*4, listening.TregHourCalls)
+	assert.LessOrEqual(t, listening.MaxTregCalls*4, listening.TregHourCalls)
 }
 
 // Do 7: a call that would pass 50 in the last hour, or 200 today (UTC), is not made: the source says so, and until when.

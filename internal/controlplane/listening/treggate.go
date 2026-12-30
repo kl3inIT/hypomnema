@@ -96,9 +96,9 @@ func (g *tregGate) why(now time.Time, id string, run *Run) *SourceError {
 	case len(inHour) >= tregHourCalls:
 		return wait(CodeRateLimited, inHour[len(inHour)-tregHourCalls].Add(time.Hour),
 			"social listening made its %d free treg calls of the last hour", tregHourCalls)
-	case run != nil && *tregShare(run) >= tregSearchCalls:
+	case run != nil && *tregShare(run) >= MaxTregCalls:
 		return wait(CodeRateLimited, time.Time{},
-			"this search made its %d free treg calls: ask fewer sources or subqueries, or search again", tregSearchCalls)
+			"this search made its %d free treg calls: ask fewer sources or subqueries, or search again", MaxTregCalls)
 	default:
 		return nil
 	}

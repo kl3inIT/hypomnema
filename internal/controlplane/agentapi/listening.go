@@ -52,16 +52,17 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 		Description: "Find what people say about a topic: posts, threads, comments, reviews and videos from the " +
 			"web, Reddit, YouTube (with what the video says and its top comments), Google Play and App Store " +
 			"reviews, Hacker News, GitHub, arXiv, Techmeme, DEV.to, Bluesky, Bilibili and Toutiao (in Chinese; " +
-			"Toutiao is off unless `backends` pins it), companies' careers pages, Facebook, Instagram and Threads " +
-			"(through Muse), and X, LinkedIn, TikTok, Zhihu, Weibo, Douyin and Xiaohongshu (as the owner's signed-in " +
+			"Toutiao is off unless `backends` pins it), companies' careers pages, Facebook (through Muse), Instagram " +
+			"and Threads (through treg.to when it is set up, else Muse), and X, LinkedIn, TikTok, Zhihu, Weibo, " +
+			"Douyin and Xiaohongshu (the first three through treg.to when it is set up; else as the owner's signed-in " +
 			"account when he turned them on, else their posts the web search finds; TikTok with each video's views " +
 			"and top comments), each item with its link, author, date, text and counts. Use it to learn what the " +
 			"public says (complaints, praise, questions, comparisons) rather than what the press or a company says; for a " +
 			"fact or one page, use web_search and web_fetch instead. You write the plan: up to " +
 			strconv.Itoa(listening.MaxSubqueries) + " subqueries, each a short search in the words people use (in " +
-			"their language), with the sources it reads; give `topic` in a few words, and `depth` (quick, standard " +
-			"or deep). Forum threads come through `web`: for a Vietnamese topic where forum opinion matters, add a " +
-			"`web` subquery with `site:voz.vn`, `site:tinhte.vn` or `site:otofun.net.vn`. For google_play and " +
+			"their language), with the sources it reads; give `topic` in a few words, `language` when only posts in " +
+			"one language are wanted, and `depth` (quick, standard or deep). Forum threads come through `web`: for a " +
+			"Vietnamese topic where forum opinion matters, add a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or `site:otofun.net.vn`. For google_play and " +
 			"app_store a subquery's query names the app (its name, its Play package or its App Store id), for " +
 			"careers the company; a careers item's `signals` mark a role out of character for the company " +
 			"(founding, leadership, specialized, new-geo). It answers JSON, no prose: " +
@@ -84,9 +85,11 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			"step did and cost: model or fallback (the code's ranking stands, with why) or off; `pass.read` counts " +
 			"the items dropped because their own page dates them outside the window (`outside_window`). The sources " +
 			"listed are those the owner keeps on, on Settings → Gateway → Social listening; use only those. " +
-			"facebook, instagram and threads are read by asking the owner's Muse, about a minute a question and one " +
-			"at a time, all of a call's Muse questions within six minutes: give them one or two subqueries (a " +
-			"source not reached in time is not_read, timeout). Each post Muse names is checked by opening its link; " +
+			"treg.to reads x, tiktok, threads, linkedin and instagram by free calls, at most " +
+			strconv.Itoa(listening.MaxTregCalls) + " in one search over the five: give each one or two subqueries. " +
+			"facebook, and instagram and threads when treg.to does not serve them, are read by asking the owner's " +
+			"Muse, about a minute a question and one at a time, all of a call's Muse questions within six minutes: " +
+			"give them one or two subqueries (a source not reached in time is not_read, timeout). Each post Muse names is checked by opening its link; " +
 			"one whose page does not hold its quote or whose date does not check is listed in `unverified`, with " +
 			"why: a lead to look at, never evidence or a count. " +
 			"When available, use the social-listening skill for discovery, planning and the evidence report. " +
@@ -113,6 +116,8 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			`"max_results":{"type":"integer","minimum":1,"maximum":` + strconv.Itoa(listening.MaxResults) + `,` +
 			`"description":"How many items each subquery reads from each source; ` +
 			strconv.Itoa(listening.DefaultResults) + ` when left out."},` +
+			`"language":{"type":"string","description":"The language of the posts wanted, an ISO 639 code (vi, en); ` +
+			`X keeps to it. Leave it out for posts in any language."},` +
 			`"backends":{"type":"object","additionalProperties":{"type":"string"},"description":"Pin a source to ` +
 			`one of its backends, as the coverage names them; leave it out to let each source try its own in order."},` +
 			`"depth":{"type":"string","enum":["quick","standard","deep"],"description":"quick: ` +
@@ -151,7 +156,7 @@ func (s *Server) listenCall(w http.ResponseWriter, r *http.Request, a agent, cal
 	var plan listening.Plan
 	if err := dec.Decode(&plan); err != nil {
 		answerTool(w, "listen_search takes {topic, subqueries [{label, query, sources, weight}], sources, "+
-			"source_weights, window_days, max_results, backends, depth, pool, read}: "+err.Error(), true)
+			"source_weights, window_days, max_results, language, backends, depth, pool, read}: "+err.Error(), true)
 
 		return
 	}
