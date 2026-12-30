@@ -47,4 +47,5 @@ type ListeningSource struct {
 	ConsentedAt      sql.NullInt64
 	StoppedUntil     sql.NullInt64
 	StopCause        string
+	SwitchedOn       int64
 }

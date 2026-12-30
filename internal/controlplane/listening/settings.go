@@ -157,7 +157,9 @@ func (s *Service) SetSource(ctx context.Context, source string, on bool) error {
 	}
 
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.SetListeningSourceOff(ctx, store.SetListeningSourceOffParams{Source: source, Off: off, Now: now})
+		return q.SetListeningSourceOff(ctx, store.SetListeningSourceOffParams{
+			Source: source, Off: off, SwitchedOn: 1 - off, Now: now,
+		})
 	})
 }
 

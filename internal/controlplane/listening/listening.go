@@ -96,6 +96,8 @@ type Plan struct {
 	WindowDays int `json:"window_days,omitempty"`
 	// MaxResults is how many items each stream reads; DefaultResults when 0.
 	MaxResults int `json:"max_results,omitempty"`
+	// Language is the language of the posts wanted, an ISO 639 code; X's search is told it. Empty: any language.
+	Language string `json:"language,omitempty"`
 	// Backends pins a source to one of its backends, the only one then asked: how an opt-in backend is used
 	// (last30days pins, lib/backends.py:799-833).
 	Backends map[string]string `json:"backends,omitempty"`
