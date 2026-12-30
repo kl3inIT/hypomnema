@@ -94,7 +94,7 @@ type Answer struct {
 	CostUSD     float64 `json:"cost_usd,omitempty"`
 	ServedBy    string  `json:"served_by,omitempty"`
 	RetryAfterS int     `json:"retry_after_s,omitempty"`
-	// Note explains a refusal of a free call that treg's own body labels.
+	// Note explains a free call that treg refused, or a free route that stopped before asking every provider.
 	Note string `json:"note,omitempty"`
 }
 
@@ -142,8 +142,13 @@ func New(cfg Config) *Client {
 
 	hc := cfg.HTTPClient
 	if hc == nil {
+		// net/http sends a GET again by itself when a reused HTTP/1.1 connection drops before the answer; a call
+		// reaches treg once, so no connection is used twice.
+		transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // net/http's own.
+		transport.DisableKeepAlives = true
 		hc = &http.Client{
-			Timeout: timeout,
+			Transport: transport,
+			Timeout:   timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return errors.New("treg redirects are refused")
 			},
@@ -471,11 +476,40 @@ func (c *Client) do(
 		}
 	}
 
+	// Only a routed endpoint (`treg.<job>`) stops early; a relayed provider's copy of the header is not treg's word.
+	if resp.StatusCode < 300 && strings.HasPrefix(req.URL.Path, "/call/treg.") &&
+		strings.HasSuffix(req.URL.Path, freeSuffix) {
+		freeRouteStop(resp.Header.Get("X-Treg-Route-Stopped"), raw, &ans)
+	}
+
 	return ans, nil
 }
 
-// freeRefusal explains treg's own refusal of a free call, as treg's MCP server adds guidance to it
-// (superdesigndev/treg 091aae60 src/treg/mcp.py _free_stop_kind and _free_handoff_guidance; the body is
+// What treg's refusals and route stops of a free call mean, as treg's MCP server words its guidance
+// (superdesigndev/treg 091aae60 src/treg/mcp.py _free_stop_kind and _free_handoff_guidance).
+const (
+	paidGuard = " Nothing was charged. Say so; do not call an id without :free unless the task was asked for " +
+		"knowing that it costs."
+	toolUsedUp = "The free allowance of this tool is used up. Do not retry this :free id before it resets." + paidGuard
+	teamUsedUp = "The free allowance is used up. Do not retry a priced tool's :free id before it resets; a tool " +
+		"whose price is $0 still runs." + paidGuard
+	onlyBusy = "Too many free calls at once, not a used-up allowance. Try this :free id again after retry_after_s."
+)
+
+func scopeNote(scope string) string {
+	switch scope {
+	case "endpoint":
+		return toolUsedUp
+	case "team":
+		return teamUsedUp
+	case "concurrency":
+		return onlyBusy
+	}
+
+	return ""
+}
+
+// freeRefusal explains treg's own refusal of a free call (the body is superdesigndev/treg
 // src/treg/application/call/sponsored.py admit). Anything else, a provider's 429 or an unknown scope, gets no note:
 // treg's message is all there is to say.
 func freeRefusal(code string, body []byte) string {
@@ -488,19 +522,39 @@ func freeRefusal(code string, body []byte) string {
 		return ""
 	}
 
-	const paid = " Nothing was charged. Say so; do not call an id without :free unless the task was asked for " +
-		"knowing that it costs."
+	return scopeNote(refusal.Detail.Scope)
+}
 
-	switch refusal.Detail.Scope {
-	case "endpoint":
-		return "The free allowance of this tool is used up. Do not retry this :free id before it resets." + paid
-	case "team":
-		return "The free allowance is used up. Do not retry any :free call before it resets." + paid
-	case "concurrency":
-		return "Too many free calls at once, not a used-up allowance. Try this :free id again after retry_after_s."
+// freeRouteStop marks a free route's miss that did not ask every provider, which treg answers with 200
+// (superdesigndev/treg src/treg/application/call/route.py _free_limit_stop).
+func freeRouteStop(stopped string, body []byte, ans *Answer) {
+	const partial = "The free route stopped before every provider was asked: this is not a full search and does " +
+		"not mean there is no match. "
+
+	switch stopped {
+	case "free_call_max":
+		ans.Note = partial + "The next provider costs more than a free call covers." + paidGuard
+	case "free_call_limit":
+		var miss struct {
+			Treg struct {
+				Scope      string `json:"limit_scope"`
+				RetryAfter int    `json:"retry_after_s"`
+			} `json:"_treg"`
+		}
+		// An unreadable body still leaves the header's word that the route stopped.
+		if json.Unmarshal(body, &miss) != nil {
+			miss.Treg.Scope, miss.Treg.RetryAfter = "", 0
+		}
+
+		ans.RetryAfterS = miss.Treg.RetryAfter
+
+		why := scopeNote(miss.Treg.Scope)
+		if why == "" {
+			why = "A free call was refused; treg's message says why." + paidGuard
+		}
+
+		ans.Note = partial + why
 	}
-
-	return ""
 }
 
 func validateEndpointID(raw string) (string, error) {
