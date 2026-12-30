@@ -250,7 +250,8 @@ func (s *Service) DeleteSkill(ctx context.Context, name string) error {
 // recordSkills gives a new Dispatch its skills at their newest revisions:
 // those for everyone that its profile version does not turn off, and those it
 // adds, each whose requirements its Run meets (workerHas).
-func recordSkills(ctx context.Context, q *store.Queries, dispatchID, versionID string, run store.Run) error {
+func (s *Service) recordSkills(ctx context.Context, q *store.Queries, dispatchID, versionID string, run store.Run,
+) error {
 	var add, off []string
 
 	if versionID != "" {
@@ -267,7 +268,7 @@ func recordSkills(ctx context.Context, q *store.Queries, dispatchID, versionID s
 		return err
 	}
 
-	has, err := workerHas(ctx, q, run, switches)
+	has, err := s.workerHas(ctx, q, run, switches)
 	if err != nil {
 		return err
 	}
@@ -326,9 +327,9 @@ func givenSkills(ctx context.Context, q *store.Queries, add, off []string, has m
 // Integrations of the Connections its Run was given, whose commands the node
 // prepares for it (agenttool.ForDispatch), its allowed gateway tools, and
 // the phone while a node holds one.
-func workerHas(ctx context.Context, q *store.Queries, run store.Run, switches agenttool.ToolSwitches,
+func (s *Service) workerHas(ctx context.Context, q *store.Queries, run store.Run, switches agenttool.ToolSwitches,
 ) (map[string]bool, error) {
-	has := skillToolCapabilities(switches)
+	has := s.skillToolCapabilities(switches)
 
 	for _, use := range splitUses(run.Uses) {
 		if integration, _, ok := SplitUse(use); ok {
@@ -345,21 +346,21 @@ func workerHas(ctx context.Context, q *store.Queries, run store.Run, switches ag
 // his turn), as the agent API reads them at each call, and the phone while a node holds one.
 // A Connection of a git host is of its kind too: a Bot given one of a GitLab
 // host has gitlab, whose tool acts on any of them (issue #740).
-func botHas(ctx context.Context, q *store.Queries, b Bot) (map[string]bool, error) {
-	return skillCapabilities(ctx, q, b.MayUse, b.ToolSwitches())
+func (s *Service) botHas(ctx context.Context, q *store.Queries, b Bot) (map[string]bool, error) {
+	return s.skillCapabilities(ctx, q, b.MayUse, b.ToolSwitches())
 }
 
 // SkillCapabilities describes the requirements a Bot meets or a profile could meet on a Run.
 func (s *Service) SkillCapabilities(ctx context.Context, bot *Bot, switches agenttool.ToolSwitches,
 ) (map[string]bool, error) {
 	if bot != nil {
-		return botHas(ctx, s.read(), *bot)
+		return s.botHas(ctx, s.read(), *bot)
 	}
 
-	return skillCapabilities(ctx, s.read(), nil, switches)
+	return s.skillCapabilities(ctx, s.read(), nil, switches)
 }
 
-func skillCapabilities(
+func (s *Service) skillCapabilities(
 	ctx context.Context, q *store.Queries, mayUse func(Connection) bool, switches agenttool.ToolSwitches,
 ) (map[string]bool, error) {
 	conns, err := q.ListConnections(ctx)
@@ -367,7 +368,7 @@ func skillCapabilities(
 		return nil, fmt.Errorf("reading the connections: %w", err)
 	}
 
-	has := skillToolCapabilities(switches)
+	has := s.skillToolCapabilities(switches)
 
 	for _, row := range conns {
 		c := connectionFromRow(row)
@@ -389,11 +390,21 @@ func skillCapabilities(
 	return has, phoneHas(ctx, q, has, switches.AllowsFamily("phone"))
 }
 
-// listen_search is configured by serve for every worker runtime and for Bots.
-func skillToolCapabilities(switches agenttool.ToolSwitches) map[string]bool {
-	listening := skillpack.Requirement(skillpack.RequiresTool, agenttool.ToolListenSearch)
+// WithModuleTools names the modules' tools, which every worker runtime and Bot gets: a skill that requires one is
+// offered only where it is registered, whatever a stored list of tools names (issue #3062).
+func (s *Service) WithModuleTools(names ...string) *Service {
+	s.moduleTools = append(s.moduleTools, names...)
 
-	return map[string]bool{listening: switches.Allows(agenttool.ToolListenSearch)}
+	return s
+}
+
+func (s *Service) skillToolCapabilities(switches agenttool.ToolSwitches) map[string]bool {
+	has := map[string]bool{}
+	for _, name := range s.moduleTools {
+		has[skillpack.Requirement(skillpack.RequiresTool, name)] = switches.Allows(name)
+	}
+
+	return has
 }
 
 // phoneHas adds the phone when a node holds one, the node the control plane
@@ -427,7 +438,7 @@ func (s *Service) BotSkills(ctx context.Context, name string) ([]nodeproto.Skill
 		return nil, notFound(err, "bot", name)
 	}
 
-	has, err := botHas(ctx, q, botFromRow(b))
+	has, err := s.botHas(ctx, q, botFromRow(b))
 	if err != nil {
 		return nil, err
 	}

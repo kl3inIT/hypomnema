@@ -157,7 +157,7 @@ func (s *Server) askedName(ctx context.Context, id string) string {
 
 // consultList is the tools a work chat is listed (agenttool.ConsultAllows): the memory's, narrowed to view, and the
 // reads of the Inbox, the meetings, earlier chats, Superset and the web; nothing of the secrets, the gateway's
-// images, audio, Muse and listening, the browser, the nodes or a remote MCP server, and no ask_bot.
+// images, audio, Muse and the modules' tools, the browser, the nodes or a remote MCP server, and no ask_bot.
 func (s *Server) consultList(ctx context.Context, a agent, out []agenttool.BrowserTool) []agenttool.BrowserTool {
 	if t, ok := chatSearchTool(a); ok {
 		out = append(out, t)

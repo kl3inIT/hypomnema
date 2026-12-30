@@ -6,7 +6,7 @@ Used under the MIT License. Sources: https://github.com/mvanhorn/last30days-skil
 3fd946546afddc2096ab955f3abb223ed59f52ce and https://github.com/Jesseovo/last30days-skill-cn at
 f560345767af3ff89733d2c2b15714eac6a8f436, skills/last30days/scripts/lib/.
 
-What is adapted from them here, rewritten in Go (internal/controlplane/listening, issues #1287 and #1289): the
+What is adapted from them here, rewritten in Go (internal/controlplane/modules/listening, issues #1287 and #1289): the
 listening core's ranking, fusion, dedupe, clustering and topic bar (#1287); the keyless sources' queries and parsers
 for Hacker News, GitHub, arXiv, Techmeme, DEV.to, YouTube through yt-dlp (search, comments, captions, transcript
 highlights) and careers pages (JSON-LD JobPosting, the hiring signals of hiring_signals.py); the robots.txt matcher

@@ -163,6 +163,7 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 | A pull request merges only with its checks green | the `Required` check on main's branch protection |
 | A pull request that changes the prompt surface carries, in Verification, a live eval before/after for a large change, or `small prompt change: no behaviour change` plus a passing `go test ./evals/...` for a small one ([conventions](docs/conventions.md#prompts-and-evals)) | `prompt-eval-check` (`ci.yml`, part of `Required`) and the reviewer profile |
 | A store package never imports orchestration's root ([conventions](docs/conventions.md#layout-and-boundaries)) | the build: the root imports its stores, so the import is a cycle |
+| Only `internal/controlplane/modules.go` imports a module, and no module imports another; the control plane builds with no module and starts without each ([control plane](docs/internals/controlplane.md)) | `go test ./internal/controlplane` (`modules_test.go`, CI Unit) |
 | `internal/controlplane` only assembles and holds the owner's server commands; feature logic lives in its feature's package ([conventions](docs/conventions.md#layout-and-boundaries)) | nothing: the reviewer |
 | Reference-based design, asking first, a "From" for each decision, the merge steps above, docs in the change | nothing: the reviewer and the owner |
 

@@ -4,7 +4,7 @@ Copyright (c) 2019 David Teather
 Used under the MIT License, whose text is in LICENSE beside this file. Source:
 https://github.com/davidteather/TikTok-Api at 3df209ca519c99146acffb8a77d0d9fddd907132, and its pull request #1310.
 
-What is adapted from it here, rewritten in Go and JavaScript (internal/controlplane/listening/tiktok.go, issue #1294):
+What is adapted from it here, rewritten in Go and JavaScript (internal/controlplane/modules/listening/tiktok.go, issue #1294):
 the session's request parameters (TikTokApi/tiktok.py __set_session_params), the fetch made from a page on
 tiktok.com and read as text (generate_js_fetch, run_fetch_script), the wait for TikTok's web client
 (window.byted_acrawler, generate_x_bogus), the empty answer read as TikTok refusing a bot (make_request,

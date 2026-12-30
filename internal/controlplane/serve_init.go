@@ -30,8 +30,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/listening/listeningapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/machines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
@@ -39,6 +37,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/module"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/muse"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -459,39 +458,28 @@ func initServiceProxyAndInbox(
 	}, nil
 }
 
-// initListening wires social listening sources (keyless, Muse, signed-in,
-// Chinese sites, treg's free calls, and pinned yt-dlp) and returns the listening service.
-func initListening(
-	ctx context.Context, cfg Config, pool *sqlite.DB, secrets *vault.Service,
-	media mediaStack, tregClient *treg.Client, tellListening *func(context.Context, listening.Broken), logger *slog.Logger,
-) *listening.Service {
-	// Facebook, Instagram and Threads through the Muse pool (issue #1292), then X, LinkedIn and TikTok as the owner's
-	// signed-in accounts (issues #1291 and #1294), and Zhihu, Weibo, Douyin and Xiaohongshu the same way (issue #1362),
-	// their cookies in the vault, LinkedIn, TikTok and the Chinese sites read in the shared browser. YouTube and
-	// TikTok's fallback run the control plane's own pinned yt-dlp and Deno, installed beside the database in the
-	// background as ffmpeg is, never one a server happens to have on its PATH (issue #1374).
-	ytDlp := listeningYtDlp(ctx, cfg, logger)
-	listenPlatforms := listening.Sources(
-		listening.Endpoints{Pages: websearch.PageClient(media.searchRules), YtDlp: ytDlp}, http.DefaultClient)
-	listenPlatforms = append(listenPlatforms,
-		listening.MuseSources(listeningMuse(media.musePool), http.DefaultClient)...)
-	listenPlatforms = append(listenPlatforms,
-		listening.SignedSources(listening.Endpoints{YtDlp: ytDlp}, http.DefaultClient)...)
-	listenPlatforms = append(listenPlatforms,
-		listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
-	listenBrowser, listenSecrets := listeningAccounts(cfg, secrets, media.shared)
+// moduleHost is what the modules are given of the control plane's own services.
+func moduleHost(cfg Config, pool *sqlite.DB, secrets *vault.Service, media mediaStack, tregClient *treg.Client,
+	logger *slog.Logger,
+) module.Host {
+	services := map[string]any{}
+	if media.musePool != nil {
+		services["muse"] = media.musePool
+	}
 
-	return listening.New(listening.Config{
-		Platforms: listening.WithTreg(listenPlatforms, tregClient),
-		Logger:    logger, DB: pool.WriteDB(),
-		ReviewModel: cfg.ListeningReviewModel, ReadModel: cfg.ListeningReadModel,
-		Browser: listenBrowser, Secrets: listenSecrets, SecretName: listeningSecretName,
-		Tell: func(ctx context.Context, b listening.Broken) {
-			if *tellListening != nil {
-				(*tellListening)(ctx, b)
-			}
-		},
-	})
+	if cfg.VaultKeys == nil {
+		secrets = nil
+	}
+
+	if cfg.BrowserOff {
+		media.shared = nil
+	}
+
+	return module.Host{
+		Logger: logger, DB: pool.WriteDB(), DataDir: filepath.Dir(cfg.Database.Path), Getenv: cfg.Getenv,
+		Vault: secrets, Browser: media.shared, Treg: tregClient, WebSearch: media.webSearch,
+		Pages: websearch.PageClient(media.searchRules), Service: func(id string) any { return services[id] },
+	}
 }
 
 // initAlerting registers alerting sources (AWS Cost Explorer) and constructs
@@ -675,7 +663,7 @@ type clientAPIDeps struct {
 	routineRunner  *routines.Runner
 	meetingWork    *meetings.Service
 	media          mediaStack
-	listen         *listening.Service
+	modules        []openedModule
 	clis           *agentclis.Service
 	coordSync      *coordinatorSyncBridge
 	alerts         *alerting.Alerting
@@ -710,7 +698,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithMeetings(d.meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: d.media.metered, Chats: d.sup}).
 		WithWebSearch(webSearchSettings{web: d.media.webSearch, gateway: d.gw.gateway}).
-		WithFeature(listeningapi.Feature(listeningSettings{svc: d.listen, web: d.media.webSearch})).WithAgentCLIs(d.clis).
+		WithAgentCLIs(d.clis).
 		WithCoordinatorSync(d.coordSync).WithAlerting(d.alerts).
 		WithImages(
 			modelgateway.BotImages{Server: d.gatewayServer, Gateway: d.gw.gateway, Chats: d.sup, Logger: d.logger},
@@ -745,6 +733,10 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		api.WithMuse(d.media.musePool)
 	}
 
+	for _, m := range d.modules {
+		api.WithFeature(m.API)
+	}
+
 	if err := api.Register(mux); err != nil {
 		return err
 	}
@@ -765,7 +757,7 @@ type backgroundLoopDeps struct {
 	machineMgr    *machines.Manager
 	prFollower    *pullrequests.Follower
 	sup           *coordinator.Supervisor
-	listen        *listening.Service
+	modules       []openedModule
 	alerts        *alerting.Alerting
 	routineRunner *routines.Runner
 	runtime       *channels.Channels
@@ -852,10 +844,10 @@ func startBackgroundLoops(
 		d.prFollower.FollowOutside(c, orchestration.OutsideEvery)
 	})
 	bg.Go(ctx, "coordinator", func(c context.Context) { _ = d.sup.Run(c) })
-	// A social listening source not read for a day is tested, every hour (issue #1290).
-	bg.Go(ctx, "listening", func(c context.Context) {
-		d.listen.Run(c, listeningSettings{svc: d.listen, web: d.media.webSearch}.search)
-	})
+	for _, m := range d.modules {
+		bg.Go(ctx, m.id, m.Run)
+	}
+
 	bg.Go(ctx, "alerting", d.alerts.Run)
 	bg.Go(ctx, "routines", func(c context.Context) { _ = d.routineRunner.Run(c) })
 	// The asks of a Bot to another Bot are settled when the asked Bot's turn ends (issue #2250).

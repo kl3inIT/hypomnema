@@ -6,4 +6,4 @@ https://github.com/obsei/obsei at cd3e51cdc382ee936a81c5d4387efbae75d63f8a, pack
 
 What is adapted from it here, rewritten in Go: a record's identity as a hash of its source and native id (#1287), and
 the App Store reviews feed's first-page spellings, its passing over a spelling that answers 400 or 404, and a
-review's identity by its id (internal/controlplane/listening/stores.go, issue #1289).
+review's identity by its id (internal/controlplane/modules/listening/stores.go, issue #1289).

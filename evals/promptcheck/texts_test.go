@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -226,6 +227,9 @@ func TestCIFilterMatchesTheCheck(t *testing.T) {
 		want[p] = true
 	}
 
+	want["internal/controlplane/modules/**/*.go"] = true
+	want["internal/controlplane/modules/**/skills/**/*.md"] = true
+
 	for p := range want {
 		assert.Contains(t, listed, p, "ci.yml's prompt_surface")
 	}
@@ -273,5 +277,33 @@ func TestTextDeclsExist(t *testing.T) {
 		for name := range decls {
 			assert.Contains(t, names, name, p)
 		}
+	}
+}
+
+// Scenario (issue #3062): a module's tool description, its family's words and its skill are prompt text wherever its
+// folder keeps them; its other code and its tests are not.
+func TestAModulesTextsAreOnTheSurface(t *testing.T) {
+	t.Parallel()
+
+	const (
+		dir  = "internal/controlplane/modules/made/up/"
+		tool = "package up\n\nfunc tool() agenttool.BrowserTool {\n" +
+			"\treturn agenttool.BrowserTool{Name: \"x\", Description: \"%s\"}\n}\n"
+		family = "package up\n\nvar family = agenttool.ToolFamily{Name: \"x\", WhenToUse: \"%s\"}\n"
+	)
+
+	for _, tc := range []struct {
+		path, base, head string
+		touches          bool
+	}{
+		{dir + "tool.go", fmt.Sprintf(tool, "Find."), fmt.Sprintf(tool, "Search."), true},
+		{dir + "module.go", fmt.Sprintf(family, "Find."), fmt.Sprintf(family, "Search."), true},
+		{dir + "module.go", fmt.Sprintf(family, "Find."), fmt.Sprintf(family, "Find.") + "\nvar added = 1\n", false},
+		{dir + "tool_test.go", fmt.Sprintf(tool, "Find."), fmt.Sprintf(tool, "Search."), false},
+		{dir + "skills/x/SKILL.md", "Find.\n", "Search.\n", true},
+		{dir + "README.md", "Find.\n", "Search.\n", false},
+		{dir + "queries/x.sql", "SELECT 1;", "SELECT 2;", false},
+	} {
+		assert.Equal(t, tc.touches, touchesPromptSurface(tc.path, []byte(tc.base), []byte(tc.head)), "%s", tc.path)
 	}
 }

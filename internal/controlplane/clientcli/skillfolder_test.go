@@ -325,7 +325,6 @@ func TestTheStoreSkillsAreTheShippedFolders(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"pdf", "slides", "pages", "google-workspace", "lark", "aws", "superset", "android-device", "github", "gitlab",
-		"social-listening",
 		"treg-research",
 	}, names)
 
@@ -335,8 +334,7 @@ func TestTheStoreSkillsAreTheShippedFolders(t *testing.T) {
 		"google-workspace": {"integration:google"}, "lark": {"integration:lark"}, "aws": {"integration:aws"},
 		"superset": {"integration:superset"}, "android-device": {"device:android"},
 		"github": {"integration:github.com"}, "gitlab": {"integration:gitlab"},
-		"social-listening": {"tool:listen_search"},
-		"treg-research":    {"tool:treg_call"},
+		"treg-research": {"tool:treg_call"},
 	}, requires)
 
 	for _, sk := range skills {

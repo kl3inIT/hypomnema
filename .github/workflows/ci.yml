@@ -156,6 +156,8 @@ jobs:
               - 'internal/shared/agenttool/switches.go'
               - 'internal/shared/agenttool/memory.go'
               - 'internal/controlplane/agentapi/*.go'
+              - 'internal/controlplane/modules/**/*.go'
+              - 'internal/controlplane/modules/**/skills/**/*.md'
               - 'internal/controlplane/clientcli/bots.go'
               - 'internal/node/worktree/start.go'
               - 'internal/node/runner/review_instructions.go'

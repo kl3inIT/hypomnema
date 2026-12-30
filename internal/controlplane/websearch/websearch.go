@@ -607,7 +607,7 @@ type FailedError struct {
 // timedOut says a provider did not answer in time: its deadline or the network's passed, as Agent-Reach classifies a
 // network timeout as TIMEOUT (runtime/result.py:74-78), or it answered 408 or 504. The HTTP statuses are
 // Hypomnema's own rule, the one the listening sources already read (listening.HTTPFailure,
-// internal/controlplane/listening/failure.go:132-133): Agent-Reach puts an HTTP 408 or 504 under UPSTREAM_BROKEN
+// internal/controlplane/modules/listening/failure.go:132-133): Agent-Reach puts an HTTP 408 or 504 under UPSTREAM_BROKEN
 // (runtime/result.py:68-73).
 func timedOut(err error) bool {
 	var refused *providerError
