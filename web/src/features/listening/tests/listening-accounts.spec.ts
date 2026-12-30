@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 
 import { expect, test, type Page } from "@playwright/test"
 
-import type { Listening, ListeningSource } from "../src/api/generated/types.gen.js"
-import { shot } from "./shot.js"
+import type { Listening, ListeningSource } from "../../../api/generated/types.gen.js"
+import { shot } from "../../../../tests/shot.js"
 
 // The signed-in sources of the Social listening page (issue #1291), built, against a fake client API, on a phone and
 // a desktop: X before its consent card is agreed to, LinkedIn with its account stopped after a rate-limit page, then
@@ -44,9 +44,10 @@ const tiktokConsent =
 
 // tiktok is TikTok's card before its consent (issue #1294): its three backends, the account's first.
 function tiktok(): ListeningSource {
-  const sources = JSON.parse(
-    readFileSync(new URL("../src/features/listening/sources.json", import.meta.url), "utf8"),
-  ) as { name: string; adds: string }[]
+  const sources = JSON.parse(readFileSync(new URL("../sources.json", import.meta.url), "utf8")) as {
+    name: string
+    adds: string
+  }[]
   const description = sources.find((source) => source.name === "tiktok")
   if (!description) throw new Error("TikTok is missing from the source catalog")
 

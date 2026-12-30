@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 
 import {
   INTEGRATIONS_TABS,
@@ -7,6 +7,24 @@ import {
   isSectionActive,
   searchSettings,
 } from "./settings-search"
+
+vi.mock("@/modules", async () => {
+  const { Box: icon } = await import("lucide-react")
+
+  return {
+    featureModules: [
+      {
+        integrationsTab: {
+          id: "made-up",
+          to: "/settings/made-up",
+          label: "Made up",
+          icon,
+          keywords: ["pretend"],
+        },
+      },
+    ],
+  }
+})
 
 describe("SETTINGS_NAV_GROUPS", () => {
   test("consolidates Settings into 4 clean groups with no colliding Agents label", () => {
@@ -40,7 +58,7 @@ describe("SETTINGS_NAV_GROUPS", () => {
     expect(INTEGRATIONS_TABS.map((t) => t.to)).toEqual([
       "/settings/integrations",
       "/settings/muse",
-      "/settings/social-listening",
+      "/settings/made-up",
     ])
   })
 })
@@ -66,10 +84,10 @@ describe("isSectionActive", () => {
     expect(isSectionActive(models, "/settings/usage")).toBe(false)
   })
 
-  test("marks Integrations active on Muse and Social listening", () => {
+  test("marks Integrations active on Muse and a module's tab", () => {
     expect(isSectionActive(integrations, "/settings/integrations")).toBe(true)
     expect(isSectionActive(integrations, "/settings/muse")).toBe(true)
-    expect(isSectionActive(integrations, "/settings/social-listening")).toBe(true)
+    expect(isSectionActive(integrations, "/settings/made-up")).toBe(true)
     expect(isSectionActive(integrations, "/settings/channels")).toBe(false)
   })
 
@@ -112,5 +130,13 @@ describe("searchSettings", () => {
 
   test("returns empty array when nothing matches", () => {
     expect(searchSettings("nonexistent-xyz-setting")).toEqual([])
+  })
+})
+
+describe("a feature module", () => {
+  test("is found by its keywords as a sub-tab of Integrations", () => {
+    expect(searchSettings("pretend")).toMatchObject([
+      { to: "/settings/made-up", label: "Made up", parent: "Integrations", group: "Connections" },
+    ])
   })
 })

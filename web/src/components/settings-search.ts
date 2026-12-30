@@ -13,7 +13,6 @@ import {
   Link2,
   MessagesSquare,
   Plug,
-  Radar,
   Route,
   Server,
   SquareTerminal,
@@ -22,29 +21,15 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { featureModules } from "@/modules"
+import type { FileRouteTypes } from "@/routeTree.gen"
+
 // All navigable Settings routes, including sub-tabs folded under Models and Integrations and the Connect a tool page
-// folded under Gateway keys.
-export type SettingsRoute =
-  | "/settings/general"
-  | "/settings/models"
-  | "/settings/combos"
-  | "/settings/web-search"
-  | "/settings/images"
-  | "/settings/audio"
-  | "/settings/decisions"
-  | "/settings/gateway-keys"
-  | "/settings/connect"
-  | "/settings/usage"
-  | "/settings/integrations"
-  | "/settings/muse"
-  | "/settings/social-listening"
-  | "/settings/channels"
-  | "/settings/shared-links"
-  | "/settings/vault"
-  | "/settings/skills"
-  | "/settings/repositories"
-  | "/settings/agents"
-  | "/settings/machines"
+// folded under Gateway keys. A page that takes a parameter is not one.
+export type SettingsRoute = Exclude<
+  Extract<FileRouteTypes["to"], `/settings/${string}`>,
+  `${string}$${string}`
+>
 
 export type SettingsNavSection = {
   to: SettingsRoute
@@ -77,9 +62,17 @@ export type SettingsSearchEntry = {
   keywords: readonly string[]
 }
 
+const moduleTabs = featureModules.map((module) => module.integrationsTab)
+
+export const INTEGRATIONS_TABS: readonly SettingsTabItem[] = [
+  { to: "/settings/integrations", label: "Services & hosts", icon: Plug },
+  { to: "/settings/muse", label: "Muse", icon: Telescope },
+  ...moduleTabs,
+]
+
 // Consolidated Settings navigation (issue #2208): 4 groups instead of 5, folding AI capability routes into Models
 // (OpenMausBot PlacePages.tsx:120-150 & settings-index.ts:52-54,110-113; Rakazo ModelSettingsOverlay.tsx:41-45 &
-// settings-nav.ts:44,75), folding Muse & Social listening into Integrations, and merging Agents + Workers into one
+// settings-nav.ts:44,75), folding Muse and feature modules into Integrations, and merging Agents + Workers into one
 // Workers group with "Worker profiles" replacing the colliding "Agents" label.
 export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
   {
@@ -120,7 +113,7 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
         to: "/settings/integrations",
         label: "Integrations",
         icon: Plug,
-        activePaths: ["/settings/integrations", "/settings/muse", "/settings/social-listening"],
+        activePaths: INTEGRATIONS_TABS.map((tab) => tab.to),
       },
       { to: "/settings/channels", label: "Channels", icon: MessagesSquare },
       { to: "/settings/shared-links", label: "Shared links", icon: Link2 },
@@ -145,12 +138,6 @@ export const MODELS_TABS: readonly SettingsTabItem[] = [
   { to: "/settings/images", label: "Images", icon: ImageIcon },
   { to: "/settings/audio", label: "Audio", icon: AudioLines },
   { to: "/settings/decisions", label: "Decisions", icon: BrainCog },
-]
-
-export const INTEGRATIONS_TABS: readonly SettingsTabItem[] = [
-  { to: "/settings/integrations", label: "Services & hosts", icon: Plug },
-  { to: "/settings/muse", label: "Muse", icon: Telescope },
-  { to: "/settings/social-listening", label: "Social listening", icon: Radar },
 ]
 
 // Searchable settings index modeled after t3code's settingsSearch.ts and OpenMausBot's settings-index.ts:
@@ -311,15 +298,7 @@ const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     icon: Telescope,
     keywords: ["meta", "muse", "research", "accounts"],
   },
-  {
-    id: "social-listening",
-    to: "/settings/social-listening",
-    label: "Social listening",
-    parent: "Integrations",
-    group: "Connections",
-    icon: Radar,
-    keywords: ["listening", "social", "reddit", "youtube", "sources", "monitoring", "trends"],
-  },
+  ...moduleTabs.map((tab) => ({ ...tab, parent: "Integrations", group: "Connections" })),
   {
     id: "channels",
     to: "/settings/channels",

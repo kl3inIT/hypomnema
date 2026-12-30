@@ -5,7 +5,7 @@
     "rules": ["react-doctor/no-high-complexity-react-function"],
     "overrides": [
       {
-        "files": ["src/routes/**"],
+        "files": ["src/routes/**", "src/features/*/routes/**"],
         "rules": ["react/only-export-components"]
       },
       {

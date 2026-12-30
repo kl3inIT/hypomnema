@@ -94,7 +94,7 @@ Each adapted file names its source.
   Foundation.
 - Zalo's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons, icons/zalo.svg,
   13.21.0), CC0 1.0. Zalo and its logo belong to VNG Corporation.
-- The marks of social listening's sources there (Reddit, YouTube, Google Play, App Store, Y Combinator for Hacker
+- The marks of social listening's sources in `src/features/listening/source-icons.tsx` (Reddit, YouTube, Google Play, App Store, Y Combinator for Hacker
   News, arXiv, DEV, Bluesky, Bilibili, X, TikTok, Instagram, Threads, Zhihu, Weibo and Xiaohongshu) are the paths of
   Simple Icons (https://github.com/simple-icons/simple-icons, icons/reddit.svg, youtube.svg, googleplay.svg,
   appstore.svg, ycombinator.svg, arxiv.svg, devdotto.svg, bluesky.svg, bilibili.svg, x.svg, tiktok.svg,

@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { tanstackRouter } from "@tanstack/router-plugin/vite"
+import { physical, rootRoute } from "@tanstack/virtual-file-routes"
 import babel from "@rolldown/plugin-babel"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
@@ -55,10 +56,31 @@ function pdfjsDecoders(): Plugin {
   }
 }
 
+// The route tree is src/routes and the routes/ folder of every feature that has one, so no list names a feature's
+// pages. TanStack Router's virtual file routes mount each with the same file naming (physical(),
+// https://tanstack.com/router/latest/docs/routing/virtual-file-routes); a mounted folder sits inside
+// routesDirectory, which is therefore src. A folder added while the dev server runs needs a restart.
+function routes() {
+  const features = resolve(import.meta.dirname, "src/features")
+  const folders = readdirSync(features)
+    .filter((name) => existsSync(resolve(features, name, "routes")))
+    .sort()
+    .map((name) => `features/${name}/routes`)
+  return rootRoute(
+    "routes/__root.tsx",
+    ["routes", ...folders].map((folder) => physical("", folder)),
+  )
+}
+
 export default defineConfig({
   plugins: [
     pdfjsDecoders(),
-    tanstackRouter({ target: "react", autoCodeSplitting: true }),
+    tanstackRouter({
+      target: "react",
+      autoCodeSplitting: true,
+      routesDirectory: "./src",
+      virtualRouteConfig: routes(),
+    }),
     react(),
     // The React Compiler memoizes components at build time, as Omnara, Onyx, Coder and Hermes build theirs. It is
     // the Babel plugin, not the plugin's own Rust port, which its README calls experimental.
