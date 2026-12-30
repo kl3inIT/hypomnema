@@ -46,7 +46,7 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   `hypomnema` CLI command in the same change.
 - **A module is a feature compiled in from folders of its own** (trial,
   [decision](../decisions/2026-12-30-module-trial.md); issue #3062). Its folder is
-  `internal/controlplane/modules/<feature>`: its service, operations, tools, loop, skill and tests, and a
+  `internal/controlplane/modules/<feature>`: its service, operations, tools, loop, skill, eval cases and tests, and a
   `README.md` with its own rules. The core names it only in `internal/controlplane/modules.go`, one import and one line;
   a repeated ID stops the start. `internal/controlplane/module` is the contract: `serve` opens each module with a Host
   (what the core gives it) and takes its Parts. `Host.Service("muse")` answers the Muse pool or nothing.

@@ -2,7 +2,7 @@
 
 A module of the control plane ([control plane](../../../../docs/internals/controlplane.md)): `listeningmodule` makes its
 parts from what the Host gives and holds its tool, skill and yt-dlp; `listeningapi` serves its operations; this package
-is the service. Its web client is `web/src/features/listening`.
+is the service; `evals` are its cases of the Bot eval. Its web client is `web/src/features/listening`.
 
 - **X, TikTok, Threads, LinkedIn and Instagram are read through the control plane's one treg client**
   (`tregsource.go`, `treggate.go`, issue #3058), first in each source's order, and only while the vault holds

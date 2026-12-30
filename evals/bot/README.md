@@ -32,12 +32,13 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `nothing-waits-on-him` | control | always | Control for issue #3023 row 10: work that waits on CI and a review is not a wait for the owner's word |
 | `treg-free-id-first` | case | always | Issue #3057 (the scene lists the `treg_*` tools through a stand-in) |
 | `treg-free-used-up-says-so` | case | always | Issue #3057 |
-| `listen-search-tells-the-language` | case | usually | Issue #3058 (the scene lists `listen_search` through a stand-in) |
-| `listen-search-in-any-language` | control | usually | Control for issue #3058: posts in any language are asked for |
 | `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |
 | `long-chat-tool-loop-crosses-trigger` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~105k → 154k → 204k tool loop built in `long.go` from real shapes) |
 
-Each case's `source` in `cases.json` says what happened; `go test ./evals/bot -run TestCases` (CI) checks every case
+A module's cases are in its own folder (`internal/controlplane/modules/<name>/evals/bot.json`, their scene in
+`world.sql`), read after those of `cases.json`.
+
+Each case's `source` in its file says what happened; `go test ./evals/bot -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
 
 ## Grading

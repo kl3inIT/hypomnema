@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -172,12 +176,17 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 }
 
 // withModules lists the tools of the control plane's modules, opened over host's database alone; a case scripts their
-// answers. The owner agreed to every signed-in listening source, so listen_search lists every source.
+// answers. A module's evals/world.sql is what the owner set of it in the eval's scene.
 func withModules(tb testing.TB, api *agentapi.Server, host module.Host) error {
-	_, err := host.DB.ExecContext(tb.Context(), `INSERT INTO listening_sources (source, consented_at, updated_at)
-		SELECT value, 1, 1 FROM json_each('["x", "linkedin", "tiktok", "zhihu", "weibo", "douyin", "xiaohongshu"]')
-		WHERE true
-		ON CONFLICT (source) DO UPDATE SET off = 0, consented_at = 1`)
+	_, file, _, _ := runtime.Caller(0)
+	modules := os.DirFS(filepath.Join(filepath.Dir(file), "../../../internal/controlplane/modules"))
+
+	worlds, err := fs.Glob(modules, "*/evals/world.sql")
+	for _, name := range worlds {
+		world, readErr := fs.ReadFile(modules, name)
+		_, execErr := host.DB.ExecContext(tb.Context(), string(world))
+		err = errors.Join(err, readErr, execErr)
+	}
 
 	host.Logger, host.DataDir, host.Treg = slog.New(slog.DiscardHandler), tb.TempDir(), treg.New(treg.Config{})
 	host.Getenv = func(string) string { return "0" } // The modules install nothing.
