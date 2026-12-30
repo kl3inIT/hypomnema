@@ -1017,7 +1017,7 @@ func TestAKeysSecretIsNamedAfterItsProvider(t *testing.T) {
 }
 
 // Scenario (issue #1287): when every provider asked answers with nothing, the search fails with ErrNoResults, which is
-// an ErrFailed too, so social listening tells a clean zero from a failure; a provider that failed otherwise makes it a
+// an ErrFailed too, so a caller tells a clean zero from a failure; a provider that failed otherwise makes it a
 // plain failure.
 func TestASearchEveryProviderAnswersEmptyIsNoResults(t *testing.T) {
 	t.Parallel()
@@ -1038,7 +1038,7 @@ func TestASearchEveryProviderAnswersEmptyIsNoResults(t *testing.T) {
 }
 
 // Scenario (issue #1287, review of PR #1303): when every provider asked is rate limited, the failure keeps each
-// route's rest, typed, with its real wait, so social listening reports rate_limited until the first is free, not
+// route's rest, typed, with its real wait, so a caller reports rate_limited until the first is free, not
 // broken.
 func TestAFailedSearchKeepsEachProvidersRest(t *testing.T) {
 	t.Parallel()

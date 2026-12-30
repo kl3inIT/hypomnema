@@ -216,7 +216,7 @@ func assertCallerLeft(t *testing.T, u modelgateway.Usage, attempts int) {
 	assert.Equal(t, attempts, u.Attempts)
 }
 
-// Scenario (issue #1620): a caller of Complete, such as a listening search with its 30-second limit, leaves after
+// Scenario (issue #1620): a caller of Complete, such as a search with its 30-second limit, leaves after
 // the provider has sent 200 and the start of its answer. On every path Complete takes, the call ends with the
 // caller's own context error and is recorded as client_gone, once tried; no account rests, and the provider's answer
 // is closed. Before the fix, the Codex call was a 502 upstream_truncated and rested the account for 2 s (#1607).
