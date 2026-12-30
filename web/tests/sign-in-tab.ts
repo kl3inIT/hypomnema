@@ -190,8 +190,6 @@ export const painted = (page: Page) =>
   expect
     .poll(() => page.evaluate<number>("document.querySelector('[role=dialog] canvas')?.width ?? 0"))
     .toBeGreaterThan(0)
-export const focused = (page: Page) =>
-  page.evaluate<string | null>("document.activeElement?.getAttribute('aria-label') ?? null")
 export const controlNote = (page: Page) =>
   page.getByRole("dialog").getByRole("region", { name: "Control of your tab" })
 export const pasteHint = /(Ctrl\+V|⌘V) pastes/

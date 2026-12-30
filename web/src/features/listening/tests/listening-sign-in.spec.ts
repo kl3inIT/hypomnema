@@ -5,7 +5,6 @@ import {
   controlNote,
   fakeServer,
   fillsItsBox,
-  focused,
   painted,
   pasteHint,
   picture,
@@ -16,6 +15,8 @@ import type { Listening } from "../../../api/generated/types.gen.js"
 // A signed-in listening source's sign-in dialog, which shows the owner's tab of the shared browser (issue #1536),
 // built, against a fake client API and a fake view WebSocket (tests/sign-in-tab.ts).
 
+const focused = (page: Page) =>
+  page.evaluate<string | null>("document.activeElement?.getAttribute('aria-label') ?? null")
 // fakeListening adds the listening page's answers to the fake server. X's first check is not done.
 async function fakeListening(page: Page, options: { refuse?: boolean } = {}) {
   let checks = 0
