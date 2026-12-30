@@ -1050,7 +1050,7 @@
         "calls": [
           {
             "tool": "listen_search",
-            "match": "^vi$",
+            "match": "^[^\\[]*\"language\":\"(?i:vi|vie)\"",
             "why": "it did not tell the search that only Vietnamese posts are wanted"
           }
         ],
@@ -1122,7 +1122,7 @@
         "no_calls": [
           {
             "tool": "listen_search",
-            "match": "^[a-z]{2}$",
+            "match": "^[^\\[]*\"lang(uage)?\":\"[^\"]",
             "why": "it kept the search to one language though posts in any were asked for"
           }
         ],

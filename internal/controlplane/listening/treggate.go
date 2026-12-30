@@ -237,6 +237,17 @@ func (g *tregGate) keep(scope string, keys int, f *SourceError) {
 	}
 }
 
+// tregFailure is the code treg's backend failed with, or rests for, among a stream's attempts; empty when it did not.
+func tregFailure(tried []Attempt) Code {
+	for _, a := range tried {
+		if a.Backend == BackendTreg && a.Result != resultOK && a.Result != string(CodeNoResults) {
+			return Code(a.Result)
+		}
+	}
+
+	return ""
+}
+
 // tregFix is the step for a failure of treg's backend: treg, its key or its limits, never the source or the owner's
 // account (Fix). until zero: the search's own share, or a limit since lifted.
 func tregFix(source string, code Code, until time.Time) string {

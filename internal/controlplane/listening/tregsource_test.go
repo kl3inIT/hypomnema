@@ -991,9 +991,10 @@ func TestTregReadsOnlyLinkedInPosts(t *testing.T) {
 	t.Parallel()
 
 	for path, id := range map[string]string{
-		"/posts/example-user_example-activity-7400000000000000001-abcd": "urn:li:activity:7400000000000000001",
-		"/feed/update/urn:li:activity:7400000000000000001/":             "urn:li:activity:7400000000000000001",
-		"/feed/update/urn:li:ugcPost:7400000000000000001":               "urn:li:activity:7400000000000000001",
+		"/posts/example-user_example-activity-7400000000000000001-abcd":                                 "urn:li:activity:7400000000000000001",
+		"/feed/update/urn:li:activity:7400000000000000001/":                                             "urn:li:activity:7400000000000000001",
+		"/feed/update/urn:li:ugcPost:7400000000000000001":                                               "urn:li:activity:7400000000000000001",
+		"/posts/nguy%E1%BB%85n-v%C3%AD-d%E1%BB%A5_v%C3%AD-d%E1%BB%A5-activity-7400000000000000001-abcd": "urn:li:activity:7400000000000000001",
 		"/in/example-user":              "",
 		"/company/example/posts/":       "",
 		"/feed/update/urn:li:member:12": "",

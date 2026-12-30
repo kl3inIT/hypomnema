@@ -4117,7 +4117,7 @@ export const pasteListeningCookiesMutation = (options?: Partial<Options<PasteLis
 /**
  * Keep the API key a source's backend reads with, in place of the one before; only the owner
  *
- * A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them.
+ * A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends. A key that several sources read with (treg.to's, issue #3058) is kept once for all of them; while the control plane has `HYPOMNEMA_TREG_TOKEN`, treg.to is called with that one and not with the key kept here.
  */
 export const setListeningKeyMutation = (options?: Partial<Options<SetListeningKeyData>>): UseMutationOptions<SetListeningKeyResponse, SetListeningKeyError, Options<SetListeningKeyData>> => {
   const mutationOptions: UseMutationOptions<SetListeningKeyResponse, SetListeningKeyError, Options<SetListeningKeyData>> = {

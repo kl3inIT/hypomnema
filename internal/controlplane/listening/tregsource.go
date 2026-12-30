@@ -2,6 +2,7 @@ package listening
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -110,6 +111,7 @@ var tregSources = map[string]tregSource{
 			"likes":    {"stats.likes", "likes", "statistics.digg_count", "aweme_info.statistics.digg_count"},
 			"comments": {"stats.comments", "comments", "statistics.comment_count", "aweme_info.statistics.comment_count"},
 			"shares":   {"stats.shares", "shares", "statistics.share_count", "aweme_info.statistics.share_count"},
+			"saves":    {"stats.saves", "saves", "statistics.collect_count", "aweme_info.statistics.collect_count"},
 		},
 		post: func(row tregRow, author string, now time.Time) (Item, bool) {
 			id := row.text("post_id", "id", "aweme_id", "aweme_info.aweme_id")
@@ -134,6 +136,7 @@ var tregSources = map[string]tregSource{
 		counts: map[string][]string{
 			"likes": {"like_count"}, "replies": {"text_post_app_info.direct_reply_count"},
 			"reposts": {"text_post_app_info.repost_count"}, "quotes": {"text_post_app_info.quote_count"},
+			"shares": {"text_post_app_info.reshare_count"},
 		},
 		post: func(row tregRow, author string, _ time.Time) (Item, bool) {
 			ref, ok := threadsPost(row.text("url"))
@@ -162,13 +165,18 @@ var tregSources = map[string]tregSource{
 				return it, true
 			}
 
-			// Another form of a post's address is kept as it is: the row has no id (issue #3058).
+			// A post's other addresses: by its URN, or a slug with letters outside linkedInPostPath's.
 			u, err := url.Parse(raw)
-			if err != nil || u.Scheme != "https" || !linkedInSite.Owns(u.Hostname()) || strings.Trim(u.Path, "/") == "" {
+			if err != nil || !linkedInSite.Owns(u.Hostname()) {
 				return Item{}, false
 			}
 
-			return Item{NativeID: NormalizeURL(raw), URL: raw}, true
+			m := tregLinkedInPost.FindStringSubmatch(u.Path)
+			if m == nil {
+				return Item{}, false
+			}
+
+			return Item{NativeID: "urn:li:activity:" + m[1], URL: "https://www.linkedin.com" + u.EscapedPath()}, true
 		},
 	},
 	SourceInstagram: {
@@ -178,7 +186,7 @@ var tregSources = map[string]tregSource{
 		date: []string{"createdUtc", "taken_at"},
 		counts: map[string][]string{
 			"likes": {"likes", "like_count"}, "comments": {"comments", "comment_count"},
-			"views": {"views", "video_view_count"},
+			"views": {"views", "video_view_count"}, "shares": {"reshares"},
 		},
 		post: func(row tregRow, _ string, _ time.Time) (Item, bool) {
 			ref, ok := instagramPost(row.text("url"))
@@ -305,6 +313,10 @@ func tregLinkedInPosted(from, to time.Time) string {
 }
 
 var (
+	// tregLinkedInPost is the path of a post, with its id.
+	tregLinkedInPost = regexp.MustCompile(
+		`^/(?:feed/update/urn:li:(?:activity|share|ugcPost):|posts/[^/]+[-_](?:activity|share|ugcPost)-)(\d+)(?:[-/]|$)`)
+
 	tregLang    = regexp.MustCompile(`(?i)(^|[\s(-])lang:`)
 	tregXHandle = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
 	tregDigits  = regexp.MustCompile(`^\d+$`)
@@ -315,12 +327,22 @@ var (
 // the window, as this package's own X search asks it (xDateFilters). A bare name found 1 post on topic in 20, a quoted
 // phrase with its language 20 in 20 (measured live, 2026-12-30).
 func tregXQuery(r Request) string {
-	q := tregPhrase(r.Query, r.planTopic)
-	if r.Language != "" && !tregLang.MatchString(q) {
-		q += " lang:" + r.Language
-	}
+	q := xLanguage(tregPhrase(r.Query, r.planTopic), r.Language)
 
 	return strings.TrimSpace(q + " " + xDateFilters(r.From, r.To))
+}
+
+// xLanguages are the codes X keeps for a language whose ISO 639 code is another: lang:id and lang:he answered only
+// posts eleven weeks old, lang:in and lang:iw today's (measured live, 2026-12-30, PR #3074).
+var xLanguages = map[string]string{"id": "in", "he": "iw"}
+
+// xLanguage is a search of X kept to a language, unless it names one itself.
+func xLanguage(query, language string) string {
+	if language == "" || tregLang.MatchString(query) {
+		return query
+	}
+
+	return query + " lang:" + cmp.Or(xLanguages[language], language)
 }
 
 // tregPhrase quotes topic, of two words or more, where query has it as whole words; a query already with a phrase is
@@ -485,7 +507,15 @@ func (src tregSource) read(ans treg.Answer, now time.Time) (Result, error) {
 
 		res.provider, _, _ = strings.Cut(src.id, ".")
 		err = json.Unmarshal([]byte(ans.Body), &found)
-		clean = json.Unmarshal(found["success"], &ok) == nil && ok
+		told := json.Unmarshal(found["success"], &ok) == nil
+		clean = told && ok
+
+		if err == nil && told && !ok {
+			f := Fail(CodeBroken, "treg's provider says its search failed")
+			f.transient = true
+
+			return res, f
+		}
 	} else {
 		err = json.Unmarshal([]byte(ans.Body), &env)
 		found, clean = env.Output, env.missed()
@@ -496,7 +526,7 @@ func (src tregSource) read(ans treg.Answer, now time.Time) (Result, error) {
 	}
 
 	list, listed := found[src.rows]
-	if listed && json.Unmarshal(list, &rows) != nil || !listed && !clean {
+	if listed && json.Unmarshal(list, &rows) != nil || !listed && !clean || src.direct && rows == nil {
 		return res, Fail(CodeBroken, "treg's answer has no list of %s", src.rows)
 	}
 

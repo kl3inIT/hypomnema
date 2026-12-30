@@ -466,8 +466,13 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 	}
 
 	// Nothing served: a clean zero when one backend read the window and found nothing, the most actionable
-	// failure otherwise (last30days every_path_failed and failure_outcome, reddit_health.py:373-393).
+	// failure otherwise (last30days every_path_failed and failure_outcome, reddit_health.py:373-393). treg's failure
+	// stays the stream's beside another backend's zero: the posts it would have read were not (issue #3058).
+	unread := tregFailure(st.report.Tried)
+
 	switch {
+	case clean && unread != "":
+		st.report.Code = unread
 	case clean:
 		st.report.Code = CodeNoResults
 	case len(failed) > 0:

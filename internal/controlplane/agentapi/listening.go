@@ -118,7 +118,8 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			`"description":"How many items each subquery reads from each source; ` +
 			strconv.Itoa(listening.DefaultResults) + ` when left out."},` +
 			`"language":{"type":"string","description":"The language of the posts wanted, an ISO 639 code (vi, en), ` +
-			`given here and never as lang: in a query, which other sources would search as a word; X keeps to it. ` +
+			`given here and never as lang: in a query, which other sources would search as a word; X's own ` +
+			`search alone keeps to it, and X's coverage says when its posts came from elsewhere, in any language. ` +
 			`Leave it out for posts in any language."},` +
 			`"backends":{"type":"object","additionalProperties":{"type":"string"},"description":"Pin a source to ` +
 			`one of its backends, as the coverage names them; leave it out to let each source try its own in order."},` +

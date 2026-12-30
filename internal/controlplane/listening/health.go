@@ -436,7 +436,7 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 		st.Group, st.Code, st.Regressed = groupOf(st.On, src, now)
 
 		for _, b := range p.Backends {
-			bs := BackendState{Name: b.Name, OptIn: b.OptIn, Resting: s.restOf(p.Name + "/" + b.Name)}
+			bs := BackendState{Name: b.Name, OptIn: b.OptIn, Resting: s.backendRest(p.Name, b.Name)}
 			if b.Key != nil {
 				bs.Key = &KeyState{APIKey: *b.Key, Present: s.hasKey(ctx, b.Key)}
 			}
@@ -501,6 +501,10 @@ func groupOf(on bool, src store.ListeningSource, now time.Time) (string, Code, b
 func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedState) string {
 	until := s.untilOf(p, backend)
 	if backend == BackendTreg {
+		if r := s.backendRest(p.Name, backend); r != nil && r.Code == code {
+			until = r.Until
+		}
+
 		return tregFix(p.Name, code, until)
 	}
 
@@ -510,6 +514,22 @@ func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedS
 	}
 
 	return Fix(p.Name, code, until)
+}
+
+// backendRest is why a source's backend is not asked now: its own rest, or for treg's a limit that holds every source,
+// whichever lifts later; nil when it may be asked.
+func (s *Service) backendRest(source, backend string) *SourceError {
+	own := s.restOf(source + "/" + backend)
+	if backend != BackendTreg {
+		return own
+	}
+
+	team := s.treg.blocked(s.now(), tregSources[source].id, nil)
+	if own == nil || team != nil && team.Until.After(own.Until) {
+		return team
+	}
+
+	return own
 }
 
 // untilOf is when a source's backend's rest ends; zero when it does not rest.
