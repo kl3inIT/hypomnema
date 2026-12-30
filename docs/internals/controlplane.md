@@ -71,7 +71,6 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   vault's generic secret `treg-api-key`, opened at each call, so adding, changing or removing it needs no restart. With
   neither, or a vault that cannot be read, no `treg_*` tool is listed. Agents call `<id>:free` first; the client sends
   the id it was given once and never turns a free id into a paid one.
-
 - **One MCP tool surface (`internal/shared/toolsmcp` + `internal/controlplane/agentapi`).** Agent capabilities are
   defined once in the control plane and exposed to every agent runtime (pi, Claude Code, Codex, ACP) over Hypomnema's
   stdio MCP server ([ADR](../decisions/2026-11-15-one-tool-for-every-agent.md)).
