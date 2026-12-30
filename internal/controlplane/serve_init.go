@@ -31,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening/listeningapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/machines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
@@ -708,7 +709,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithMeetings(d.meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: d.media.metered, Chats: d.sup}).
 		WithWebSearch(webSearchSettings{web: d.media.webSearch, gateway: d.gw.gateway}).
-		WithListening(listeningSettings{svc: d.listen, web: d.media.webSearch}).WithAgentCLIs(d.clis).
+		WithFeature(listeningapi.Feature(listeningSettings{svc: d.listen, web: d.media.webSearch})).WithAgentCLIs(d.clis).
 		WithCoordinatorSync(d.coordSync).WithAlerting(d.alerts).
 		WithImages(
 			modelgateway.BotImages{Server: d.gatewayServer, Gateway: d.gw.gateway, Chats: d.sup, Logger: d.logger},

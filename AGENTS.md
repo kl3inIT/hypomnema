@@ -116,7 +116,7 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
   PR heads against main and is refreshed for open PRs that add migrations when migrations change on main. If main
   takes a number while the PR is open, merge main and run `make migration-fix` again (#1263). A push to main also
   refuses a migration whose number main took meanwhile (#334, #954).
-- A merge conflict in generated code (`internal/controlplane/clientapi/openapi/api.gen.go`,
+- A merge conflict in generated code (`internal/controlplane/**/openapi/*.gen.go`,
   `web/src/api/generated/*.gen.ts`) is never edited by hand: resolve `api/openapi.yaml` first, take either side of
   the generated files, then run `make openapi-generate`, `make web-api-generate` and `make openapi-check` (#754).
 - The checks need Go at the version `go.mod` names (the linters and generators come through `go tool`), and the

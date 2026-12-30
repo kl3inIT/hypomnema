@@ -10,7 +10,9 @@ OAPI_CODEGEN = $(CI_TOOL) github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codeg
 GOOSE_TOOL_MOD := tools/goose/go.mod
 GOOSE_OFFLINE_BUILD_TAGS := no_clickhouse,no_libsql,no_mssql,no_mysql,no_postgres,no_sqlite3,no_vertica,no_ydb
 GOOSE = GOFLAGS='-tags=$(GOOSE_OFFLINE_BUILD_TAGS)' $(GO) tool -modfile=$(GOOSE_TOOL_MOD) github.com/pressly/goose/v3/cmd/goose
-OPENAPI_GEN := internal/controlplane/clientapi/openapi
+OPENAPI_FEATURES := $(sort $(shell find internal/controlplane -name oapi-codegen.yaml))
+OPENAPI_CONFIGS := $(sort $(wildcard api/oapi-codegen*.yaml)) $(OPENAPI_FEATURES)
+OPENAPI_GEN := internal/controlplane/clientapi/openapi $(patsubst %/,%,$(dir $(OPENAPI_FEATURES)))
 MIGRATIONS := internal/controlplane/orchestration/migrations
 MODULE := github.com/kl3inIT/hypomnema
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -88,12 +90,14 @@ sqlc-check: ## Fail when the generated queries are not what sqlc would generate
 	test -z "$$(git status --porcelain -- $$out)" || \
 		{ echo 'sqlc generated files that are not committed'; exit 1; }
 
-openapi-generate: ## Regenerate the client API's types, server and client from api/openapi.yaml
-	$(OAPI_CODEGEN) -config api/oapi-codegen.yaml api/openapi.yaml
+openapi-generate: ## Regenerate the client API's types, client and servers, the features' too, from api/openapi.yaml
+	@set -e; for config in $(OPENAPI_CONFIGS); do \
+		echo "oapi-codegen -config $$config"; \
+		$(OAPI_CODEGEN) -config "$$config" api/openapi.yaml; \
+	done
 
 # As Omnara's openapi-check: the generated code is committed and must match the contract.
-openapi-check: ## Fail when the generated client API code is not what the contract generates
-	$(OAPI_CODEGEN) -config api/oapi-codegen.yaml api/openapi.yaml
+openapi-check: openapi-generate ## Fail when the generated client API code is not what the contract generates
 	@git diff --exit-code -- $(OPENAPI_GEN)
 	@test -z "$$(git status --porcelain -- $(OPENAPI_GEN))" || \
 		{ echo 'oapi-codegen generated files that are not committed'; exit 1; }

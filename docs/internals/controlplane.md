@@ -44,6 +44,11 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
 - **Contract-first client API.** `api/openapi.yaml` is the source of truth for `clientapi` (`oapi-codegen`),
   `clientcli`, and `web/` (`@hey-api/openapi-ts`). Every owner/coordinator operation added to the client API gets a
   `hypomnema` CLI command in the same change.
+- **A feature may serve its own operations** (issue #3059; Social listening is the one that does). They are tagged
+  `[module, <feature>]` in the one contract: the core's server (`api/oapi-codegen-server.yaml`) leaves `module` out, and
+  the feature's `oapi-codegen.yaml` generates a server of its own. `clientapi.WithFeature` adds it to the same router,
+  behind the same validator, limits and permission step. Its policies are beside its handler
+  (`listening/listeningapi`); an operation without one is refused, and a feature cannot change a core operation's.
 
 ## Vault, secrets, and masking
 

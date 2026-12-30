@@ -217,6 +217,9 @@ type ToolFamily struct {
 	WhenToUse string
 	// Title names the family in that block when its Name with a capital would not (WhatsApp).
 	Title string
+	// InOffer sends the family's line to a node in its offer (OfferToolLines), as a module's must be, which the node
+	// does not link (issue #3061).
+	InOffer bool
 }
 
 // ToolFamilies are every tool of the control plane, by family. Which agent
@@ -335,7 +338,7 @@ var ToolFamilies = []ToolFamily{
 			"answer in seconds. Before asking again, find a former thread with muse_chats and reread it with " +
 			"muse_messages. Check an answer without links before you rely on it."},
 	{Name: "listening", Description: "Find what people say about a topic, on the web and Reddit",
-		Pattern: "listen_*", Tools: []string{ToolListenSearch},
+		Pattern: "listen_*", Tools: []string{ToolListenSearch}, InOffer: true,
 		// Issue #1287: the plan is the model's and the tool writes no prose (last30days SKILL.md LAW 7); a source
 		// not read is never a zero (last30days-cn SKILL.md §5).
 		WhenToUse: "Find what people say about a topic (their posts, threads and comments, with links, dates and " +

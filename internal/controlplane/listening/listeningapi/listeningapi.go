@@ -1,21 +1,26 @@
-package clientapi
+// Package listeningapi serves social listening's operations of the client API (issue #3059): the handler, who may call
+// each, and in openapi the server generated for them. It is apart from the package listening, which it calls, so that
+// package keeps knowing nothing of the client API.
+package listeningapi
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
-	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening/listeningapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // The Social listening page of Settings → Gateway (issue #1290): each source with its group, its switch, its
 // backends in order with their rests, its last success and its last error with the one step that fixes it
-// (internal/controlplane/listening, health.go), as the Web search page lists its providers (web_search.go). Only the owner sees and changes it, as the Muse page.
+// (internal/controlplane/listening, health.go), as the Web search page lists its providers (clientapi/web_search.go). Only the owner sees and changes it, as the Muse page.
 
-// ListeningSettings is social listening's sources and what the owner sets of them.
-type ListeningSettings interface {
+// Settings is social listening's sources and what the owner sets of them.
+type Settings interface {
 	States(ctx context.Context) ([]listening.SourceState, error)
 	SetSource(ctx context.Context, source string, on bool) error
 	SetOrder(ctx context.Context, source string, backends []string) error
@@ -31,11 +36,44 @@ type ListeningSettings interface {
 	SetKey(ctx context.Context, source, backend, key string) error
 }
 
-// WithListening gives the API social listening's sources.
-func (s *Server) WithListening(l ListeningSettings) *Server {
-	s.listening = l
+// Server answers the operations.
+type Server struct{ listening Settings }
 
-	return s
+var _ openapi.StrictServerInterface = (*Server)(nil)
+
+// Feature is social listening's operations over l; with none, each answers that it is unavailable.
+func Feature(l Settings) clientapi.Feature {
+	s := &Server{listening: l}
+
+	return clientapi.Feature{
+		// Only the owner sees and changes its sources, as Muse's pool; agents read them
+		// through listen_search. A test reads each of a source's backends, longer than the write timeout at worst.
+		Policies: map[string]clientapi.Policy{
+			"GetListening":        clientapi.OwnerOnly(),
+			"SetListeningSource":  clientapi.OwnerOnly(),
+			"SetListeningOrder":   clientapi.OwnerOnly(),
+			"TestListeningSource": clientapi.OwnerOnlyLong(),
+			// Its signed-in sources (issue #1291): a sign-in's check and a pasted cookie header each make one real search
+			// with the account, paced at its site, and may first read X's bundles.
+			"ConsentListeningSource":  clientapi.OwnerOnly(),
+			"StartListeningSignIn":    clientapi.OwnerOnly(),
+			"CheckListeningSignIn":    clientapi.OwnerOnlyLong(),
+			"PasteListeningCookies":   clientapi.OwnerOnlyLong(),
+			"SignOutListeningAccount": clientapi.OwnerOnly(),
+			"SetListeningKey":         clientapi.OwnerOnly(),
+		},
+		Mount: func(m clientapi.Mount) {
+			openapi.HandlerWithOptions(
+				openapi.NewStrictHandlerWithOptions(s, []openapi.StrictMiddlewareFunc{m.Authorize},
+					openapi.StrictHTTPServerOptions{
+						RequestErrorHandlerFunc: m.RequestError, ResponseErrorHandlerFunc: m.AnswerError,
+					}),
+				openapi.StdHTTPServerOptions{
+					BaseURL: m.BaseURL, BaseRouter: m.Router, ErrorHandlerFunc: m.RequestError,
+				},
+			)
+		},
+	}
 }
 
 var errNoListening = fmt.Errorf("%w: this control plane has no social listening", orchestration.ErrUnavailable)
@@ -225,7 +263,12 @@ func (s *Server) SetListeningKey(ctx context.Context, req openapi.SetListeningKe
 		return nil, fmt.Errorf("%w: no key was sent", orchestration.ErrInvalid)
 	}
 
-	if err := s.listening.SetKey(ctx, req.Source, req.Backend, val(req.Body.Key)); err != nil {
+	key := ""
+	if req.Body.Key != nil {
+		key = *req.Body.Key
+	}
+
+	if err := s.listening.SetKey(ctx, req.Source, req.Backend, key); err != nil {
 		return nil, listeningError(err)
 	}
 
@@ -355,4 +398,12 @@ func toListeningSigned(st *listening.SignedState) *openapi.ListeningSigned {
 	}
 
 	return out
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+
+	return &t
 }
