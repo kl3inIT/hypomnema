@@ -36,7 +36,6 @@ import { ToolsField } from "@/features/tools/tools-field"
 
 import { BotAccess } from "./bot-access"
 import { BotChats } from "./bot-chats"
-import { BotLookAround } from "./bot-look-around"
 import { BotRepos } from "./bot-repos"
 import {
   defaultModelLabel,
@@ -110,7 +109,6 @@ export function BotScreen({ id }: { id: string }) {
               <Memory bot={b} />
               <BotAccess bot={b} />
               <BotRepos bot={b} />
-              <BotLookAround bot={b} />
               <BotRoutines bot={b.id} />
               <BotChats bot={b} />
               <Channels bot={b} />
