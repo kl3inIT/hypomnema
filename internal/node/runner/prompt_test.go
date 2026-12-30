@@ -480,7 +480,11 @@ func TestPromptCarriesTheToolsBlockBeforeTheTask(t *testing.T) {
 		"after the rules, before the instruction")
 	assert.Less(t, strings.Index(p, block), strings.Index(p, "Task (implementer):"))
 
-	d.Offer.Tools = nil
+	d.Offer.ToolLines = []nodeproto.ToolLine{{Family: "made-up", Title: "Made up", WhenToUse: "Offered words."}}
+	assert.Contains(t, Prompt(d), "\n- Made up: Offered words.\n\nFor this kind of task:",
+		"the control plane's line, for a family this node has no text of")
+
+	d.Offer.Tools, d.Offer.ToolLines = nil, nil
 	assert.NotContains(t, Prompt(d), "## Tools")
 }
 
