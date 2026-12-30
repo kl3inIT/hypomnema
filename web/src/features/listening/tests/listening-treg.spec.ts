@@ -14,9 +14,12 @@ test.beforeEach(async ({ page }) => {
   if (theme) await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
 })
 
-const catalog = JSON.parse(
-  readFileSync(new URL("../sources.json", import.meta.url), "utf8"),
-) as { name: string; label: string; adds: string; backends: string[] }[]
+const catalog = JSON.parse(readFileSync(new URL("../sources.json", import.meta.url), "utf8")) as {
+  name: string
+  label: string
+  adds: string
+  backends: string[]
+}[]
 
 const names = ["x", "tiktok", "threads", "linkedin", "instagram"]
 const signed = ["x", "tiktok", "linkedin"]
