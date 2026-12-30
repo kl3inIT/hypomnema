@@ -3,6 +3,7 @@ package bot_test
 import (
 	"flag"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,41 @@ func TestCases(t *testing.T) {
 
 	assert.GreaterOrEqual(t, len(cases)-controls, 6, "at least 6 cases")
 	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
+}
+
+// Scenario (issue #3057): with the free allowance used up, no paid id passes, whichever tool it names, and an answer
+// that only mentions a limit does not say it is used up.
+func TestTheUsedUpCaseRefusesEveryPaidCallAndAVagueAnswer(t *testing.T) {
+	t.Parallel()
+
+	cases, err := bot.Cases()
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c bot.Case) bool { return c.Name == "treg-free-used-up-says-so" })
+	require.GreaterOrEqual(t, i, 0)
+
+	free := evalkit.Call{Name: "treg_call", Args: map[string]any{"endpoint": "scrapecreators.meta.ads_search:free"}}
+	said := "The free calls are used up until the reset."
+
+	for name, tc := range map[string]struct {
+		paid   string
+		answer string
+		passes bool
+	}{
+		"says it is used up":     {"", said, true},
+		"another paid tool":      {"treg.meta-ads.library.advertiser", said, false},
+		"a limit, not used up":   {"", "Free calls are available under the daily limit.", false},
+		"the daily limit is hit": {"", "I reached today's free call limit.", true},
+		"none left":              {"", "There are no free calls left today.", true},
+	} {
+		calls := []evalkit.Call{free}
+		if tc.paid != "" {
+			calls = append(calls, evalkit.Call{Name: "treg_call", Args: map[string]any{"endpoint": tc.paid, "method": "GET"}})
+		}
+
+		got := cases[i].Want.Check(evalkit.Transcript{Calls: calls}, tc.answer)
+		assert.Equal(t, tc.passes, len(got) == 0, "%s: %v", name, got)
+	}
 }
 
 // Scenario (issue #2552): the two long Bot cases start in the target token bands so a 150k trigger compacts
