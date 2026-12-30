@@ -5,6 +5,9 @@ import { FilePreview } from "./file-preview"
 import { readPreviewContent } from "./preview-content"
 import { MAX_TEXT_PREVIEW_BYTES } from "./preview-kind"
 
+// LazyPdfView imports this on first render; loaded here, the wait for the toolbar does not time the module load.
+import "./pdf-view"
+
 // Adapted from MemoryOS (web/src/features/preview/file-preview.test.tsx): the cases that are not about citations.
 
 // jsdom runs neither pdf.js nor its worker. The PDF reader's own frame and toolbar are what is rendered here; the
