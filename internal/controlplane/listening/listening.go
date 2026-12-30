@@ -54,6 +54,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/text/language"
+
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
@@ -300,6 +302,8 @@ type Service struct {
 	pathOwner map[string]string
 	// keys counts each keyed backend's keys saved, by "<platform>/<backend>" (keys.go).
 	keys map[string]int
+	// treg holds the calls of treg's backend inside its limits (treggate.go).
+	treg *tregGate
 	// health is each source's state after the last search that read it (health.go).
 	health map[string]*Health
 
@@ -334,6 +338,7 @@ func New(cfg Config) *Service {
 		resting: map[string]*SourceError{}, routeOthers: map[string]bool{}, pathOwner: map[string]string{},
 		health: map[string]*Health{},
 		keys:   map[string]int{},
+		treg:   newTregGate(),
 		acc: accounts{
 			browser: cfg.Browser, secrets: cfg.Secrets, secretName: cfg.SecretName,
 			checking: map[string]bool{}, checked: map[string]verification{}, tabs: map[string]chan struct{}{},
@@ -630,6 +635,7 @@ func (s *Service) searchContext(ctx context.Context) context.Context {
 // when it is read as one.
 func (s *Service) owned(r Request, source string) Request {
 	r.Session = s.session(source)
+	r.off = func(ctx context.Context) bool { return s.switchedOff(ctx, source) }
 
 	return s.ownedRests(r, source)
 }
@@ -684,6 +690,15 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 		return Plan{}, fmt.Errorf("%w: pool is from 1 to %d", ErrInvalid, MaxPool)
 	case plan.Read < 0 || plan.Read > MaxRead:
 		return Plan{}, fmt.Errorf("%w: read is from 1 to %d", ErrInvalid, MaxRead)
+	}
+
+	if plan.Language = strings.TrimSpace(plan.Language); plan.Language != "" {
+		base, err := language.ParseBase(plan.Language)
+		if err != nil || base.String() == "und" {
+			return Plan{}, fmt.Errorf("%w: language is an ISO 639 code, as vi or en, not %q", ErrInvalid, plan.Language)
+		}
+
+		plan.Language = base.String()
 	}
 
 	sourceErr := func(name string) error {
@@ -781,7 +796,7 @@ func (s *Service) request(plan Plan, c Caller) Request {
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },
-		Key:     s.openKey,
+		Key:     s.openKey, Language: plan.Language, planTopic: plan.Topic, treg: s.treg,
 	}
 }
 

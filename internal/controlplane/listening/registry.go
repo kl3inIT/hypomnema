@@ -77,6 +77,13 @@ type Platform struct {
 	// Signed makes it a source read as one of the owner's accounts (accounts.go, issue #1291): off until he agrees to
 	// its consent card; nil: read without one.
 	Signed *Signed
+	// accountOff: the source is on without its consent, so its account's backends are not asked (live, issue #3058).
+	accountOff bool
+}
+
+// accountsOnly says the backend reads as the source's account while the owner has not agreed to that.
+func (p Platform) accountsOnly(backend string) bool {
+	return p.accountOff && (backend == p.Signed.Backend || slices.Contains(p.Signed.Also, backend))
 }
 
 // Document is an item read in full: its text, and when its page says it was published, nil when it says none. Its text
@@ -137,6 +144,13 @@ type Request struct {
 	// Key opens the owner's API key kept in the vault under a secret's name, at the moment of the call, so the key
 	// is never part of what a Request prints; nil: no key can be read.
 	Key func(ctx context.Context, secret string) (string, error)
+	// Language is the plan's, an ISO 639 code, for a source whose search takes one; empty: any.
+	Language string
+	// planTopic is the topic the plan itself names, empty when it names none.
+	planTopic string
+	// treg holds treg's calls inside its limits; off says the owner has switched the source off by now.
+	treg *tregGate
+	off  func(ctx context.Context) bool
 }
 
 func (r Request) wait(ctx context.Context, d time.Duration) error {
@@ -234,6 +248,18 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 			st.report.Tried = append(st.report.Tried, a)
 			failed = append(failed, f.Code)
+		}
+
+		// Without the owner's consent his account is not asked, nor blamed for it; a plan that pins it is told.
+		if p.accountsOnly(b.Name) {
+			if pin != "" {
+				skip(&SourceError{
+					Code: CodeNeedLogin, Detail: "reading as the account waits for its consent on the Social listening page",
+					unset: true,
+				})
+			}
+
+			continue
 		}
 
 		if stop, ok := stopped[b.Host]; ok {

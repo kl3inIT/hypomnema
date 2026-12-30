@@ -179,6 +179,10 @@ func (r sourceRead) fix() string {
 		return tiktokRouteFix(r.routes, restWhen(r.until, " after its rest"), otherBackends(r.tried, r.routes))
 	}
 
+	if r.backend == BackendTreg {
+		return tregFix(r.source, r.code, time.Time{})
+	}
+
 	return Fix(r.source, r.code, time.Time{})
 }
 
@@ -496,6 +500,9 @@ func groupOf(on bool, src store.ListeningSource, now time.Time) (string, Code, b
 // (rest.go), so after a restart none is known, and one that ended is over (issue #1603).
 func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedState) string {
 	until := s.untilOf(p, backend)
+	if backend == BackendTreg {
+		return tregFix(p.Name, code, until)
+	}
 
 	refused := signed != nil && signed.Account != nil && signed.Account.State == AccountRefused
 	if p.Name == SourceTikTok && code == CodeRefused && tiktokRouted(Attempt{Backend: backend}) && !refused {
@@ -609,8 +616,9 @@ func (s *Service) test(ctx context.Context, p Platform, web WebSearch) sourceRea
 	var failed []Code
 
 	for _, b := range p.Backends {
-		// An opt-in backend, or one without its key, is not asked by a search, so not by its test either.
-		if b.OptIn || b.Key != nil && !s.hasKey(ctx, b.Key) {
+		// An opt-in backend, one without its key, or an account's without its consent is not asked by a search, so not
+		// by its test either.
+		if b.OptIn || p.accountsOnly(b.Name) || b.Key != nil && !s.hasKey(ctx, b.Key) {
 			continue
 		}
 

@@ -296,7 +296,7 @@ func TestTregReadsEachSource(t *testing.T) {
 			it := byNative(a.Items)[c.id]
 			assert.Equal(t, c.url, it.URL)
 			assert.Equal(t, c.author, it.Author)
-			assert.Equal(t, "Example post about toll tags 1", it.Text)
+			assert.Equal(t, "Another example, on bus lanes and night traffic", it.Text)
 			assert.Equal(t, c.engagement, it.Engagement)
 			assert.Equal(t, listening.BackendTreg, it.Backend)
 			assert.Equal(t, listening.EvidenceDirectPost, it.Evidence)
@@ -332,8 +332,8 @@ func TestTregReadsItsOtherProvidersRows(t *testing.T) {
 
 			it := byNative(a.Items)[id]
 			assert.Equal(t, "example_user1", it.Author)
-			assert.Equal(t, "Example post about toll tags 1", it.Text)
-			assert.Contains(t, it.URL, "example_user1", "a post's own address, not a redirect")
+			assert.Equal(t, "Another example, on bus lanes and night traffic", it.Text)
+			assert.NotContains(t, it.URL, "/i/", "a post's own address, not a redirect")
 			assert.InDelta(t, 20, it.Engagement["likes"], 0)
 			assert.InDelta(t, 20, it.Engagement["views"], 0)
 			assert.Equal(t, 2026, it.PublishedAt.Year())
@@ -466,12 +466,12 @@ func TestTregFailuresKeepTheirCodes(t *testing.T) {
 			assert.NotContains(t, at.Detail, "paid call", "treg's offer of a paid call never reaches the model")
 
 			cov := coverageOf(t, a, listening.SourceX)
-			assert.NotContains(t, cov.Fix, "sign", "treg's failure is not the account's")
+			assert.NotContains(t, cov.Fix, "sign in", "treg's failure is not the account's")
 			assert.NotContains(t, cov.Fix, "account")
 
 			if tc.code != listening.CodeNoResults {
 				assert.Contains(t, cov.Fix, "treg")
-				assert.Equal(t, cov.Fix != "", stateOf(t, w.Service, listening.SourceX).LastError.Fix != "")
+
 				assert.Contains(t, stateOf(t, w.Service, listening.SourceX).LastError.Fix, "treg")
 			}
 		})

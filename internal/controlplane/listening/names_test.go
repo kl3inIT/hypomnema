@@ -39,7 +39,7 @@ func registered() []listening.Platform {
 	out = append(out, listening.MuseSources(nil, siteClient)...)
 	out = append(out, listening.SignedSources(listening.Endpoints{}, siteClient)...)
 
-	return append(out, listening.SignedChineseSources(listening.Endpoints{}, siteClient)...)
+	return listening.WithTreg(append(out, listening.SignedChineseSources(listening.Endpoints{}, siteClient)...), nil)
 }
 
 func TestEverySourceHasItsNameAndSaysWhatItAdds(t *testing.T) {

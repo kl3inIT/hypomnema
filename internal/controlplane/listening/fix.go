@@ -142,7 +142,7 @@ func tiktokRouted(a Attempt) bool {
 // (issue #1697). An attempt refused is one whose result is the refusal, or the one that served a stream in part beside
 // it (servedInPart). It is the routes' own only when every attempt refused is a route's (tiktokRouted); any other is
 // the account's, and wins, a person having to act (inference: no reference has both), whatever order they came in. ok
-// is false when none refused; routes is empty for the account's.
+// is false when none refused, treg's refusal, of its own key, being neither (issue #3058); routes is empty for the account's.
 func tiktokRefusal(streams []Stream) (cause Attempt, routes []string, until time.Time, ok bool) {
 	var own, other *Attempt
 
@@ -151,7 +151,7 @@ func tiktokRefusal(streams []Stream) (cause Attempt, routes []string, until time
 			a := &st.Tried[i]
 
 			switch {
-			case a.Result != string(CodeRefused) && !servedInPart(st, i, CodeRefused):
+			case a.Backend == BackendTreg || a.Result != string(CodeRefused) && !servedInPart(st, i, CodeRefused):
 				continue
 			case !tiktokRouted(*a):
 				if other == nil {
