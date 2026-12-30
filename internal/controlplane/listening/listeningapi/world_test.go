@@ -1,6 +1,7 @@
 package listeningapi_test
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening/listeningapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
@@ -25,18 +28,24 @@ type world struct {
 }
 
 // wire gives the client API social listening's operations over l.
-func wire(srv *clientapi.Server, l clientapi.ListeningSettings) *clientapi.Server {
-	return srv.WithListening(l)
+func wire(srv *clientapi.Server, l listeningapi.Settings) {
+	srv.WithFeature(listeningapi.Feature(l))
 }
 
-func newWorld(t *testing.T, l clientapi.ListeningSettings) *world {
+func newWorld(t *testing.T, l listeningapi.Settings) *world {
 	t.Helper()
 
 	return newWorldWithin(t, l, 0)
 }
 
 // newWorldWithin is newWorld whose server ends an answer written later than writeTimeout; zero: none.
-func newWorldWithin(t *testing.T, l clientapi.ListeningSettings, writeTimeout time.Duration) *world {
+func newWorldWithin(t *testing.T, l listeningapi.Settings, writeTimeout time.Duration) *world {
+	t.Helper()
+
+	return newWorldOf(t, func(srv *clientapi.Server) { wire(srv, l) }, writeTimeout)
+}
+
+func newWorldOf(t *testing.T, with func(*clientapi.Server), writeTimeout time.Duration) *world {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -46,7 +55,8 @@ func newWorldWithin(t *testing.T, l clientapi.ListeningSettings, writeTimeout ti
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 	mux := http.NewServeMux()
 	srv := clientapi.New(svc, slog.New(slog.DiscardHandler), t.Context().Done())
-	require.NoError(t, wire(srv, l).Register(mux))
+	with(srv)
+	require.NoError(t, srv.Register(mux))
 
 	hs := httptest.NewUnstartedServer(mux)
 	hs.Config.WriteTimeout = writeTimeout
@@ -63,6 +73,22 @@ func (w *world) secret(name string, kind bearertoken.Kind) string {
 	require.NoError(w.t, err)
 
 	return secret
+}
+
+// token adds a token and returns the one client of the whole contract, sending it.
+func (w *world) token(name string, kind bearertoken.Kind) *openapi.ClientWithResponses {
+	w.t.Helper()
+
+	secret := w.secret(name, kind)
+	c, err := openapi.NewClientWithResponses(w.url, openapi.WithRequestEditorFn(
+		func(_ context.Context, r *http.Request) error {
+			r.Header.Set("Authorization", "Bearer "+secret)
+
+			return nil
+		}))
+	require.NoError(w.t, err)
+
+	return c
 }
 
 // botSecret is the token of a Bot's pi in its own chat.

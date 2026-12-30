@@ -2,12 +2,12 @@
 # As Omnara's api/openapi/oapi-codegen.yaml: models and a std-http strict server; no embedded spec, which nothing
 # read and which made every two changes to the spec conflict (issue #754). The client is
 # for the hypomnema CLI. Regenerate with `make openapi-generate`; `make openapi-check` fails when it is stale.
+# The models and the one client are of the whole contract; the servers are generated apart (issue #3059): the core's by
+# oapi-codegen-server.yaml, a feature's by the oapi-codegen.yaml beside it.
 package: openapi
 output: internal/controlplane/clientapi/openapi/api.gen.go
 generate:
   models: true
-  std-http-server: true
-  strict-server: true
   client: true
   embedded-spec: false
 output-options:

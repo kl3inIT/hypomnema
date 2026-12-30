@@ -34,7 +34,8 @@ const (
 	scopeActor
 )
 
-type policy struct {
+// Policy is who may call an operation and how long it may take. The zero Policy lets every token.
+type Policy struct {
 	scope scope
 	// long: the request may outlive the server's write timeout.
 	long bool
@@ -42,7 +43,7 @@ type policy struct {
 	public bool
 }
 
-var policies = map[string]policy{
+var policies = map[string]Policy{
 	"GetMe":                      {},
 	"GetChatBackground":          {scope: scopeOwner},
 	"PutChatBackground":          {scope: scopeOwner},
@@ -408,20 +409,6 @@ var policies = map[string]policy{
 	"GetDecisions":     {},
 	"SetDecisionOrder": {scope: scopeOwner},
 	"TryDecision":      {scope: scopeOwner, long: true},
-	// Social listening (issue #1290): only the owner sees and changes its sources, as Muse's pool; agents read them
-	// through listen_search. A test reads each of a source's backends, longer than the write timeout at worst.
-	"GetListening":        {scope: scopeOwner},
-	"SetListeningSource":  {scope: scopeOwner},
-	"SetListeningOrder":   {scope: scopeOwner},
-	"TestListeningSource": {scope: scopeOwner, long: true},
-	// Its signed-in sources (issue #1291): a sign-in's check and a pasted cookie header each make one real search
-	// with the account, paced at its site, and may first read X's bundles.
-	"ConsentListeningSource":  {scope: scopeOwner},
-	"StartListeningSignIn":    {scope: scopeOwner},
-	"CheckListeningSignIn":    {scope: scopeOwner, long: true},
-	"PasteListeningCookies":   {scope: scopeOwner, long: true},
-	"SignOutListeningAccount": {scope: scopeOwner},
-	"SetListeningKey":         {scope: scopeOwner},
 	// Muse (issue #782): only the owner sees and changes the pool; agents ask it through their tools.
 	"GetMuse":           {scope: scopeOwner},
 	"SetMuseTools":      {scope: scopeOwner},
@@ -529,7 +516,7 @@ var (
 
 // checkPolicy refuses a coordinator token a change to a Run it does not
 // coordinate. The owner may change anything.
-func (s *Server) checkPolicy(ctx context.Context, p policy, tok orchestration.Token, request any) error {
+func (s *Server) checkPolicy(ctx context.Context, p Policy, tok orchestration.Token, request any) error {
 	if p.scope == scopeNone || tok.Kind == bearertoken.Owner {
 		return nil
 	}
