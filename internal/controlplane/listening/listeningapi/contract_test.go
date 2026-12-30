@@ -306,7 +306,10 @@ func TestOnlyTheOwnerCallsAnOperation(t *testing.T) {
 		got := w.ask(owner, op.method, op.path, op.body)
 		assert.Equal(t, status, got.status, op.id)
 		assert.Equal(t, body, got.body, op.id)
-		assert.Equal(t, op.call, l.took()[0], op.id)
+
+		if calls := l.took(); assert.NotEmpty(t, calls, op.id) {
+			assert.Equal(t, op.call, calls[0], op.id)
+		}
 	}
 }
 

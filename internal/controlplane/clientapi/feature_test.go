@@ -36,7 +36,7 @@ func TestAFeaturesOperationsAreAuthorized(t *testing.T) {
 		handler := w.srv.authorize(func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 			reached = true
 
-			return nil, nil
+			return "answered", nil
 		}, operationID)
 
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
