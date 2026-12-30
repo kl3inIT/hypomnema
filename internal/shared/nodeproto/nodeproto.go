@@ -992,6 +992,13 @@ type HeartbeatAck struct {
 	WorkerMemoryMax *int64 `json:"worker_memory_max,omitempty"`
 }
 
+// ToolLine is one family's line of the "Tools" block of a worker's rules.
+type ToolLine struct {
+	Family    string `json:"family"`
+	Title     string `json:"title"`
+	WhenToUse string `json:"when_to_use"`
+}
+
 // Offer is a queued Dispatch for the node, with what it needs to prepare it.
 // The node accepts it with a report of kind accept.
 type Offer struct {
@@ -1091,6 +1098,9 @@ type Offer struct {
 	// node writes the "Tools" block of its rules from them
 	// (agenttool.ToolGuide).
 	Tools []string `json:"tools,omitempty"`
+	// ToolLines are the lines of that block for the families among Tools whose text the control plane holds for the
+	// node (issue #3061): the node shows each in place of its own copy. None from a control plane that does not say.
+	ToolLines []ToolLine `json:"tool_lines,omitempty"`
 	// ListedTools is how many tools the control plane lists to an omp worker's tools server, which decides how the
 	// worker is told to call finish and ask (issue #2886). Nil from a control plane that does not say.
 	ListedTools *int `json:"listed_tools,omitempty"`

@@ -258,7 +258,7 @@ func Prompt(d statedb.Dispatch) string {
 
 	// The "Tools" block (issue #723, decisions 2.2 to 2.4): built from the tools the worker gets alone, so it is the
 	// same for every worker with the same tools and sits with the rules, before anything of the task.
-	if guide := agenttool.ToolGuide(o.Tools); guide != "" {
+	if guide := agenttool.ToolGuide(o.Tools, o.ToolLines...); guide != "" {
 		b.WriteString("\n" + guide)
 	}
 

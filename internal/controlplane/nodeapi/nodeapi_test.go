@@ -25,6 +25,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -291,6 +292,19 @@ func TestUnknownTokenIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status)
 }
 
+// inOfferTools are the tools of the families whose text goes in an offer.
+func inOfferTools() []string {
+	var out []string
+
+	for _, f := range agenttool.ToolFamilies {
+		if f.InOffer {
+			out = append(out, f.Tools...)
+		}
+	}
+
+	return out
+}
+
 // Scenario: the whole life of a Dispatch over the socket. The node is offered
 // it with what it needs, accepts it, starts it and reports success; a resent
 // report gets the same answer.
@@ -309,7 +323,7 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 	p.api.WithToolNames(func(_ context.Context, dispatchID, key string) []string {
 		keyed <- key
 
-		return []string{"web_fetch", "tools of " + dispatchID}
+		return append([]string{"web_fetch", "tools of " + dispatchID}, inOfferTools()...)
 	})
 
 	p.api.WithListedTools(func(context.Context, string, string) *int { return new(7) })
@@ -321,7 +335,8 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, task.ID, offer.TaskID)
 	assert.Nil(t, offer.ListedTools, "only an omp worker's prompt reads it")
-	assert.Equal(t, []string{"web_fetch", "tools of " + offer.DispatchID}, offer.Tools)
+	assert.Equal(t, append([]string{"web_fetch", "tools of " + offer.DispatchID}, inOfferTools()...), offer.Tools)
+	assert.Equal(t, agenttool.OfferToolLines(offer.Tools), offer.ToolLines, "the text the node is given (issue #3061)")
 	assert.Equal(t, offer.AgentKey, <-keyed, "the tools are read with the key the offer carries")
 
 	// Its Run was given no account, and the worker still has a key of its own: the shared browser knows it by it.
