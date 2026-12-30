@@ -62,8 +62,8 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			strconv.Itoa(listening.MaxSubqueries) + " subqueries, each a short search in the words people use (in " +
 			"their language), with the sources it reads; give `topic` in a few words, `language` when only posts in " +
 			"one language are wanted, and `depth` (quick, standard or deep). Forum threads come through `web`: for a " +
-			"Vietnamese topic where forum opinion matters, add a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or `site:otofun.net.vn`. For google_play and " +
-			"app_store a subquery's query names the app (its name, its Play package or its App Store id), for " +
+			"Vietnamese topic where forum opinion matters, add a `web` subquery with `site:voz.vn`, " +
+			"`site:tinhte.vn` or `site:otofun.net.vn`. For google_play and app_store a subquery's query names the app (its name, its Play package or its App Store id), for " +
 			"careers the company; a careers item's `signals` mark a role out of character for the company " +
 			"(founding, leadership, specialized, new-geo). It answers JSON, no prose: " +
 			"`items` (the best of the pool, best first, each with its cluster; `provenance` llm when a model scored " +
@@ -89,7 +89,8 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			strconv.Itoa(listening.MaxTregCalls) + " in one search over the five: give each one or two subqueries. " +
 			"facebook, and instagram and threads when treg.to does not serve them, are read by asking the owner's " +
 			"Muse, about a minute a question and one at a time, all of a call's Muse questions within six minutes: " +
-			"give them one or two subqueries (a source not reached in time is not_read, timeout). Each post Muse names is checked by opening its link; " +
+			"give them one or two subqueries (a source not reached in time is not_read, timeout). Each post Muse names " +
+			"is checked by opening its link; " +
 			"one whose page does not hold its quote or whose date does not check is listed in `unverified`, with " +
 			"why: a lead to look at, never evidence or a count. " +
 			"When available, use the social-listening skill for discovery, planning and the evidence report. " +
