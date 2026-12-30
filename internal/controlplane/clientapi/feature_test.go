@@ -18,7 +18,7 @@ func TestAFeaturesOperationsAreAuthorized(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	w.srv.WithFeature(Feature{Policies: map[string]Policy{"Ours": OwnerOnly(), "ListSecrets": {}}})
+	w.srv.WithFeature(Feature{Policies: map[string]Policy{"Ours": OwnerOnly(), "Empty": {}, "ListSecrets": {}}})
 
 	secrets := map[string]string{}
 
@@ -55,6 +55,8 @@ func TestAFeaturesOperationsAreAuthorized(t *testing.T) {
 		{"Ours", "owner", true, ""},
 		{"Ours", "coordinator", false, "forbidden: only the owner's token may do this"},
 		{"Unlisted", "owner", false, "operation Unlisted has no policy"},
+		{"Empty", "owner", false, "operation Empty has no policy"},
+		{"Empty", "coordinator", false, "operation Empty has no policy"},
 		{"ListSecrets", "owner", true, ""},
 		{"ListSecrets", "coordinator", false, "forbidden: only the owner's token may do this"},
 	} {

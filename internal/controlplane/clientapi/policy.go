@@ -34,7 +34,8 @@ const (
 	scopeActor
 )
 
-// Policy is who may call an operation and how long it may take. The zero Policy lets every token.
+// Policy is who may call an operation and how long it may take. The core's zero Policy lets every
+// token; a feature's lets none (feature.go).
 type Policy struct {
 	scope scope
 	// long: the request may outlive the server's write timeout.

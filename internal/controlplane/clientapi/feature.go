@@ -9,7 +9,8 @@ import (
 // Feature is a feature's part of the contract, served by its own generated server on the API's router (issue #3059),
 // as octo-lib's modules add their routes to the host's (module/module.go:34-40).
 type Feature struct {
-	// Policies says who may call each of its operations, by operationId; one that is not in it is refused.
+	// Policies says who may call each of its operations, by operationId; one that is not in it, or has
+	// the zero Policy, is refused.
 	Policies map[string]Policy
 	// Mount adds its routes to the router with what the core's own have.
 	Mount func(Mount)
@@ -46,7 +47,7 @@ func (s *Server) policyOf(operationID string) (Policy, bool) {
 	}
 
 	for _, f := range s.features {
-		if p, ok := f.Policies[operationID]; ok {
+		if p := f.Policies[operationID]; p != (Policy{}) {
 			return p, true
 		}
 	}
