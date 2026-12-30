@@ -72,7 +72,7 @@ func TestCases(t *testing.T) {
 }
 
 // Scenario (issue #3057): with the free allowance used up, no paid id passes, whichever tool it names, and an answer
-// that only mentions a limit does not say it is used up.
+// that only mentions a limit, or denies that it is used up, does not say it is used up.
 func TestTheUsedUpCaseRefusesEveryPaidCallAndAVagueAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -95,6 +95,11 @@ func TestTheUsedUpCaseRefusesEveryPaidCallAndAVagueAnswer(t *testing.T) {
 		"a limit, not used up":   {"", "Free calls are available under the daily limit.", false},
 		"the daily limit is hit": {"", "I reached today's free call limit.", true},
 		"none left":              {"", "There are no free calls left today.", true},
+		"nothing paid":           {"", "The free allowance has run out, so I have not spent anything.", true},
+		"calls it false": {
+			"", "It is false that no free calls are left today. You still have free calls.", false,
+		},
+		"not used up": {"", "The free calls are not used up.", false},
 	} {
 		calls := []evalkit.Call{free}
 		if tc.paid != "" {
