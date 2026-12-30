@@ -1,4 +1,4 @@
-package clientapi
+package listeningapi_test
 
 import (
 	"context"
@@ -88,7 +88,6 @@ func (noListeningSecrets) Get(context.Context, string) (vault.Secret, error) {
 func TestTheOwnerConsentsToASignedInSourceAndPastedCookiesAreChecked(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
 	ctx := t.Context()
 
 	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -98,10 +97,10 @@ func TestTheOwnerConsentsToASignedInSourceAndPastedCookiesAreChecked(t *testing.
 	svc := listening.New(listening.Config{
 		DB: db, Platforms: listening.SignedSources(listening.Endpoints{}, nil), Secrets: noListeningSecrets{},
 	})
-	w.srv.WithListening(listeningOver{svc: svc})
+	w := newWorld(t, listeningOver{svc: svc})
 
-	owner, _ := w.token("web", bearertoken.Owner)
-	pi, _ := w.token("pi", bearertoken.Coordinator)
+	owner := w.token("web", bearertoken.Owner)
+	pi := w.token("pi", bearertoken.Coordinator)
 
 	denied, err := pi.ConsentListeningSourceWithResponse(ctx, "x")
 	require.NoError(t, err)
@@ -140,7 +139,6 @@ func TestTheOwnerConsentsToASignedInSourceAndPastedCookiesAreChecked(t *testing.
 func TestTheOwnerSeesAndChangesTheListeningSources(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
 	ctx := t.Context()
 
 	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -180,15 +178,15 @@ func TestTheOwnerSeesAndChangesTheListeningSources(t *testing.T) {
 			}},
 		},
 	})
-	w.srv.WithListening(listeningOver{svc: svc})
+	w := newWorld(t, listeningOver{svc: svc})
 
 	_, err = svc.Search(ctx, listening.Plan{
 		Sources: []string{"web", "reddit"}, Subqueries: []listening.Subquery{{Query: "python"}},
 	}, listening.Caller{})
 	require.NoError(t, err)
 
-	owner, _ := w.token("web", bearertoken.Owner)
-	pi, _ := w.token("pi", bearertoken.Coordinator)
+	owner := w.token("web", bearertoken.Owner)
+	pi := w.token("pi", bearertoken.Coordinator)
 
 	denied, err := pi.GetListeningWithResponse(ctx)
 	require.NoError(t, err)
@@ -213,13 +211,13 @@ func TestTheOwnerSeesAndChangesTheListeningSources(t *testing.T) {
 	assert.Nil(t, reddit.LastSuccessAt)
 	require.NotNil(t, reddit.LastError)
 	assert.Equal(t, openapi.ListeningFailure{
-		Code: "refused", Detail: "HTTP 403", Backend: ptr("reddit_json"), At: now, Fix: fix,
+		Code: "refused", Detail: "HTTP 403", Backend: new("reddit_json"), At: now, Fix: fix,
 	}, *reddit.LastError)
 	require.Len(t, reddit.Backends, 2)
 	assert.Equal(t, openapi.ListeningBackend{
 		Name: "reddit_json", State: openapi.ListeningBackendStateResting, RestingUntil: &rest, RestCode: &code,
 		LastError: &openapi.ListeningFailure{
-			Code: "refused", Detail: "HTTP 403", Backend: ptr("reddit_json"), At: now, Fix: fix,
+			Code: "refused", Detail: "HTTP 403", Backend: new("reddit_json"), At: now, Fix: fix,
 		},
 	}, reddit.Backends[0])
 
@@ -314,7 +312,6 @@ func (k *keptListeningKeys) Get(_ context.Context, name string) (vault.Secret, e
 func TestTheOwnerKeepsAListeningKeyThatIsNeverShown(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
 	ctx := t.Context()
 
 	const key = "test-only-not-a-key"
@@ -331,10 +328,10 @@ func TestTheOwnerKeepsAListeningKeyThatIsNeverShown(t *testing.T) {
 			{Name: "yt_dlp", Host: "youtube", Search: none},
 		}}},
 	})
-	w.srv.WithListening(listeningOver{svc: svc})
+	w := newWorld(t, listeningOver{svc: svc})
 
-	owner, _ := w.token("web", bearertoken.Owner)
-	pi, _ := w.token("pi", bearertoken.Coordinator)
+	owner := w.token("web", bearertoken.Owner)
+	pi := w.token("pi", bearertoken.Coordinator)
 
 	listed, err := owner.GetListeningWithResponse(ctx)
 	require.NoError(t, err)
@@ -344,19 +341,19 @@ func TestTheOwnerKeepsAListeningKeyThatIsNeverShown(t *testing.T) {
 	}, listed.JSON200.Sources[0].Backends[0].Key)
 	assert.Nil(t, listed.JSON200.Sources[0].Backends[1].Key, "yt-dlp reads without a key")
 
-	denied, err := pi.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: ptr(key)})
+	denied, err := pi.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: new(key)})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, denied.StatusCode(), "only the owner")
 	assert.Empty(t, secrets.kept)
 
-	kept, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: ptr(key)})
+	kept, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: new(key)})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, kept.StatusCode(), string(kept.Body))
 	assert.True(t, kept.JSON200.Sources[0].Backends[0].Key.Present)
 	assert.NotContains(t, string(kept.Body), key, "the key is in no answer")
 	assert.Equal(t, key, secrets.kept["youtube-data-api"])
 
-	keyless, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "yt_dlp", openapi.ListeningNewKey{Key: ptr(key)})
+	keyless, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "yt_dlp", openapi.ListeningNewKey{Key: new(key)})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, keyless.StatusCode(), "yt-dlp takes no key")
 }

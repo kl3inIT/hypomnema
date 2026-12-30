@@ -372,6 +372,8 @@ type Offer struct {
 	// tools the worker gets, from which its node writes the "Tools" block
 	// (issue #723).
 	Tools []string `json:"tools,omitempty"`
+	// ToolLines are set by the node API with Tools (nodeproto.Offer.ToolLines).
+	ToolLines []nodeproto.ToolLine `json:"tool_lines,omitempty"`
 	// ListedTools is set by the node API as the offer is sent (nodeproto.Offer.ListedTools).
 	ListedTools *int `json:"listed_tools,omitempty"`
 	// QuestionParts is set by the node API as the offer is sent: this control

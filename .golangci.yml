@@ -133,6 +133,7 @@ linters:
           list-mode: lax
           files:
             - "**/internal/controlplane/clientapi/**"
+            - "**/internal/controlplane/**/*api/**"
             - "**/internal/controlplane/clientcli/**"
             - "**/internal/controlplane/coordinator/**"
             - "**/internal/controlplane/nodeapi/**"

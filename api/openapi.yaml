@@ -3907,6 +3907,7 @@ paths:
   /gateway/listening:
     get:
       operationId: GetListening
+      tags: [module, listening]
       summary: >-
         The social listening sources, each with its group, switch, backends in order, last success and last error
         with its fix; only the owner
@@ -3929,6 +3930,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     put:
       operationId: SetListeningSource
+      tags: [module, listening]
       summary: Switch a social listening source on or off; only the owner
       description: >-
         A source that is off is neither read nor may a plan name it, from the next search on, and listen_search does
@@ -3953,6 +3955,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     put:
       operationId: SetListeningOrder
+      tags: [module, listening]
       summary: Set the order a social listening source tries its backends in; only the owner
       description: Each of the source's backends is named once.
       requestBody:
@@ -3975,6 +3978,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     post:
       operationId: TestListeningSource
+      tags: [module, listening]
       summary: Test a social listening source now; only the owner
       description: >-
         Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API:
@@ -3996,6 +4000,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     post:
       operationId: ConsentListeningSource
+      tags: [module, listening]
       summary: Agree to a signed-in social listening source's consent card, and switch it on; only the owner
       description: >-
         A source read as one of the owner's accounts (X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu; issues
@@ -4015,6 +4020,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     post:
       operationId: StartListeningSignIn
+      tags: [module, listening]
       summary: Open a signed-in source's sign-in page in the owner's tab of the shared browser; only the owner
       description: The owner signs in there himself; nothing fills the form. Refused before the source's consent.
       responses:
@@ -4029,6 +4035,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     post:
       operationId: CheckListeningSignIn
+      tags: [module, listening]
       summary: Look for a finished sign-in in the owner's tab; once its session reads, keep it as the source's account; only the owner
       description: >-
         Once the site's login cookies are in the shared profile, one real search is made with them; when it reads (items
@@ -4054,6 +4061,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     put:
       operationId: PasteListeningCookies
+      tags: [module, listening]
       summary: Sign a source's account in with a cookie header copied from a signed-in browser; only the owner
       description: >-
         The header must hold the site's login cookies (X's auth_token and ct0, LinkedIn's li_at, TikTok's sessionid,
@@ -4074,6 +4082,7 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     delete:
       operationId: SignOutListeningAccount
+      tags: [module, listening]
       summary: Sign a source's account out; only the owner
       description: >-
         Removes its cookies from the vault, closes its browser context and clears the site's cookies from the shared
@@ -4097,6 +4106,7 @@ paths:
         schema: { type: string, maxLength: 64 }
     put:
       operationId: SetListeningKey
+      tags: [module, listening]
       summary: Keep the API key a source's backend reads with, in place of the one before; only the owner
       description: >-
         A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under

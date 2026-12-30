@@ -25,6 +25,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -1035,6 +1036,7 @@ func (c *session) push(ctx context.Context) error {
 		// of its rules (issues #723, #789).
 		if c.srv.toolNames != nil && o.AgentKey != "" {
 			o.Tools = c.srv.toolNames(ctx, o.DispatchID, o.AgentKey)
+			o.ToolLines = agenttool.OfferToolLines(o.Tools)
 		}
 
 		if c.srv.listedTools != nil && o.Runtime == "omp" && o.AgentKey != "" {

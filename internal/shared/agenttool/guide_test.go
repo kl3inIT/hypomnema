@@ -5,7 +5,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Scenario (issue #723, decisions 2.2 and 2.4; issue #789): the "Tools" block
@@ -108,4 +111,28 @@ func TestTheGuideSaysHowContext7sToolsGoTogetherOnlyWithBoth(t *testing.T) {
 	assert.Empty(t, ToolGuide([]string{"library-docs__query-docs", "other__resolve-library-id"}),
 		"two servers' halves are no pair")
 	assert.Empty(t, ToolGuide(nil))
+}
+
+// Scenario (issue #3061): the control plane holds a family's text for the node. The offered line takes the place of
+// the node's own copy, one of a family the node has no copy of follows the families, and the lines a control plane
+// offers leave the block as the node would write it from its own copy.
+func TestToolGuideShowsTheOfferedLines(t *testing.T) {
+	t.Parallel()
+
+	tools := []string{ToolMemory, ToolWebSearch, "gh"}
+	own := ToolGuide(tools)
+	web := nodeproto.ToolLine{Family: "web", Title: "Web", WhenToUse: "Offered words."}
+	unknown := nodeproto.ToolLine{Family: "made-up", Title: "Made up", WhenToUse: "Words of a family not known here."}
+
+	block := ToolGuide(tools, unknown, web)
+
+	start := strings.Index(own, "- Web: ")
+	end := start + strings.Index(own[start:], "\n") + 1
+	gh := strings.Index(own, "- gh: ")
+	assert.Equal(t, own[:start]+"- Web: Offered words.\n"+own[end:gh]+
+		"- Made up: Words of a family not known here.\n"+own[gh:], block)
+
+	all := ToolNames()
+	assert.Equal(t, ToolGuide(all), ToolGuide(all, OfferToolLines(all)...))
+	assert.Empty(t, OfferToolLines([]string{ToolMemory}), "a family whose text the node holds sends none")
 }

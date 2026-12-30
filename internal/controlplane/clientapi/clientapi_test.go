@@ -160,7 +160,7 @@ func errorCode(t *testing.T, body []byte, status, want int) openapi.ErrorCode {
 // Every operation in the contract has a policy, and no policy names an
 // operation that does not exist (Omnara's openapi_policies_test.go). An
 // operation tagged gateway is the model gateway's, which takes a gateway key
-// and is not served here (issue #907).
+// and is not served here (issue #907); one tagged module is a feature's, whose own test checks its policies (#3059).
 func TestEveryOperationHasAPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -172,6 +172,12 @@ func TestEveryOperationHasAPolicy(t *testing.T) {
 		for _, op := range item.Operations() {
 			if slices.Contains(op.Tags, "gateway") {
 				assert.NotContains(t, policies, op.OperationID, "a gateway route is not the client API's")
+
+				continue
+			}
+
+			if slices.Contains(op.Tags, "module") {
+				assert.NotContains(t, policies, op.OperationID, "a feature's operation has its policy beside its handler")
 
 				continue
 			}

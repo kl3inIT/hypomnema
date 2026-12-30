@@ -108,7 +108,7 @@ jobs:
               - 'internal/controlplane/**/queries/**'
               - 'internal/controlplane/**/migrations/**'
               - 'internal/controlplane/**/internal/store/**'
-              - 'internal/controlplane/clientapi/openapi/**'
+              - 'internal/controlplane/**/openapi/**'
               - 'tools/ci/go.*'
               - 'go.mod'
               - 'go.sum'
