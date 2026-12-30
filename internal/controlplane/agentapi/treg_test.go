@@ -42,8 +42,10 @@ func TestTregToolsHiddenWhenDisabledAndExposedWhenConfigured(t *testing.T) {
 		switch r.URL.Path {
 		case "/catalog/search":
 			_, _ = w.Write([]byte(`{"items":[{"id":"tikhub.x.search","cost":0.001}]}`))
-		case "/balance":
-			_, _ = w.Write([]byte(`{"balance_usd":1.00}`))
+		case "/orgs":
+			_, _ = w.Write([]byte(`[{"org_id":7,"active":true}]`))
+		case "/orgs/7/balance":
+			_, _ = w.Write([]byte(`{"org_id":7,"balance_micro":1000000,"entries":{"items":[]}}`))
 		case "/call/tikhub.x.search":
 			assert.Equal(t, "0.05", r.Header.Get("X-Treg-Route-Max-Cost"))
 			_, _ = w.Write([]byte(`{"posts":[{"id":"1"}],"_treg":{"cost":0.001,"served_by":"tikhub"}}`))
@@ -84,6 +86,12 @@ func TestTregToolsHiddenWhenDisabledAndExposedWhenConfigured(t *testing.T) {
 	assert.False(t, toolResp.IsError)
 	require.Len(t, toolResp.Content, 1)
 	assert.Contains(t, toolResp.Content[0].Text, `"cost_usd":0.001`)
+
+	status, body = w.call(http.MethodPost, agenttool.PathToolsCall, pi, agenttool.BrowserCall{
+		Tool: agenttool.ToolTregBalance, Arguments: json.RawMessage(`{}`),
+	})
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), `balance_usd\\\":1}`)
 
 	// Exceeding max_cost ceiling returns a tool error (never calls upstream).
 	status, body = w.call(http.MethodPost, agenttool.PathToolsCall, pi, agenttool.BrowserCall{

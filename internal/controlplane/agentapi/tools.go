@@ -136,7 +136,7 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 		out = append(out, videoToolList()...)
 	}
 
-	if s.hasTregTools(a) {
+	if s.hasTregTools(ctx, a) {
 		out = append(out, tregToolList()...)
 	}
 
@@ -292,7 +292,7 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		s.nodeCall(w, r, a, asked)
 	case slices.Contains(videoToolNames, asked.Tool) && s.hasVideoTools(a):
 		s.videoCall(w, r, a, asked)
-	case slices.Contains(tregToolNames, asked.Tool) && s.hasTregTools(a):
+	case slices.Contains(tregToolNames, asked.Tool) && s.hasTregTools(r.Context(), a):
 		s.tregCall(w, r, a, asked)
 	case slices.Contains(browserTakeTools, asked.Tool) && s.hasBrowserTakes(a):
 		s.browserTakeCall(w, r, a, asked)
