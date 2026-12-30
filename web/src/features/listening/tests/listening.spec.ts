@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 
 import { expect, test, type Locator, type Page } from "@playwright/test"
 
-import type { Listening, ListeningSource } from "../src/api/generated/types.gen.js"
-import { shot } from "./shot.js"
+import type { Listening, ListeningSource } from "../../../api/generated/types.gen.js"
+import { shot } from "../../../../tests/shot.js"
 
 // shotOf keeps a picture of one element when UI_CHECK names a folder, as shot keeps the page's.
 async function shotOf(element: Locator, name: string) {
@@ -152,9 +152,12 @@ function count(world: Listening) {
 // registered is every source the control plane registers, with its name, what it adds and its backends, as its Go
 // test keeps them (sources.json, issue #1373), each working.
 function registered(): Listening {
-  const listed = JSON.parse(
-    readFileSync(new URL("../src/features/listening/sources.json", import.meta.url), "utf8"),
-  ) as { name: string; label: string; adds: string; backends: string[] }[]
+  const listed = JSON.parse(readFileSync(new URL("../sources.json", import.meta.url), "utf8")) as {
+    name: string
+    label: string
+    adds: string
+    backends: string[]
+  }[]
   const world: Listening = {
     counts: { working: 0, unverified: 0, broken: 0, could_be_on: 0 },
     sources: listed.map((s) => ({

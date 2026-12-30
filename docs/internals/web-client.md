@@ -1,6 +1,6 @@
 # Web client and Orca plugin
 
-`web/` is a Vite + React + TypeScript SPA using TanStack Router (file routes under `web/src/routes`), TanStack Query,
+`web/` is a Vite + React + TypeScript SPA using TanStack Router (file routes under `web/src/routes` and a feature module's `routes/`), TanStack Query,
 TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
 
 ## Embedding and serving (`web/embed.go` + `internal/controlplane/webui`)
@@ -32,6 +32,10 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
 
 - **Feature-first layout (`web/src/features/<area>`).** Route files stay thin. `web/src/components` holds stateless
   shared UI only; a component moves there only when at least two features outside its owner import it.
+- **Feature module** (trial, [decision](../decisions/2026-12-30-module-trial.md); Social listening only). Its pages
+  are in `web/src/features/<area>/routes`, mounted into the route tree by `web/vite.config.ts`; its Integrations tab
+  and search words are in `module.ts`, which `web/src/modules.ts` finds by folder; its browser tests are in `tests/`.
+  Nothing outside the folder names it. `modules.ts` is the one way shared UI reaches into a feature.
 - **Enforced import boundaries.** `web/.oxlintrc.json` forbids import cycles (`import/no-cycle`) and forbids
   `components`, `lib`, and `hooks` from importing `features` or `routes` (`no-restricted-imports`). No barrel files;
   file names are kebab-case.

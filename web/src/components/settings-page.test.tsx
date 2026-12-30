@@ -35,7 +35,6 @@ function renderWithRouter(ui: () => React.ReactNode, initialPath = "/settings/ge
     "/settings/usage",
     "/settings/integrations",
     "/settings/muse",
-    "/settings/social-listening",
     "/settings/channels",
     "/settings/shared-links",
     "/settings/vault",

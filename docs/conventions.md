@@ -379,7 +379,7 @@ How the references keep a UI consistent is in
   field narrows it, one with a command or a table of choices widens it, by the dialog's `size` (t3code, Orca: each dialog sets
   its own).
 - **Icons** use Lucide by default. Brand marks are SVG components in `web/src/components/icons` (Orca,
-  Omnigent). File chips in Bot replies and Inbox comments, the attachment strip, and file Artifacts use
+  Omnigent); a feature module keeps the marks only it draws in its folder. File chips in Bot replies and Inbox comments, the attachment strip, and file Artifacts use
   [Material Icon Theme](../web/THIRD_PARTY_NOTICES.md) by file extension (issue #1253, owner, 2026-11-27).
 - **A thing that has a logo is shown with it** beside its name: a git host, a runtime, a service, a model's
   maker (owner, 2026-11-10). A generic icon is for what has none.

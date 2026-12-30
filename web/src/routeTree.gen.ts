@@ -16,44 +16,44 @@ import { Route as MeetingsRouteImport } from './routes/meetings'
 import { Route as RoutinesRouteImport } from './routes/routines'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as TeamRouteImport } from './routes/team'
-import { Route as ArtifactsArtifactIdRouteImport } from './routes/artifacts.$artifactId'
-import { Route as BotsIndexRouteImport } from './routes/bots.index'
-import { Route as BotsIdRouteImport } from './routes/bots.$id'
-import { Route as BotsNewRouteImport } from './routes/bots.new'
-import { Route as ChatsChatIdRouteImport } from './routes/chats.$chatId'
-import { Route as InboxChatsRouteImport } from './routes/inbox_.chats'
-import { Route as MeetingsMeetingIdRouteImport } from './routes/meetings_.$meetingId'
-import { Route as MeetingsSettingsRouteImport } from './routes/meetings_.settings'
-import { Route as STokenRouteImport } from './routes/s.$token'
-import { Route as SettingsIndexRouteImport } from './routes/settings.index'
-import { Route as SettingsAudioRouteImport } from './routes/settings.audio'
-import { Route as SettingsChannelsRouteImport } from './routes/settings.channels'
-import { Route as SettingsCombosRouteImport } from './routes/settings.combos'
-import { Route as SettingsConnectRouteImport } from './routes/settings.connect'
-import { Route as SettingsDecisionsRouteImport } from './routes/settings.decisions'
-import { Route as SettingsGatewayKeysRouteImport } from './routes/settings.gateway-keys'
-import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
-import { Route as SettingsImagesRouteImport } from './routes/settings.images'
-import { Route as SettingsIntegrationsRouteImport } from './routes/settings.integrations'
-import { Route as SettingsMachinesRouteImport } from './routes/settings.machines'
-import { Route as SettingsMuseRouteImport } from './routes/settings.muse'
-import { Route as SettingsRepositoriesRouteImport } from './routes/settings.repositories'
-import { Route as SettingsSharedLinksRouteImport } from './routes/settings.shared-links'
-import { Route as SettingsSocialListeningRouteImport } from './routes/settings.social-listening'
-import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
-import { Route as SettingsVaultRouteImport } from './routes/settings.vault'
-import { Route as SettingsWebSearchRouteImport } from './routes/settings.web-search'
-import { Route as MachinesNodeIdTerminalRouteImport } from './routes/machines_.$nodeId.terminal'
-import { Route as SettingsAgentsIndexRouteImport } from './routes/settings.agents.index'
-import { Route as SettingsAgentsNameRouteImport } from './routes/settings.agents.$name'
-import { Route as SettingsAgentsNewRouteImport } from './routes/settings.agents.new'
-import { Route as SettingsModelsIndexRouteImport } from './routes/settings.models.index'
-import { Route as SettingsModelsProviderRouteImport } from './routes/settings.models.$provider'
-import { Route as SettingsSkillsIndexRouteImport } from './routes/settings.skills.index'
-import { Route as SettingsSkillsNameRouteImport } from './routes/settings.skills.$name'
-import { Route as StudioGeneratedGenerationIdRouteImport } from './routes/studio_.generated.$generationId'
-import { Route as StudioTakesTakeIdRouteImport } from './routes/studio_.takes.$takeId'
-import { Route as StudioVideosVideoIdRouteImport } from './routes/studio_.videos.$videoId'
+import { Route as ArtifactsDotartifactIdRouteImport } from './routes/artifacts.$artifactId'
+import { Route as BotsDotindexRouteImport } from './routes/bots.index'
+import { Route as BotsDotidRouteImport } from './routes/bots.$id'
+import { Route as BotsDotnewRouteImport } from './routes/bots.new'
+import { Route as ChatsDotchatIdRouteImport } from './routes/chats.$chatId'
+import { Route as Inbox_DotchatsRouteImport } from './routes/inbox_.chats'
+import { Route as Meetings_DotmeetingIdRouteImport } from './routes/meetings_.$meetingId'
+import { Route as Meetings_DotsettingsRouteImport } from './routes/meetings_.settings'
+import { Route as SDottokenRouteImport } from './routes/s.$token'
+import { Route as SettingsDotindexRouteImport } from './routes/settings.index'
+import { Route as SettingsDotaudioRouteImport } from './routes/settings.audio'
+import { Route as SettingsDotchannelsRouteImport } from './routes/settings.channels'
+import { Route as SettingsDotcombosRouteImport } from './routes/settings.combos'
+import { Route as SettingsDotconnectRouteImport } from './routes/settings.connect'
+import { Route as SettingsDotdecisionsRouteImport } from './routes/settings.decisions'
+import { Route as SettingsDotgatewayKeysRouteImport } from './routes/settings.gateway-keys'
+import { Route as SettingsDotgeneralRouteImport } from './routes/settings.general'
+import { Route as SettingsDotimagesRouteImport } from './routes/settings.images'
+import { Route as SettingsDotintegrationsRouteImport } from './routes/settings.integrations'
+import { Route as SettingsDotmachinesRouteImport } from './routes/settings.machines'
+import { Route as SettingsDotmuseRouteImport } from './routes/settings.muse'
+import { Route as SettingsDotrepositoriesRouteImport } from './routes/settings.repositories'
+import { Route as SettingsDotsharedLinksRouteImport } from './routes/settings.shared-links'
+import { Route as SettingsDotsocialListeningRouteImport } from './features/listening/routes/settings.social-listening'
+import { Route as SettingsDotusageRouteImport } from './routes/settings.usage'
+import { Route as SettingsDotvaultRouteImport } from './routes/settings.vault'
+import { Route as SettingsDotwebSearchRouteImport } from './routes/settings.web-search'
+import { Route as Machines_DotnodeIdDotterminalRouteImport } from './routes/machines_.$nodeId.terminal'
+import { Route as SettingsDotagentsDotindexRouteImport } from './routes/settings.agents.index'
+import { Route as SettingsDotagentsDotnameRouteImport } from './routes/settings.agents.$name'
+import { Route as SettingsDotagentsDotnewRouteImport } from './routes/settings.agents.new'
+import { Route as SettingsDotmodelsDotindexRouteImport } from './routes/settings.models.index'
+import { Route as SettingsDotmodelsDotproviderRouteImport } from './routes/settings.models.$provider'
+import { Route as SettingsDotskillsDotindexRouteImport } from './routes/settings.skills.index'
+import { Route as SettingsDotskillsDotnameRouteImport } from './routes/settings.skills.$name'
+import { Route as Studio_DotgeneratedDotgenerationIdRouteImport } from './routes/studio_.generated.$generationId'
+import { Route as Studio_DottakesDottakeIdRouteImport } from './routes/studio_.takes.$takeId'
+import { Route as Studio_DotvideosDotvideoIdRouteImport } from './routes/studio_.videos.$videoId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -90,197 +90,207 @@ const TeamRoute = TeamRouteImport.update({
   path: '/team',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ArtifactsArtifactIdRoute = ArtifactsArtifactIdRouteImport.update({
+const ArtifactsDotartifactIdRoute = ArtifactsDotartifactIdRouteImport.update({
   id: '/artifacts/$artifactId',
   path: '/artifacts/$artifactId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const BotsIndexRoute = BotsIndexRouteImport.update({
+const BotsDotindexRoute = BotsDotindexRouteImport.update({
   id: '/bots/',
   path: '/bots/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const BotsIdRoute = BotsIdRouteImport.update({
+const BotsDotidRoute = BotsDotidRouteImport.update({
   id: '/bots/$id',
   path: '/bots/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const BotsNewRoute = BotsNewRouteImport.update({
+const BotsDotnewRoute = BotsDotnewRouteImport.update({
   id: '/bots/new',
   path: '/bots/new',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ChatsChatIdRoute = ChatsChatIdRouteImport.update({
+const ChatsDotchatIdRoute = ChatsDotchatIdRouteImport.update({
   id: '/chats/$chatId',
   path: '/chats/$chatId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const InboxChatsRoute = InboxChatsRouteImport.update({
+const Inbox_DotchatsRoute = Inbox_DotchatsRouteImport.update({
   id: '/inbox_/chats',
   path: '/inbox/chats',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MeetingsMeetingIdRoute = MeetingsMeetingIdRouteImport.update({
+const Meetings_DotmeetingIdRoute = Meetings_DotmeetingIdRouteImport.update({
   id: '/meetings_/$meetingId',
   path: '/meetings/$meetingId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MeetingsSettingsRoute = MeetingsSettingsRouteImport.update({
+const Meetings_DotsettingsRoute = Meetings_DotsettingsRouteImport.update({
   id: '/meetings_/settings',
   path: '/meetings/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
-const STokenRoute = STokenRouteImport.update({
+const SDottokenRoute = SDottokenRouteImport.update({
   id: '/s/$token',
   path: '/s/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsIndexRoute = SettingsIndexRouteImport.update({
+const SettingsDotindexRoute = SettingsDotindexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsAudioRoute = SettingsAudioRouteImport.update({
+const SettingsDotaudioRoute = SettingsDotaudioRouteImport.update({
   id: '/settings/audio',
   path: '/settings/audio',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsChannelsRoute = SettingsChannelsRouteImport.update({
+const SettingsDotchannelsRoute = SettingsDotchannelsRouteImport.update({
   id: '/settings/channels',
   path: '/settings/channels',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsCombosRoute = SettingsCombosRouteImport.update({
+const SettingsDotcombosRoute = SettingsDotcombosRouteImport.update({
   id: '/settings/combos',
   path: '/settings/combos',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsConnectRoute = SettingsConnectRouteImport.update({
+const SettingsDotconnectRoute = SettingsDotconnectRouteImport.update({
   id: '/settings/connect',
   path: '/settings/connect',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsDecisionsRoute = SettingsDecisionsRouteImport.update({
+const SettingsDotdecisionsRoute = SettingsDotdecisionsRouteImport.update({
   id: '/settings/decisions',
   path: '/settings/decisions',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsGatewayKeysRoute = SettingsGatewayKeysRouteImport.update({
+const SettingsDotgatewayKeysRoute = SettingsDotgatewayKeysRouteImport.update({
   id: '/settings/gateway-keys',
   path: '/settings/gateway-keys',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
+const SettingsDotgeneralRoute = SettingsDotgeneralRouteImport.update({
   id: '/settings/general',
   path: '/settings/general',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsImagesRoute = SettingsImagesRouteImport.update({
+const SettingsDotimagesRoute = SettingsDotimagesRouteImport.update({
   id: '/settings/images',
   path: '/settings/images',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsIntegrationsRoute = SettingsIntegrationsRouteImport.update({
+const SettingsDotintegrationsRoute = SettingsDotintegrationsRouteImport.update({
   id: '/settings/integrations',
   path: '/settings/integrations',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
+const SettingsDotmachinesRoute = SettingsDotmachinesRouteImport.update({
   id: '/settings/machines',
   path: '/settings/machines',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsMuseRoute = SettingsMuseRouteImport.update({
+const SettingsDotmuseRoute = SettingsDotmuseRouteImport.update({
   id: '/settings/muse',
   path: '/settings/muse',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsRepositoriesRoute = SettingsRepositoriesRouteImport.update({
+const SettingsDotrepositoriesRoute = SettingsDotrepositoriesRouteImport.update({
   id: '/settings/repositories',
   path: '/settings/repositories',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsSharedLinksRoute = SettingsSharedLinksRouteImport.update({
+const SettingsDotsharedLinksRoute = SettingsDotsharedLinksRouteImport.update({
   id: '/settings/shared-links',
   path: '/settings/shared-links',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsSocialListeningRoute = SettingsSocialListeningRouteImport.update({
-  id: '/settings/social-listening',
-  path: '/settings/social-listening',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsUsageRoute = SettingsUsageRouteImport.update({
+const SettingsDotsocialListeningRoute =
+  SettingsDotsocialListeningRouteImport.update({
+    id: '/settings/social-listening',
+    path: '/settings/social-listening',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotusageRoute = SettingsDotusageRouteImport.update({
   id: '/settings/usage',
   path: '/settings/usage',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsVaultRoute = SettingsVaultRouteImport.update({
+const SettingsDotvaultRoute = SettingsDotvaultRouteImport.update({
   id: '/settings/vault',
   path: '/settings/vault',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsWebSearchRoute = SettingsWebSearchRouteImport.update({
+const SettingsDotwebSearchRoute = SettingsDotwebSearchRouteImport.update({
   id: '/settings/web-search',
   path: '/settings/web-search',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MachinesNodeIdTerminalRoute = MachinesNodeIdTerminalRouteImport.update({
-  id: '/machines_/$nodeId/terminal',
-  path: '/machines/$nodeId/terminal',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAgentsIndexRoute = SettingsAgentsIndexRouteImport.update({
-  id: '/settings/agents/',
-  path: '/settings/agents/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAgentsNameRoute = SettingsAgentsNameRouteImport.update({
-  id: '/settings/agents/$name',
-  path: '/settings/agents/$name',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAgentsNewRoute = SettingsAgentsNewRouteImport.update({
+const Machines_DotnodeIdDotterminalRoute =
+  Machines_DotnodeIdDotterminalRouteImport.update({
+    id: '/machines_/$nodeId/terminal',
+    path: '/machines/$nodeId/terminal',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotagentsDotindexRoute =
+  SettingsDotagentsDotindexRouteImport.update({
+    id: '/settings/agents/',
+    path: '/settings/agents/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotagentsDotnameRoute =
+  SettingsDotagentsDotnameRouteImport.update({
+    id: '/settings/agents/$name',
+    path: '/settings/agents/$name',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotagentsDotnewRoute = SettingsDotagentsDotnewRouteImport.update({
   id: '/settings/agents/new',
   path: '/settings/agents/new',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsModelsIndexRoute = SettingsModelsIndexRouteImport.update({
-  id: '/settings/models/',
-  path: '/settings/models/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsModelsProviderRoute = SettingsModelsProviderRouteImport.update({
-  id: '/settings/models/$provider',
-  path: '/settings/models/$provider',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsSkillsIndexRoute = SettingsSkillsIndexRouteImport.update({
-  id: '/settings/skills/',
-  path: '/settings/skills/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsSkillsNameRoute = SettingsSkillsNameRouteImport.update({
-  id: '/settings/skills/$name',
-  path: '/settings/skills/$name',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const StudioGeneratedGenerationIdRoute =
-  StudioGeneratedGenerationIdRouteImport.update({
+const SettingsDotmodelsDotindexRoute =
+  SettingsDotmodelsDotindexRouteImport.update({
+    id: '/settings/models/',
+    path: '/settings/models/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotmodelsDotproviderRoute =
+  SettingsDotmodelsDotproviderRouteImport.update({
+    id: '/settings/models/$provider',
+    path: '/settings/models/$provider',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotskillsDotindexRoute =
+  SettingsDotskillsDotindexRouteImport.update({
+    id: '/settings/skills/',
+    path: '/settings/skills/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const SettingsDotskillsDotnameRoute =
+  SettingsDotskillsDotnameRouteImport.update({
+    id: '/settings/skills/$name',
+    path: '/settings/skills/$name',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const Studio_DotgeneratedDotgenerationIdRoute =
+  Studio_DotgeneratedDotgenerationIdRouteImport.update({
     id: '/studio_/generated/$generationId',
     path: '/studio/generated/$generationId',
     getParentRoute: () => rootRouteImport,
   } as any)
-const StudioTakesTakeIdRoute = StudioTakesTakeIdRouteImport.update({
-  id: '/studio_/takes/$takeId',
-  path: '/studio/takes/$takeId',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const StudioVideosVideoIdRoute = StudioVideosVideoIdRouteImport.update({
-  id: '/studio_/videos/$videoId',
-  path: '/studio/videos/$videoId',
-  getParentRoute: () => rootRouteImport,
-} as any)
+const Studio_DottakesDottakeIdRoute =
+  Studio_DottakesDottakeIdRouteImport.update({
+    id: '/studio_/takes/$takeId',
+    path: '/studio/takes/$takeId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const Studio_DotvideosDotvideoIdRoute =
+  Studio_DotvideosDotvideoIdRouteImport.update({
+    id: '/studio_/videos/$videoId',
+    path: '/studio/videos/$videoId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -290,44 +300,44 @@ export interface FileRoutesByFullPath {
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
-  '/bots/$id': typeof BotsIdRoute
-  '/bots/new': typeof BotsNewRoute
-  '/chats/$chatId': typeof ChatsChatIdRoute
-  '/inbox/chats': typeof InboxChatsRoute
-  '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
-  '/meetings/settings': typeof MeetingsSettingsRoute
-  '/s/$token': typeof STokenRoute
-  '/settings/audio': typeof SettingsAudioRoute
-  '/settings/channels': typeof SettingsChannelsRoute
-  '/settings/combos': typeof SettingsCombosRoute
-  '/settings/connect': typeof SettingsConnectRoute
-  '/settings/decisions': typeof SettingsDecisionsRoute
-  '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
-  '/settings/general': typeof SettingsGeneralRoute
-  '/settings/images': typeof SettingsImagesRoute
-  '/settings/integrations': typeof SettingsIntegrationsRoute
-  '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/muse': typeof SettingsMuseRoute
-  '/settings/repositories': typeof SettingsRepositoriesRoute
-  '/settings/shared-links': typeof SettingsSharedLinksRoute
-  '/settings/social-listening': typeof SettingsSocialListeningRoute
-  '/settings/usage': typeof SettingsUsageRoute
-  '/settings/vault': typeof SettingsVaultRoute
-  '/settings/web-search': typeof SettingsWebSearchRoute
-  '/bots/': typeof BotsIndexRoute
-  '/settings/': typeof SettingsIndexRoute
-  '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
-  '/settings/agents/$name': typeof SettingsAgentsNameRoute
-  '/settings/agents/new': typeof SettingsAgentsNewRoute
-  '/settings/models/$provider': typeof SettingsModelsProviderRoute
-  '/settings/skills/$name': typeof SettingsSkillsNameRoute
-  '/studio/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
-  '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
-  '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
-  '/settings/agents/': typeof SettingsAgentsIndexRoute
-  '/settings/models/': typeof SettingsModelsIndexRoute
-  '/settings/skills/': typeof SettingsSkillsIndexRoute
+  '/artifacts/$artifactId': typeof ArtifactsDotartifactIdRoute
+  '/bots/$id': typeof BotsDotidRoute
+  '/bots/new': typeof BotsDotnewRoute
+  '/chats/$chatId': typeof ChatsDotchatIdRoute
+  '/inbox/chats': typeof Inbox_DotchatsRoute
+  '/meetings/$meetingId': typeof Meetings_DotmeetingIdRoute
+  '/meetings/settings': typeof Meetings_DotsettingsRoute
+  '/s/$token': typeof SDottokenRoute
+  '/settings/audio': typeof SettingsDotaudioRoute
+  '/settings/channels': typeof SettingsDotchannelsRoute
+  '/settings/combos': typeof SettingsDotcombosRoute
+  '/settings/connect': typeof SettingsDotconnectRoute
+  '/settings/decisions': typeof SettingsDotdecisionsRoute
+  '/settings/gateway-keys': typeof SettingsDotgatewayKeysRoute
+  '/settings/general': typeof SettingsDotgeneralRoute
+  '/settings/images': typeof SettingsDotimagesRoute
+  '/settings/integrations': typeof SettingsDotintegrationsRoute
+  '/settings/machines': typeof SettingsDotmachinesRoute
+  '/settings/muse': typeof SettingsDotmuseRoute
+  '/settings/repositories': typeof SettingsDotrepositoriesRoute
+  '/settings/shared-links': typeof SettingsDotsharedLinksRoute
+  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
+  '/settings/usage': typeof SettingsDotusageRoute
+  '/settings/vault': typeof SettingsDotvaultRoute
+  '/settings/web-search': typeof SettingsDotwebSearchRoute
+  '/bots/': typeof BotsDotindexRoute
+  '/settings/': typeof SettingsDotindexRoute
+  '/machines/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
+  '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
+  '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
+  '/settings/models/$provider': typeof SettingsDotmodelsDotproviderRoute
+  '/settings/skills/$name': typeof SettingsDotskillsDotnameRoute
+  '/studio/generated/$generationId': typeof Studio_DotgeneratedDotgenerationIdRoute
+  '/studio/takes/$takeId': typeof Studio_DottakesDottakeIdRoute
+  '/studio/videos/$videoId': typeof Studio_DotvideosDotvideoIdRoute
+  '/settings/agents/': typeof SettingsDotagentsDotindexRoute
+  '/settings/models/': typeof SettingsDotmodelsDotindexRoute
+  '/settings/skills/': typeof SettingsDotskillsDotindexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -337,44 +347,44 @@ export interface FileRoutesByTo {
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
-  '/bots/$id': typeof BotsIdRoute
-  '/bots/new': typeof BotsNewRoute
-  '/chats/$chatId': typeof ChatsChatIdRoute
-  '/inbox/chats': typeof InboxChatsRoute
-  '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
-  '/meetings/settings': typeof MeetingsSettingsRoute
-  '/s/$token': typeof STokenRoute
-  '/settings/audio': typeof SettingsAudioRoute
-  '/settings/channels': typeof SettingsChannelsRoute
-  '/settings/combos': typeof SettingsCombosRoute
-  '/settings/connect': typeof SettingsConnectRoute
-  '/settings/decisions': typeof SettingsDecisionsRoute
-  '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
-  '/settings/general': typeof SettingsGeneralRoute
-  '/settings/images': typeof SettingsImagesRoute
-  '/settings/integrations': typeof SettingsIntegrationsRoute
-  '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/muse': typeof SettingsMuseRoute
-  '/settings/repositories': typeof SettingsRepositoriesRoute
-  '/settings/shared-links': typeof SettingsSharedLinksRoute
-  '/settings/social-listening': typeof SettingsSocialListeningRoute
-  '/settings/usage': typeof SettingsUsageRoute
-  '/settings/vault': typeof SettingsVaultRoute
-  '/settings/web-search': typeof SettingsWebSearchRoute
-  '/bots': typeof BotsIndexRoute
-  '/settings': typeof SettingsIndexRoute
-  '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
-  '/settings/agents/$name': typeof SettingsAgentsNameRoute
-  '/settings/agents/new': typeof SettingsAgentsNewRoute
-  '/settings/models/$provider': typeof SettingsModelsProviderRoute
-  '/settings/skills/$name': typeof SettingsSkillsNameRoute
-  '/studio/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
-  '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
-  '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
-  '/settings/agents': typeof SettingsAgentsIndexRoute
-  '/settings/models': typeof SettingsModelsIndexRoute
-  '/settings/skills': typeof SettingsSkillsIndexRoute
+  '/artifacts/$artifactId': typeof ArtifactsDotartifactIdRoute
+  '/bots/$id': typeof BotsDotidRoute
+  '/bots/new': typeof BotsDotnewRoute
+  '/chats/$chatId': typeof ChatsDotchatIdRoute
+  '/inbox/chats': typeof Inbox_DotchatsRoute
+  '/meetings/$meetingId': typeof Meetings_DotmeetingIdRoute
+  '/meetings/settings': typeof Meetings_DotsettingsRoute
+  '/s/$token': typeof SDottokenRoute
+  '/settings/audio': typeof SettingsDotaudioRoute
+  '/settings/channels': typeof SettingsDotchannelsRoute
+  '/settings/combos': typeof SettingsDotcombosRoute
+  '/settings/connect': typeof SettingsDotconnectRoute
+  '/settings/decisions': typeof SettingsDotdecisionsRoute
+  '/settings/gateway-keys': typeof SettingsDotgatewayKeysRoute
+  '/settings/general': typeof SettingsDotgeneralRoute
+  '/settings/images': typeof SettingsDotimagesRoute
+  '/settings/integrations': typeof SettingsDotintegrationsRoute
+  '/settings/machines': typeof SettingsDotmachinesRoute
+  '/settings/muse': typeof SettingsDotmuseRoute
+  '/settings/repositories': typeof SettingsDotrepositoriesRoute
+  '/settings/shared-links': typeof SettingsDotsharedLinksRoute
+  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
+  '/settings/usage': typeof SettingsDotusageRoute
+  '/settings/vault': typeof SettingsDotvaultRoute
+  '/settings/web-search': typeof SettingsDotwebSearchRoute
+  '/bots': typeof BotsDotindexRoute
+  '/settings': typeof SettingsDotindexRoute
+  '/machines/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
+  '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
+  '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
+  '/settings/models/$provider': typeof SettingsDotmodelsDotproviderRoute
+  '/settings/skills/$name': typeof SettingsDotskillsDotnameRoute
+  '/studio/generated/$generationId': typeof Studio_DotgeneratedDotgenerationIdRoute
+  '/studio/takes/$takeId': typeof Studio_DottakesDottakeIdRoute
+  '/studio/videos/$videoId': typeof Studio_DotvideosDotvideoIdRoute
+  '/settings/agents': typeof SettingsDotagentsDotindexRoute
+  '/settings/models': typeof SettingsDotmodelsDotindexRoute
+  '/settings/skills': typeof SettingsDotskillsDotindexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -385,44 +395,44 @@ export interface FileRoutesById {
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
-  '/bots/$id': typeof BotsIdRoute
-  '/bots/new': typeof BotsNewRoute
-  '/chats/$chatId': typeof ChatsChatIdRoute
-  '/inbox_/chats': typeof InboxChatsRoute
-  '/meetings_/$meetingId': typeof MeetingsMeetingIdRoute
-  '/meetings_/settings': typeof MeetingsSettingsRoute
-  '/s/$token': typeof STokenRoute
-  '/settings/audio': typeof SettingsAudioRoute
-  '/settings/channels': typeof SettingsChannelsRoute
-  '/settings/combos': typeof SettingsCombosRoute
-  '/settings/connect': typeof SettingsConnectRoute
-  '/settings/decisions': typeof SettingsDecisionsRoute
-  '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
-  '/settings/general': typeof SettingsGeneralRoute
-  '/settings/images': typeof SettingsImagesRoute
-  '/settings/integrations': typeof SettingsIntegrationsRoute
-  '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/muse': typeof SettingsMuseRoute
-  '/settings/repositories': typeof SettingsRepositoriesRoute
-  '/settings/shared-links': typeof SettingsSharedLinksRoute
-  '/settings/social-listening': typeof SettingsSocialListeningRoute
-  '/settings/usage': typeof SettingsUsageRoute
-  '/settings/vault': typeof SettingsVaultRoute
-  '/settings/web-search': typeof SettingsWebSearchRoute
-  '/bots/': typeof BotsIndexRoute
-  '/settings/': typeof SettingsIndexRoute
-  '/machines_/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
-  '/settings/agents/$name': typeof SettingsAgentsNameRoute
-  '/settings/agents/new': typeof SettingsAgentsNewRoute
-  '/settings/models/$provider': typeof SettingsModelsProviderRoute
-  '/settings/skills/$name': typeof SettingsSkillsNameRoute
-  '/studio_/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
-  '/studio_/takes/$takeId': typeof StudioTakesTakeIdRoute
-  '/studio_/videos/$videoId': typeof StudioVideosVideoIdRoute
-  '/settings/agents/': typeof SettingsAgentsIndexRoute
-  '/settings/models/': typeof SettingsModelsIndexRoute
-  '/settings/skills/': typeof SettingsSkillsIndexRoute
+  '/artifacts/$artifactId': typeof ArtifactsDotartifactIdRoute
+  '/bots/$id': typeof BotsDotidRoute
+  '/bots/new': typeof BotsDotnewRoute
+  '/chats/$chatId': typeof ChatsDotchatIdRoute
+  '/inbox_/chats': typeof Inbox_DotchatsRoute
+  '/meetings_/$meetingId': typeof Meetings_DotmeetingIdRoute
+  '/meetings_/settings': typeof Meetings_DotsettingsRoute
+  '/s/$token': typeof SDottokenRoute
+  '/settings/audio': typeof SettingsDotaudioRoute
+  '/settings/channels': typeof SettingsDotchannelsRoute
+  '/settings/combos': typeof SettingsDotcombosRoute
+  '/settings/connect': typeof SettingsDotconnectRoute
+  '/settings/decisions': typeof SettingsDotdecisionsRoute
+  '/settings/gateway-keys': typeof SettingsDotgatewayKeysRoute
+  '/settings/general': typeof SettingsDotgeneralRoute
+  '/settings/images': typeof SettingsDotimagesRoute
+  '/settings/integrations': typeof SettingsDotintegrationsRoute
+  '/settings/machines': typeof SettingsDotmachinesRoute
+  '/settings/muse': typeof SettingsDotmuseRoute
+  '/settings/repositories': typeof SettingsDotrepositoriesRoute
+  '/settings/shared-links': typeof SettingsDotsharedLinksRoute
+  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
+  '/settings/usage': typeof SettingsDotusageRoute
+  '/settings/vault': typeof SettingsDotvaultRoute
+  '/settings/web-search': typeof SettingsDotwebSearchRoute
+  '/bots/': typeof BotsDotindexRoute
+  '/settings/': typeof SettingsDotindexRoute
+  '/machines_/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
+  '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
+  '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
+  '/settings/models/$provider': typeof SettingsDotmodelsDotproviderRoute
+  '/settings/skills/$name': typeof SettingsDotskillsDotnameRoute
+  '/studio_/generated/$generationId': typeof Studio_DotgeneratedDotgenerationIdRoute
+  '/studio_/takes/$takeId': typeof Studio_DottakesDottakeIdRoute
+  '/studio_/videos/$videoId': typeof Studio_DotvideosDotvideoIdRoute
+  '/settings/agents/': typeof SettingsDotagentsDotindexRoute
+  '/settings/models/': typeof SettingsDotmodelsDotindexRoute
+  '/settings/skills/': typeof SettingsDotskillsDotindexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -576,44 +586,44 @@ export interface RootRouteChildren {
   RoutinesRoute: typeof RoutinesRoute
   StudioRoute: typeof StudioRoute
   TeamRoute: typeof TeamRoute
-  ArtifactsArtifactIdRoute: typeof ArtifactsArtifactIdRoute
-  BotsIdRoute: typeof BotsIdRoute
-  BotsNewRoute: typeof BotsNewRoute
-  ChatsChatIdRoute: typeof ChatsChatIdRoute
-  InboxChatsRoute: typeof InboxChatsRoute
-  MeetingsMeetingIdRoute: typeof MeetingsMeetingIdRoute
-  MeetingsSettingsRoute: typeof MeetingsSettingsRoute
-  STokenRoute: typeof STokenRoute
-  SettingsAudioRoute: typeof SettingsAudioRoute
-  SettingsChannelsRoute: typeof SettingsChannelsRoute
-  SettingsCombosRoute: typeof SettingsCombosRoute
-  SettingsConnectRoute: typeof SettingsConnectRoute
-  SettingsDecisionsRoute: typeof SettingsDecisionsRoute
-  SettingsGatewayKeysRoute: typeof SettingsGatewayKeysRoute
-  SettingsGeneralRoute: typeof SettingsGeneralRoute
-  SettingsImagesRoute: typeof SettingsImagesRoute
-  SettingsIntegrationsRoute: typeof SettingsIntegrationsRoute
-  SettingsMachinesRoute: typeof SettingsMachinesRoute
-  SettingsMuseRoute: typeof SettingsMuseRoute
-  SettingsRepositoriesRoute: typeof SettingsRepositoriesRoute
-  SettingsSharedLinksRoute: typeof SettingsSharedLinksRoute
-  SettingsSocialListeningRoute: typeof SettingsSocialListeningRoute
-  SettingsUsageRoute: typeof SettingsUsageRoute
-  SettingsVaultRoute: typeof SettingsVaultRoute
-  SettingsWebSearchRoute: typeof SettingsWebSearchRoute
-  BotsIndexRoute: typeof BotsIndexRoute
-  SettingsIndexRoute: typeof SettingsIndexRoute
-  MachinesNodeIdTerminalRoute: typeof MachinesNodeIdTerminalRoute
-  SettingsAgentsNameRoute: typeof SettingsAgentsNameRoute
-  SettingsAgentsNewRoute: typeof SettingsAgentsNewRoute
-  SettingsModelsProviderRoute: typeof SettingsModelsProviderRoute
-  SettingsSkillsNameRoute: typeof SettingsSkillsNameRoute
-  StudioGeneratedGenerationIdRoute: typeof StudioGeneratedGenerationIdRoute
-  StudioTakesTakeIdRoute: typeof StudioTakesTakeIdRoute
-  StudioVideosVideoIdRoute: typeof StudioVideosVideoIdRoute
-  SettingsAgentsIndexRoute: typeof SettingsAgentsIndexRoute
-  SettingsModelsIndexRoute: typeof SettingsModelsIndexRoute
-  SettingsSkillsIndexRoute: typeof SettingsSkillsIndexRoute
+  ArtifactsDotartifactIdRoute: typeof ArtifactsDotartifactIdRoute
+  BotsDotidRoute: typeof BotsDotidRoute
+  BotsDotnewRoute: typeof BotsDotnewRoute
+  ChatsDotchatIdRoute: typeof ChatsDotchatIdRoute
+  Inbox_DotchatsRoute: typeof Inbox_DotchatsRoute
+  Meetings_DotmeetingIdRoute: typeof Meetings_DotmeetingIdRoute
+  Meetings_DotsettingsRoute: typeof Meetings_DotsettingsRoute
+  SDottokenRoute: typeof SDottokenRoute
+  SettingsDotaudioRoute: typeof SettingsDotaudioRoute
+  SettingsDotchannelsRoute: typeof SettingsDotchannelsRoute
+  SettingsDotcombosRoute: typeof SettingsDotcombosRoute
+  SettingsDotconnectRoute: typeof SettingsDotconnectRoute
+  SettingsDotdecisionsRoute: typeof SettingsDotdecisionsRoute
+  SettingsDotgatewayKeysRoute: typeof SettingsDotgatewayKeysRoute
+  SettingsDotgeneralRoute: typeof SettingsDotgeneralRoute
+  SettingsDotimagesRoute: typeof SettingsDotimagesRoute
+  SettingsDotintegrationsRoute: typeof SettingsDotintegrationsRoute
+  SettingsDotmachinesRoute: typeof SettingsDotmachinesRoute
+  SettingsDotmuseRoute: typeof SettingsDotmuseRoute
+  SettingsDotrepositoriesRoute: typeof SettingsDotrepositoriesRoute
+  SettingsDotsharedLinksRoute: typeof SettingsDotsharedLinksRoute
+  SettingsDotsocialListeningRoute: typeof SettingsDotsocialListeningRoute
+  SettingsDotusageRoute: typeof SettingsDotusageRoute
+  SettingsDotvaultRoute: typeof SettingsDotvaultRoute
+  SettingsDotwebSearchRoute: typeof SettingsDotwebSearchRoute
+  BotsDotindexRoute: typeof BotsDotindexRoute
+  SettingsDotindexRoute: typeof SettingsDotindexRoute
+  Machines_DotnodeIdDotterminalRoute: typeof Machines_DotnodeIdDotterminalRoute
+  SettingsDotagentsDotnameRoute: typeof SettingsDotagentsDotnameRoute
+  SettingsDotagentsDotnewRoute: typeof SettingsDotagentsDotnewRoute
+  SettingsDotmodelsDotproviderRoute: typeof SettingsDotmodelsDotproviderRoute
+  SettingsDotskillsDotnameRoute: typeof SettingsDotskillsDotnameRoute
+  Studio_DotgeneratedDotgenerationIdRoute: typeof Studio_DotgeneratedDotgenerationIdRoute
+  Studio_DottakesDottakeIdRoute: typeof Studio_DottakesDottakeIdRoute
+  Studio_DotvideosDotvideoIdRoute: typeof Studio_DotvideosDotvideoIdRoute
+  SettingsDotagentsDotindexRoute: typeof SettingsDotagentsDotindexRoute
+  SettingsDotmodelsDotindexRoute: typeof SettingsDotmodelsDotindexRoute
+  SettingsDotskillsDotindexRoute: typeof SettingsDotskillsDotindexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -671,266 +681,266 @@ declare module '@tanstack/react-router' {
       id: '/artifacts/$artifactId'
       path: '/artifacts/$artifactId'
       fullPath: '/artifacts/$artifactId'
-      preLoaderRoute: typeof ArtifactsArtifactIdRouteImport
+      preLoaderRoute: typeof ArtifactsDotartifactIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bots/': {
       id: '/bots/'
       path: '/bots'
       fullPath: '/bots/'
-      preLoaderRoute: typeof BotsIndexRouteImport
+      preLoaderRoute: typeof BotsDotindexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bots/$id': {
       id: '/bots/$id'
       path: '/bots/$id'
       fullPath: '/bots/$id'
-      preLoaderRoute: typeof BotsIdRouteImport
+      preLoaderRoute: typeof BotsDotidRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bots/new': {
       id: '/bots/new'
       path: '/bots/new'
       fullPath: '/bots/new'
-      preLoaderRoute: typeof BotsNewRouteImport
+      preLoaderRoute: typeof BotsDotnewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/chats/$chatId': {
       id: '/chats/$chatId'
       path: '/chats/$chatId'
       fullPath: '/chats/$chatId'
-      preLoaderRoute: typeof ChatsChatIdRouteImport
+      preLoaderRoute: typeof ChatsDotchatIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/inbox_/chats': {
       id: '/inbox_/chats'
       path: '/inbox/chats'
       fullPath: '/inbox/chats'
-      preLoaderRoute: typeof InboxChatsRouteImport
+      preLoaderRoute: typeof Inbox_DotchatsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/meetings_/$meetingId': {
       id: '/meetings_/$meetingId'
       path: '/meetings/$meetingId'
       fullPath: '/meetings/$meetingId'
-      preLoaderRoute: typeof MeetingsMeetingIdRouteImport
+      preLoaderRoute: typeof Meetings_DotmeetingIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/meetings_/settings': {
       id: '/meetings_/settings'
       path: '/meetings/settings'
       fullPath: '/meetings/settings'
-      preLoaderRoute: typeof MeetingsSettingsRouteImport
+      preLoaderRoute: typeof Meetings_DotsettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/s/$token': {
       id: '/s/$token'
       path: '/s/$token'
       fullPath: '/s/$token'
-      preLoaderRoute: typeof STokenRouteImport
+      preLoaderRoute: typeof SDottokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/': {
       id: '/settings/'
       path: '/settings'
       fullPath: '/settings/'
-      preLoaderRoute: typeof SettingsIndexRouteImport
+      preLoaderRoute: typeof SettingsDotindexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/audio': {
       id: '/settings/audio'
       path: '/settings/audio'
       fullPath: '/settings/audio'
-      preLoaderRoute: typeof SettingsAudioRouteImport
+      preLoaderRoute: typeof SettingsDotaudioRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/channels': {
       id: '/settings/channels'
       path: '/settings/channels'
       fullPath: '/settings/channels'
-      preLoaderRoute: typeof SettingsChannelsRouteImport
+      preLoaderRoute: typeof SettingsDotchannelsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/combos': {
       id: '/settings/combos'
       path: '/settings/combos'
       fullPath: '/settings/combos'
-      preLoaderRoute: typeof SettingsCombosRouteImport
+      preLoaderRoute: typeof SettingsDotcombosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/connect': {
       id: '/settings/connect'
       path: '/settings/connect'
       fullPath: '/settings/connect'
-      preLoaderRoute: typeof SettingsConnectRouteImport
+      preLoaderRoute: typeof SettingsDotconnectRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/decisions': {
       id: '/settings/decisions'
       path: '/settings/decisions'
       fullPath: '/settings/decisions'
-      preLoaderRoute: typeof SettingsDecisionsRouteImport
+      preLoaderRoute: typeof SettingsDotdecisionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/gateway-keys': {
       id: '/settings/gateway-keys'
       path: '/settings/gateway-keys'
       fullPath: '/settings/gateway-keys'
-      preLoaderRoute: typeof SettingsGatewayKeysRouteImport
+      preLoaderRoute: typeof SettingsDotgatewayKeysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/general': {
       id: '/settings/general'
       path: '/settings/general'
       fullPath: '/settings/general'
-      preLoaderRoute: typeof SettingsGeneralRouteImport
+      preLoaderRoute: typeof SettingsDotgeneralRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/images': {
       id: '/settings/images'
       path: '/settings/images'
       fullPath: '/settings/images'
-      preLoaderRoute: typeof SettingsImagesRouteImport
+      preLoaderRoute: typeof SettingsDotimagesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/integrations': {
       id: '/settings/integrations'
       path: '/settings/integrations'
       fullPath: '/settings/integrations'
-      preLoaderRoute: typeof SettingsIntegrationsRouteImport
+      preLoaderRoute: typeof SettingsDotintegrationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/machines': {
       id: '/settings/machines'
       path: '/settings/machines'
       fullPath: '/settings/machines'
-      preLoaderRoute: typeof SettingsMachinesRouteImport
+      preLoaderRoute: typeof SettingsDotmachinesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/muse': {
       id: '/settings/muse'
       path: '/settings/muse'
       fullPath: '/settings/muse'
-      preLoaderRoute: typeof SettingsMuseRouteImport
+      preLoaderRoute: typeof SettingsDotmuseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/repositories': {
       id: '/settings/repositories'
       path: '/settings/repositories'
       fullPath: '/settings/repositories'
-      preLoaderRoute: typeof SettingsRepositoriesRouteImport
+      preLoaderRoute: typeof SettingsDotrepositoriesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/shared-links': {
       id: '/settings/shared-links'
       path: '/settings/shared-links'
       fullPath: '/settings/shared-links'
-      preLoaderRoute: typeof SettingsSharedLinksRouteImport
+      preLoaderRoute: typeof SettingsDotsharedLinksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/social-listening': {
       id: '/settings/social-listening'
       path: '/settings/social-listening'
       fullPath: '/settings/social-listening'
-      preLoaderRoute: typeof SettingsSocialListeningRouteImport
+      preLoaderRoute: typeof SettingsDotsocialListeningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/usage': {
       id: '/settings/usage'
       path: '/settings/usage'
       fullPath: '/settings/usage'
-      preLoaderRoute: typeof SettingsUsageRouteImport
+      preLoaderRoute: typeof SettingsDotusageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/vault': {
       id: '/settings/vault'
       path: '/settings/vault'
       fullPath: '/settings/vault'
-      preLoaderRoute: typeof SettingsVaultRouteImport
+      preLoaderRoute: typeof SettingsDotvaultRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/web-search': {
       id: '/settings/web-search'
       path: '/settings/web-search'
       fullPath: '/settings/web-search'
-      preLoaderRoute: typeof SettingsWebSearchRouteImport
+      preLoaderRoute: typeof SettingsDotwebSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/machines_/$nodeId/terminal': {
       id: '/machines_/$nodeId/terminal'
       path: '/machines/$nodeId/terminal'
       fullPath: '/machines/$nodeId/terminal'
-      preLoaderRoute: typeof MachinesNodeIdTerminalRouteImport
+      preLoaderRoute: typeof Machines_DotnodeIdDotterminalRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/agents/': {
       id: '/settings/agents/'
       path: '/settings/agents'
       fullPath: '/settings/agents/'
-      preLoaderRoute: typeof SettingsAgentsIndexRouteImport
+      preLoaderRoute: typeof SettingsDotagentsDotindexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/agents/$name': {
       id: '/settings/agents/$name'
       path: '/settings/agents/$name'
       fullPath: '/settings/agents/$name'
-      preLoaderRoute: typeof SettingsAgentsNameRouteImport
+      preLoaderRoute: typeof SettingsDotagentsDotnameRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/agents/new': {
       id: '/settings/agents/new'
       path: '/settings/agents/new'
       fullPath: '/settings/agents/new'
-      preLoaderRoute: typeof SettingsAgentsNewRouteImport
+      preLoaderRoute: typeof SettingsDotagentsDotnewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/models/': {
       id: '/settings/models/'
       path: '/settings/models'
       fullPath: '/settings/models/'
-      preLoaderRoute: typeof SettingsModelsIndexRouteImport
+      preLoaderRoute: typeof SettingsDotmodelsDotindexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/models/$provider': {
       id: '/settings/models/$provider'
       path: '/settings/models/$provider'
       fullPath: '/settings/models/$provider'
-      preLoaderRoute: typeof SettingsModelsProviderRouteImport
+      preLoaderRoute: typeof SettingsDotmodelsDotproviderRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/skills/': {
       id: '/settings/skills/'
       path: '/settings/skills'
       fullPath: '/settings/skills/'
-      preLoaderRoute: typeof SettingsSkillsIndexRouteImport
+      preLoaderRoute: typeof SettingsDotskillsDotindexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/skills/$name': {
       id: '/settings/skills/$name'
       path: '/settings/skills/$name'
       fullPath: '/settings/skills/$name'
-      preLoaderRoute: typeof SettingsSkillsNameRouteImport
+      preLoaderRoute: typeof SettingsDotskillsDotnameRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/studio_/generated/$generationId': {
       id: '/studio_/generated/$generationId'
       path: '/studio/generated/$generationId'
       fullPath: '/studio/generated/$generationId'
-      preLoaderRoute: typeof StudioGeneratedGenerationIdRouteImport
+      preLoaderRoute: typeof Studio_DotgeneratedDotgenerationIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/studio_/takes/$takeId': {
       id: '/studio_/takes/$takeId'
       path: '/studio/takes/$takeId'
       fullPath: '/studio/takes/$takeId'
-      preLoaderRoute: typeof StudioTakesTakeIdRouteImport
+      preLoaderRoute: typeof Studio_DottakesDottakeIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/studio_/videos/$videoId': {
       id: '/studio_/videos/$videoId'
       path: '/studio/videos/$videoId'
       fullPath: '/studio/videos/$videoId'
-      preLoaderRoute: typeof StudioVideosVideoIdRouteImport
+      preLoaderRoute: typeof Studio_DotvideosDotvideoIdRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -944,44 +954,45 @@ const rootRouteChildren: RootRouteChildren = {
   RoutinesRoute: RoutinesRoute,
   StudioRoute: StudioRoute,
   TeamRoute: TeamRoute,
-  ArtifactsArtifactIdRoute: ArtifactsArtifactIdRoute,
-  BotsIdRoute: BotsIdRoute,
-  BotsNewRoute: BotsNewRoute,
-  ChatsChatIdRoute: ChatsChatIdRoute,
-  InboxChatsRoute: InboxChatsRoute,
-  MeetingsMeetingIdRoute: MeetingsMeetingIdRoute,
-  MeetingsSettingsRoute: MeetingsSettingsRoute,
-  STokenRoute: STokenRoute,
-  SettingsAudioRoute: SettingsAudioRoute,
-  SettingsChannelsRoute: SettingsChannelsRoute,
-  SettingsCombosRoute: SettingsCombosRoute,
-  SettingsConnectRoute: SettingsConnectRoute,
-  SettingsDecisionsRoute: SettingsDecisionsRoute,
-  SettingsGatewayKeysRoute: SettingsGatewayKeysRoute,
-  SettingsGeneralRoute: SettingsGeneralRoute,
-  SettingsImagesRoute: SettingsImagesRoute,
-  SettingsIntegrationsRoute: SettingsIntegrationsRoute,
-  SettingsMachinesRoute: SettingsMachinesRoute,
-  SettingsMuseRoute: SettingsMuseRoute,
-  SettingsRepositoriesRoute: SettingsRepositoriesRoute,
-  SettingsSharedLinksRoute: SettingsSharedLinksRoute,
-  SettingsSocialListeningRoute: SettingsSocialListeningRoute,
-  SettingsUsageRoute: SettingsUsageRoute,
-  SettingsVaultRoute: SettingsVaultRoute,
-  SettingsWebSearchRoute: SettingsWebSearchRoute,
-  BotsIndexRoute: BotsIndexRoute,
-  SettingsIndexRoute: SettingsIndexRoute,
-  MachinesNodeIdTerminalRoute: MachinesNodeIdTerminalRoute,
-  SettingsAgentsNameRoute: SettingsAgentsNameRoute,
-  SettingsAgentsNewRoute: SettingsAgentsNewRoute,
-  SettingsModelsProviderRoute: SettingsModelsProviderRoute,
-  SettingsSkillsNameRoute: SettingsSkillsNameRoute,
-  StudioGeneratedGenerationIdRoute: StudioGeneratedGenerationIdRoute,
-  StudioTakesTakeIdRoute: StudioTakesTakeIdRoute,
-  StudioVideosVideoIdRoute: StudioVideosVideoIdRoute,
-  SettingsAgentsIndexRoute: SettingsAgentsIndexRoute,
-  SettingsModelsIndexRoute: SettingsModelsIndexRoute,
-  SettingsSkillsIndexRoute: SettingsSkillsIndexRoute,
+  ArtifactsDotartifactIdRoute: ArtifactsDotartifactIdRoute,
+  BotsDotidRoute: BotsDotidRoute,
+  BotsDotnewRoute: BotsDotnewRoute,
+  ChatsDotchatIdRoute: ChatsDotchatIdRoute,
+  Inbox_DotchatsRoute: Inbox_DotchatsRoute,
+  Meetings_DotmeetingIdRoute: Meetings_DotmeetingIdRoute,
+  Meetings_DotsettingsRoute: Meetings_DotsettingsRoute,
+  SDottokenRoute: SDottokenRoute,
+  SettingsDotaudioRoute: SettingsDotaudioRoute,
+  SettingsDotchannelsRoute: SettingsDotchannelsRoute,
+  SettingsDotcombosRoute: SettingsDotcombosRoute,
+  SettingsDotconnectRoute: SettingsDotconnectRoute,
+  SettingsDotdecisionsRoute: SettingsDotdecisionsRoute,
+  SettingsDotgatewayKeysRoute: SettingsDotgatewayKeysRoute,
+  SettingsDotgeneralRoute: SettingsDotgeneralRoute,
+  SettingsDotimagesRoute: SettingsDotimagesRoute,
+  SettingsDotintegrationsRoute: SettingsDotintegrationsRoute,
+  SettingsDotmachinesRoute: SettingsDotmachinesRoute,
+  SettingsDotmuseRoute: SettingsDotmuseRoute,
+  SettingsDotrepositoriesRoute: SettingsDotrepositoriesRoute,
+  SettingsDotsharedLinksRoute: SettingsDotsharedLinksRoute,
+  SettingsDotsocialListeningRoute: SettingsDotsocialListeningRoute,
+  SettingsDotusageRoute: SettingsDotusageRoute,
+  SettingsDotvaultRoute: SettingsDotvaultRoute,
+  SettingsDotwebSearchRoute: SettingsDotwebSearchRoute,
+  BotsDotindexRoute: BotsDotindexRoute,
+  SettingsDotindexRoute: SettingsDotindexRoute,
+  Machines_DotnodeIdDotterminalRoute: Machines_DotnodeIdDotterminalRoute,
+  SettingsDotagentsDotnameRoute: SettingsDotagentsDotnameRoute,
+  SettingsDotagentsDotnewRoute: SettingsDotagentsDotnewRoute,
+  SettingsDotmodelsDotproviderRoute: SettingsDotmodelsDotproviderRoute,
+  SettingsDotskillsDotnameRoute: SettingsDotskillsDotnameRoute,
+  Studio_DotgeneratedDotgenerationIdRoute:
+    Studio_DotgeneratedDotgenerationIdRoute,
+  Studio_DottakesDottakeIdRoute: Studio_DottakesDottakeIdRoute,
+  Studio_DotvideosDotvideoIdRoute: Studio_DotvideosDotvideoIdRoute,
+  SettingsDotagentsDotindexRoute: SettingsDotagentsDotindexRoute,
+  SettingsDotmodelsDotindexRoute: SettingsDotmodelsDotindexRoute,
+  SettingsDotskillsDotindexRoute: SettingsDotskillsDotindexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

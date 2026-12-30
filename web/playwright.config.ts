@@ -47,7 +47,9 @@ if (needServer) {
 }
 
 export default defineConfig({
-  testDir: "./tests",
+  // A feature's own browser tests are in its folder (src/features/<feature>/tests), the others in tests/.
+  testDir: ".",
+  testMatch: ["tests/**/*.spec.ts", "src/features/*/tests/*.spec.ts"],
   fullyParallel: !!process.env.CI,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? "github" : "list",

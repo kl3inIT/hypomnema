@@ -22,7 +22,7 @@ import (
 var updateSources = flag.Bool("update-sources", false, "rewrite the web client's list of the listening sources")
 
 // sourcesFile is the list of the sources, their names, what they add and their backends, that the web client's tests
-// read (web/src/features/listening, web/tests/listening.spec.ts), so that a source added here without its mark or its
+// read (web/src/features/listening and its tests/), so that a source added here without its mark or its
 // backends' names fails there.
 const sourcesFile = "../../../web/src/features/listening/sources.json"
 

@@ -1,13 +1,14 @@
 import { BriefcaseBusiness, Clapperboard, Globe, Network, Newspaper, Users } from "lucide-react"
 import type { ComponentType } from "react"
 
+import { GitHubIcon } from "@/components/icons/brand-icons"
+
 import {
   AppStoreIcon,
   ArxivIcon,
   BilibiliIcon,
   BlueskyIcon,
   DevToIcon,
-  GitHubIcon,
   GooglePlayIcon,
   InstagramIcon,
   RedditIcon,
@@ -19,12 +20,12 @@ import {
   YCombinatorIcon,
   YouTubeIcon,
   ZhihuIcon,
-} from "@/components/icons/brand-icons"
+} from "./source-icons"
 
 // The mark each listening source's card leads with (issue #1373), one entry a source, as postiz keys a channel's
 // icon on its platform's id (launches.component.tsx:791, /icons/platforms/<identifier>.png) and the Web search page
-// its providers' (provider-marks.tsx). A brand's mark is Simple Icons' (brand-icons.tsx). The web and careers pages
-// are no brands, so they take a lucide icon; so do the brands Simple Icons 16.39.0 has no mark of (LinkedIn,
+// its providers' (provider-marks.tsx). A brand's mark is Simple Icons' (source-icons.tsx; GitHub's is in brand-icons.tsx).
+// The web and careers pages are no brands, so they take a lucide icon; so do the brands Simple Icons 16.39.0 has no mark of (LinkedIn,
 // Techmeme, Toutiao and Douyin), and Facebook, whose guidelines ask for a white f on its blue circle and forbid its
 // name beside the logo, as a card's title is (https://www.meta.com/brand/resources/facebook/logo/; review round 1 of
 // PR #1388). Hacker News shows Y Combinator's mark, which it wears itself.
