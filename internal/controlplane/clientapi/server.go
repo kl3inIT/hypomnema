@@ -102,8 +102,8 @@ type Server struct {
 	web Web
 	// webSearch is the web search chain and its switches (issue #354); nil when the control plane wired none.
 	webSearch WebSearchSettings
-	// listening is social listening's sources and their switches (issue #1290); nil when none is wired.
-	listening ListeningSettings
+	// features serve their own operations (feature.go).
+	features []Feature
 	// agentCLIs is the fleet's agent CLIs (issue #919); nil when none is wired.
 	agentCLIs AgentCLIs
 	// coordSync reports the control plane host's coordinator files and pi sync status (issue #1813); nil when unwired.
@@ -442,6 +442,13 @@ func (s *Server) Register(mux *http.ServeMux) error {
 		openapi.StdHTTPServerOptions{BaseURL: BasePath, BaseRouter: api, ErrorHandlerFunc: s.writeRequestError},
 	)
 
+	for _, f := range s.features {
+		f.Mount(Mount{
+			Router: api, BaseURL: BasePath, Authorize: s.authorize,
+			RequestError: s.writeRequestError, AnswerError: s.writeError,
+		})
+	}
+
 	// A WebSocket is not in the contract's request and response shapes; its ticket is its permission.
 	mux.HandleFunc("GET "+BasePath+"/terminals/{ticket}", s.terminalSocket)
 	mux.HandleFunc("GET "+BasePath+"/browser/views/{ticket}", s.browserViewSocket)
@@ -671,7 +678,7 @@ func principal(ctx context.Context) orchestration.Token {
 // have one (TestEveryOperationHasAPolicy).
 func (s *Server) authorize(next openapi.StrictHandlerFunc, operationID string) openapi.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		p, ok := policies[operationID]
+		p, ok := s.policyOf(operationID)
 		if !ok {
 			return nil, fmt.Errorf("operation %s has no policy", operationID)
 		}
