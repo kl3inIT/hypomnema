@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -151,7 +152,7 @@ func TestAFailedFreeCallAsksOnceAndNeverPays(t *testing.T) {
 		code, body string
 		note       string
 	}{
-		"team used up":      {429, "sponsored_refused", refusal("team"), "allowance is used up"},
+		"team used up":      {429, "sponsored_refused", refusal("team"), "$0 still runs"},
 		"endpoint used up":  {429, "sponsored_refused", refusal("endpoint"), "of this tool is used up"},
 		"too many at once":  {429, "sponsored_refused", refusal("concurrency"), "not a used-up allowance"},
 		"a provider's 429":  {429, "", `{"message":"slow down"}`, ""},
@@ -304,4 +305,102 @@ func TestTheKeyIsScrubbedFromEveryAnswerAndError(t *testing.T) {
 	_, err = c.Call(t.Context(), treg.CallRequest{Endpoint: "a.redirect"})
 	require.ErrorContains(t, err, "redirect")
 	assert.NotContains(t, err.Error(), "cr/et")
+}
+
+// A routed free call that stops part way answers 200 with a miss: the shapes are superdesigndev/treg 091aae60
+// tests/test_sponsored_routed.py (a limit met after a miss, a dearer child, a miss every provider gave).
+func TestARoutedMissThatStoppedPartWaySaysSo(t *testing.T) {
+	t.Parallel()
+
+	miss := func(extra string) string {
+		return `{"output":{},"raw":null,"_treg":{"served_by":null,"outcome":"miss","charged_micro":0` + extra + `}}`
+	}
+
+	for name, tc := range map[string]struct {
+		endpoint, stopped, body string
+		note                    []string
+		retry                   int
+	}{
+		"team used up": {
+			"treg.people.email.verify:free", "free_call_limit",
+			miss(`,"limit_scope":"team","retry_after_s":60,"message":"Unavailable."`),
+			[]string{"not a full search", "allowance is used up", "$0 still runs"}, 60,
+		},
+		"endpoint used up": {
+			"treg.people.email.verify:free", "free_call_limit",
+			miss(`,"limit_scope":"endpoint","retry_after_s":60`),
+			[]string{"not a full search", "of this tool is used up"}, 60,
+		},
+		"a provider only busy": {
+			"treg.people.email.verify:free", "free_call_limit",
+			miss(`,"limit_scope":"concurrency","retry_after_s":60`),
+			[]string{"not a full search", "not a used-up allowance"}, 60,
+		},
+		"an unlabelled stop": {
+			"treg.people.email.verify:free", "free_call_limit", miss(`,"message":"Unavailable."`),
+			[]string{"not a full search"}, 0,
+		},
+		"a dearer provider": {
+			"treg.people.email.verify:free", "free_call_max", miss(""),
+			[]string{"not a full search", "costs more than a free call covers"}, 0,
+		},
+		"every provider asked": {"treg.people.email.verify:free", "", miss(""), nil, 0},
+		// Only a route stops early: a provider's own copy of the header is not treg's word.
+		"a relayed header": {"tomba.people.email.verify:free", "free_call_limit", `{}`, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, url := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.stopped != "" {
+					w.Header().Set("X-Treg-Route-Stopped", tc.stopped)
+				}
+
+				_, _ = w.Write([]byte(tc.body))
+			})
+
+			ans, err := treg.New(treg.Config{Token: "trg_1", BaseURL: url}).
+				Call(t.Context(), treg.CallRequest{Endpoint: tc.endpoint})
+			require.NoError(t, err)
+			assert.Equal(t, tc.body, ans.Body)
+			assert.Equal(t, tc.retry, ans.RetryAfterS)
+
+			if tc.note == nil {
+				assert.Empty(t, ans.Note)
+			}
+
+			for _, part := range tc.note {
+				assert.Contains(t, ans.Note, part)
+			}
+
+			if !strings.Contains(tc.body, `"team"`) && !strings.Contains(tc.body, `"endpoint"`) {
+				assert.NotContains(t, ans.Note, "allowance is used up")
+			}
+		})
+	}
+}
+
+// On a reused HTTP/1.1 connection net/http sends a GET again by itself when the server closes it before answering;
+// a free call still reaches treg once.
+func TestAFreeGETIsSentOnceEvenWhenItsConnectionDrops(t *testing.T) {
+	t.Parallel()
+
+	f, url := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/call/a.b.c:free" {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			assert.NoError(t, err)
+			assert.NoError(t, conn.Close())
+
+			return
+		}
+
+		_, _ = w.Write([]byte(`{}`))
+	})
+	c := treg.New(treg.Config{Token: "trg_1", BaseURL: url})
+
+	_, err := c.SearchCatalog(t.Context(), "ads", 1, true)
+	require.NoError(t, err)
+	_, err = c.Call(t.Context(), treg.CallRequest{Endpoint: "a.b.c:free"})
+	require.Error(t, err)
+	assert.Equal(t, []string{"/catalog/search?free=true&limit=1&q=ads", "/call/a.b.c:free"}, f.asked())
 }
