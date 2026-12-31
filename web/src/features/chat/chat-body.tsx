@@ -33,9 +33,10 @@ import { cn } from "@/lib/utils"
 
 import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
+import { AuthBanner } from "./auth-banner"
 import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
-import { choiceOf, running } from "./chat-model-state"
+import { choiceOf } from "./chat-model-state"
 import { Composer } from "./composer"
 import { ContextMeter } from "./context-meter"
 import { Conversation } from "./conversation"
@@ -51,7 +52,6 @@ import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
 import { ComposerPutContext, ForwardedAsksContext, type WhenDrafted } from "./composer-put-context"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
-import { ProviderAuthBanner } from "./provider-auth-banner"
 import { QueuedStrip } from "./queued-strip"
 import { useChatChoice } from "./use-chat-choice"
 
@@ -131,9 +131,6 @@ export function ChatBody({
   const bots = useBots().data
   const bot = chat.data?.bot ?? main
   const activeBot = bots?.find((b) => b.id === bot)
-  const activeProvider = chat.data
-    ? running(choiceOf(chat.data), activeBot).provider
-    : (activeBot?.provider ?? "")
   // What the chat's Bot is called, for its replies and the message box; a chat keeps its Bot's id (issue #466).
   const botName = useBotName(bot)
   // The Routines the Bot set up from this chat have their card where they were set up.
@@ -272,11 +269,7 @@ export function ChatBody({
             composer, as Orca docks its task list (issue #314). The cards scroll in their own box, so that the
             message box stays on the screen under them. */}
                       <div className="mx-auto mb-3 flex max-h-[50dvh] w-full max-w-(--chat-content-max-width) flex-col gap-3 overflow-y-auto empty:hidden">
-                        <ProviderAuthBanner
-                          chatProvider={activeProvider}
-                          bot={activeBot}
-                          messages={view.messages}
-                        />
+                        <AuthBanner bot={activeBot} messages={view.messages} />
                         <NotificationsPrompt waiting={waiting} />
                         <PendingApprovals chatId={chatId} />
                         <PendingConnectionRequests chatId={chatId} />
