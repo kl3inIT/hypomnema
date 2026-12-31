@@ -27,6 +27,7 @@ import {
   placeOf,
   rowsOf,
   snoozePresets,
+  sourceNames,
   sourceOf,
   sourceTarget,
   todayCounts,
@@ -619,18 +620,22 @@ test("a Telegram item names its chat and person, and is filtered by Telegram", (
   expect(matches(mira!, { ...noFilter, sources: ["whatsapp"] }, "")).toBe(false)
 })
 
-// Scenario (issue #3081): a page the owner opened from the menu asks for a tool that asks him. Its card is his own, not
-// a Routine's; a Routine's script also asks as the owner, and names its Routine.
-test("the owner's own call is an app's, and a Routine's script a Routine's", () => {
+// Scenario (issue #3081): the owner's own call asks him, from a page he opened from the menu or from his CLI, which its
+// approval does not tell apart. Its card is his own request's, not a Routine's nor an app's; a Routine's script also
+// asks as the owner, and names its Routine.
+test("the owner's own call is his request, and a Routine's script a Routine's", () => {
   const asked = (m: Partial<Approval>) => ({
     key: "a",
     kind: "approval" as const,
     approval: approval("a", { asked_by: "owner", ...m }),
   })
-  const own = asked({})
+  const page = asked({ integration: "mcp", label: "hello" })
+  const cli = asked({ integration: "github.com", label: "default" })
   const script = asked({ routine_id: "rtn_1" })
 
-  expect(sourceOf(own)).toBe("app")
-  expect(askerOf(own)).toBe("You")
+  for (const own of [page, cli]) {
+    expect(sourceNames[sourceOf(own)]).toBe("Your request")
+    expect(askerOf(own)).toBe("You")
+  }
   expect(sourceOf(script)).toBe("routine")
 })

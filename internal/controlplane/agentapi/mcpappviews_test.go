@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -368,4 +369,35 @@ func TestAServerThatIsOffIsSaidToBe(t *testing.T) {
 	_, ok, err := mw.api.KeptMCPAppView(t.Context(), "docs", "board")
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+// oneSlowServer lists the entry of mcp:docs at once and never answers for another server.
+type oneSlowServer struct{ agentapi.RemoteMCP }
+
+func (oneSlowServer) MCPTools(ctx context.Context, label string) ([]integration.MCPTool, error) {
+	if label != "docs" {
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
+
+	return []integration.MCPTool{{Tool: "board", Entry: "Board"}, {Tool: "hidden", Entry: "Hidden"}}, nil
+}
+
+// Scenario (#3081): a server that does not answer in time is said to be unread, and takes no other server's entries
+// away; what the owner set to never stays out.
+func TestASlowServerTakesNoOtherServersEntriesAway(t *testing.T) {
+	t.Parallel()
+
+	mw := newMCPWorld(t)
+	mw.connect("slow")
+	mw.set("hidden", orchestration.PolicyNever)
+	mw.api.WithRemoteMCP(oneSlowServer{})
+
+	synctest.Test(t, func(t *testing.T) {
+		entries, unread, err := mw.api.MCPAppEntries(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []agentapi.MCPAppEntry{{Label: "docs", Tool: "board", Title: "Board"}}, entries)
+		assert.Equal(t, map[string]string{"slow": context.DeadlineExceeded.Error()}, unread)
+	})
 }

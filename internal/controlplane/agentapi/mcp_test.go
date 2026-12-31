@@ -357,6 +357,109 @@ func TestAServersQuestionGoesOnTheOwnersCard(t *testing.T) {
 	assert.Equal(t, []string{"deploy"}, mw.ranTools())
 }
 
+// Scenario (#3081): the owner sets a tool to never while its call waits on his card, then approves the card. The call
+// does not run, whoever made it: a Bot, a worker, a Bot's app or the owner's own page; nor when the card is the
+// server's own question about a call already begun.
+func TestAnApprovalDoesNotOverrideANeverSetWhileItWaited(t *testing.T) {
+	t.Parallel()
+
+	never := func(tool string) string { return `Refused: the owner set "` + tool + `" to never for mcp:docs.` }
+
+	for name, tc := range map[string]struct {
+		tool  string
+		scope orchestration.ApprovalScope
+		// call is what the caller is told; ran is what ran before it.
+		call func(mw *mcpWorld) func() string
+		ran  []string
+		told string
+	}{
+		"a Bot": {
+			tool: "lookup", scope: orchestration.ScopeSession, told: never("lookup"),
+			call: func(mw *mcpWorld) func() string {
+				pi, _ := mw.botPi(docsBot())
+
+				return func() string {
+					_, text, _ := mw.use(pi, "docs__lookup", `{}`)
+
+					return text
+				}
+			},
+		},
+		"a worker": {
+			tool: "lookup", scope: orchestration.ScopeOnce, told: never("lookup"),
+			call: func(mw *mcpWorld) func() string {
+				worker := mw.workerOf("node-a", "", "mcp:docs")
+
+				return func() string {
+					_, text, _ := mw.use(worker, "docs__lookup", `{}`)
+
+					return text
+				}
+			},
+		},
+		"a worker asked by the server": {
+			tool: "deploy", scope: orchestration.ScopeOnce, told: never("deploy"),
+			call: func(mw *mcpWorld) func() string {
+				worker := mw.workerOf("node-a", "", "mcp:docs")
+				mw.set("deploy", orchestration.PolicyAllow)
+
+				return func() string {
+					_, text, _ := mw.use(worker, "docs__deploy", `{}`)
+
+					return text
+				}
+			},
+		},
+		"a Bot's app": {
+			tool: "refresh", scope: orchestration.ScopeOnce, ran: []string{"chart"}, told: never("refresh"),
+			call: func(mw *mcpWorld) func() string {
+				app := mw.shownApp(docsBot())
+
+				return func() string {
+					_, failure, err := mw.api.CallMCPApp(context.WithoutCancel(t.Context()), app, "refresh", nil)
+
+					return fmt.Sprint(failure, err)
+				}
+			},
+		},
+		"the owner's page": {
+			tool: "refresh", scope: orchestration.ScopeOnce, ran: []string{"board{}"},
+			told: "You set refresh to Never for mcp:docs. It has not run.",
+			call: func(mw *mcpWorld) func() string {
+				view := mw.openBoard()
+
+				return func() string {
+					_, refusal, err := mw.api.CallMCPAppView(context.WithoutCancel(t.Context()), view, "refresh", nil)
+					if refusal == nil {
+						return fmt.Sprint("not refused: ", err)
+					}
+
+					return refusal.Message
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mw := newMCPWorld(t, withEntry)
+			call := tc.call(mw)
+			told := make(chan string, 1)
+
+			go func() { told <- call() }()
+
+			asked := mw.pending()
+			mw.set(tc.tool, orchestration.PolicyNever)
+
+			_, err := mw.proxy.Decide(t.Context(), asked.ID, true, tc.scope)
+			require.NoError(t, err)
+
+			assert.Contains(t, <-told, tc.told)
+			assert.ElementsMatch(t, tc.ran, mw.ranTools())
+		})
+	}
+}
+
 // Scenario (#1819): when an MRTR elicitation form has default values that will be sent on approval, the approval card
 // shows them to the owner under Answer.
 func TestAMRTRElicitationCardShowsDefaultValuesSent(t *testing.T) {
