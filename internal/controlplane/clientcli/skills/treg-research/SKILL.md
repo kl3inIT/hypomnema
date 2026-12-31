@@ -3,7 +3,7 @@ name: treg-research
 description: >
   Optional competitor and social research through treg.to (Meta Ad Library, keyword volume/CPC,
   Google SERP & AI Overview, AI visibility, and cookie-free social endpoints), with free daily calls
-  and pay-per-call ones. Use only when free listen_search or web_search cannot reach the source.
+  and pay-per-call ones. Use only when free web_search cannot reach the source.
 metadata:
   hypomnema:
     requires:
@@ -12,7 +12,7 @@ metadata:
 
 # Competitor & Social Research with treg
 
-Use `treg_*` only as an **opt-in supplement** when free `listen_search` or `web_search` cannot answer
+Use `treg_*` only as an **opt-in supplement** when free `web_search` cannot answer
 the question. A `treg_call` of `<id>:free` costs nothing; a call of the plain id spends prepaid balance under
 a hard per-call cap (`max_cost`, default `$0.05`, ceiling `$0.25`).
 
@@ -57,5 +57,5 @@ separate, and cite which endpoint produced each figure.
    - Call `cloro` (ChatGPT / Google AI Mode) or `perplexity` with unbranded category prompts and
      record which competitors are recommended and which domains are cited.
 5. **Cookie-free social fallback (X, TikTok, Instagram, Reddit):**
-   - When a free `listen_search` source is blocked or needs login, use `tikhub` or `scrapecreators`
+   - When `web_search` cannot reach a page that is blocked or needs login, use `tikhub` or `scrapecreators`
      endpoints via `treg_call`: `<id>:free` where offered; paid ones are typically `$0.001-$0.002/call`.

@@ -52,8 +52,8 @@ stored data. In Hypomnema these families exist from the start:
   license, transitive weight and fit. Exception: cryptography in the vault uses Go's standard library and `x/crypto`
   only.
 - Do not prebuild workers, queues, registries or plugin mechanisms for hypothetical future use.
-  One trial is approved (#2964): Social listening as a module compiled into the binary. It is not a pattern to copy
-  until its deletion drill has passed.
+  One trial was approved (#2964): Social listening as a module compiled into the binary, since deleted. The module form
+  is not a pattern to copy until the owner accepts the deletion drill's result.
 - Carry accepted decisions across turns; do not reopen rejected ones or silently widen scope on your own. When the
   owner changes a decision or a name, that is normal: follow [AGENTS.md](../AGENTS.md#working-rules).
 

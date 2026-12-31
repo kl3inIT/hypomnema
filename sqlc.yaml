@@ -43,16 +43,6 @@ sql:
         omit_unused_structs: true
   - engine: sqlite
     schema: internal/controlplane/orchestration/migrations
-    queries: internal/controlplane/modules/listening/queries
-    gen:
-      go:
-        package: store
-        out: internal/controlplane/modules/listening/internal/store
-        emit_empty_slices: true
-        emit_result_struct_pointers: false
-        omit_unused_structs: true
-  - engine: sqlite
-    schema: internal/controlplane/orchestration/migrations
     queries: internal/controlplane/agentclis/queries
     gen:
       go:

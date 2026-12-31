@@ -4,9 +4,10 @@ Copyright (c) 2025 Agent Eyes
 Used under the MIT License. Source: https://github.com/Panniantong/Agent-Reach at
 8d9ecc1f5521fe7d223cde782aaa4005695e2671, agent_reach/channels/ and agent_reach/runtime/.
 
-What is adapted from it here: the closed failure codes and backend chains of the listening core (#1287), and for
-#1289 the YouTube channel's flat search, its WebVTT reading and its failure classes, and the GitHub channel's reading
-of a rate-limited 403 (internal/controlplane/modules/listening/youtube.go, apis.go).
+What is adapted from it here: the typed failure a web search's caller gets and a timeout told from other failures
+(internal/controlplane/websearch/websearch.go), the reading of Jina Reader's "Published Time:" line (fetch.go beside it)
+and the rules of a site's sign-in, whose cookies alone are read and checked by a real action
+(internal/controlplane/signin/signin.go).
 
 The MIT License: Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction, including without
