@@ -3431,3 +3431,90 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `chat-1750-chosen-${theme}`)
   })
 }
+
+// Scenario (issue #3082): the chat's subscription has accounts that need a sign-in, one the owner switched off and one
+// still on, and its last turn found no account left. The chat shows the turn's error, the Connection to authorize and
+// the missing secret, and never asks to sign a model account in again.
+for (const [title, provider, model] of [
+  ["on the gateway", "gateway", "gpt-sol"],
+  ["on the subscription itself", "claude-subscription", "claude-opus-5-5"],
+] as const) {
+  test(`a chat ${title} does not ask to sign a model account in again`, async ({ page }) => {
+    await fakeServer(
+      page,
+      (text) => ({ status: 201, body: message(3, { role: "owner", text }) }),
+      noWork(),
+      botFolder(),
+      { ...chat, provider, model },
+    )
+    const account = (id: string, label: string, status: string, position: number) => ({
+      id,
+      runtime: "claude",
+      label,
+      status,
+      position,
+      sign_in: "login_required",
+      created_at: "2026-11-09T10:00:00Z",
+    })
+    const data: Record<string, object[]> = {
+      providers: [
+        {
+          name: "claude-subscription",
+          kind: "claude_subscription",
+          models: ["claude-opus-5-5"],
+          hidden_models: [],
+          free: false,
+          source: "subscription",
+          updated_at: "2026-11-09T10:00:00Z",
+        },
+      ],
+      accounts: [
+        account("acc_1", "old@example.com", "disabled", 1),
+        account("acc_2", "work@example.com", "active", 2),
+      ],
+      integrations: [
+        {
+          id: "mcp-linear",
+          name: "Linear MCP",
+          kind: "mcp",
+          services: [],
+          connections: [
+            {
+              integration: "mcp-linear",
+              label: "workspace",
+              account: "workspace",
+              services: [],
+              sign_in_required: true,
+              chats: true,
+              cannot: [],
+              created_at: "2026-11-09T10:00:00Z",
+              updated_at: "2026-11-09T10:00:00Z",
+            },
+          ],
+        },
+      ],
+      secrets: [],
+    }
+    await page.route(/\/api\/v1\/(providers|accounts|integrations|secrets)$/, (route) =>
+      route.fulfill({ json: { data: data[route.request().url().split("/").at(-1) ?? ""] } }),
+    )
+
+    await open(page)
+    await write(
+      page,
+      state(false) +
+        kept(1, { role: "owner", text: "add a health page" }) +
+        kept(2, {
+          role: "system",
+          kind: "failed",
+          text: 'No account can be used for this model. missing vault secret "deploy-token"',
+        }),
+    )
+
+    await expect(page.getByRole("log").getByText("No account can be used")).toBeVisible()
+    await expect(page.getByText("Linear MCP (workspace) needs authorization")).toBeVisible()
+    await expect(page.getByText("Missing Vault secret: deploy-token")).toBeVisible()
+    await shot(page, `chat-account-signed-out-${provider}`)
+    await expect(page.getByText(/needs sign-in/)).toHaveCount(0)
+  })
+}
