@@ -21,7 +21,7 @@ BINARIES := hypomnema hypomnema-node
 
 .PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
-	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
+	openapi-generate openapi-check unit race race-list govulncheck build web-install web-check web-api-generate \
 	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
 	macos-node \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate examples-check
@@ -160,8 +160,14 @@ RACE_PACKAGES ?= ./...
 # Makefile does (issue #1427). Race no longer sees races inside that package, its own locks and atomics included;
 # our code, the driver (modernc.org/sqlite) and the other modernc packages stay instrumented. Go applies only the
 # last -gcflags pattern a package matches, so the lib's pattern comes last and repeats checkptr=0.
+RACE_FLAGS = -race -gcflags='modernc.org/...=-d=checkptr=0' -gcflags='modernc.org/sqlite/lib=-d=checkptr=0 -race=false'
+
+# RACE_RUN in the environment narrows the tests, as -run does: CI's parts of one package (.github/race_parts.sh).
 race: ## Unit tests with the race detector (needs cgo)
-	CGO_ENABLED=1 $(GO) test -race -count=1 -timeout $(TEST_TIMEOUT) -gcflags='modernc.org/...=-d=checkptr=0' -gcflags='modernc.org/sqlite/lib=-d=checkptr=0 -race=false' $(RACE_PACKAGES)
+	CGO_ENABLED=1 $(GO) test $(RACE_FLAGS) -count=1 -timeout $(TEST_TIMEOUT) -run "$$RACE_RUN" $(RACE_PACKAGES)
+
+race-list: ## The names `make race` would run
+	@CGO_ENABLED=1 $(GO) test $(RACE_FLAGS) -list "$${RACE_RUN:-.}" $(RACE_PACKAGES)
 
 govulncheck: ## Known vulnerabilities in what the code calls
 	$(GOVULNCHECK) ./...

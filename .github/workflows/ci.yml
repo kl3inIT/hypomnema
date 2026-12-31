@@ -370,21 +370,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Unit covers all packages on PRs. Main adds the remaining Race groups.
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane"]' || '["api","clients","control-plane","other","orchestration"]') }}
+        # Unit covers all packages on PRs. Main adds the remaining Race groups. orchestration's tests under the
+        # detector ran into this job's limit, so each <name>-<part>of<parts> runs a part of them (issue #3084,
+        # .github/race_parts.sh).
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane"]' || '["api","clients","control-plane","other","orchestration-1of2","orchestration-2of2"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
-          build-cache-scope: race-${{ matrix.group }}
+          # The parts of one package build the same, so they share a cache.
+          build-cache-scope: race-${{ startsWith(matrix.group, 'orchestration-') && 'orchestration' || matrix.group }}
           save-build-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # go test's limit ends before the job's, so that a hang prints its stacks instead of the job being canceled.
       - name: make race
         env:
           GROUP: ${{ matrix.group }}
+          TEST_TIMEOUT: 11m
         run: |
           module=$(go list -m)
           packages=$(CGO_ENABLED=1 go list -race ./...)
+          name=${GROUP%-*of*}
           selected=()
           while IFS= read -r package; do
             case "${package#"$module"/}" in
@@ -394,9 +400,14 @@ jobs:
               internal/controlplane|internal/controlplane/*) group=control-plane ;;
               *) group=other ;;
             esac
-            if [ "$group" = "$GROUP" ]; then selected+=("$package"); fi
+            if [ "$group" = "$name" ]; then selected+=("$package"); fi
           done <<< "$packages"
           test "${#selected[@]}" -gt 0
+          if [ "$name" != "$GROUP" ]; then
+            test "${#selected[@]}" -eq 1
+            RACE_RUN=$(bash .github/race_parts.sh .github/workflows/ci.yml "$GROUP" "${selected[0]}")
+            export RACE_RUN
+          fi
           make race RACE_PACKAGES="${selected[*]}"
 
   # The example plugins (issue #3081): run when any code changes, since either side could start to import the other.
