@@ -4,7 +4,7 @@ Copyright 2025-2026 Daniel Sticker
 Used under the Apache License, Version 2.0, whose text is in LICENSE beside this file. Source:
 https://github.com/stickerdaniel/linkedin-mcp-server at 0e12514ce3ed408e0b5def05bab42361875852c1.
 
-What is adapted from it here, rewritten (internal/controlplane/listening/linkedin.go, issue #1291): the Posts search
+What is adapted from it here, rewritten (internal/controlplane/modules/listening/linkedin.go, issue #1291): the Posts search
 address and its datePosted facet (linkedin_mcp_server/linkedin/search_urls.py), the script that pairs each rendered
 post with its own URN by its boundary (linkedin/feed.py FEED_POST_BOUNDARIES_JS), the post's permalink form and URN
 pattern (linkedin/feed_payload.py), the media player's noise lines (linkedin/text.py), the sign-in, challenge and

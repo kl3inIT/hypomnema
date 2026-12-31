@@ -93,7 +93,8 @@ cmd/hypomnema-node        Node daemon, installer, shim, worker MCP server, git/t
 api/                      Contract-first OpenAPI spec (openapi.yaml) and oapi-codegen config
 internal/controlplane/    Root assembly + flat feature packages (orchestration, vault, modelgateway,
                           clientapi, nodeapi, agentapi, serviceproxy, coordinator, channels,
-                          messaging, inbox, routines, botasks, browser, websearch, meetings, videos, ...)
+                          messaging, inbox, routines, botasks, browser, websearch, meetings, videos, ...);
+                          module (the contract) + modules/<feature> (compiled in, listed in modules.go)
 internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy), statedb,
                           worktree, diskguard, memlimit, tempns, dockerreap, workertools, bridge, agentcli
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,

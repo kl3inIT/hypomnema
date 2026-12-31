@@ -21,7 +21,7 @@ func askWorld(t *testing.T) *world {
 
 	return newWorldWith(t, 0, func(s *agentapi.Server) {
 		s.WithAudio(&fakeAudio{}).WithWeb(&fakeWeb{}).WithImages(&fakeImages{}).WithMuse(&fakeMuse{on: true}).
-			WithListening(newFakeListening()).WithMeetings(recordedMeetings{}).WithDevice(&sharedPhone{}).
+			WithModuleTools(madeUp(nil)).WithMeetings(recordedMeetings{}).WithDevice(&sharedPhone{}).
 			WithBrowserTakes(&filmingBrowser{}).
 			WithRuntimes(func(context.Context, string) (string, error) { return "claude", nil })
 	})
@@ -131,7 +131,7 @@ func TestAskBotIsListedWithAListAndReturnsAtOnce(t *testing.T) {
 
 // Scenario (issue #2250): the asked Bot's work chat lists exactly the reads, when its tools are listed and when one is
 // called: memory with view only, the Inbox's list and get, the meetings', chat_search and the web's two; not a secret, the
-// gateway's images, audio, Muse and listening, the Inbox's writes, the browser, the nodes, the phone, a remote
+// gateway's images, audio, Muse and the modules' tools, the Inbox's writes, the browser, the nodes, the phone, a remote
 // server's tool or ask_bot. A refused call gets the refusal and runs nothing.
 func TestAWorkChatListsAndRunsOnlyTheReads(t *testing.T) {
 	t.Parallel()
@@ -167,7 +167,7 @@ func TestAWorkChatListsAndRunsOnlyTheReads(t *testing.T) {
 
 	for _, refused := range []string{
 		"secret_list", "secret_read", "show_artifact", "routines", "inbox_add", "inbox_update", "inbox_done",
-		"inbox_comment", "inbox_chats", "generate_image", "audio_speak", "muse_ask", "listen_search", "node_exec",
+		"inbox_comment", "inbox_chats", "generate_image", "audio_speak", "muse_ask", madeUpTool, "node_exec",
 		"agent_browser_open", "browser_video_start", "whatsapp_chats", "zalo_send", "request_connection",
 		"ask_bot", "notion__search_pages", "account_read",
 	} {

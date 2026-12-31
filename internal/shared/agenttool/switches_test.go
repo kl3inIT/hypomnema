@@ -209,3 +209,38 @@ func TestTheBrowsersVideoToolsDoNotGiveThePhone(t *testing.T) {
 	assert.True(t, ToolSwitches{Preset: PresetFull, On: []string{"phone"}}.AllowsFamily("phone"))
 	assert.True(t, full.AllowsFamily("browser"))
 }
+
+// Scenario (issue #3062): the families are those of the modules compiled in: a module's takes the place of the node's
+// copy of it, whose module is not there goes, a new one follows the core's, and the core's keep their order. The
+// switches and the "Tools" lines read the same list. It is serial: it changes the process's families.
+func TestTheFamiliesAreThoseOfTheModulesCompiledIn(t *testing.T) {
+	was := ToolFamilies
+	t.Cleanup(func() { ToolFamilies = was })
+
+	family := func(name string, inOffer bool) ToolFamily {
+		return ToolFamily{Name: name, Pattern: name + "_*", Tools: []string{name + "_tool"}, InOffer: inOffer,
+			WhenToUse: name}
+	}
+	names := func() []string {
+		out := []string{}
+		for _, f := range ToolFamilies {
+			out = append(out, f.Name)
+		}
+
+		return out
+	}
+	node := []ToolFamily{family("first", false), family("copied", true), family("last", false)}
+
+	ToolFamilies = node
+	theirs := family("copied", true)
+	theirs.WhenToUse = "the module's own words"
+	UseModules(family("added", true), theirs)
+	assert.Equal(t, []string{"first", "copied", "last", "added"}, names())
+	assert.Equal(t, "the module's own words", ToolFamilies[1].WhenToUse)
+	assert.True(t, ToolSwitches{Preset: PresetFull}.Allows("added_tool"))
+
+	ToolFamilies = node
+	UseModules()
+	assert.Equal(t, []string{"first", "last"}, names())
+	assert.False(t, ToolSwitches{Preset: PresetFull}.Allows("copied_tool"))
+}

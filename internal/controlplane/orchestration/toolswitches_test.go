@@ -137,7 +137,7 @@ func TestABotsToolSwitchesAreKeptAndUndone(t *testing.T) {
 // familiesAfterPresets are the tool families added after the presets' migration (00123), whose catalog of tools it
 // froze: a Bot or profile it moved to the full preset gets them as the preset says, which no legacy list named.
 var familiesAfterPresets = []string{
-	"inbox", "requests", "meetings", "chats", "listening", "telegram", "secrets", "bots", "treg", "video", "transcripts",
+	"inbox", "requests", "meetings", "chats", "telegram", "secrets", "bots", "treg", "video", "transcripts",
 }
 
 // toolsAfterPresets are the tools added after that migration to a family it knew: the browser take's (issue
@@ -193,7 +193,8 @@ func TestToolPresetMigrationPreservesBotAndProfileAccess(t *testing.T) {
 			assert.Equal(t, agenttool.PresetFull, preset)
 			switches := agenttool.ToolSwitches{Preset: preset, On: splitNames(on), Off: splitNames(off)}
 			for _, family := range agenttool.ToolFamilies {
-				if slices.Contains(familiesAfterPresets, family.Name) {
+				// So does a module's, whose family the migration cannot know.
+				if family.InOffer || slices.Contains(familiesAfterPresets, family.Name) {
 					continue
 				}
 

@@ -114,7 +114,7 @@ func TestServeServesTheProfilerOnItsOwnListener(t *testing.T) {
 
 	cfg.HTTPAddr = "127.0.0.1:0"
 	cfg.FFmpegOff = true
-	cfg.YtDlpOff = true
+	cfg.Getenv = func(string) string { return "0" } // The modules install nothing.
 	log := &startedLog{started: make(chan string, 1), profiler: make(chan string, 1)}
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error, 1)
@@ -343,8 +343,8 @@ func serve(t *testing.T, ctx context.Context, cfg controlplane.Config) (string, 
 	t.Helper()
 
 	cfg.HTTPAddr = "127.0.0.1:0"
-	cfg.FFmpegOff = true // No test downloads ffmpeg.
-	cfg.YtDlpOff = true  // Nor yt-dlp.
+	cfg.FFmpegOff = true                            // No test downloads ffmpeg.
+	cfg.Getenv = func(string) string { return "0" } // Nor what a module installs.
 	log := &startedLog{started: make(chan string, 1)}
 	served := make(chan error, 1)
 

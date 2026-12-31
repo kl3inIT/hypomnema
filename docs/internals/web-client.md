@@ -32,7 +32,7 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
 
 - **Feature-first layout (`web/src/features/<area>`).** Route files stay thin. `web/src/components` holds stateless
   shared UI only; a component moves there only when at least two features outside its owner import it.
-- **Feature module** (trial, [decision](../decisions/2026-12-30-module-trial.md); Social listening only). Its pages
+- **Feature module** (trial, [decision](../decisions/2026-12-30-module-trial.md)). Its pages
   are in `web/src/features/<area>/routes`, mounted into the route tree by `web/vite.config.ts`; its Integrations tab
   and search words are in `module.ts`, which `web/src/modules.ts` finds by folder; its browser tests are in `tests/`.
   Nothing outside the folder names it. `modules.ts` is the one way shared UI reaches into a feature.

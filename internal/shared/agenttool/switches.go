@@ -32,10 +32,6 @@ const (
 	ToolMuseMessages = "muse_messages"
 )
 
-// ToolListenSearch is the social listening tool (issue #1287): what people say about a topic, across sources, through the control
-// plane's listening capability (internal/controlplane/listening).
-const ToolListenSearch = "listen_search"
-
 // Optional treg.to tools (issues #2392, #3057): social and competitor research, free calls first, paid ones under a
 // per-call spend cap.
 const (
@@ -218,8 +214,27 @@ type ToolFamily struct {
 	// Title names the family in that block when its Name with a capital would not (WhatsApp).
 	Title string
 	// InOffer sends the family's line to a node in its offer (OfferToolLines), as a module's must be, which the node
-	// does not link (issue #3061).
+	// does not link (issue #3061). One listed below is the node's copy, for a control plane that sends no line.
 	InOffer bool
+}
+
+// UseModules makes ToolFamilies those of a control plane with these modules' families: each takes the place of the
+// node's copy of it, or follows the core's, and a copy whose module is not compiled in goes (issue #3062). It is called
+// before anything reads them.
+func UseModules(modules ...ToolFamily) {
+	out := make([]ToolFamily, 0, len(ToolFamilies))
+	modules = slices.Clone(modules)
+
+	for _, f := range ToolFamilies {
+		if !f.InOffer {
+			out = append(out, f)
+		} else if i := slices.IndexFunc(modules, func(m ToolFamily) bool { return m.Name == f.Name }); i >= 0 {
+			out = append(out, modules[i])
+			modules = slices.Delete(modules, i, i+1)
+		}
+	}
+
+	ToolFamilies = append(out, modules...)
 }
 
 // ToolFamilies are every tool of the control plane, by family. Which agent
@@ -338,7 +353,7 @@ var ToolFamilies = []ToolFamily{
 			"answer in seconds. Before asking again, find a former thread with muse_chats and reread it with " +
 			"muse_messages. Check an answer without links before you rely on it."},
 	{Name: "listening", Description: "Find what people say about a topic, on the web and Reddit",
-		Pattern: "listen_*", Tools: []string{ToolListenSearch}, InOffer: true,
+		Pattern: "listen_*", Tools: []string{"listen_search"}, InOffer: true, // the node's copy
 		// Issue #1287: the plan is the model's and the tool writes no prose (last30days SKILL.md LAW 7); a source
 		// not read is never a zero (last30days-cn SKILL.md §5).
 		WhenToUse: "Find what people say about a topic (their posts, threads and comments, with links, dates and " +

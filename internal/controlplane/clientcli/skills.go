@@ -83,7 +83,6 @@ var releasedStubs = map[string][]string{
 // it has.
 var storeSkills = []string{
 	"pdf", "slides", "pages", "google-workspace", "lark", "aws", "superset", "android-device", "github", "gitlab",
-	"social-listening",
 	"treg-research",
 }
 

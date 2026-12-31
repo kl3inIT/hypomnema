@@ -44,11 +44,21 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
 - **Contract-first client API.** `api/openapi.yaml` is the source of truth for `clientapi` (`oapi-codegen`),
   `clientcli`, and `web/` (`@hey-api/openapi-ts`). Every owner/coordinator operation added to the client API gets a
   `hypomnema` CLI command in the same change.
-- **A feature may serve its own operations** (issue #3059; Social listening is the one that does). They are tagged
-  `[module, <feature>]` in the one contract: the core's server (`api/oapi-codegen-server.yaml`) leaves `module` out, and
-  the feature's `oapi-codegen.yaml` generates a server of its own. `clientapi.WithFeature` adds it to the same router,
-  behind the same validator, limits and permission step. Its policies are beside its handler
-  (`listening/listeningapi`); an operation without one is refused, and a feature cannot change a core operation's.
+- **A module is a feature compiled in from folders of its own** (trial,
+  [decision](../decisions/2026-12-30-module-trial.md); issue #3062). Its folder is
+  `internal/controlplane/modules/<feature>`: its service, operations, tools, loop, skill, eval cases and tests, and a
+  `README.md` with its own rules. The core names it only in `internal/controlplane/modules.go`, one import and one line;
+  a repeated ID stops the start. `internal/controlplane/module` is the contract: `serve` opens each module with a Host
+  (what the core gives it) and takes its Parts. `Host.Service("muse")` answers the Muse pool or nothing.
+  What a control plane registered decides, not a list of names: a tool that is not registered, or that its module does
+  not offer now, is neither offered nor called, and a skill that requires it is not offered, whatever a Bot's stored
+  switches say. The binary's tool families are the core's and those of its modules (`agenttool.UseModules`); the node
+  links no module and keeps its copy of a family (`InOffer`) for a control plane that sends no line.
+- **A module serves its own operations** (issue #3059). They are tagged `[module, <feature>]` in the one contract: the
+  core's server (`api/oapi-codegen-server.yaml`) leaves `module` out, and the feature's `oapi-codegen.yaml` generates a
+  server of its own. `clientapi.WithFeature` adds it to the same router, behind the same validator, limits and
+  permission step. Its policies are beside its handler; an operation without one is refused, and a feature cannot change
+  a core operation's.
 
 ## Vault, secrets, and masking
 
@@ -71,16 +81,6 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   vault's generic secret `treg-api-key`, opened at each call, so adding, changing or removing it needs no restart. With
   neither, or a vault that cannot be read, no `treg_*` tool is listed. Agents call `<id>:free` first; the client sends
   the id it was given once and never turns a free id into a paid one.
-- **Social listening reads X, TikTok, Threads, LinkedIn and Instagram through the same treg client**
-  (`listening/tregsource.go`, `treggate.go`, issue #3058), first in each source's order, and only while the vault holds
-  the key: `HYPOMNEMA_TREG_TOKEN` alone does not turn the backend on. Its ids are constants ending in `:free`, and the
-  one function that calls refuses any other. Calls go one at a time over all sources and searches, 7 seconds apart, at
-  most 10 a search, 50 an hour and 200 a UTC day. The counts are in memory: a restart starts them at zero, and agents'
-  own `treg_call`s are not in them, so treg's 429 still decides. A failure of treg stays the source's state, with when
-  it lifts, when the backends asked after it find nothing.
-- **A signed-in listening source is on by its consent or by the owner's own switch** (`listening_sources.switched_on`).
-  Switched on without consent, which needs a keyed backend's key, its account's backends are never asked; a key, an
-  order, a reading or a deploy switches nothing on.
 - **One MCP tool surface (`internal/shared/toolsmcp` + `internal/controlplane/agentapi`).** Agent capabilities are
   defined once in the control plane and exposed to every agent runtime (pi, Claude Code, Codex, ACP) over Hypomnema's
   stdio MCP server ([ADR](../decisions/2026-11-15-one-tool-for-every-agent.md)).

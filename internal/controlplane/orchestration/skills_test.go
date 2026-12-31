@@ -488,25 +488,33 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	assert.Equal(t, []string{"pdf"}, names(given), "superset:vmaps is not on its list and phone is off")
 }
 
-func TestSocialListeningSkillFollowsTheBotsToolAccess(t *testing.T) {
+// Scenario (issue #3062): a skill that requires a module's tool is offered where that tool is registered and the Bot may
+// use it. Adding the skill, or a stored list that still allows the tool, does not offer it where the tool is off or its
+// module is not compiled in.
+func TestAModulesSkillFollowsItsToolAndTheBotsAccess(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	ctx := t.Context()
-	skill := requiringSkill(t, "social-listening", "tool", "listen_search")
+	skill := requiringSkill(t, "made-up", "tool", "made_up_tool")
 	_, err := w.s.PublishBuiltinSkills(ctx, []skillpack.Skill{skill}, "builtin:v1")
 	require.NoError(t, err)
 
-	bot, err := w.s.PutBot(ctx, Bot{Name: "listening"})
+	bot, err := w.s.PutBot(ctx, Bot{Name: "asker", Tools: []string{"made_up_tool"}, Skills: []string{skill.Name}})
 	require.NoError(t, err)
 
 	given, err := w.s.BotSkills(ctx, bot.ID)
 	require.NoError(t, err)
+	assert.Empty(t, given, "no module registered the tool")
+
+	w.s.WithModuleTools("made_up_tool")
+
+	given, err = w.s.BotSkills(ctx, bot.ID)
+	require.NoError(t, err)
 	require.Len(t, given, 1)
 	assert.Equal(t, skill.Name, given[0].Name)
 
-	bot.ToolsOff = []string{"listening"}
-	bot.Skills = []string{skill.Name}
+	bot.ToolsOff = []string{"made_up_tool"}
 	_, err = w.s.PutBot(ctx, bot)
 	require.NoError(t, err)
 

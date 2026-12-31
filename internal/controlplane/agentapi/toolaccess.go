@@ -17,6 +17,7 @@ func (s *Server) ToolUnavailability(ctx context.Context, runtime string) map[str
 		named = toolsOf[runtime]
 	}
 
+	named = s.withModuleTools(named)
 	gateway := s.configuredGatewayTools(ctx, named)
 	result := make(map[string]string)
 	var phone []string

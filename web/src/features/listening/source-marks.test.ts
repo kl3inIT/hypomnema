@@ -5,7 +5,7 @@ import { sourceMark } from "./source-marks"
 import sources from "./sources.json"
 
 // sources.json is the control plane's list of its sources and their backends, kept by a Go test
-// (internal/controlplane/listening/names_test.go), so that a source added there without its mark or its backends'
+// (internal/controlplane/modules/listening/names_test.go), so that a source added there without its mark or its backends'
 // names fails here (issue #1373).
 
 describe("every listening source", () => {

@@ -5,7 +5,7 @@ Used under the MIT License. Source: https://github.com/VladUZH/harken at d0710a4
 src/harken/sources/.
 
 What is adapted from it here: Bluesky's keyless searchPosts on api.bsky.app and Hacker News' stories and comments
-(internal/controlplane/listening/apis.go, issue #1289).
+(internal/controlplane/modules/listening/apis.go, issue #1289).
 
 The MIT License: Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction, including without

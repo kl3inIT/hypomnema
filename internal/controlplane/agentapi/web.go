@@ -49,13 +49,12 @@ import (
 // are every runtime's and a Bot's pi's, no CLI having Muse of its own.
 var toolsOf = map[string][]string{
 	"claude": slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe, toolSpeak},
-		museTools, []string{agenttool.ToolListenSearch}),
-	"codex": slices.Concat([]string{toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe, toolSpeak}, museTools,
-		[]string{agenttool.ToolListenSearch}),
+		museTools),
+	"codex": slices.Concat([]string{toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe, toolSpeak}, museTools),
 	"omp": slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe, toolSpeak},
-		museTools, []string{agenttool.ToolListenSearch}),
+		museTools),
 	"opencode": slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe,
-		toolSpeak}, museTools, []string{agenttool.ToolListenSearch}),
+		toolSpeak}, museTools),
 }
 
 // botTools are a Bot's pi's (issue #492): all of them, pi having no web,
@@ -65,7 +64,7 @@ var toolsOf = map[string][]string{
 // MCP, keeps `hypomnema web`, `hypomnema image` and `hypomnema audio`.
 var (
 	botTools = slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe,
-		toolSpeak}, museTools, []string{agenttool.ToolListenSearch})
+		toolSpeak}, museTools)
 	// botChatTools adds chat-only gateway tools to botTools: generate_video wakes the chat that asked when its
 	// video is done, so only a Bot's pi gets it, not the owner's direct token.
 	botChatTools = slices.Insert(slices.Clone(botTools), slices.Index(botTools, agenttool.ToolGenerateImage)+1,
@@ -115,7 +114,8 @@ func (s *Server) WithWeb(web Web) *Server {
 // gatewayTools are the gateway's tools this control plane has: a worker's by its runtime, all for a Bot's pi
 // and the owner, none for the coordinator or a Routine script.
 func (s *Server) gatewayTools(ctx context.Context, a agent) []string {
-	if s.web == nil && s.images == nil && s.videoGen == nil && s.audio == nil && s.muse == nil && s.listening == nil {
+	if s.web == nil && s.images == nil && s.videoGen == nil && s.audio == nil && s.muse == nil &&
+		len(s.moduleTools) == 0 {
 		return nil
 	}
 
@@ -141,7 +141,7 @@ func (s *Server) gatewayTools(ctx context.Context, a agent) []string {
 		return nil
 	}
 
-	return s.configuredGatewayTools(ctx, named)
+	return s.configuredGatewayTools(ctx, s.withModuleTools(named))
 }
 
 func (s *Server) configuredGatewayTools(ctx context.Context, named []string) []string {
@@ -150,7 +150,13 @@ func (s *Server) configuredGatewayTools(ctx context.Context, named []string) []s
 	museOn := s.museOn(ctx)
 
 	for _, name := range named {
+		module, isModule := s.moduleTool(name)
+
 		switch {
+		case isModule:
+			if _, offered := module.Definition(ctx); offered {
+				out = append(out, name)
+			}
 		case slices.Contains(museTools, name):
 			if museOn {
 				out = append(out, name)
@@ -165,11 +171,6 @@ func (s *Server) configuredGatewayTools(ctx context.Context, named []string) []s
 			}
 		case name == toolTranscribe, name == toolSpeak:
 			if s.audio != nil {
-				out = append(out, name)
-			}
-		case name == agenttool.ToolListenSearch:
-			// Offered while a source is on (issue #1290), as the Muse tools while the owner keeps them on.
-			if s.listening != nil && len(s.listening.SourceNames(ctx)) > 0 {
 				out = append(out, name)
 			}
 		case s.web != nil:
@@ -199,7 +200,15 @@ func (s *Server) gatewayToolList(ctx context.Context, a agent) []agenttool.Brows
 
 	out = append(out, museToolList(names)...)
 
-	return append(out, s.listeningToolList(ctx, names)...)
+	for _, name := range names {
+		if t, ok := s.moduleTool(name); ok {
+			if def, offered := t.Definition(ctx); offered {
+				out = append(out, def)
+			}
+		}
+	}
+
+	return out
 }
 
 // gatewayCall runs one of the gateway's tools for an agent.
@@ -213,11 +222,15 @@ func (s *Server) gatewayCall(w http.ResponseWriter, r *http.Request, a agent, ca
 		s.transcribeCall(w, r, a, call)
 	case toolSpeak:
 		s.speakCall(w, r, a, call)
-	case agenttool.ToolListenSearch:
-		s.listenCall(w, r, a, call)
 	default:
 		if slices.Contains(museTools, call.Tool) {
 			s.museCall(w, r, a, call)
+
+			return
+		}
+
+		if t, ok := s.moduleTool(call.Tool); ok {
+			s.moduleCall(w, r, a, t, call)
 
 			return
 		}

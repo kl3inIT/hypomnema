@@ -3,20 +3,34 @@ package bot
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 )
 
-// Cases loads the Bot eval's cases from cases.json and appends the long-context cases built from real Bot tool
+// Cases loads the Bot eval's cases from cases.json and those a module keeps in its folder (evals/bot.json; issue
+// #3062), and appends the long-context cases built from real Bot tool
 // shapes (issue #2552) so live runs at lower compaction triggers exercise real compactions.
 func Cases() ([]Case, error) {
-	base, err := evalkit.LoadCases[Case](CasesPath())
+	theirs, err := filepath.Glob(filepath.Join(filepath.Dir(CasesPath()),
+		"../../internal/controlplane/modules/*/evals/bot.json"))
 	if err != nil {
 		return nil, err
 	}
 
-	return append(base, LongCases()...), nil
+	var out []Case
+
+	for _, path := range append([]string{CasesPath()}, theirs...) {
+		cases, err := evalkit.LoadCases[Case](path)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, cases...)
+	}
+
+	return append(out, LongCases()...), nil
 }
 
 // LongCases returns two long-context Bot cases constructed from real Bot tool shapes (zalo_chats, zalo_messages,

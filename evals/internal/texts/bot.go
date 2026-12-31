@@ -3,20 +3,26 @@ package texts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
+	"github.com/kl3inIT/hypomnema/internal/controlplane"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/module"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
@@ -125,7 +131,11 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	api := agentapi.New(svc, func(context.Context, string, string) (agentapi.Token, error) {
 		return agentapi.Token{AccessToken: "eval", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{}).
-		WithVideoGeneration(noVideo{}).WithTreg(noTreg{}).WithListening(noListening{})
+		WithVideoGeneration(noVideo{}).WithTreg(noTreg{})
+
+	if err := withModules(tb, api, module.Host{DB: db}); err != nil {
+		return "", nil, err
+	}
 
 	mux := http.NewServeMux()
 	api.Register(mux)
@@ -163,6 +173,33 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	})
 
 	return rules + "\n\n" + appendix, tools, nil
+}
+
+// withModules lists the tools of the control plane's modules, opened over host's database alone; a case scripts their
+// answers. A module's evals/world.sql is what the owner set of it in the eval's scene.
+func withModules(tb testing.TB, api *agentapi.Server, host module.Host) error {
+	_, file, _, _ := runtime.Caller(0)
+	modules := os.DirFS(filepath.Join(filepath.Dir(file), "../../../internal/controlplane/modules"))
+
+	worlds, err := fs.Glob(modules, "*/evals/world.sql")
+	for _, name := range worlds {
+		world, readErr := fs.ReadFile(modules, name)
+		_, execErr := host.DB.ExecContext(tb.Context(), string(world))
+		err = errors.Join(err, readErr, execErr)
+	}
+
+	host.Logger, host.DataDir, host.Treg = slog.New(slog.DiscardHandler), tb.TempDir(), treg.New(treg.Config{})
+	host.Getenv = func(string) string { return "0" } // The modules install nothing.
+	host.Service = func(string) any { return nil }
+
+	for _, m := range controlplane.Modules() {
+		parts, openErr := m.Open(tb.Context(), host)
+		err = errors.Join(err, openErr)
+
+		api.WithModuleTools(parts.Tools...)
+	}
+
+	return err
 }
 
 func listTools(ctx context.Context, srv *httptest.Server, token string) ([]evalkit.Tool, error) {
@@ -266,15 +303,3 @@ func (noTreg) GetEndpoint(context.Context, string) (treg.Answer, error) { return
 func (noTreg) Balance(context.Context) (treg.Answer, error) { return treg.Answer{}, nil }
 
 func (noTreg) Call(context.Context, treg.CallRequest) (treg.Answer, error) { return treg.Answer{}, nil }
-
-// noListening lists listen_search over every source, as a main Bot has it where the owner keeps them all on (issue
-// #3058); a case scripts its answer.
-type noListening struct{}
-
-func (noListening) Search(context.Context, agentapi.Who, listening.Plan) (listening.Answer, error) {
-	return listening.Answer{}, nil
-}
-
-func (noListening) SourceNames(context.Context) []string {
-	return listening.New(listening.Config{}).SourceNames()
-}

@@ -41,6 +41,7 @@ const (
 	agentapiDirPrefix       = "internal/controlplane/agentapi/"
 	deployProfilesDirPrefix = "deploy/profiles/"
 	skillsDirPrefix         = "internal/controlplane/clientcli/skills/"
+	modulesDirPrefix        = "internal/controlplane/modules/"
 	// handoffPath writes what a hand-off's worker is told (issue #689).
 	handoffPath = "internal/controlplane/orchestration/handoff.go"
 )
@@ -93,6 +94,8 @@ func isPromptSurfacePath(p string) bool {
 		return true
 	case strings.HasPrefix(p, agentapiDirPrefix) && strings.HasSuffix(p, ".go"):
 		return true
+	case strings.HasPrefix(p, modulesDirPrefix):
+		return strings.HasSuffix(p, ".go") || strings.Contains(p, "/skills/") && strings.HasSuffix(p, ".md")
 	case p == botsFilePath:
 		return true
 	default:
@@ -126,6 +129,8 @@ func touchesPromptSurface(p string, base, head []byte) bool {
 		return fieldExprsChanged(p, base, head, "WhenToUse")
 	case strings.HasPrefix(p, agentapiDirPrefix) && strings.HasSuffix(p, ".go"):
 		return agentAPIToolDescriptionsChanged(p, base, head)
+	case strings.HasPrefix(p, modulesDirPrefix) && strings.HasSuffix(p, ".go"):
+		return agentAPIToolDescriptionsChanged(p, base, head) || fieldExprsChanged(p, base, head, "WhenToUse")
 	}
 
 	switch strings.ToLower(path.Ext(p)) {

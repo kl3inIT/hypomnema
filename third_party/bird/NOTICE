@@ -4,7 +4,7 @@ Copyright (c) 2025 Peter Steinberger
 Used under the MIT License. Source: @steipete/bird v0.8.0, as vendored in https://github.com/mvanhorn/last30days-skill
 at 5aabbc227096d3474058d808c3d73f90e8abec70, skills/last30days/scripts/lib/vendor/bird-search/.
 
-What is adapted from it here, rewritten in Go (internal/controlplane/listening/x.go, issue #1291): X's web GraphQL
+What is adapted from it here, rewritten in Go (internal/controlplane/modules/listening/x.go, issue #1291): X's web GraphQL
 search, SearchTimeline, as a signed-in account (its variables, features, headers and the account's auth_token and ct0
 cookies, lib/twitter-client-search.js, twitter-client-base.js, twitter-client-features.js), the parsing of its
 timeline's posts and Bottom cursor (twitter-client-utils.js), its fallback query ids, the reading of the query ids

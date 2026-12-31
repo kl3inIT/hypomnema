@@ -21,6 +21,7 @@ import (
 	deployprofiles "github.com/kl3inIT/hypomnema/deploy/profiles"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -34,10 +35,10 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/module"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -187,15 +188,8 @@ type Config struct {
 	// FFmpegOff installs no ffmpeg at start, from HYPOMNEMA_FFMPEG=0: for tests and a control plane that makes no
 	// videos, as BrowserOff is for the browser. It is installed otherwise (issue #818, row 9).
 	FFmpegOff bool
-	// YtDlpOff installs no yt-dlp, from HYPOMNEMA_YTDLP=0: for tests, as FFmpegOff. It is installed otherwise, for
-	// YouTube's and TikTok's listening reads (issue #1374).
-	YtDlpOff bool
-	// ListeningReviewModel is the gateway chat model social listening's semantic pass scores its shortlist and
-	// reviews its clusters with, from HYPOMNEMA_LISTENING_REVIEW_MODEL; ListeningReadModel the one it reads the final
-	// items in full with, from HYPOMNEMA_LISTENING_READ_MODEL (issue #1306). `off` keeps that step deterministic;
-	// empty: listening.DefaultReviewModel and listening.DefaultReadModel.
-	ListeningReviewModel string
-	ListeningReadModel   string
+	// Getenv is the environment as the modules read their own settings from it (module.Host).
+	Getenv func(name string) string
 	// RoleChainMax is how many entries a role routing chain may hold (issue #2766), from HYPOMNEMA_ROLE_CHAIN_MAX,
 	// profilestore.RoleChainMaxMin to RoleChainMaxLimit; unset: profilestore.DefaultRoleChainMax. It bounds what routing-apply takes;
 	// a routing already stored keeps running.
@@ -246,10 +240,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		BrowserTimeZone:  browser.TimeZone(env.String(envPrefix+"_BROWSER_TIMEZONE", ""), getenv),
 		PprofAddr:        env.String(envPrefix+"_PPROF_ADDR", ""),
 		FFmpegOff:        env.String(envPrefix+"_FFMPEG", "1") == "0",
-		YtDlpOff:         env.String(envPrefix+"_YTDLP", "1") == "0",
-
-		ListeningReviewModel: env.String(envPrefix+"_LISTENING_REVIEW_MODEL", ""),
-		ListeningReadModel:   env.String(envPrefix+"_LISTENING_READ_MODEL", ""),
+		Getenv:           getenv,
 	}
 
 	if cfg.BrowserDir == "" {
@@ -371,6 +362,14 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 // Serve runs the control plane until ctx is canceled. It refuses a database
 // whose schema is not this binary's; `hypomnema migrate` fixes that.
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
+	return serve(ctx, cfg, stdout, Modules())
+}
+
+func serve(ctx context.Context, cfg Config, stdout io.Writer, mods []module.Module) error {
+	if err := checkModules(mods); err != nil {
+		return err
+	}
+
 	// The values agents read from the vault are masked in the log, the chats, the transcripts and the tools'
 	// answers (issue #1785).
 	mask := secretmask.New()
@@ -403,7 +402,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		orchestration.WithOwnerZone(ownerZone), orchestration.WithSilentHandover(cfg.SilentHandover),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
-	publishBuiltinSkills(ctx, svc, logger)
+	publishBuiltinSkills(ctx, svc, mods, logger)
 	seedDefaultProfiles(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
@@ -569,28 +568,20 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		worker: modelgateway.WorkerWeb{MeteredWeb: media.metered},
 		bot:    modelgateway.BotWeb{MeteredWeb: media.metered, Chats: sup},
 	}
-	// Social listening (issues #1287, #1290): the owner is told when a source breaks once the Channels below exist.
-	var tellListening func(ctx context.Context, b listening.Broken)
+	models := agentModels{
+		worker: modelgateway.WorkerModels{Server: gatewayServer, Gateway: gw.gateway, Logger: logger},
+		bot:    modelgateway.BotModels{Server: gatewayServer, Gateway: gw.gateway, Chats: sup},
+	}
 
 	// treg's key is the environment's or, read at each use, the vault's (issue #3057); without either, no tools.
-	// Social listening reads five sources with the same client (issue #3058).
 	tregConfig := treg.Config{Token: cfg.TregToken, Logger: logger}
 	if cfg.VaultKeys != nil {
 		tregConfig.Secrets = secrets
 	}
 
 	tregClient := treg.New(tregConfig)
-	listen := initListening(ctx, cfg, pool, secrets, media, tregClient, &tellListening, logger)
 
 	agents.WithWeb(agentsWeb).
-		WithListening(agentListening{
-			svc: listen,
-			web: agentsWeb,
-			models: agentModels{
-				worker: modelgateway.WorkerModels{Server: gatewayServer, Gateway: gw.gateway, Logger: logger},
-				bot:    modelgateway.BotModels{Server: gatewayServer, Gateway: gw.gateway, Chats: sup},
-			},
-		}).
 		WithImages(agentImages{
 			worker: modelgateway.WorkerImages{Server: gatewayServer, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotImages{Server: gatewayServer, Gateway: gw.gateway, Chats: sup, Logger: logger},
@@ -658,8 +649,24 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// (issue #2576); told apart from the heartbeat that found it, as a node's marks are (issue #2621).
 	svc.WithWorkerLost(queueWorkerLost(tellWorkerLost(svc, runtime, logger)))
 
-	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
-	tellListening = tellListeningBroken(svc, runtime, logger)
+	host := moduleHost(cfg, pool, secrets, media, tregClient, logger)
+	host.Web, host.Complete = agentsWeb, models.Complete
+	host.TellOwner = alerting.NewOwnerNotifier(botMainChats{svc}, runtime, orchestration.DefaultBotID, logger).Notify
+
+	opened := make([]openedModule, 0, len(mods))
+	for _, m := range mods {
+		parts, err := m.Open(ctx, host)
+		if err != nil {
+			return fmt.Errorf("opening the module %s: %w", m.ID, err)
+		}
+
+		opened = append(opened, openedModule{m.ID, parts})
+		agents.WithModuleTools(parts.Tools...)
+
+		for _, t := range parts.Tools {
+			svc.WithModuleTools(t.Name)
+		}
+	}
 
 	alerts, err := initAlerting(svc, integrations, runtime, logger)
 	if err != nil {
@@ -699,7 +706,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
 		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
 		whatsAppSettings: whatsAppSettings, zaloSettings: zaloSettings, routineRunner: routineRunner,
-		meetingWork: meetingWork, media: media, listen: listen,
+		meetingWork: meetingWork, media: media, modules: opened,
 		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
 		logger: logger,
 	}); err != nil {
@@ -713,7 +720,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	stopShareViews := startBackgroundLoops(ctx, bg, backgroundLoopDeps{
 		cfg: cfg, svc: svc, tokens: tokens, integrations: integrations, gw: gw, machineMgr: machineMgr,
-		prFollower: prFollower, sup: sup, listen: listen, alerts: alerts, routineRunner: routineRunner,
+		prFollower: prFollower, sup: sup, modules: opened, alerts: alerts, routineRunner: routineRunner,
 		runtime: runtime, meetingWork: meetingWork, media: media, pusher: pusher, app: app,
 		agents: agents, coordSync: coordSync, logger: logger,
 	})
@@ -887,9 +894,15 @@ func NodeSudoSecret(node string) string { return "sudo-" + strings.ToLower(node)
 // #492). A failure is logged and the control plane serves on, as Codex goes
 // on when it cannot install its system skills (ext/skills/src/host_service.rs,
 // ensure_system_skills_installed): the store keeps the last release's.
-func publishBuiltinSkills(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
+func publishBuiltinSkills(
+	ctx context.Context, svc *orchestration.Service, mods []module.Module, logger *slog.Logger,
+) {
 	skills, err := clientcli.StoreSkills()
-	if err == nil {
+	theirs, moduleErr := moduleSkills(mods)
+
+	if err = errors.Join(err, moduleErr); err == nil {
+		skills = append(skills, theirs...)
+
 		var done []orchestration.BuiltinPublish
 
 		done, err = svc.PublishBuiltinSkills(ctx, skills, orchestration.SkillBuiltin+":"+platform.Version)

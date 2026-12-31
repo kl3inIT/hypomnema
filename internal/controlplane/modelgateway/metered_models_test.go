@@ -20,7 +20,7 @@ func (c chatSecrets) Key(chatID string) (string, bool) {
 	return s, ok
 }
 
-// Scenario (issue #1306): a tool asks a gateway model for its caller, social listening's review of its shortlist. The
+// Scenario (issue #1306): a tool asks a gateway model for its caller, such as a review of a shortlist. The
 // call is recorded on the worker's Dispatch key, or on the key of the Bot's chat's pi, whichever model that key lets
 // its own client name, since the tool chose the model; a caller with no key is not asked for, and says so.
 func TestAToolAsksAModelOnItsCallersKey(t *testing.T) {

@@ -6,7 +6,7 @@ ce1df6d67e6d8c39826daac2f668808fc025f284, google_play_scraper/features/reviews.p
 constants/element.py.
 
 What is adapted from it here: the reviews call's request body and the reading of its answer
-(internal/controlplane/listening/stores.go, issue #1289). Departs from it on errors, rate limits, TLS and dates, as
+(internal/controlplane/modules/listening/stores.go, issue #1289). Departs from it on errors, rate limits, TLS and dates, as
 the file says.
 
 The MIT License: Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
