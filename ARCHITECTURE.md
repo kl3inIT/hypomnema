@@ -111,6 +111,7 @@ apps/shared/HypomnemaKit/ Swift package the Apple apps share: the Client API cli
 apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray;
                           carries hypomnema-node.exe (externalBin) and runs it in a Job Object once paired
 orca/                     Standalone Orca plugin following /events/stream and /questions
+examples/plugins/         Example Agent Plugins for another repository to copy; share no code with Hypomnema
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```
 

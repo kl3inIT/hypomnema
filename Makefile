@@ -24,7 +24,7 @@ BINARIES := hypomnema hypomnema-node
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
 	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
 	macos-node \
-	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
+	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate examples-check
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -258,6 +258,18 @@ pi-extension-check: ## Tests of pi's extensions and OpenCode Free's relay (needs
 	npm ci --prefix .tmp/pi-extension-check
 	node --test .tmp/pi-extension-check/pi-*.test.mts
 	node --test deploy/controlplane/*.test.mts
+
+# The example plugins stand for another repository's (issue #3081): each shares no code with Hypomnema, and its
+# tests run on a copy of its folder alone, so nothing around it can be what makes it work. Needs Node 22 and npm.
+examples-check: ## Check the example plugins: no shared code, and each one's tests on a copy of its folder
+	node examples/check-no-shared-code.mjs
+	@set -e; copy="$$(mktemp -d)"; trap 'rm -rf "$${copy:?}"' EXIT; \
+	for plugin in examples/plugins/*/; do \
+		name="$$(basename "$$plugin")"; \
+		git ls-files -z --cached --others --exclude-standard -- "$$plugin" | xargs -0 cp --parents -t "$$copy"; \
+		npm ci --no-fund --no-audit --prefix "$$copy/$$plugin/server"; \
+		npm test --prefix "$$copy/$$plugin/server"; \
+	done
 
 # Not a gate: its findings are read, then fixed or ignored in web/doctor.config.json. It runs local checks only
 # (no score API, no crash reports, no Socket.dev lookups).
