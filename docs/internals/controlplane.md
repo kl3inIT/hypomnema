@@ -51,8 +51,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   a repeated ID stops the start. `internal/controlplane/module` is the contract: `serve` opens each module with a Host
   (what the core gives it) and takes its Parts. `Host.Service("muse")` answers the Muse pool or nothing.
   What a control plane registered decides, not a list of names: a tool that is not registered, or that its module does
-  not offer now, is neither offered nor called, and a skill that requires it is not offered, whatever a Bot's stored
-  switches say. The binary's tool families are the core's and those of its modules (`agenttool.UseModules`); the node
+  not offer now, is neither offered nor called. A skill that requires a tool is not offered where that tool is not
+  registered, whatever a Bot's stored switches say; where it is registered and only not offered now (listening with
+  every source off), a Bot with access still gets the skill. The binary's tool families are the core's and those of its modules (`agenttool.UseModules`); the node
   links no module and keeps its copy of a family (`InOffer`) for a control plane that sends no line.
 - **A module serves its own operations** (issue #3059). They are tagged `[module, <feature>]` in the one contract: the
   core's server (`api/oapi-codegen-server.yaml`) leaves `module` out, and the feature's `oapi-codegen.yaml` generates a
@@ -79,7 +80,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
 
 - **treg.to's key (`internal/controlplane/treg`, issue #3057)** is `HYPOMNEMA_TREG_TOKEN` or, when that is unset, the
   vault's generic secret `treg-api-key`, opened at each call, so adding, changing or removing it needs no restart. With
-  neither, or a vault that cannot be read, no `treg_*` tool is listed. Agents call `<id>:free` first; the client sends
+  neither, or a vault that cannot be read, no `treg_*` tool is listed, and no agent gets the `treg-research` skill or
+  the "Tools" block's treg line (`controlplane.WireTreg`, issue #3073). Both follow `treg_call`: one with that tool
+  switched off gets neither. Agents call `<id>:free` first; the client sends
   the id it was given once and never turns a free id into a paid one.
 - **One MCP tool surface (`internal/shared/toolsmcp` + `internal/controlplane/agentapi`).** Agent capabilities are
   defined once in the control plane and exposed to every agent runtime (pi, Claude Code, Codex, ACP) over Hypomnema's
