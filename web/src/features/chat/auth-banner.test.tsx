@@ -3,10 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, test, vi } from "vitest"
 
-import type { Account, ChatMessage, Integration, Provider, Secret } from "@/api/generated/types.gen"
+import type { ChatMessage, Integration, Secret } from "@/api/generated/types.gen"
 
-import { ProviderAuthBanner } from "./provider-auth-banner"
-import { detectAuthIssues, detectMissingSecret } from "./provider-auth-state"
+import { AuthBanner } from "./auth-banner"
+import { detectAuthIssues, detectMissingSecret } from "./auth-state"
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -15,26 +15,6 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   })
-
-const claudeProvider: Provider = {
-  name: "claude-subscription",
-  kind: "claude_subscription",
-  models: ["claude-sonnet-4-6"],
-  hidden_models: [],
-  free: false,
-  source: "subscription",
-  updated_at: "2026-11-01T00:00:00Z",
-}
-
-const expiredAccount: Account = {
-  id: "acc_1",
-  runtime: "claude",
-  label: "work@example.com",
-  status: "active",
-  position: 1,
-  sign_in: "login_required",
-  created_at: "2026-11-01T00:00:00Z",
-}
 
 const mcpService: Integration = {
   id: "mcp-linear",
@@ -133,24 +113,18 @@ describe("detectMissingSecret", () => {
 })
 
 describe("detectAuthIssues", () => {
-  test("detects provider sign-in required, integration OAuth/MCP sign-in, and missing secret", () => {
+  test("detects integration OAuth/MCP sign-in and a missing secret", () => {
     const issues = detectAuthIssues({
-      chatProvider: "claude-subscription",
-      providers: [claudeProvider],
-      accounts: [expiredAccount],
       services: [oauthService, mcpService],
       messages: [message(1, { kind: "failed", text: 'secret "github-pat" is missing' })],
       secrets: [],
     })
 
-    expect(issues.map((i) => i.kind)).toEqual(["provider", "integration", "integration", "secret"])
+    expect(issues.map((i) => i.kind)).toEqual(["integration", "integration", "secret"])
   })
 
   test("handles a minimal bot without connections safely", () => {
     const issues = detectAuthIssues({
-      chatProvider: "gateway",
-      providers: [],
-      accounts: [],
       services: [oauthService],
       bot: {},
       messages: [],
@@ -162,25 +136,14 @@ describe("detectAuthIssues", () => {
   })
 })
 
-describe("ProviderAuthBanner", () => {
-  test("renders inline provider sign-in, MCP authorize, refresh, and dismiss actions", async () => {
+describe("AuthBanner", () => {
+  test("renders MCP authorize, secret, refresh, and dismiss actions", async () => {
     let refreshes = 0
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const req = input as Request
-      const path = new URL(req.url).pathname.replace("/api/v1", "")
-      if (path === "/providers") return json({ data: [claudeProvider] })
-      if (path === "/accounts") {
+      const path = new URL((input as Request).url).pathname.replace("/api/v1", "")
+      if (path === "/integrations") {
         refreshes += 1
-        return json({ data: [expiredAccount] })
-      }
-      if (path === "/integrations") return json({ data: [mcpService] })
-      if (path === "/secrets") return json({ data: [] })
-      if (path === "/accounts/sign-in" && req.method === "POST") {
-        return json({
-          id: "sin_1",
-          url: "https://claude.ai/oauth/authorize",
-          expires_in_seconds: 300,
-        })
+        return json({ data: [mcpService] })
       }
       return json({ data: [] })
     })
@@ -188,17 +151,17 @@ describe("ProviderAuthBanner", () => {
     const user = userEvent.setup()
 
     renderBanner(
-      <ProviderAuthBanner
-        chatProvider="claude-subscription"
+      <AuthBanner
         messages={[message(1, { kind: "failed", text: 'missing vault secret "my-api-key"' })]}
       />,
     )
 
-    expect(await screen.findByText("Claude (work@example.com) needs sign-in")).toBeInTheDocument()
-    expect(screen.getByText("Linear MCP (workspace) needs authorization")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Linear MCP (workspace) needs authorization"),
+    ).toBeInTheDocument()
     expect(screen.getByText("Missing Vault secret: my-api-key")).toBeInTheDocument()
 
-    // Clicking Refresh re-queries accounts.
+    // Clicking Refresh re-queries the services.
     const beforeRefresh = refreshes
     const refreshButtons = screen.getAllByRole("button", { name: "Refresh status" })
     await user.click(refreshButtons[0]!)
@@ -206,15 +169,10 @@ describe("ProviderAuthBanner", () => {
       expect(refreshes).toBeGreaterThan(beforeRefresh)
     })
 
-    // Clicking Sign in opens AccountSignInDialog inline without leaving chat.
-    await user.click(screen.getByRole("button", { name: "Sign in" }))
-    expect(await screen.findByText("Sign work@example.com in again")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Cancel" }))
-
     // Dismissing hides that banner.
     await user.click(
-      screen.getByRole("button", { name: "Dismiss Claude (work@example.com) needs sign-in" }),
+      screen.getByRole("button", { name: "Dismiss Linear MCP (workspace) needs authorization" }),
     )
-    expect(screen.queryByText("Claude (work@example.com) needs sign-in")).not.toBeInTheDocument()
+    expect(screen.queryByText("Linear MCP (workspace) needs authorization")).not.toBeInTheDocument()
   })
 })
