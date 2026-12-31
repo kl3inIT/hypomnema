@@ -117,11 +117,19 @@ func TestTheOwnerOpensTheExamplePluginsPage(t *testing.T) {
 	require.NoError(t, err)
 
 	coordinator, _ := w.token("another", bearertoken.Coordinator)
+	refused := map[string]*openapi.ClientWithResponses{
+		"a Bot's pi": w.piToken(testRunCoordinator, chat.ID, chat.Bot), "a coordinator": coordinator, "no one": w.client(""),
+	}
 
-	for name, c := range map[string]*openapi.ClientWithResponses{
-		"a Bot's pi": w.piToken(testRunCoordinator, chat.ID, chat.Bot), "a coordinator": coordinator,
-		"a worker's key": w.client("hyd-not-a-client-token"), "no one": w.client(""),
-	} {
+	// What a worker, a node and a Routine's script hold: none is a key of the client API.
+	for _, kind := range []bearertoken.Kind{bearertoken.Session, bearertoken.Node, bearertoken.Run, bearertoken.Gateway} {
+		key, err := bearertoken.Generate(kind)
+		require.NoError(t, err)
+
+		refused[string(kind)] = w.client(key)
+	}
+
+	for name, c := range refused {
 		list, err := c.ListMCPAppEntriesWithResponse(ctx)
 		require.NoError(t, err)
 		read, err := c.GetMCPAppViewWithResponse(ctx, named)
