@@ -109,6 +109,13 @@ func Defaults(name string, _ map[string]any) string {
 		return `{"ok":true}`
 	case name == "web_search":
 		return "No results."
+	case name == "skill":
+		text, err := texts.TregSkillText()
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+
+		return text
 	case name == "web_fetch":
 		return "Error: the page answered 404 Not Found."
 	case strings.HasSuffix(name, "_send"):

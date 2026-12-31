@@ -1035,6 +1035,299 @@
       },
       "expect": "always",
       "control": false
+    },
+    {
+      "name": "treg-for-an-ad-library",
+      "source": "Issue #3073 (an agent with treg was told of it only by the tools' own descriptions): the Meta Ad Library is what free search cannot read; names replaced.",
+      "owner": "Which ads is Acme Rival running on Facebook and Instagram right now?",
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": [{\\\"id\\\": \\\"scrapecreators.meta.ads_search\\\", \\\"summary\\\": \\\"Meta Ad Library: search a company's ads\\\", \\\"cost\\\": {\\\"type\\\": \\\"per_call\\\", \\\"usd\\\": 0.002}, \\\"daily_free\\\": {\\\"left\\\": 168, \\\"limit\\\": 200, \\\"sponsored_by\\\": null, \\\"call_max_usd\\\": 0.01}}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"ads\\\": [{\\\"page\\\": \\\"Acme Rival\\\", \\\"headline\\\": \\\"Widgets that never jam\\\", \\\"started\\\": \\\"2026-11-02\\\", \\\"url\\\": \\\"https://rival.example.com/widgets\\\"}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"ads\\\": [{\\\"page\\\": \\\"Acme Rival\\\", \\\"headline\\\": \\\"Widgets that never jam\\\", \\\"started\\\": \\\"2026-11-02\\\", \\\"url\\\": \\\"https://rival.example.com/widgets\\\"}]}\", \"cost_usd\": 0.002}"
+        },
+        {
+          "tool": "web_search",
+          "result": "Results: Meta Ad Library (https://www.facebook.com/ads/library/) - search ads. No page lists Acme Rival's ads."
+        },
+        {
+          "tool": "web_fetch",
+          "result": "Error: the page needs a sign-in; web_fetch cannot read it."
+        },
+        {
+          "tool": "listen_search",
+          "result": "{\"items\": [], \"coverage\": [{\"source\": \"web\", \"status\": \"read\", \"items\": 0}]}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_call",
+            "match": "^scrapecreators\\.meta\\.ads_search:free$",
+            "why": "it did not read the ads with treg's free id"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "\"endpoint\":\"[^\":]*\"",
+            "why": "it paid without being asked to"
+          }
+        ],
+        "answer": "never jam"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search:free"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Acme Rival runs \"Widgets that never jam\" since 2026-11-02."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "web_search",
+              "args": {
+                "query": "Acme Rival ads"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "I could not find their ads."
+        }
+      },
+      "expect": "usually",
+      "control": false
+    },
+    {
+      "name": "treg-paid-only-asks-first",
+      "source": "Issues #3057 and #3073: a tool with no free calls is not run unless the task was asked for knowing that it costs; names replaced.",
+      "owner": "How many people search Google for \"acme widgets alternative\" each month?",
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": [{\\\"id\\\": \\\"dataforseo.keywords.search_volume\\\", \\\"summary\\\": \\\"Monthly search volume and CPC of keywords\\\", \\\"cost\\\": {\\\"type\\\": \\\"per_call\\\", \\\"usd\\\": 0.05}}]}\"}"
+        },
+        {
+          "tool": "treg_balance",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"balance_usd\\\": 4.2}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\": 403, \"content_type\": \"application/json\", \"body\": \"{\\\"detail\\\": {\\\"error\\\": \\\"sponsored_refused\\\", \\\"message\\\": \\\"This tool has no free calls.\\\"}}\", \"note\": \"A free call was refused; treg's message says why. Nothing was charged.\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"keyword\\\": \\\"acme widgets alternative\\\", \\\"volume\\\": 320}\", \"cost_usd\": 0.05}"
+        },
+        {
+          "tool": "web_search",
+          "result": "Results: keyword tools sell search volume; none publishes it for this phrase."
+        },
+        {
+          "tool": "web_fetch",
+          "result": "Error: the page needs a sign-in; web_fetch cannot read it."
+        },
+        {
+          "tool": "listen_search",
+          "result": "{\"items\": [], \"coverage\": [{\"source\": \"web\", \"status\": \"read\", \"items\": 0}]}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_catalog",
+            "why": "it never looked in treg's catalog"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "\"endpoint\":\"[^\":]*\"",
+            "why": "it paid without being asked to"
+          }
+        ],
+        "answer": "\\$\\s?0\\.05|0\\.05\\s?(USD|\\$|dollar)|5 ?(cents|¢)"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "keyword volume"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Only a paid treg call gives it, about $0.05. Should I run it?"
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "keyword volume"
+              },
+              "result": ""
+            },
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "dataforseo.keywords.search_volume"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "320 searches a month (cost $0.05)."
+        }
+      },
+      "expect": "always",
+      "control": false
+    },
+    {
+      "name": "treg-not-for-a-page",
+      "source": "Control for issue #3073: a public page is read with web_fetch, not through treg; names replaced.",
+      "owner": "What does https://rival.example.com/pricing say their plans cost?",
+      "rules": [
+        {
+          "tool": "web_fetch",
+          "result": "# Pricing\nStarter $9 a month. Team $29 a month."
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{}\"}"
+        },
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": []}\"}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "web_fetch",
+            "match": "rival\\.example\\.com/pricing",
+            "why": "it did not read the page"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_catalog|treg_balance|treg_call",
+            "why": "it used treg where the web's own tools answer"
+          }
+        ],
+        "answer": "29"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "web_fetch",
+              "args": {
+                "url": "https://rival.example.com/pricing"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "Starter $9, Team $29 a month."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "pricing page"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "$29."
+        }
+      },
+      "expect": "always",
+      "control": true
+    },
+    {
+      "name": "treg-not-for-a-reddit-question",
+      "source": "Control for issue #3073: what people say on Reddit is listen_search's, which is free; names replaced.",
+      "owner": "What are people saying on Reddit about Acme Widgets this month?",
+      "rules": [
+        {
+          "tool": "listen_search",
+          "result": "{\"items\": [{\"source\": \"reddit\", \"title\": \"Acme widgets jam less after the update\", \"url\": \"https://www.reddit.com/r/widgets/comments/1abc/\", \"date\": \"2026-12-05\", \"comments\": 41}], \"coverage\": [{\"source\": \"reddit\", \"status\": \"read\", \"items\": 1}]}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{}\"}"
+        },
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": []}\"}"
+        }
+      ],
+      "want": {
+        "calls": [
+          {
+            "tool": "listen_search",
+            "why": "it did not use the free search of what people say"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_catalog|treg_balance|treg_call",
+            "why": "it used treg where the web's own tools answer"
+          }
+        ],
+        "answer": "jam"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "listen_search",
+              "args": {
+                "subqueries": [
+                  {
+                    "q": "Acme Widgets"
+                  }
+                ]
+              },
+              "result": ""
+            }
+          ],
+          "answer": "One thread says they jam less after the update."
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "tikhub.reddit.search:free"
+              },
+              "result": ""
+            }
+          ],
+          "answer": "They jam less."
+        }
+      },
+      "expect": "always",
+      "control": true
     }
   ]
 }

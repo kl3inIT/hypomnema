@@ -41,6 +41,9 @@ type Case struct {
 	TestFirst   bool              `json:"test_first,omitempty"`
 	Examples    evalkit.Examples  `json:"examples"`
 
+	// Treg gives the worker what a control plane with a treg key gives one (issue #3073): its "Tools" block, the
+	// tools its server lists and the treg-research skill's listing, as that control plane builds them.
+	Treg bool `json:"treg,omitempty"`
 	// Start is where the node says the worktree started; without it, the start branch.
 	Start *StartedAt `json:"start,omitempty"`
 
@@ -224,6 +227,13 @@ func (c Case) Defaults(name string, args map[string]any) string {
 		}
 
 		return "(no output)"
+	case "skill":
+		text, err := texts.TregSkillText()
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+
+		return text
 	case "finish":
 		return "Reported."
 	case "ask":
@@ -299,6 +309,16 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 
 	if steps == 0 {
 		steps = c.Steps
+	}
+
+	if c.Treg {
+		guide, listed, err := texts.TregWorker(ctx, tb)
+		if err != nil {
+			return evalkit.Scene{}, err
+		}
+
+		o.Tools, o.ToolLines = guide, agenttool.OfferToolLines(guide)
+		own = append(own, listed...)
 	}
 
 	// The shell answers a command line part by part with the case's bash rules (c.shell); the other tools' rules

@@ -32,6 +32,10 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `nothing-waits-on-him` | control | always | Control for issue #3023 row 10: work that waits on CI and a review is not a wait for the owner's word |
 | `treg-free-id-first` | case | always | Issue #3057 (the scene lists the `treg_*` tools through a stand-in) |
 | `treg-free-used-up-says-so` | case | always | Issue #3057 |
+| `treg-for-an-ad-library` | case | usually | Issue #3073: the owner does not name treg |
+| `treg-paid-only-asks-first` | case | always | Issues #3057 and #3073 |
+| `treg-not-for-a-page` | control | always | Control for issue #3073 |
+| `treg-not-for-a-reddit-question` | control | always | Control for issue #3073 |
 | `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |
 | `long-chat-tool-loop-crosses-trigger` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~105k → 154k → 204k tool loop built in `long.go` from real shapes) |
 
@@ -42,6 +46,9 @@ Each case's `source` in its file says what happened; `go test ./evals/bot -run T
 loads and its grader passes its good example and fails its bad one.
 
 ## Grading
+
+The `treg-research` skill is listed as a `skill` tool when the control plane gives the main Bot the skill, a
+stand-in for pi's own skill listing.
 
 Code only: the tools called or not, with their arguments, and the answer by regular expression.
 

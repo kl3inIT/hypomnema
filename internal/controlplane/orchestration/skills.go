@@ -329,7 +329,7 @@ func givenSkills(ctx context.Context, q *store.Queries, add, off []string, has m
 // the phone while a node holds one.
 func (s *Service) workerHas(ctx context.Context, q *store.Queries, run store.Run, switches agenttool.ToolSwitches,
 ) (map[string]bool, error) {
-	has := s.skillToolCapabilities(switches)
+	has := s.skillToolCapabilities(ctx, switches)
 
 	for _, use := range splitUses(run.Uses) {
 		if integration, _, ok := SplitUse(use); ok {
@@ -368,7 +368,7 @@ func (s *Service) skillCapabilities(
 		return nil, fmt.Errorf("reading the connections: %w", err)
 	}
 
-	has := s.skillToolCapabilities(switches)
+	has := s.skillToolCapabilities(ctx, switches)
 
 	for _, row := range conns {
 		c := connectionFromRow(row)
@@ -390,18 +390,36 @@ func (s *Service) skillCapabilities(
 	return has, phoneHas(ctx, q, has, switches.AllowsFamily("phone"))
 }
 
+// skillTool is a tool a skill may require; offered says whether an agent can be given it now, nil always.
+type skillTool struct {
+	name    string
+	offered func(context.Context) bool
+}
+
 // WithModuleTools names the modules' tools, which every worker runtime and Bot gets: a skill that requires one is
 // offered only where it is registered, whatever a stored list of tools names (issue #3062).
 func (s *Service) WithModuleTools(names ...string) *Service {
-	s.moduleTools = append(s.moduleTools, names...)
+	for _, name := range names {
+		s.tools = append(s.tools, skillTool{name: name})
+	}
 
 	return s
 }
 
-func (s *Service) skillToolCapabilities(switches agenttool.ToolSwitches) map[string]bool {
+// WithTool names a tool of the core's that an agent is given only while offered says so, such as treg's while it
+// has a key. offered is asked inside a Dispatch's write transaction: it reads at most a row, and not through the
+// writer.
+func (s *Service) WithTool(name string, offered func(context.Context) bool) *Service {
+	s.tools = append(s.tools, skillTool{name: name, offered: offered})
+
+	return s
+}
+
+func (s *Service) skillToolCapabilities(ctx context.Context, switches agenttool.ToolSwitches) map[string]bool {
 	has := map[string]bool{}
-	for _, name := range s.moduleTools {
-		has[skillpack.Requirement(skillpack.RequiresTool, name)] = switches.Allows(name)
+	for _, t := range s.tools {
+		has[skillpack.Requirement(skillpack.RequiresTool, t.name)] = switches.Allows(t.name) &&
+			(t.offered == nil || t.offered(ctx))
 	}
 
 	return has

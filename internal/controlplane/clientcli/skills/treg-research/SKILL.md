@@ -40,7 +40,9 @@ separate, and cite which endpoint produced each figure.
    expand only if needed.
 3. **Check balance** with `treg_balance` before a paid multi-endpoint sweep; free calls do not use it.
 
-## Four competitor-research workflows (from `superdesigndev/treg`)
+## Competitor-research workflows (from `superdesigndev/treg`)
+
+A provider or endpoint named below may cost money: the free-first rules above apply to every call.
 
 1. **Competitor ads (Meta Ad Library):**
    - Search `treg_catalog` for `meta ad library` (prefer ScrapeCreators / UI-backed routes over the
@@ -58,4 +60,4 @@ separate, and cite which endpoint produced each figure.
      record which competitors are recommended and which domains are cited.
 5. **Cookie-free social fallback (X, TikTok, Instagram, Reddit):**
    - When a free `listen_search` source is blocked or needs login, use `tikhub` or `scrapecreators`
-     endpoints via `treg_call`: `<id>:free` where offered; paid ones are typically `$0.001-$0.002/call`.
+     endpoints via `treg_call`: `<id>:free` where offered.
