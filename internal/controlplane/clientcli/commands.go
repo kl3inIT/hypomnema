@@ -16,6 +16,7 @@ var commands = slices.Concat(
 	hostsConnectCommands(),
 	supersetCommands(),
 	mcpServersCommands(),
+	mcpAppCommands(),
 	integrationsCommands(),
 	approvalsCommands(),
 	integrationsClientCommands(),

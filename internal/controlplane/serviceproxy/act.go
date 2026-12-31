@@ -92,7 +92,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 		slog.String("connection", s.connection()), slog.String("action", action.ID), slog.String("verdict", verdict))
 
 	if message != "" {
-		return &RefusedError{Message: message}
+		return &RefusedError{Message: message, Verdict: verdict}
 	}
 
 	return nil

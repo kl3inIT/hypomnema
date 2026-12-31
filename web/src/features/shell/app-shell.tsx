@@ -19,6 +19,7 @@ import { HypomnemaIcon, HypomnemaWordmark } from "@/components/icons/brand-icons
 import { Sidebar, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
 import { signOut } from "@/features/auth/session"
+import { AppEntries } from "@/features/mcp-apps/app-entries"
 import { useInboxCount } from "@/features/inbox/use-inbox"
 import { useLiveUpdates, useWork } from "@/features/work/use-work"
 import { needsYou } from "@/features/work/work-state"
@@ -286,6 +287,7 @@ function SidebarContents({ currentChat, toggle }: { currentChat?: string; toggle
         <BotList current={currentChat} />
       </div>
       <div className="flex flex-col gap-px p-2">
+        <AppEntries />
         <MorePlaces />
         <div className="my-1 border-t border-sidebar-border/60" />
         <SettingsLink />

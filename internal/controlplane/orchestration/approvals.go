@@ -99,6 +99,12 @@ type Approval struct {
 	DecidedAt *time.Time
 }
 
+// OwnersOwn says the owner's own call asked, in no chat, Run or Routine: a page he opened from the menu (issue #3081),
+// or his own token. A Routine's script is recorded as "owner" too, with its run.
+func (a Approval) OwnersOwn() bool {
+	return a.AskedBy == "owner" && a.ChatID == "" && a.RunID == "" && a.RoutineRunID == ""
+}
+
 // NewApproval is a held request to record.
 type NewApproval struct {
 	Integration string

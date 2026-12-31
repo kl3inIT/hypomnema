@@ -105,6 +105,10 @@ type Store interface {
 	ActionPolicies(ctx context.Context, integration, label string) (map[string]string, error)
 	// KeepMCPApp keeps the app of a remote MCP server's tool a Bot's pi called, in its chat (issue #1772).
 	KeepMCPApp(ctx context.Context, in orchestration.NewMCPApp) (orchestration.MCPApp, error)
+	// ConnectionOf, KeepMCPAppView and MCPAppViewOf are for the pages the owner opens from the menu (issue #3081).
+	ConnectionOf(ctx context.Context, integration, label string) (orchestration.Connection, error)
+	KeepMCPAppView(ctx context.Context, v orchestration.MCPAppView) (orchestration.MCPAppView, error)
+	MCPAppViewOf(ctx context.Context, label, tool string) (orchestration.MCPAppView, bool, error)
 	// ToolSwitchesOfDispatch are a worker's tool switches, its profile version's (issue #536, step 7).
 	ToolSwitchesOfDispatch(ctx context.Context, dispatchID string) (agenttool.ToolSwitches, error)
 	Memories() *memorystore.Store
@@ -325,6 +329,9 @@ type agent struct {
 	// botRow is a Bot's pi's Bot as read for this request, for the Connections it may ask for
 	// (connectionrequests.go).
 	botRow orchestration.Bot
+	// viewOf is set when the calls are the owner's, from a page he opened from the menu (mcpappviews.go): the address of
+	// the page's server.
+	viewOf string
 }
 
 // who is whose the agent's gateway calls are.

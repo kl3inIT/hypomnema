@@ -114,6 +114,13 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   without `Mcp-Protocol-Version`) — closing any opened `Mcp-Session-Id` with `DELETE` — and checks RFC 9728
   protected-resource metadata (deduplicated; bounded to at most 6 requests to the resource server for the whole
   discovery, 4 for the probe).
+- **A server's page opened from the menu (`agentapi/mcpappviews.go`, issue #3081).** A tool with a `global` entrypoint,
+  under `_meta.ui` or `_meta["openai/ui"]` (the **draft** of MCP Apps, "Entrypoints"), is an entry of the owner's menu.
+  Opening it calls the tool with `{}` and keeps the page and result once per entry (`mcp_app_views`), in no chat; a
+  reload reads them. The page's calls are the owner's (`ownerIn`): the tools the server shows to apps, of that
+  Connection at the address the page came from, and no other. They go through the service proxy's judge like any call.
+  A card with no chat, Run or Routine is in the Inbox and beside the page; the call is held as usual, and one approved
+  after the hold runs once when it is made again.
 
 ## Shared browser and egress gate
 

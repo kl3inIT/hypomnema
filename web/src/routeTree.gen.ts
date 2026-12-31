@@ -43,6 +43,7 @@ import { Route as SettingsDotsocialListeningRouteImport } from './features/liste
 import { Route as SettingsDotusageRouteImport } from './routes/settings.usage'
 import { Route as SettingsDotvaultRouteImport } from './routes/settings.vault'
 import { Route as SettingsDotwebSearchRouteImport } from './routes/settings.web-search'
+import { Route as AppsDotserverDottoolRouteImport } from './routes/apps.$server.$tool'
 import { Route as Machines_DotnodeIdDotterminalRouteImport } from './routes/machines_.$nodeId.terminal'
 import { Route as SettingsDotagentsDotindexRouteImport } from './routes/settings.agents.index'
 import { Route as SettingsDotagentsDotnameRouteImport } from './routes/settings.agents.$name'
@@ -226,6 +227,11 @@ const SettingsDotwebSearchRoute = SettingsDotwebSearchRouteImport.update({
   path: '/settings/web-search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppsDotserverDottoolRoute = AppsDotserverDottoolRouteImport.update({
+  id: '/apps/$server/$tool',
+  path: '/apps/$server/$tool',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const Machines_DotnodeIdDotterminalRoute =
   Machines_DotnodeIdDotterminalRouteImport.update({
     id: '/machines_/$nodeId/terminal',
@@ -327,6 +333,7 @@ export interface FileRoutesByFullPath {
   '/settings/web-search': typeof SettingsDotwebSearchRoute
   '/bots/': typeof BotsDotindexRoute
   '/settings/': typeof SettingsDotindexRoute
+  '/apps/$server/$tool': typeof AppsDotserverDottoolRoute
   '/machines/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
   '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
   '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
@@ -374,6 +381,7 @@ export interface FileRoutesByTo {
   '/settings/web-search': typeof SettingsDotwebSearchRoute
   '/bots': typeof BotsDotindexRoute
   '/settings': typeof SettingsDotindexRoute
+  '/apps/$server/$tool': typeof AppsDotserverDottoolRoute
   '/machines/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
   '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
   '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
@@ -422,6 +430,7 @@ export interface FileRoutesById {
   '/settings/web-search': typeof SettingsDotwebSearchRoute
   '/bots/': typeof BotsDotindexRoute
   '/settings/': typeof SettingsDotindexRoute
+  '/apps/$server/$tool': typeof AppsDotserverDottoolRoute
   '/machines_/$nodeId/terminal': typeof Machines_DotnodeIdDotterminalRoute
   '/settings/agents/$name': typeof SettingsDotagentsDotnameRoute
   '/settings/agents/new': typeof SettingsDotagentsDotnewRoute
@@ -471,6 +480,7 @@ export interface FileRouteTypes {
     | '/settings/web-search'
     | '/bots/'
     | '/settings/'
+    | '/apps/$server/$tool'
     | '/machines/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
@@ -518,6 +528,7 @@ export interface FileRouteTypes {
     | '/settings/web-search'
     | '/bots'
     | '/settings'
+    | '/apps/$server/$tool'
     | '/machines/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
@@ -565,6 +576,7 @@ export interface FileRouteTypes {
     | '/settings/web-search'
     | '/bots/'
     | '/settings/'
+    | '/apps/$server/$tool'
     | '/machines_/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
@@ -613,6 +625,7 @@ export interface RootRouteChildren {
   SettingsDotwebSearchRoute: typeof SettingsDotwebSearchRoute
   BotsDotindexRoute: typeof BotsDotindexRoute
   SettingsDotindexRoute: typeof SettingsDotindexRoute
+  AppsDotserverDottoolRoute: typeof AppsDotserverDottoolRoute
   Machines_DotnodeIdDotterminalRoute: typeof Machines_DotnodeIdDotterminalRoute
   SettingsDotagentsDotnameRoute: typeof SettingsDotagentsDotnameRoute
   SettingsDotagentsDotnewRoute: typeof SettingsDotagentsDotnewRoute
@@ -866,6 +879,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsDotwebSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/apps/$server/$tool': {
+      id: '/apps/$server/$tool'
+      path: '/apps/$server/$tool'
+      fullPath: '/apps/$server/$tool'
+      preLoaderRoute: typeof AppsDotserverDottoolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/machines_/$nodeId/terminal': {
       id: '/machines_/$nodeId/terminal'
       path: '/machines/$nodeId/terminal'
@@ -981,6 +1001,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsDotwebSearchRoute: SettingsDotwebSearchRoute,
   BotsDotindexRoute: BotsDotindexRoute,
   SettingsDotindexRoute: SettingsDotindexRoute,
+  AppsDotserverDottoolRoute: AppsDotserverDottoolRoute,
   Machines_DotnodeIdDotterminalRoute: Machines_DotnodeIdDotterminalRoute,
   SettingsDotagentsDotnameRoute: SettingsDotagentsDotnameRoute,
   SettingsDotagentsDotnewRoute: SettingsDotagentsDotnewRoute,

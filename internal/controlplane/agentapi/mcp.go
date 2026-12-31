@@ -245,7 +245,13 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 		return nil, "the tools of MCP servers are not set up on this control plane", nil
 	}
 
-	hash := sha256.Sum256([]byte(strings.Join([]string{label, tool.Tool, string(canonical)}, "\x00")))
+	parts := []string{label, tool.Tool, string(canonical)}
+	if a.viewOf != "" {
+		// His approval in a page is for the server he saw, not for another the label is moved to.
+		parts = append(parts, a.viewOf)
+	}
+
+	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 
 	if refusal, err := s.judgeMCP(ctx, opened, a, serviceproxy.Act{
 		Integration: integration.MCPID, Label: label, Action: tool.Tool, ReadOnly: tool.ReadOnly, Subject: label,
@@ -369,14 +375,15 @@ func (s *Server) mcpToolOf(ctx context.Context, a agent, label string, wanted fu
 }
 
 // judgeMCP decides an act of a server's Connection for the agent: a refusal the agent is told, or nothing when it
-// may be done now.
+// may be done now. A refusal of the owner's own call from a page is returned as it is, a *serviceproxy.RefusedError:
+// its words are an agent's, and he is told in others (mcpappviews.go).
 func (s *Server) judgeMCP(ctx context.Context, opened *http.Request, a agent, act serviceproxy.Act) (string, error) {
 	act.Caller, act.ChatID, act.Opened = a.proxyCaller(), a.chatID, opened
 
 	err := s.judge.Judge(ctx, act)
 
 	var refused *serviceproxy.RefusedError
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) && a.viewOf == "" {
 		return refused.Message, nil
 	}
 
@@ -440,6 +447,9 @@ func (s *Server) mcpInput(ctx context.Context, opened *http.Request, a agent, la
 	var fields []orchestration.Field
 
 	parts := []string{label, tool, string(arguments)}
+	if a.viewOf != "" {
+		parts = append(parts, a.viewOf)
+	}
 
 	for _, it := range items {
 		fields = append(fields, orchestration.Field{Label: "Question", Value: it.message})

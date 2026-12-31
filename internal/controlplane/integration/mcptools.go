@@ -63,6 +63,8 @@ type MCPTool struct {
 	ReadOnly bool
 	// App is the ui:// address of the page the tool declares (MCP Apps, issue #1772 decision 19), empty for none.
 	App string
+	// Entry is the title of the menu entry the tool's page is opened from (issue #3081), empty for a tool with none.
+	Entry string
 	// Visibility is whom the tool is for: the model, the app, or both (mcpclient.ToolApp).
 	Visibility []string
 }
@@ -463,7 +465,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 		out = append(out, MCPTool{
 			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
 			InputSchema: schema, ReadOnly: t.Annotations != nil && t.Annotations.ReadOnlyHint,
-			App: app, Visibility: visibility,
+			App: app, Entry: mcpclient.EntryTitle(t, listing.Hide), Visibility: visibility,
 		})
 	}
 

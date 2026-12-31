@@ -50,6 +50,7 @@ type mcpWorld struct {
 	// integrations speaks to the server; url is its address.
 	integrations *integration.Service
 	url          string
+	remote       *httptest.Server
 
 	mu    sync.Mutex
 	calls []string // the tools the server ran
@@ -138,7 +139,7 @@ func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 	// Registered after the server's: its sessions close first.
 	t.Cleanup(integrations.CloseMCP)
 
-	mw.integrations, mw.url = integrations, remote.URL
+	mw.integrations, mw.url, mw.remote = integrations, remote.URL, remote
 
 	mw.connect = func(label string) {
 		t.Helper()

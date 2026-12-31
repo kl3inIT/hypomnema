@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   BotMessageSquare,
   Box,
   Mic,
@@ -42,6 +43,7 @@ const marks: Record<Source, ComponentType<SVGProps<SVGSVGElement>> | LucideIcon>
   chat: BotMessageSquare,
   hand: PenLine,
   routine: Repeat2,
+  app: AppWindow,
 }
 
 const brands = new Set<Source>(["zalo", "whatsapp", "telegram", "lark", "gmail"])

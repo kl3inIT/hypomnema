@@ -618,3 +618,19 @@ test("a Telegram item names its chat and person, and is filtered by Telegram", (
   expect(matches(mira!, { ...noFilter, sources: ["telegram"] }, "")).toBe(true)
   expect(matches(mira!, { ...noFilter, sources: ["whatsapp"] }, "")).toBe(false)
 })
+
+// Scenario (issue #3081): a page the owner opened from the menu asks for a tool that asks him. Its card is his own, not
+// a Routine's; a Routine's script also asks as the owner, and names its Routine.
+test("the owner's own call is an app's, and a Routine's script a Routine's", () => {
+  const asked = (m: Partial<Approval>) => ({
+    key: "a",
+    kind: "approval" as const,
+    approval: approval("a", { asked_by: "owner", ...m }),
+  })
+  const own = asked({})
+  const script = asked({ routine_id: "rtn_1" })
+
+  expect(sourceOf(own)).toBe("app")
+  expect(askerOf(own)).toBe("You")
+  expect(sourceOf(script)).toBe("routine")
+})

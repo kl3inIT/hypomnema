@@ -62,6 +62,12 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
   inline Bot capability requests for Connections (including personal messaging accounts `telegram`/`whatsapp`/`zalo`
   with a safety note), Skills, and Repositories, sharing `handoffApprovalFocus` with `ApprovalCard`.
 
+- **Apps from MCP servers.** The sidebar's group of that name (`web/src/features/mcp-apps/app-entries.tsx`) lists the
+  pages the owner's servers offer (`GET /mcp-app-entries`), each with the client's one icon and its server's label,
+  since the title is the server's word. They are data and not code, so they do not go through `modules.ts`. Only a
+  press of an entry or of an Open button calls the tool; `/apps/$server/$tool` alone shows what was kept. An approval
+  the page's call waits for stands above the page and in the Inbox, as the owner's own.
+
 ## Orca plugin (`orca/`)
 
 - `orca/` is a standalone client of the control plane's SSE stream (`GET /events/stream`) and question API, using a
@@ -76,5 +82,6 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
   and `pnpm --dir web lint`.
 - **Full checks (`make web-check`, `make web-e2e`).** `web-check` runs oxlint, knip, oxfmt, `tsc -b`, and vitest.
   `web-e2e` runs Playwright at desktop and phone viewports against a mocked preview and against a real embedded control
-  plane (`web/tests/server.spec.ts` + `web/tests/server`). UI PRs require desktop and phone screenshots from those
+  plane (`web/tests/server.spec.ts` + `web/tests/server`; `web/tests/plugins*` for a plugin's page, after `npm ci` in
+  `examples/plugins/hello/server`). UI PRs require desktop and phone screenshots from those
   scenarios in Verification.

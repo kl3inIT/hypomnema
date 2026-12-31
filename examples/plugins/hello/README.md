@@ -45,6 +45,11 @@ Hypomnema connects only to a public HTTPS address, so the server has to be hoste
 proxy that ends TLS, set `ALLOWED_HOSTS` to the public host name, and write `https://<host>/mcp` in `mcp.json`. The
 server asks for no credential and keeps nothing.
 
+Once it is connected (Settings, Integrations, MCP servers), the page is in the web client's menu under
+**Apps from MCP servers**, with the name you gave the server. Pressing it calls `open_hello` with `{}` and shows the
+page; a reload shows the same answer without calling again. The page's button calls `say_hello` as you, under the
+answer you set for that tool: when that is "ask", the approval card stands above the page.
+
 ## In a test
 
 A test of a host starts the server as a process and speaks to it over HTTP; it imports nothing from here. After

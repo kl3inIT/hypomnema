@@ -245,7 +245,9 @@ export function askerOf(
   origin: Origin = {},
   botName: (id: string) => string = (id) => id,
 ): string | undefined {
-  if (row.kind === "approval") return botName(row.approval.asked_by)
+  if (row.kind === "approval") {
+    return sourceOf(row) === "app" ? "You" : botName(row.approval.asked_by)
+  }
   if (row.kind === "question") return undefined
 
   const { todo } = row
@@ -469,6 +471,7 @@ export type Source =
   | "chat"
   | "hand"
   | "routine"
+  | "app"
 
 export const sourceNames: Record<Source, string> = {
   zalo: "Zalo",
@@ -483,6 +486,7 @@ export const sourceNames: Record<Source, string> = {
   chat: "Chat",
   hand: "Added by you",
   routine: "Routine",
+  app: "App",
 }
 
 export const filterSources: Source[] = [
@@ -512,7 +516,12 @@ const sourceOfKind: Record<TodoSourceKind, Source> = {
 }
 
 export function sourceOf(row: Row): Source {
-  if (row.kind === "approval") return row.approval.chat_id ? "chat" : "routine"
+  if (row.kind === "approval") {
+    if (row.approval.chat_id) return "chat"
+
+    // The owner's own call, from a page he opened from the menu (issue #3081); a Routine's script names its Routine.
+    return row.approval.asked_by === "owner" && !row.approval.routine_id ? "app" : "routine"
+  }
   if (row.kind === "question") return "routine"
 
   const ref = row.todo.source.ref?.kind

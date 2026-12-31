@@ -9,11 +9,12 @@ import {
   listGitHostsQueryKey,
   listIntegrationsOptions,
   listIntegrationsQueryKey,
+  listMcpAppEntriesQueryKey,
   listReposOptions,
   listReposQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import type { GitHost, GitHostKind } from "@/api/generated/types.gen"
-import { everyCall } from "@/lib/query-keys"
+import { callsOf, everyCall } from "@/lib/query-keys"
 
 export function useHosts() {
   return useQuery({ ...listGitHostsOptions(), select: (page) => page.data })
@@ -54,11 +55,15 @@ export function useServices(watchMcp = false) {
   })
 }
 
-// useRefreshServices reads the services again after one of their accounts changes.
+// useRefreshServices reads the services again after one of their accounts changes, and the menu's apps, which are of
+// the MCP servers among them (issue #3081).
 export function useRefreshServices() {
   const queryClient = useQueryClient()
 
-  return () => queryClient.invalidateQueries({ queryKey: everyCall(listIntegrationsQueryKey()) })
+  return () =>
+    queryClient.invalidateQueries({
+      predicate: callsOf(listIntegrationsQueryKey(), listMcpAppEntriesQueryKey()),
+    })
 }
 
 // useConnectionActions reads what agents may do with one account of a service.
@@ -69,14 +74,18 @@ export function useConnectionActions(integration: string, label: string) {
   })
 }
 
-// useRefreshConnectionActions reads one account's actions again after one changes.
+// useRefreshConnectionActions reads one account's actions again after one changes, and the menu's apps: one whose tool
+// is set to never leaves it.
 export function useRefreshConnectionActions() {
   const queryClient = useQueryClient()
 
   return (integration: string, label: string) =>
-    queryClient.invalidateQueries({
-      queryKey: listConnectionActionsQueryKey({ path: { integration, label } }),
-    })
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: listConnectionActionsQueryKey({ path: { integration, label } }),
+      }),
+      queryClient.invalidateQueries({ queryKey: everyCall(listMcpAppEntriesQueryKey()) }),
+    ])
 }
 
 // useGitSSHKey reads the public half of the control plane's SSH key for git (issue #625), made on the first read.

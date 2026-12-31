@@ -106,13 +106,19 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 		ownerReadOnly: bot.ReadsOwnerAccountsOnly(), offered: bot.MayUse, botSwitches: bot.ToolSwitches(), botRow: bot,
 	}
 
+	return s.callAppTool(ctx, a, app.Label, name, arguments)
+}
+
+// callAppTool runs a tool for a page as the agent given, which says whose call it is and what it may reach.
+func (s *Server) callAppTool(ctx context.Context, a agent, label, name string, arguments json.RawMessage,
+) (json.RawMessage, string, error) {
 	// The page names a tool by its server's own name: one of another server's has its label before a __, which no
 	// tool of this server is listed as.
 	wanted := func(t integration.MCPTool) bool {
 		return t.Tool == name && t.ForApp()
 	}
 
-	tool, ok, err := s.mcpToolOf(ctx, a, app.Label, wanted)
+	tool, ok, err := s.mcpToolOf(ctx, a, label, wanted)
 	if err != nil {
 		return nil, "", err
 	}
@@ -132,7 +138,7 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
 
-	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, wanted, canonical)
+	res, failure, err := s.runMCP(ctx, a, nil, label, tool, wanted, canonical)
 	if err != nil || failure != "" {
 		return nil, s.mask.String(failure), err
 	}

@@ -570,6 +570,13 @@ func (s *Service) RemoveConnection(ctx context.Context, integration, label strin
 			return fmt.Errorf("removing the action policies of %s:%s: %w", integration, label, err)
 		}
 
+		// So do the pages the owner opened from it (issue #3081): what it answered is no longer his to read there.
+		if integration == MCPIntegration {
+			if err := q.DeleteMCPAppViewsOf(ctx, label); err != nil {
+				return fmt.Errorf("removing the opened apps of %s:%s: %w", integration, label, err)
+			}
+		}
+
 		removed = connectionFromRow(row)
 
 		return nil

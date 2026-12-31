@@ -1083,6 +1083,20 @@ type McpAppPage struct {
 	Html   string
 }
 
+type McpAppView struct {
+	ID            string
+	Label         string
+	Tool          string
+	Address       string
+	Title         string
+	ResourceUri   string
+	Html          string
+	Csp           string
+	PrefersBorder sql.NullInt64
+	ToolResult    string
+	OpenedAt      int64
+}
+
 type McpEventDelivery struct {
 	Label      string
 	Bot        string

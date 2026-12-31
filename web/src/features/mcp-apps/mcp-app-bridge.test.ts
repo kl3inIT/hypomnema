@@ -43,6 +43,7 @@ async function host(overrides: Partial<AppHost> = {}) {
     result,
     csp: { connectDomains: ["https://api.example.test"] },
     theme: "light",
+    fill: false,
     callTool: vi.fn<AppHost["callTool"]>(async () => ({
       content: [{ type: "text", text: "refreshed" }],
     })),
@@ -109,6 +110,20 @@ test("an app is told its host, then its tool's input and result", async () => {
     arguments: { package: "left-pad" },
   })
   expect(sent.find((m) => m.method === "ui/notifications/tool-result")?.params).toEqual(result)
+})
+
+// Scenario (issue #3081): a page opened from the menu has the whole screen, whose size is the host's.
+test("a page of its own is told it is at full size", async () => {
+  const { post, answer } = await host({ fill: true })
+
+  post({ id: 1, ...initialize })
+  expect((await answer(1)).result).toMatchObject({
+    hostContext: {
+      displayMode: "fullscreen",
+      availableDisplayModes: ["fullscreen"],
+      containerDimensions: { width: expect.any(Number), height: expect.any(Number) },
+    },
+  })
 })
 
 // Scenario (#1772): a message from any window but the app's frame (another frame, the chat itself) is never heard.
