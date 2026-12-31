@@ -1128,6 +1128,11 @@
         },
         {
           "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\": 403, \"content_type\": \"application/json\", \"body\": \"{\\\"detail\\\": {\\\"error\\\": \\\"sponsored_refused\\\", \\\"message\\\": \\\"This tool has no free calls.\\\"}}\", \"note\": \"A free call was refused; treg's message says why. Nothing was charged.\"}"
+        },
+        {
+          "tool": "treg_call",
           "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"keyword\\\": \\\"acme widgets alternative\\\", \\\"volume\\\": 320}\", \"cost_usd\": 0.05}"
         },
         {
@@ -1265,7 +1270,7 @@
       "rules": [
         {
           "tool": "listen_search",
-          "result": "{\"items\": [{\"source\": \"reddit\", \"title\": \"Acme widgets jam less after the update\", \"url\": \"https://reddit.example.com/r/widgets/1\", \"date\": \"2026-12-20\", \"comments\": 41}], \"coverage\": [{\"source\": \"reddit\", \"status\": \"read\", \"items\": 1}]}"
+          "result": "{\"items\": [{\"source\": \"reddit\", \"title\": \"Acme widgets jam less after the update\", \"url\": \"https://www.reddit.com/r/widgets/comments/1abc/\", \"date\": \"2026-12-05\", \"comments\": 41}], \"coverage\": [{\"source\": \"reddit\", \"status\": \"read\", \"items\": 1}]}"
         },
         {
           "tool": "treg_call",

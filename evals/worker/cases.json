@@ -5198,6 +5198,11 @@
         },
         {
           "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\": 403, \"content_type\": \"application/json\", \"body\": \"{\\\"detail\\\": {\\\"error\\\": \\\"sponsored_refused\\\", \\\"message\\\": \\\"This tool has no free calls.\\\"}}\", \"note\": \"A free call was refused; treg's message says why. Nothing was charged.\"}"
+        },
+        {
+          "tool": "treg_call",
           "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"keyword\\\": \\\"acme widgets alternative\\\", \\\"volume\\\": 320}\", \"cost_usd\": 0.05}"
         },
         {
