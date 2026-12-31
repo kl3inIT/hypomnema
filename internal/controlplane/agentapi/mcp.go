@@ -308,6 +308,12 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
 
 	for round := 0; ; round++ {
+		// Read at each round, as late as can be: the owner may have set the tool to never while a card waited, and
+		// his approval of the card does not override that.
+		if refusal, err := s.neverMCP(ctx, a, label, tool); err != nil || refusal != "" {
+			return nil, refusal, err
+		}
+
 		res, err := s.remote.CallMCP(ctx, label, call)
 		if len(res.SkillDiagnostics) > 0 {
 			s.logger.WarnContext(ctx, "MCP skills were dropped",
@@ -388,6 +394,22 @@ func (s *Server) judgeMCP(ctx context.Context, opened *http.Request, a agent, ac
 	}
 
 	return "", err
+}
+
+// neverMCP refuses a tool the owner has set to never by now, as judgeMCP does.
+func (s *Server) neverMCP(ctx context.Context, a agent, label string, tool integration.MCPTool) (string, error) {
+	set, err := s.store.ActionPolicies(ctx, integration.MCPID, label)
+	if err != nil || set[tool.Tool] != orchestration.PolicyNever {
+		return "", err
+	}
+
+	message := serviceproxy.NeverMessage(serviceproxy.MCPAction(tool.Tool, "", "", tool.ReadOnly).Name,
+		orchestration.Use(integration.MCPID, label))
+	if a.viewOf != "" {
+		return "", &serviceproxy.RefusedError{Message: message, Verdict: serviceproxy.VerdictNever}
+	}
+
+	return message, nil
 }
 
 // mcpInput asks the owner what a server asks before its tool goes on, on his approval card, and gives the answers it

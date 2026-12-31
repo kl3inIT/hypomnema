@@ -118,6 +118,17 @@ for (const [device, size] of [
       await card.getByRole("button", { name: "Approve" }).click()
       await expect(frame.locator("#greeting")).toHaveText("Hello, Ada!")
       await expect(card).toHaveCount(0)
+
+      // The next press's card, as the Inbox shows it.
+      await frame.getByRole("button", { name: "Say hello" }).click()
+      await expect(card).toBeVisible()
+      await page.goto("/inbox")
+      const row = page.getByText(/^say_hello: hello/).first()
+      await expect(page.getByText("Your request").first()).toBeAttached()
+      await shot(page, "inbox-list")
+      await row.click()
+      await expect(card).toBeVisible()
+      await shot(page, "approval-in-inbox")
     })
 
     // Scenario: nobody answers in time. The page says the call waits; the card stays through a reload, in the Inbox
@@ -148,7 +159,6 @@ for (const [device, size] of [
         .first()
         .click()
       await expect(card).toBeVisible()
-      await shot(page, "approval-in-inbox")
       await card.getByRole("button", { name: "Approve" }).click()
       await expect(card).toHaveCount(0)
 

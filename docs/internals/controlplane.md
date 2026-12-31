@@ -121,6 +121,8 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   Connection at the address the page came from, and no other. They go through the service proxy's judge like any call.
   A card with no chat, Run or Routine is in the Inbox and beside the page; the call is held as usual, and one approved
   after the hold runs once when it is made again.
+- **A held MCP call reads the owner's answer again (`agentapi/mcp.go`, `runMCP`).** Before each request to the server,
+  after any wait for a card: a tool set to never meanwhile does not run, whoever called it and whatever was approved.
 
 ## Shared browser and egress gate
 

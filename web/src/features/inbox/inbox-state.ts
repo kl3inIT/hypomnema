@@ -246,7 +246,7 @@ export function askerOf(
   botName: (id: string) => string = (id) => id,
 ): string | undefined {
   if (row.kind === "approval") {
-    return sourceOf(row) === "app" ? "You" : botName(row.approval.asked_by)
+    return sourceOf(row) === "own" ? "You" : botName(row.approval.asked_by)
   }
   if (row.kind === "question") return undefined
 
@@ -471,7 +471,7 @@ export type Source =
   | "chat"
   | "hand"
   | "routine"
-  | "app"
+  | "own"
 
 export const sourceNames: Record<Source, string> = {
   zalo: "Zalo",
@@ -486,7 +486,7 @@ export const sourceNames: Record<Source, string> = {
   chat: "Chat",
   hand: "Added by you",
   routine: "Routine",
-  app: "App",
+  own: "Your request",
 }
 
 export const filterSources: Source[] = [
@@ -519,8 +519,9 @@ export function sourceOf(row: Row): Source {
   if (row.kind === "approval") {
     if (row.approval.chat_id) return "chat"
 
-    // The owner's own call, from a page he opened from the menu (issue #3081); a Routine's script names its Routine.
-    return row.approval.asked_by === "owner" && !row.approval.routine_id ? "app" : "routine"
+    // The owner's own call, from a page he opened from the menu (issue #3081) or his CLI, which an approval does not
+    // tell apart; a Routine's script also asks as the owner, and names its Routine.
+    return row.approval.asked_by === "owner" && !row.approval.routine_id ? "own" : "routine"
   }
   if (row.kind === "question") return "routine"
 

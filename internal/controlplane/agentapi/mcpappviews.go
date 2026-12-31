@@ -58,7 +58,8 @@ func (s *Server) MCPAppEntries(ctx context.Context) ([]MCPAppEntry, map[string]s
 		return nil, nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, entriesWithin)
+	// The limit is the servers' alone: what the owner set is read without it, or one slow server would fail them all.
+	listCtx, cancel := context.WithTimeout(ctx, entriesWithin)
 	defer cancel()
 
 	var (
@@ -70,7 +71,7 @@ func (s *Server) MCPAppEntries(ctx context.Context) ([]MCPAppEntry, map[string]s
 
 	for _, server := range servers {
 		wg.Go(func() {
-			tools, listErr := s.remote.MCPTools(ctx, server.Label)
+			tools, listErr := s.remote.MCPTools(listCtx, server.Label)
 			set, setErr := s.store.ActionPolicies(ctx, integration.MCPID, server.Label)
 
 			mu.Lock()
@@ -286,7 +287,7 @@ func toldOwner(label, tool string, err error) *MCPAppRefusal {
 			"%s waits for your approval and has not run. Approve it, then try again: it runs once.", tool)}
 	case "rejected":
 		return &MCPAppRefusal{Message: fmt.Sprintf("You declined %s. It has not run.", tool)}
-	case "never":
+	case serviceproxy.VerdictNever:
 		return &MCPAppRefusal{Message: fmt.Sprintf("You set %s to Never for %s. It has not run.", tool,
 			orchestration.Use(integration.MCPID, label))}
 	case "used":
