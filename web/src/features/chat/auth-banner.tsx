@@ -1,55 +1,41 @@
-import { useQueryClient } from "@tanstack/react-query"
 import { KeyRound, RefreshCw, ShieldAlert, X } from "lucide-react"
 import { useState } from "react"
 
-import { listProvidersQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import type { Bot, ChatMessage } from "@/api/generated/types.gen"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { AccountSignInDialog } from "@/features/models/account-sign-in"
-import { useAccounts, useProviders, useRefreshAccounts } from "@/features/models/use-models"
 import { McpSignInDialog } from "@/features/settings/mcp-sign-in-dialog"
 import { SignInDialog } from "@/features/settings/service-sign-in-dialog"
 import { useRefreshServices, useServices } from "@/features/settings/use-integrations"
 import { useRefreshSecrets, useSecrets } from "@/features/settings/use-secrets"
-import { everyCall } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
 
 import { InlineSecretSheet } from "./inline-secret-sheet"
-import { detectAuthIssues } from "./provider-auth-state"
+import { detectAuthIssues } from "./auth-state"
 
-// ProviderAuthBanner surfaces provider account sign-in errors, expired integration/MCP OAuth sessions, and missing
-// Vault secrets directly in the chat dock above the composer (issue #2207).
+// AuthBanner surfaces expired integration/MCP OAuth sessions and missing Vault secrets directly in the chat dock above
+// the composer (issue #2207). A model account that needs a sign-in is left to the Models page (issue #3082).
 //
 // From:
-// - .tmp/t3code/apps/web/src/components/chat/ProviderStatusBanner.tsx:137-246 (inline provider auth banner above
-//   composer with 1-click Sign in + Refresh + keyed Dismiss)
+// - .tmp/t3code/apps/web/src/components/chat/ProviderStatusBanner.tsx:137-246 (inline banner above composer with
+//   1-click Sign in + Refresh + keyed Dismiss)
 // - .tmp/rakazo/apps/web/src/pages/shell/chat/message-cards.tsx:332-438 (inline Authorize action for expired/missing
 //   OAuth/MCP auth without leaving the chat)
-export function ProviderAuthBanner({
-  chatProvider,
+export function AuthBanner({
   bot,
   messages,
 }: {
-  chatProvider: string
   bot?: Partial<Pick<Bot, "connections">>
   messages: readonly ChatMessage[]
 }) {
-  const queryClient = useQueryClient()
-  const providers = useProviders()
-  const accounts = useAccounts()
   const services = useServices()
   const secrets = useSecrets()
-  const refreshAccounts = useRefreshAccounts()
   const refreshServices = useRefreshServices()
   const refreshSecrets = useRefreshSecrets()
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set())
   const [refreshing, setRefreshing] = useState(false)
 
   const issues = detectAuthIssues({
-    chatProvider,
-    providers: providers.data ?? [],
-    accounts: accounts.data ?? [],
     services: services.data ?? [],
     bot,
     messages,
@@ -70,19 +56,14 @@ export function ProviderAuthBanner({
     if (refreshing) return
     setRefreshing(true)
     try {
-      await Promise.all([
-        refreshAccounts(),
-        refreshServices(),
-        refreshSecrets(),
-        queryClient.invalidateQueries({ queryKey: everyCall(listProvidersQueryKey()) }),
-      ])
+      await Promise.all([refreshServices(), refreshSecrets()])
     } finally {
       setRefreshing(false)
     }
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="provider-auth-banner">
+    <div className="flex min-w-0 flex-col gap-2" data-testid="auth-banner">
       {issues.map((issue) => {
         const Icon = issue.kind === "secret" ? KeyRound : ShieldAlert
 
@@ -96,18 +77,6 @@ export function ProviderAuthBanner({
               <div className="flex min-w-0 flex-col gap-2">
                 <p className="break-words">{issue.description}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  {issue.kind === "provider" && (
-                    <AccountSignInDialog
-                      runtime={issue.runtime}
-                      name={issue.name}
-                      account={issue.account}
-                      trigger={
-                        <Button type="button" size="xs">
-                          Sign in
-                        </Button>
-                      }
-                    />
-                  )}
                   {issue.kind === "integration" && issue.service.kind === "oauth" && (
                     <SignInDialog
                       service={issue.service}
