@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hello",
+  "version": "1.0.0",
+  "description": "A greeting with a page of its own: the smallest plugin with an MCP App entrypoint."
+}

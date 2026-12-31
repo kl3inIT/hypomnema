@@ -156,6 +156,7 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 | Import boundaries, no wall clock in the orchestration core, the banned packages ([conventions](docs/conventions.md#layout-and-boundaries)) | `make lint`, `.golangci.yml` depguard and forbidigo (CI Static) |
 | The node links no control plane code, and the control plane no node code | `make deps-check` (CI Static) |
 | The node builds for Windows and macOS, not only Linux | `make cross-build-check`, run by `make deps-check` (CI Static) |
+| `examples/plugins` and Hypomnema share no code, and each example works from a copy of its folder | `make examples-check` (CI Example plugins) |
 | Generated code is what its source generates, never edited by hand | `make sqlc-check`, `make openapi-check`, `make web-api-check` (CI Static, Web) |
 | A numbered migration on main never changes; no two share a number; a new one comes after main's last | `make migration-check` against main, or on a push the commit before (CI Static); `migrations-current` on PR heads (`migrations-current.yml`) |
 | A migration named by its time is refused on pull requests and never reaches main or a release | `make migration-check MIGRATION_TIMESTAMPS=refuse` on pull requests and pushes to main (`ci.yml`, #2770); `release.yml` releases only a green commit |
