@@ -590,8 +590,8 @@ func serve(ctx context.Context, cfg Config, stdout io.Writer, mods []module.Modu
 			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		}).
-		WithVideoGeneration(media.videoGen).
-		WithTreg(tregClient)
+		WithVideoGeneration(media.videoGen)
+	withTreg(svc, agents, tregClient)
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.
@@ -1034,4 +1034,9 @@ func seedDefaultProfiles(ctx context.Context, svc *orchestration.Service, logger
 		logger.ErrorContext(ctx, "applying the default profiles failed",
 			slog.String("event", "controlplane.default_profiles_failed"), slog.String("error", err.Error()))
 	}
+}
+
+// withTreg gives treg.to's client to what an agent's tools, "Tools" block and skills are read from.
+func withTreg(svc *orchestration.Service, agents *agentapi.Server, client *treg.Client) {
+	agents.WithTreg(client)
 }
