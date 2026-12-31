@@ -39,7 +39,6 @@ import { Route as SettingsDotmachinesRouteImport } from './routes/settings.machi
 import { Route as SettingsDotmuseRouteImport } from './routes/settings.muse'
 import { Route as SettingsDotrepositoriesRouteImport } from './routes/settings.repositories'
 import { Route as SettingsDotsharedLinksRouteImport } from './routes/settings.shared-links'
-import { Route as SettingsDotsocialListeningRouteImport } from './features/listening/routes/settings.social-listening'
 import { Route as SettingsDotusageRouteImport } from './routes/settings.usage'
 import { Route as SettingsDotvaultRouteImport } from './routes/settings.vault'
 import { Route as SettingsDotwebSearchRouteImport } from './routes/settings.web-search'
@@ -205,12 +204,6 @@ const SettingsDotsharedLinksRoute = SettingsDotsharedLinksRouteImport.update({
   path: '/settings/shared-links',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsDotsocialListeningRoute =
-  SettingsDotsocialListeningRouteImport.update({
-    id: '/settings/social-listening',
-    path: '/settings/social-listening',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const SettingsDotusageRoute = SettingsDotusageRouteImport.update({
   id: '/settings/usage',
   path: '/settings/usage',
@@ -321,7 +314,6 @@ export interface FileRoutesByFullPath {
   '/settings/muse': typeof SettingsDotmuseRoute
   '/settings/repositories': typeof SettingsDotrepositoriesRoute
   '/settings/shared-links': typeof SettingsDotsharedLinksRoute
-  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
   '/settings/usage': typeof SettingsDotusageRoute
   '/settings/vault': typeof SettingsDotvaultRoute
   '/settings/web-search': typeof SettingsDotwebSearchRoute
@@ -368,7 +360,6 @@ export interface FileRoutesByTo {
   '/settings/muse': typeof SettingsDotmuseRoute
   '/settings/repositories': typeof SettingsDotrepositoriesRoute
   '/settings/shared-links': typeof SettingsDotsharedLinksRoute
-  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
   '/settings/usage': typeof SettingsDotusageRoute
   '/settings/vault': typeof SettingsDotvaultRoute
   '/settings/web-search': typeof SettingsDotwebSearchRoute
@@ -416,7 +407,6 @@ export interface FileRoutesById {
   '/settings/muse': typeof SettingsDotmuseRoute
   '/settings/repositories': typeof SettingsDotrepositoriesRoute
   '/settings/shared-links': typeof SettingsDotsharedLinksRoute
-  '/settings/social-listening': typeof SettingsDotsocialListeningRoute
   '/settings/usage': typeof SettingsDotusageRoute
   '/settings/vault': typeof SettingsDotvaultRoute
   '/settings/web-search': typeof SettingsDotwebSearchRoute
@@ -465,7 +455,6 @@ export interface FileRouteTypes {
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
-    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
@@ -512,7 +501,6 @@ export interface FileRouteTypes {
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
-    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
@@ -559,7 +547,6 @@ export interface FileRouteTypes {
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
-    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
@@ -607,7 +594,6 @@ export interface RootRouteChildren {
   SettingsDotmuseRoute: typeof SettingsDotmuseRoute
   SettingsDotrepositoriesRoute: typeof SettingsDotrepositoriesRoute
   SettingsDotsharedLinksRoute: typeof SettingsDotsharedLinksRoute
-  SettingsDotsocialListeningRoute: typeof SettingsDotsocialListeningRoute
   SettingsDotusageRoute: typeof SettingsDotusageRoute
   SettingsDotvaultRoute: typeof SettingsDotvaultRoute
   SettingsDotwebSearchRoute: typeof SettingsDotwebSearchRoute
@@ -838,13 +824,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsDotsharedLinksRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/social-listening': {
-      id: '/settings/social-listening'
-      path: '/settings/social-listening'
-      fullPath: '/settings/social-listening'
-      preLoaderRoute: typeof SettingsDotsocialListeningRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/usage': {
       id: '/settings/usage'
       path: '/settings/usage'
@@ -975,7 +954,6 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsDotmuseRoute: SettingsDotmuseRoute,
   SettingsDotrepositoriesRoute: SettingsDotrepositoriesRoute,
   SettingsDotsharedLinksRoute: SettingsDotsharedLinksRoute,
-  SettingsDotsocialListeningRoute: SettingsDotsocialListeningRoute,
   SettingsDotusageRoute: SettingsDotusageRoute,
   SettingsDotvaultRoute: SettingsDotvaultRoute,
   SettingsDotwebSearchRoute: SettingsDotwebSearchRoute,
