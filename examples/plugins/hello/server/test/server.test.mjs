@@ -69,10 +69,21 @@ for (const mode of ["legacy", { pin: "2026-07-28" }]) {
   })
 }
 
-test("a request under a host name it does not know is refused", async () => {
-  const req = request(url, { method: "POST", headers: { host: "rebound.example" } })
+async function status(headers) {
+  const req = request(url, { method: "POST", headers })
   req.end("{}")
   const [res] = await once(req, "response")
   res.resume()
-  assert.equal(res.statusCode, 403)
+  return res.statusCode
+}
+
+test("a request under a host name it does not know is refused", async () => {
+  assert.equal(await status({ host: "rebound.example" }), 403)
+})
+
+// A host that sends no Origin is served: every call above is one.
+test("a request from a web page of another origin is refused", async () => {
+  assert.equal(await status({ origin: "https://other.example" }), 403)
+  assert.equal(await status({ origin: "null" }), 403)
+  assert.notEqual(await status({ origin: "http://localhost:3000" }), 403)
 })

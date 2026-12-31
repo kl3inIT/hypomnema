@@ -14,6 +14,18 @@ function assertValid(schema, value) {
   assert.ok(validate(value), JSON.stringify(validate.errors, null, 2))
 }
 
+// §7.2.1: localhost, all of 127.0.0.0/8, or ::1. A URL's parser has written an IPv4 address out in full.
+const isLoopback = ({ hostname }) => /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname)
+
+test("loopback is the whole range and nothing that looks like it", () => {
+  for (const host of ["localhost", "127.0.0.1", "127.0.0.2", "127.255.1.9", "127.1", "[::1]"]) {
+    assert.ok(isLoopback(new URL(`http://${host}:3001/mcp`)), host)
+  }
+  for (const host of ["128.0.0.1", "127.0.0.1.example.com", "localhost.example.com", "[::2]"]) {
+    assert.ok(!isLoopback(new URL(`http://${host}/mcp`)), host)
+  }
+})
+
 test("plugin.json is a 1.0.0 manifest", () => {
   assertValid("plugin.schema.json", json("../../plugin.json"))
 })
@@ -28,8 +40,7 @@ test("mcp.json is a 1.0.0 configuration of streamable-http servers", () => {
     // §7.2.1: absolute, no user or fragment, and HTTPS unless the host is loopback.
     const url = new URL(server.url)
     assert.equal(url.username + url.password + url.hash, "", name)
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-    assert.ok(url.protocol === "https:" || (url.protocol === "http:" && loopback), `${name}: ${server.url}`)
+    assert.ok(url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url)), `${name}: ${server.url}`)
   }
 })
 

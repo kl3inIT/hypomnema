@@ -260,9 +260,10 @@ pi-extension-check: ## Tests of pi's extensions and OpenCode Free's relay (needs
 	node --test deploy/controlplane/*.test.mts
 
 # The example plugins stand for another repository's (issue #3081): each shares no code with Hypomnema, and its
-# tests run on a copy of its folder alone, so nothing around it can be what makes it work. Needs Node 22 and npm.
+# tests run on a copy of its folder alone, so nothing around it can be what makes it work. Needs Node 22.12 and npm.
 examples-check: ## Check the example plugins: no shared code, and each one's tests on a copy of its folder
 	node examples/check-no-shared-code.mjs
+	node --test examples/check-no-shared-code.test.mjs
 	@set -e; copy="$$(mktemp -d)"; trap 'rm -rf "$${copy:?}"' EXIT; \
 	for plugin in examples/plugins/*/; do \
 		name="$$(basename "$$plugin")"; \

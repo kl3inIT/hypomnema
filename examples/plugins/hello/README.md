@@ -24,7 +24,7 @@ under `_meta["openai/ui"]`.
 
 ## Run
 
-Node 22 or later.
+Node 22.12 or later.
 
 ```sh
 cd server
@@ -37,7 +37,7 @@ npm test
 |---|---|---|
 | `PORT` | Port; `0` takes a free one, named on the first line printed | `3001` |
 | `HOST` | Address to listen on | `127.0.0.1` |
-| `ALLOWED_HOSTS` | Host names to answer besides this machine's, comma-separated | none |
+| `ALLOWED_HOSTS` | Host names to answer besides this machine's, as `Host` and as a browser's `Origin`, comma-separated | none |
 
 ## Use it from Hypomnema
 
