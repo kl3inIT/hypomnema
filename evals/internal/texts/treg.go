@@ -164,6 +164,15 @@ func tregControlPlane(ctx context.Context, path string) (*orchestration.Service,
 		return nil, nil, nil, err
 	}
 
+	closeDB := func() { _ = db.Close() }
+	built := false
+
+	defer func() {
+		if !built {
+			closeDB()
+		}
+	}()
+
 	if err := orchestration.Migrate(ctx, db); err != nil {
 		return nil, nil, nil, err
 	}
@@ -183,5 +192,7 @@ func tregControlPlane(ctx context.Context, path string) (*orchestration.Service,
 		WithRuntimes(func(context.Context, string) (string, error) { return "claude", nil })
 	controlplane.WireTreg(svc, api, noTreg{})
 
-	return svc, api, func() { _ = db.Close() }, nil
+	built = true
+
+	return svc, api, closeDB, nil
 }
