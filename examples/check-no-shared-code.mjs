@@ -17,10 +17,36 @@ const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--
   .filter(Boolean)
 
 const code = /\.(go|[cm]?[jt]sx?|html|css|swift|rs)$/
-// The path in: import x from "…", import "…", import("…"), require("…"), @import "…", //go:embed …
+// The path in: import x from "…", import "…", import("…"), require("…"), @import "…"
 const specifiers =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|@import\s+)["'`]([^"'`\n]+)["'`]|^\/\/go:embed (.+)$/gm
-const imports = (path) => [...read(path).matchAll(specifiers)].map((m) => m[1] ?? m[2])
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|@import\s+)["'`]([^"'`\n]+)["'`]/gm
+const goEmbeds = /^\/\/go:embed (.+)$/gm
+// Go's: import "…", with a name or _ before it, and every line of import (…).
+const goImports = /^import\s+(?:\(([^)]*)\)|\S*\s*(["`][^"`\n]+["`]))/gm
+// A page's and a stylesheet's: src="…", href="…" and url(…), quoted or not. A bare name is a file beside it.
+const references = /(?:\b(?:src|href)\s*=\s*|\burl\(\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>)]+))/gi
+
+function imports(path) {
+  const text = read(path)
+  const found = [...text.matchAll(path.endsWith(".go") ? goEmbeds : specifiers)].map((m) => m[1])
+
+  if (path.endsWith(".go")) {
+    const uncommented = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")
+    for (const [, group, one] of uncommented.matchAll(goImports)) {
+      found.push(...[...(group ?? one).matchAll(/["`]([^"`]+)["`]/g)].map((m) => m[1]))
+    }
+  }
+  if (/\.(html|css)$/.test(path)) {
+    for (const [, double, single, bare] of text.matchAll(references)) {
+      const url = double ?? single ?? bare
+      // An address (https:, data:) and a place in the page itself are no file's.
+      if (/^([a-z][a-z0-9+.-]*:|\/\/|#|$)/i.test(url)) continue
+      found.push(/^[./]/.test(url) ? url : `./${url}`)
+    }
+  }
+
+  return [...new Set(found)]
+}
 
 const failures = []
 const plugins = new Map() // a plugin's folder -> the packages its package.json files declare

@@ -301,7 +301,9 @@ type artifactFrame struct {
 	revision int
 	kind     artifactpack.Type
 	// app is the MCP app whose page the address serves; empty for an artifact's.
-	app  string
+	app string
+	// view is the page the owner opened from the menu that the address serves (mcpappviews.go).
+	view string
 	used time.Time
 }
 
@@ -312,6 +314,11 @@ func (f *artifactFrames) add(artifact string, revision int, kind artifactpack.Ty
 // addApp gives an MCP app's page an address of its own (issue #1772, mcpapps.go), kept and bounded as a page's.
 func (f *artifactFrames) addApp(app string, now time.Time) (string, error) {
 	return f.put(artifactFrame{app: app}, now)
+}
+
+// addView gives a page the owner opened from the menu an address of its own (issue #3081).
+func (f *artifactFrames) addView(view string, now time.Time) (string, error) {
+	return f.put(artifactFrame{view: view}, now)
 }
 
 func (f *artifactFrames) put(fr artifactFrame, now time.Time) (string, error) {

@@ -581,8 +581,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s *session, preapprov
 	case orchestration.PolicyAllow:
 		return action, "allowed", "", nil
 	case orchestration.PolicyNever:
-		return action, "never", fmt.Sprintf("Refused: the owner set %q to never for %s. It was not run; do not try "+
-			"another way. Say so in your answer.", action.Name, s.connection()), nil
+		return action, VerdictNever, NeverMessage(action.Name, s.connection()), nil
 	}
 	if s.caller.ReadRun {
 		return action, "read-only", agenttool.ReadRunRefusal, nil
@@ -646,6 +645,15 @@ func (p *Proxy) decide(ctx context.Context, action Action, s *session, preapprov
 			return action, verdict, message, err
 		}
 	}
+}
+
+// VerdictNever is the verdict of an action the owner set to never.
+const VerdictNever = "never"
+
+// NeverMessage is what an agent is told of an action the owner set to never.
+func NeverMessage(action, connection string) string {
+	return fmt.Sprintf("Refused: the owner set %q to never for %s. It was not run; do not try another way. Say so in "+
+		"your answer.", action, connection)
 }
 
 // answered is what an action is for a Connection: the owner's Policy, or what refuses it whatever he set.

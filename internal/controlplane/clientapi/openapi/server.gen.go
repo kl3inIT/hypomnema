@@ -726,6 +726,18 @@ type ServerInterface interface {
 	// ListMachineProviders The providers a machine can be created at (owner only)
 	// (GET /machine-providers)
 	ListMachineProviders(w http.ResponseWriter, r *http.Request)
+	// ListMCPAppEntries The pages of remote MCP servers the owner's menu offers (owner only)
+	// (GET /mcp-app-entries)
+	ListMCPAppEntries(w http.ResponseWriter, r *http.Request)
+	// GetMCPAppView What an entry was last opened with, without calling its tool (owner only)
+	// (GET /mcp-app-views)
+	GetMCPAppView(w http.ResponseWriter, r *http.Request, params GetMCPAppViewParams)
+	// OpenMCPAppView Open an entry, calling its tool with {} (owner only)
+	// (POST /mcp-app-views)
+	OpenMCPAppView(w http.ResponseWriter, r *http.Request)
+	// CallMCPAppViewTool Run a tool for a page the owner opened (owner only)
+	// (POST /mcp-app-views/{mcp_app_view_id}/tools/call)
+	CallMCPAppViewTool(w http.ResponseWriter, r *http.Request, mcpAppViewId string)
 	// GetMe The token making the request
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -8706,6 +8718,106 @@ func (siw *ServerInterfaceWrapper) ListMachineProviders(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListMCPAppEntries operation middleware
+func (siw *ServerInterfaceWrapper) ListMCPAppEntries(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMCPAppEntries(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMCPAppView operation middleware
+func (siw *ServerInterfaceWrapper) GetMCPAppView(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMCPAppViewParams
+
+	// ------------- Required query parameter "server" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "server", r.URL.Query(), &params.Server, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "server"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "server", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "tool" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tool", r.URL.Query(), &params.Tool, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tool"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tool", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMCPAppView(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OpenMCPAppView operation middleware
+func (siw *ServerInterfaceWrapper) OpenMCPAppView(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenMCPAppView(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CallMCPAppViewTool operation middleware
+func (siw *ServerInterfaceWrapper) CallMCPAppViewTool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "mcp_app_view_id" -------------
+	var mcpAppViewId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_app_view_id", r.PathValue("mcp_app_view_id"), &mcpAppViewId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mcp_app_view_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CallMCPAppViewTool(w, r, mcpAppViewId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -14075,6 +14187,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/move", wrapper.MoveWorkspaceEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/changes", wrapper.ListWorkspaceChanges)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/diff", wrapper.DiffWorkspaceFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mcp-app-entries", wrapper.ListMCPAppEntries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mcp-app-views", wrapper.GetMCPAppView)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mcp-app-views", wrapper.OpenMCPAppView)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mcp-app-views/{mcp_app_view_id}/tools/call", wrapper.CallMCPAppViewTool)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/mcp-apps/{mcp_app_id}", wrapper.GetMCPApp)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call", wrapper.CallMCPAppTool)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/abort", wrapper.AbortChat)
@@ -23456,6 +23572,162 @@ func (response ListMachineProvidersdefaultJSONResponse) VisitListMachineProvider
 	return err
 }
 
+type ListMCPAppEntriesRequestObject struct {
+}
+
+type ListMCPAppEntriesResponseObject interface {
+	VisitListMCPAppEntriesResponse(w http.ResponseWriter) error
+}
+
+type ListMCPAppEntries200JSONResponse MCPAppEntryList
+
+func (response ListMCPAppEntries200JSONResponse) VisitListMCPAppEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMCPAppEntriesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListMCPAppEntriesdefaultJSONResponse) VisitListMCPAppEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMCPAppViewRequestObject struct {
+	Params GetMCPAppViewParams
+}
+
+type GetMCPAppViewResponseObject interface {
+	VisitGetMCPAppViewResponse(w http.ResponseWriter) error
+}
+
+type GetMCPAppView200JSONResponse MCPAppOpened
+
+func (response GetMCPAppView200JSONResponse) VisitGetMCPAppViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMCPAppViewdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetMCPAppViewdefaultJSONResponse) VisitGetMCPAppViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenMCPAppViewRequestObject struct {
+	Body *OpenMCPAppViewJSONRequestBody
+}
+
+type OpenMCPAppViewResponseObject interface {
+	VisitOpenMCPAppViewResponse(w http.ResponseWriter) error
+}
+
+type OpenMCPAppView200JSONResponse MCPAppOpened
+
+func (response OpenMCPAppView200JSONResponse) VisitOpenMCPAppViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenMCPAppViewdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response OpenMCPAppViewdefaultJSONResponse) VisitOpenMCPAppViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CallMCPAppViewToolRequestObject struct {
+	McpAppViewId string `json:"mcp_app_view_id"`
+	Body         *CallMCPAppViewToolJSONRequestBody
+}
+
+type CallMCPAppViewToolResponseObject interface {
+	VisitCallMCPAppViewToolResponse(w http.ResponseWriter) error
+}
+
+type CallMCPAppViewTool200JSONResponse MCPAppToolResult
+
+func (response CallMCPAppViewTool200JSONResponse) VisitCallMCPAppViewToolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CallMCPAppViewTooldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CallMCPAppViewTooldefaultJSONResponse) VisitCallMCPAppViewToolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -30906,6 +31178,18 @@ type StrictServerInterface interface {
 	// ListMachineProviders The providers a machine can be created at (owner only)
 	// (GET /machine-providers)
 	ListMachineProviders(ctx context.Context, request ListMachineProvidersRequestObject) (ListMachineProvidersResponseObject, error)
+	// ListMCPAppEntries The pages of remote MCP servers the owner's menu offers (owner only)
+	// (GET /mcp-app-entries)
+	ListMCPAppEntries(ctx context.Context, request ListMCPAppEntriesRequestObject) (ListMCPAppEntriesResponseObject, error)
+	// GetMCPAppView What an entry was last opened with, without calling its tool (owner only)
+	// (GET /mcp-app-views)
+	GetMCPAppView(ctx context.Context, request GetMCPAppViewRequestObject) (GetMCPAppViewResponseObject, error)
+	// OpenMCPAppView Open an entry, calling its tool with {} (owner only)
+	// (POST /mcp-app-views)
+	OpenMCPAppView(ctx context.Context, request OpenMCPAppViewRequestObject) (OpenMCPAppViewResponseObject, error)
+	// CallMCPAppViewTool Run a tool for a page the owner opened (owner only)
+	// (POST /mcp-app-views/{mcp_app_view_id}/tools/call)
+	CallMCPAppViewTool(ctx context.Context, request CallMCPAppViewToolRequestObject) (CallMCPAppViewToolResponseObject, error)
 	// GetMe The token making the request
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
@@ -38315,6 +38599,120 @@ func (sh *strictHandler) ListMachineProviders(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListMachineProvidersResponseObject); ok {
 		if err := validResponse.VisitListMachineProvidersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMCPAppEntries operation middleware
+func (sh *strictHandler) ListMCPAppEntries(w http.ResponseWriter, r *http.Request) {
+	var request ListMCPAppEntriesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMCPAppEntries(ctx, request.(ListMCPAppEntriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMCPAppEntries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMCPAppEntriesResponseObject); ok {
+		if err := validResponse.VisitListMCPAppEntriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMCPAppView operation middleware
+func (sh *strictHandler) GetMCPAppView(w http.ResponseWriter, r *http.Request, params GetMCPAppViewParams) {
+	var request GetMCPAppViewRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMCPAppView(ctx, request.(GetMCPAppViewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMCPAppView")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMCPAppViewResponseObject); ok {
+		if err := validResponse.VisitGetMCPAppViewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenMCPAppView operation middleware
+func (sh *strictHandler) OpenMCPAppView(w http.ResponseWriter, r *http.Request) {
+	var request OpenMCPAppViewRequestObject
+
+	var body OpenMCPAppViewJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OpenMCPAppView(ctx, request.(OpenMCPAppViewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenMCPAppView")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenMCPAppViewResponseObject); ok {
+		if err := validResponse.VisitOpenMCPAppViewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CallMCPAppViewTool operation middleware
+func (sh *strictHandler) CallMCPAppViewTool(w http.ResponseWriter, r *http.Request, mcpAppViewId string) {
+	var request CallMCPAppViewToolRequestObject
+
+	request.McpAppViewId = mcpAppViewId
+
+	var body CallMCPAppViewToolJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CallMCPAppViewTool(ctx, request.(CallMCPAppViewToolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CallMCPAppViewTool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CallMCPAppViewToolResponseObject); ok {
+		if err := validResponse.VisitCallMCPAppViewToolResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

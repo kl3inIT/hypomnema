@@ -82,6 +82,7 @@ jobs:
               - 'sqlc.yaml'
               - 'cmd/**'
               - 'internal/**'
+              - 'examples/plugins/**'
               - 'tools/**'
               - 'api/**'
               - 'Makefile'
@@ -98,6 +99,7 @@ jobs:
               - 'api/**'
               - 'internal/controlplane/**'
               - 'internal/shared/**'
+              - 'examples/plugins/**'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
@@ -327,6 +329,15 @@ jobs:
           UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/documents" \
             pipx run --spec uv==0.13.8 uv sync --no-config --frozen --project internal/shared/agenttool/documents
           echo "HYPOMNEMA_DOCUMENTS_PYTHON=$RUNNER_TEMP/documents/bin/python" >> "$GITHUB_ENV"
+      # A page is opened from the menu against the example plugin's own server (issue #3081).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.group == 'core'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the example plugin's packages
+        if: matrix.group == 'core'
+        run: npm ci --no-fund --no-audit --prefix examples/plugins/hello/server
       - name: make unit
         shell: bash
         run: |
@@ -354,6 +365,7 @@ jobs:
           HYPOMNEMA_NEED_FFPROBE: required
           HYPOMNEMA_NEED_FFMPEG: required
           HYPOMNEMA_NEED_DOCUMENTS: required
+          HYPOMNEMA_NEED_EXAMPLE_PLUGIN: required
       - name: Save the pinned ffmpeg cache
         if: matrix.group == 'videos' && github.event_name == 'push' && steps.ffmpeg_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -594,7 +606,9 @@ jobs:
       - name: Run Playwright
         env:
           PLAYWRIGHT_PREBUILT: '1'
-        run: pnpm --dir web test:e2e --project=server
+        run: |
+          npm ci --no-fund --no-audit --prefix examples/plugins/hello/server
+          pnpm --dir web test:e2e --project=server --project=plugins
 
   # The generated Swift Client API client (issue #2611): runs only `make swift-api-check` so contract-only, Makefile or
   # workflow changes do not build and UI-test the full Mac app.

@@ -2,10 +2,11 @@
 import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 
-import { hostHeaderValidation, toNodeHandler } from "@modelcontextprotocol/node"
+import { hostHeaderValidation, originValidation, toNodeHandler } from "@modelcontextprotocol/node"
 import {
   createMcpHandler,
   localhostAllowedHostnames,
+  localhostAllowedOrigins,
   McpServer,
 } from "@modelcontextprotocol/server"
 import * as z from "zod"
@@ -74,15 +75,15 @@ function helloServer() {
 }
 
 // A request is served only under a host name we know, so a web page cannot reach a local server by DNS rebinding.
+// A web page of another origin is refused too; a host that is not a browser sends no Origin and passes.
 // Behind a reverse proxy, name its public host in ALLOWED_HOSTS.
-const validHost = hostHeaderValidation([
-  ...localhostAllowedHostnames(),
-  ...(process.env.ALLOWED_HOSTS?.split(",").map((h) => h.trim()) ?? []),
-])
+const allowedHosts = process.env.ALLOWED_HOSTS?.split(",").map((h) => h.trim()) ?? []
+const validHost = hostHeaderValidation([...localhostAllowedHostnames(), ...allowedHosts])
+const validOrigin = originValidation([...localhostAllowedOrigins(), ...allowedHosts])
 const mcp = toNodeHandler(createMcpHandler(helloServer))
 
 const http = createServer((req, res) => {
-  if (!validHost(req, res)) return
+  if (!validHost(req, res) || !validOrigin(req, res)) return
 
   if (new URL(req.url, "http://localhost").pathname !== "/mcp") {
     res.writeHead(404).end()

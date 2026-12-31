@@ -8172,6 +8172,48 @@ type MCPAppCard struct {
 	Tool string `json:"tool"`
 }
 
+// MCPAppEntry defines model for MCPAppEntry.
+type MCPAppEntry struct {
+	// Server The server's Connection label (the <server> part of mcp:<server>).
+	Server string `json:"server"`
+
+	// Title The server's own words, one line; not to be trusted.
+	Title string `json:"title"`
+	Tool  string `json:"tool"`
+}
+
+// MCPAppEntryList defines model for MCPAppEntryList.
+type MCPAppEntryList struct {
+	Data []MCPAppEntry `json:"data"`
+
+	// Unread The servers whose tools could not be listed.
+	Unread []struct {
+		Error  string `json:"error"`
+		Server string `json:"server"`
+	} `json:"unread"`
+}
+
+// MCPAppEntryName defines model for MCPAppEntryName.
+type MCPAppEntryName struct {
+	// Server The server's Connection label.
+	Server string `json:"server"`
+
+	// Tool The tool's own name on its server.
+	Tool string `json:"tool"`
+}
+
+// MCPAppOpened defines model for MCPAppOpened.
+type MCPAppOpened struct {
+	// Error Why the entry did not open; absent when it did.
+	Error *string `json:"error,omitempty"`
+
+	// View A page the owner opened, in no chat; one is kept for each entry.
+	View *MCPAppView `json:"view,omitempty"`
+
+	// Waiting The opening waits for the owner's approval and has not run.
+	Waiting *bool `json:"waiting,omitempty"`
+}
+
 // MCPAppToolCall defines model for MCPAppToolCall.
 type MCPAppToolCall struct {
 	Arguments *map[string]any `json:"arguments,omitempty"`
@@ -8187,6 +8229,28 @@ type MCPAppToolResult struct {
 
 	// Result The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
 	Result *map[string]any `json:"result,omitempty"`
+}
+
+// MCPAppView A page the owner opened, in no chat; one is kept for each entry.
+type MCPAppView struct {
+	// Csp The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss origin; the frame's policy allows these and nothing else.
+	Csp MCPAppCSP `json:"csp"`
+
+	// FrameUrl The page's short-lived path on this server, for the src of its sandboxed frame.
+	FrameUrl      string    `json:"frame_url"`
+	Id            string    `json:"id"`
+	OpenedAt      time.Time `json:"opened_at"`
+	PrefersBorder *bool     `json:"prefers_border,omitempty"`
+	ResourceUri   string    `json:"resource_uri"`
+	Server        string    `json:"server"`
+	Title         string    `json:"title"`
+	Tool          string    `json:"tool"`
+
+	// ToolInput The opening call's arguments, always {}.
+	ToolInput map[string]any `json:"tool_input"`
+
+	// ToolResult The tool's result, an MCP CallToolResult, credentials hidden.
+	ToolResult map[string]any `json:"tool_result"`
 }
 
 // MachineProvider defines model for MachineProvider.
@@ -13677,6 +13741,12 @@ type ListMessagingMessagesParams struct {
 	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetMCPAppViewParams defines parameters for GetMCPAppView.
+type GetMCPAppViewParams struct {
+	Server string `form:"server" json:"server"`
+	Tool   string `form:"tool" json:"tool"`
+}
+
 // PutChatBackgroundJSONBody defines body for PutChatBackground for application/json ContentType.
 type PutChatBackgroundJSONBody struct {
 	Id PutChatBackgroundJSONBodyId `json:"id"`
@@ -14310,6 +14380,12 @@ type CompleteIntegrationSignInJSONRequestBody = SignInCallback
 
 // AnswerIntegrationSignInJSONRequestBody defines body for AnswerIntegrationSignIn for application/json ContentType.
 type AnswerIntegrationSignInJSONRequestBody = SignInAnswer
+
+// OpenMCPAppViewJSONRequestBody defines body for OpenMCPAppView for application/json ContentType.
+type OpenMCPAppViewJSONRequestBody = MCPAppEntryName
+
+// CallMCPAppViewToolJSONRequestBody defines body for CallMCPAppViewTool for application/json ContentType.
+type CallMCPAppViewToolJSONRequestBody = MCPAppToolCall
 
 // PutChatBackgroundJSONRequestBody defines body for PutChatBackground for application/json ContentType.
 type PutChatBackgroundJSONRequestBody PutChatBackgroundJSONBody
@@ -17498,6 +17574,56 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /machine-providers (the `ListMachineProviders` operationId).
 	ListMachineProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMCPAppEntries The pages of remote MCP servers the owner's menu offers (owner only)
+	//
+	// Each tool of a connected server that declares a page and a global entrypoint, under _meta.ui or _meta["openai/ui"] (issue #3081; the draft of MCP Apps, "Entrypoints"). Listing calls no tool. One the owner set to never is left out.
+	//
+	// Corresponds with GET /mcp-app-entries (the `ListMCPAppEntries` operationId).
+	ListMCPAppEntries(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMCPAppView What an entry was last opened with, without calling its tool (owner only)
+	//
+	// For a reload. view is absent when the entry was never opened, or when the owner could no longer open it.
+	//
+	// Corresponds with GET /mcp-app-views (the `GetMCPAppView` operationId).
+	GetMCPAppView(ctx context.Context, params *GetMCPAppViewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenMCPAppViewWithBody Open an entry, calling its tool with {} (owner only)
+	//
+	// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+	OpenMCPAppViewWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenMCPAppView Open an entry, calling its tool with {} (owner only)
+	//
+	// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+	OpenMCPAppView(ctx context.Context, body OpenMCPAppViewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallMCPAppViewToolWithBody Run a tool for a page the owner opened (owner only)
+	//
+	// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+	CallMCPAppViewToolWithBody(ctx context.Context, mcpAppViewId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallMCPAppViewTool Run a tool for a page the owner opened (owner only)
+	//
+	// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+	CallMCPAppViewTool(ctx context.Context, mcpAppViewId string, body CallMCPAppViewToolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMe The token making the request
 	//
@@ -25393,6 +25519,116 @@ func (c *Client) AnswerIntegrationSignIn(ctx context.Context, integration Integr
 // Corresponds with GET /machine-providers (the `ListMachineProviders` operationId).
 func (c *Client) ListMachineProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListMachineProvidersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMCPAppEntries The pages of remote MCP servers the owner's menu offers (owner only)
+//
+// Each tool of a connected server that declares a page and a global entrypoint, under _meta.ui or _meta["openai/ui"] (issue #3081; the draft of MCP Apps, "Entrypoints"). Listing calls no tool. One the owner set to never is left out.
+//
+// Corresponds with GET /mcp-app-entries (the `ListMCPAppEntries` operationId).
+func (c *Client) ListMCPAppEntries(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMCPAppEntriesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetMCPAppView What an entry was last opened with, without calling its tool (owner only)
+//
+// For a reload. view is absent when the entry was never opened, or when the owner could no longer open it.
+//
+// Corresponds with GET /mcp-app-views (the `GetMCPAppView` operationId).
+func (c *Client) GetMCPAppView(ctx context.Context, params *GetMCPAppViewParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMCPAppViewRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenMCPAppViewWithBody Open an entry, calling its tool with {} (owner only)
+//
+// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+func (c *Client) OpenMCPAppViewWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenMCPAppViewRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenMCPAppView Open an entry, calling its tool with {} (owner only)
+//
+// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+func (c *Client) OpenMCPAppView(ctx context.Context, body OpenMCPAppViewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenMCPAppViewRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallMCPAppViewToolWithBody Run a tool for a page the owner opened (owner only)
+//
+// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+func (c *Client) CallMCPAppViewToolWithBody(ctx context.Context, mcpAppViewId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallMCPAppViewToolRequestWithBody(c.Server, mcpAppViewId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallMCPAppViewTool Run a tool for a page the owner opened (owner only)
+//
+// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+func (c *Client) CallMCPAppViewTool(ctx context.Context, mcpAppViewId string, body CallMCPAppViewToolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallMCPAppViewToolRequest(c.Server, mcpAppViewId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40836,6 +41072,178 @@ func NewListMachineProvidersRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListMCPAppEntriesRequest constructs an http.Request for the ListMCPAppEntries method
+func NewListMCPAppEntriesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/mcp-app-entries"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMCPAppViewRequest constructs an http.Request for the GetMCPAppView method
+func NewGetMCPAppViewRequest(server string, params *GetMCPAppViewParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/mcp-app-views"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "server", params.Server, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tool", params.Tool, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewOpenMCPAppViewRequest calls the generic OpenMCPAppView builder with application/json body
+func NewOpenMCPAppViewRequest(server string, body OpenMCPAppViewJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewOpenMCPAppViewRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewOpenMCPAppViewRequestWithBody constructs an http.Request for the OpenMCPAppView method, with any body, and a specified content type
+func NewOpenMCPAppViewRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/mcp-app-views"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCallMCPAppViewToolRequest calls the generic CallMCPAppViewTool builder with application/json body
+func NewCallMCPAppViewToolRequest(server string, mcpAppViewId string, body CallMCPAppViewToolJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCallMCPAppViewToolRequestWithBody(server, mcpAppViewId, "application/json", bodyReader)
+}
+
+// NewCallMCPAppViewToolRequestWithBody constructs an http.Request for the CallMCPAppViewTool method, with any body, and a specified content type
+func NewCallMCPAppViewToolRequestWithBody(server string, mcpAppViewId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "mcp_app_view_id", mcpAppViewId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/mcp-app-views/" + pathParam0 + "/tools/call"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetMeRequest constructs an http.Request for the GetMe method
 func NewGetMeRequest(server string) (*http.Request, error) {
 	var err error
@@ -51084,6 +51492,60 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /machine-providers (the `ListMachineProviders` operationId).
 	ListMachineProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMachineProvidersResponse, error)
+
+	// ListMCPAppEntriesWithResponse The pages of remote MCP servers the owner's menu offers (owner only)
+	//
+	// Each tool of a connected server that declares a page and a global entrypoint, under _meta.ui or _meta["openai/ui"] (issue #3081; the draft of MCP Apps, "Entrypoints"). Listing calls no tool. One the owner set to never is left out.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /mcp-app-entries (the `ListMCPAppEntries` operationId).
+	ListMCPAppEntriesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMCPAppEntriesResponse, error)
+
+	// GetMCPAppViewWithResponse What an entry was last opened with, without calling its tool (owner only)
+	//
+	// For a reload. view is absent when the entry was never opened, or when the owner could no longer open it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /mcp-app-views (the `GetMCPAppView` operationId).
+	GetMCPAppViewWithResponse(ctx context.Context, params *GetMCPAppViewParams, reqEditors ...RequestEditorFn) (*GetMCPAppViewResponse, error)
+
+	// OpenMCPAppViewWithBodyWithResponse Open an entry, calling its tool with {} (owner only)
+	//
+	// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+	OpenMCPAppViewWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenMCPAppViewResponse, error)
+
+	// OpenMCPAppViewWithResponse Open an entry, calling its tool with {} (owner only)
+	//
+	// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+	OpenMCPAppViewWithResponse(ctx context.Context, body OpenMCPAppViewJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenMCPAppViewResponse, error)
+
+	// CallMCPAppViewToolWithBodyWithResponse Run a tool for a page the owner opened (owner only)
+	//
+	// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+	CallMCPAppViewToolWithBodyWithResponse(ctx context.Context, mcpAppViewId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPAppViewToolResponse, error)
+
+	// CallMCPAppViewToolWithResponse Run a tool for a page the owner opened (owner only)
+	//
+	// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+	CallMCPAppViewToolWithResponse(ctx context.Context, mcpAppViewId string, body CallMCPAppViewToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPAppViewToolResponse, error)
 
 	// GetMeWithResponse The token making the request
 	//
@@ -64508,6 +64970,198 @@ func (r ListMachineProvidersResponse) ContentType() string {
 	return ""
 }
 
+type ListMCPAppEntriesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPAppEntryList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMCPAppEntriesResponse) GetJSON200() *MCPAppEntryList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListMCPAppEntriesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMCPAppEntriesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMCPAppEntriesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMCPAppEntriesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMCPAppEntriesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetMCPAppViewResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPAppOpened
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMCPAppViewResponse) GetJSON200() *MCPAppOpened {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetMCPAppViewResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMCPAppViewResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMCPAppViewResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMCPAppViewResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMCPAppViewResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type OpenMCPAppViewResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPAppOpened
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r OpenMCPAppViewResponse) GetJSON200() *MCPAppOpened {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r OpenMCPAppViewResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r OpenMCPAppViewResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r OpenMCPAppViewResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OpenMCPAppViewResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OpenMCPAppViewResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CallMCPAppViewToolResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPAppToolResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CallMCPAppViewToolResponse) GetJSON200() *MCPAppToolResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CallMCPAppViewToolResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CallMCPAppViewToolResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CallMCPAppViewToolResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CallMCPAppViewToolResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CallMCPAppViewToolResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetMeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -77521,6 +78175,96 @@ func (c *ClientWithResponses) ListMachineProvidersWithResponse(ctx context.Conte
 	return ParseListMachineProvidersResponse(rsp)
 }
 
+// ListMCPAppEntriesWithResponse The pages of remote MCP servers the owner's menu offers (owner only)
+//
+// Each tool of a connected server that declares a page and a global entrypoint, under _meta.ui or _meta["openai/ui"] (issue #3081; the draft of MCP Apps, "Entrypoints"). Listing calls no tool. One the owner set to never is left out.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /mcp-app-entries (the `ListMCPAppEntries` operationId).
+func (c *ClientWithResponses) ListMCPAppEntriesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMCPAppEntriesResponse, error) {
+	rsp, err := c.ListMCPAppEntries(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMCPAppEntriesResponse(rsp)
+}
+
+// GetMCPAppViewWithResponse What an entry was last opened with, without calling its tool (owner only)
+//
+// For a reload. view is absent when the entry was never opened, or when the owner could no longer open it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /mcp-app-views (the `GetMCPAppView` operationId).
+func (c *ClientWithResponses) GetMCPAppViewWithResponse(ctx context.Context, params *GetMCPAppViewParams, reqEditors ...RequestEditorFn) (*GetMCPAppViewResponse, error) {
+	rsp, err := c.GetMCPAppView(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMCPAppViewResponse(rsp)
+}
+
+// OpenMCPAppViewWithBodyWithResponse Open an entry, calling its tool with {} (owner only)
+//
+// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+func (c *ClientWithResponses) OpenMCPAppViewWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenMCPAppViewResponse, error) {
+	rsp, err := c.OpenMCPAppViewWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenMCPAppViewResponse(rsp)
+}
+
+// OpenMCPAppViewWithResponse Open an entry, calling its tool with {} (owner only)
+//
+// Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /mcp-app-views (the `OpenMCPAppView` operationId).
+func (c *ClientWithResponses) OpenMCPAppViewWithResponse(ctx context.Context, body OpenMCPAppViewJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenMCPAppViewResponse, error) {
+	rsp, err := c.OpenMCPAppView(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenMCPAppViewResponse(rsp)
+}
+
+// CallMCPAppViewToolWithBodyWithResponse Run a tool for a page the owner opened (owner only)
+//
+// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+func (c *ClientWithResponses) CallMCPAppViewToolWithBodyWithResponse(ctx context.Context, mcpAppViewId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPAppViewToolResponse, error) {
+	rsp, err := c.CallMCPAppViewToolWithBody(ctx, mcpAppViewId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallMCPAppViewToolResponse(rsp)
+}
+
+// CallMCPAppViewToolWithResponse Run a tool for a page the owner opened (owner only)
+//
+// The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /mcp-app-views/{mcp_app_view_id}/tools/call (the `CallMCPAppViewTool` operationId).
+func (c *ClientWithResponses) CallMCPAppViewToolWithResponse(ctx context.Context, mcpAppViewId string, body CallMCPAppViewToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPAppViewToolResponse, error) {
+	rsp, err := c.CallMCPAppViewTool(ctx, mcpAppViewId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallMCPAppViewToolResponse(rsp)
+}
+
 // GetMeWithResponse The token making the request
 //
 // Returns a wrapper object for the known response body format(s).
@@ -88646,6 +89390,138 @@ func ParseListMachineProvidersResponse(rsp *http.Response) (*ListMachineProvider
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest MachineProviderList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListMCPAppEntriesResponse parses an HTTP response from a ListMCPAppEntriesWithResponse call
+func ParseListMCPAppEntriesResponse(rsp *http.Response) (*ListMCPAppEntriesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMCPAppEntriesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPAppEntryList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetMCPAppViewResponse parses an HTTP response from a GetMCPAppViewWithResponse call
+func ParseGetMCPAppViewResponse(rsp *http.Response) (*GetMCPAppViewResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMCPAppViewResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPAppOpened
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOpenMCPAppViewResponse parses an HTTP response from a OpenMCPAppViewWithResponse call
+func ParseOpenMCPAppViewResponse(rsp *http.Response) (*OpenMCPAppViewResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OpenMCPAppViewResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPAppOpened
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCallMCPAppViewToolResponse parses an HTTP response from a CallMCPAppViewToolWithResponse call
+func ParseCallMCPAppViewToolResponse(rsp *http.Response) (*CallMCPAppViewToolResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CallMCPAppViewToolResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPAppToolResult
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

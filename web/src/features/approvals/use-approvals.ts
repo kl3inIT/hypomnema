@@ -19,8 +19,12 @@ import { callsOf } from "@/lib/query-keys"
 const everyMs = 3000
 const globalWhileLiveMs = 10_000
 
-// usePending lists what waits for the owner: everywhere, in one chat, for one Task, or in one Routine's runs.
-export function usePending(where: { chatId?: string; taskId?: string; routineId?: string } = {}) {
+// usePending lists what waits for the owner: everywhere, in one chat, for one Task, or in one Routine's runs. watched
+// keeps the 3 s poll for a page that waits on one of them.
+export function usePending(
+  where: { chatId?: string; taskId?: string; routineId?: string } = {},
+  watched = false,
+) {
   const { live } = useLiveConnection()
   const scoped = Boolean(where.chatId || where.taskId || where.routineId)
   return useQuery({
@@ -33,7 +37,7 @@ export function usePending(where: { chatId?: string; taskId?: string; routineId?
       },
     }),
     select: (page) => page.data,
-    refetchInterval: !scoped && live ? globalWhileLiveMs : everyMs,
+    refetchInterval: !scoped && !watched && live ? globalWhileLiveMs : everyMs,
   })
 }
 

@@ -371,17 +371,22 @@ var policies = map[string]Policy{
 	"ListChats": {scope: scopeOwner},
 	// MCP apps (issue #1772, mcpapps.go): only the owner's web opens one and runs its page's tools, whose calls may
 	// wait on his approval as an agent's do.
-	"GetMCPApp":        {scope: scopeOwner},
-	"CallMCPAppTool":   {scope: scopeOwner, long: true},
-	"CreateChat":       {scope: scopeOwner},
-	"OpenMainChat":     {scope: scopeOwner},
-	"GetChat":          {scope: scopeOwner},
-	"UpdateChat":       {scope: scopeOwner},
-	"DeleteChat":       {scope: scopeOwner},
-	"ListChatMessages": {scope: scopeOwner, long: true},
-	"StreamChat":       {scope: scopeOwner, long: true},
-	"AbortChat":        {scope: scopeOwner},
-	"CompactChat":      {scope: scopeOwner},
+	"GetMCPApp":      {scope: scopeOwner},
+	"CallMCPAppTool": {scope: scopeOwner, long: true},
+	// A page the owner opened from the menu, and its calls, are his alone (issue #3081).
+	"ListMCPAppEntries":  {scope: scopeOwner, long: true},
+	"GetMCPAppView":      {scope: scopeOwner, long: true},
+	"OpenMCPAppView":     {scope: scopeOwner, long: true},
+	"CallMCPAppViewTool": {scope: scopeOwner, long: true},
+	"CreateChat":         {scope: scopeOwner},
+	"OpenMainChat":       {scope: scopeOwner},
+	"GetChat":            {scope: scopeOwner},
+	"UpdateChat":         {scope: scopeOwner},
+	"DeleteChat":         {scope: scopeOwner},
+	"ListChatMessages":   {scope: scopeOwner, long: true},
+	"StreamChat":         {scope: scopeOwner, long: true},
+	"AbortChat":          {scope: scopeOwner},
+	"CompactChat":        {scope: scopeOwner},
 	// pi reads its own key (issue #204). The handler lets one token through, pi's, by its name: no scope here
 	// says that.
 	"GetChatGatewayKey":       {},

@@ -7202,6 +7202,81 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkspaceDiff" }
         default: { $ref: "#/components/responses/Error" }
+  /mcp-app-entries:
+    get:
+      operationId: ListMCPAppEntries
+      summary: The pages of remote MCP servers the owner's menu offers (owner only)
+      description: >-
+        Each tool of a connected server that declares a page and a global entrypoint, under _meta.ui or
+        _meta["openai/ui"] (issue #3081; the draft of MCP Apps, "Entrypoints"). Listing calls no tool. One the owner
+        set to never is left out.
+      responses:
+        "200":
+          description: The entries, by server and title.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppEntryList" }
+        default: { $ref: "#/components/responses/Error" }
+  /mcp-app-views:
+    get:
+      operationId: GetMCPAppView
+      summary: What an entry was last opened with, without calling its tool (owner only)
+      description: >-
+        For a reload. view is absent when the entry was never opened, or when the owner could no longer open it.
+      parameters:
+        - { name: server, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { name: tool, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        "200":
+          description: The page, when one is kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppOpened" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: OpenMCPAppView
+      summary: Open an entry, calling its tool with {} (owner only)
+      description: >-
+        Called on the owner's click and on nothing else. The control plane calls the entry's tool as the owner, once
+        his answer for it lets it (ask waits on an approval card of no chat), and keeps the page and the result in
+        place of the last. An entry that is not offered is 404; an opening that was refused or failed answers error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MCPAppEntryName" }
+      responses:
+        "200":
+          description: The page, or why there is none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppOpened" }
+        default: { $ref: "#/components/responses/Error" }
+  /mcp-app-views/{mcp_app_view_id}/tools/call:
+    parameters:
+      - name: mcp_app_view_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    post:
+      operationId: CallMCPAppViewTool
+      summary: Run a tool for a page the owner opened (owner only)
+      description: >-
+        The page's tools/call (MCP Apps), made as the owner: only a tool of the page's own server, that the
+        Connection's include and exclude lists give and whose visibility names the app, once the owner's answer for it
+        lets it. A tool it may not call is 404; a call that did not run or failed answers error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MCPAppToolCall" }
+      responses:
+        "200":
+          description: The tool's result, or why it gave none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppToolResult" }
+        default: { $ref: "#/components/responses/Error" }
   /chats/{chat_id}/mcp-apps/{mcp_app_id}:
     parameters:
       - $ref: "#/components/parameters/ChatID"
@@ -16354,6 +16429,68 @@ components:
           additionalProperties: true
           description: The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
         created_at: { type: string, format: date-time }
+    MCPAppEntryName:
+      type: object
+      required: [server, tool]
+      additionalProperties: false
+      properties:
+        server: { type: string, minLength: 1, maxLength: 128, description: "The server's Connection label." }
+        tool: { type: string, minLength: 1, maxLength: 128, description: "The tool's own name on its server." }
+    MCPAppEntry:
+      type: object
+      required: [server, tool, title]
+      properties:
+        server: { type: string, description: "The server's Connection label (the <server> part of mcp:<server>)." }
+        tool: { type: string }
+        title: { type: string, description: "The server's own words, one line; not to be trusted." }
+    MCPAppEntryList:
+      type: object
+      required: [data, unread]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/MCPAppEntry" }
+        unread:
+          type: array
+          description: The servers whose tools could not be listed.
+          items:
+            type: object
+            required: [server, error]
+            properties:
+              server: { type: string }
+              error: { type: string }
+    MCPAppOpened:
+      type: object
+      properties:
+        view: { $ref: "#/components/schemas/MCPAppView" }
+        error: { type: string, description: Why the entry did not open; absent when it did. }
+        waiting:
+          type: boolean
+          description: The opening waits for the owner's approval and has not run.
+    MCPAppView:
+      type: object
+      description: A page the owner opened, in no chat; one is kept for each entry.
+      required: [id, server, tool, title, resource_uri, frame_url, csp, tool_input, tool_result, opened_at]
+      properties:
+        id: { type: string }
+        server: { type: string }
+        tool: { type: string }
+        title: { type: string }
+        resource_uri: { type: string }
+        frame_url:
+          type: string
+          description: The page's short-lived path on this server, for the src of its sandboxed frame.
+        csp: { $ref: "#/components/schemas/MCPAppCSP" }
+        prefers_border: { type: boolean }
+        tool_input:
+          type: object
+          additionalProperties: true
+          description: The opening call's arguments, always {}.
+        tool_result:
+          type: object
+          additionalProperties: true
+          description: The tool's result, an MCP CallToolResult, credentials hidden.
+        opened_at: { type: string, format: date-time }
     MCPAppToolCall:
       type: object
       required: [name]

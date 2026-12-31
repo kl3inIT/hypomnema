@@ -21,6 +21,9 @@ import (
 // fakeMCPApps stands for the agent API that runs an app's tool calls: it answers refresh, says no to deploy as the
 // owner's never would, and has no other tool for the app.
 type fakeMCPApps struct {
+	// The pages opened from the menu are not this fake's (mcpappviews_test.go).
+	MCPApps
+
 	mu    sync.Mutex
 	calls []string
 }

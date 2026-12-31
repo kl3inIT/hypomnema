@@ -340,6 +340,9 @@ func (s *Service) approvalNotice(ctx context.Context, id string) (PushNotice, er
 		who, path, err = s.chatAsker(ctx, approval.ChatID)
 	case approval.RunID != "":
 		who, path, err = s.runAsker(ctx, approval.RunID)
+	case approval.OwnersOwn():
+		// Nothing else shows it (issue #3081): the Inbox does.
+		who, path = "Your own request", "/inbox"
 	}
 
 	if err != nil {

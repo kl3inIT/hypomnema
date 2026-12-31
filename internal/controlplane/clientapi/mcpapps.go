@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -29,6 +30,13 @@ import (
 type MCPApps interface {
 	CallMCPApp(ctx context.Context, app orchestration.MCPApp, name string, arguments json.RawMessage,
 	) (json.RawMessage, string, error)
+
+	// The pages the owner opens from the menu (mcpappviews.go).
+	MCPAppEntries(ctx context.Context) ([]agentapi.MCPAppEntry, map[string]string, error)
+	OpenMCPApp(ctx context.Context, label, tool string) (orchestration.MCPAppView, *agentapi.MCPAppRefusal, error)
+	KeptMCPAppView(ctx context.Context, label, tool string) (orchestration.MCPAppView, bool, error)
+	CallMCPAppView(ctx context.Context, view orchestration.MCPAppView, name string, arguments json.RawMessage,
+	) (json.RawMessage, *agentapi.MCPAppRefusal, error)
 }
 
 // WithMCPApps sets what runs an app's tool calls; without it, an app calls none.
@@ -54,16 +62,10 @@ func (s *Server) GetMCPApp(ctx context.Context, req openapi.GetMCPAppRequestObje
 		return nil, err
 	}
 
-	var csp mcpclient.AppCSP
-	_ = json.Unmarshal(app.CSP, &csp)
-
 	out := openapi.GetMCPApp200JSONResponse{
 		Id: app.ID, ChatId: app.ChatID, Server: app.Label, Tool: app.Tool, Title: app.Title,
 		ResourceUri: app.ResourceURI, FrameUrl: mcpAppFramesPath + token, PrefersBorder: app.PrefersBorder,
-		Csp: openapi.MCPAppCSP{
-			ConnectDomains: orNone(csp.ConnectDomains), ResourceDomains: orNone(csp.ResourceDomains),
-			FrameDomains: orNone(csp.FrameDomains), BaseUriDomains: orNone(csp.BaseURIDomains),
-		},
+		Csp:       toAppCSP(app.CSP),
 		ToolInput: map[string]any{}, ToolResult: map[string]any{}, CreatedAt: app.CreatedAt,
 	}
 	_ = json.Unmarshal(app.ToolInput, &out.ToolInput)
@@ -84,12 +86,9 @@ func (s *Server) CallMCPAppTool(ctx context.Context, req openapi.CallMCPAppToolR
 		return nil, fmt.Errorf("%w: this control plane runs no app's tools", orchestration.ErrUnavailable)
 	}
 
-	// No arguments, or null, are none: the tool is called with {}.
-	var arguments json.RawMessage
-	if req.Body.Arguments != nil && *req.Body.Arguments != nil {
-		if arguments, err = json.Marshal(*req.Body.Arguments); err != nil {
-			return nil, fmt.Errorf("%w: the arguments are not JSON", orchestration.ErrInvalid)
-		}
+	arguments, err := appArguments(req.Body.Arguments)
+	if err != nil {
+		return nil, err
 	}
 
 	result, failure, err := s.mcpApps.CallMCPApp(ctx, app, req.Body.Name, arguments)
@@ -107,6 +106,30 @@ func (s *Server) CallMCPAppTool(ctx context.Context, req openapi.CallMCPAppToolR
 	}
 
 	return openapi.CallMCPAppTool200JSONResponse{Result: &out}, nil
+}
+
+// appArguments are the arguments of a page's call; none, or null, is an empty message: the tool is called with {}.
+func appArguments(given *map[string]any) (json.RawMessage, error) {
+	if given == nil || *given == nil {
+		return nil, nil
+	}
+
+	arguments, err := json.Marshal(*given)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the arguments are not JSON", orchestration.ErrInvalid)
+	}
+
+	return arguments, nil
+}
+
+func toAppCSP(kept json.RawMessage) openapi.MCPAppCSP {
+	var csp mcpclient.AppCSP
+	_ = json.Unmarshal(kept, &csp)
+
+	return openapi.MCPAppCSP{
+		ConnectDomains: orNone(csp.ConnectDomains), ResourceDomains: orNone(csp.ResourceDomains),
+		FrameDomains: orNone(csp.FrameDomains), BaseUriDomains: orNone(csp.BaseURIDomains),
+	}
 }
 
 // chatMCPApp is an app of the chat named; one of another chat is not there.
@@ -139,13 +162,13 @@ func (s *Server) mcpAppFrame(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fr, ok := s.frames.take(r.PathValue("token"), s.now())
-	if !ok || fr.app == "" {
+	if !ok || fr.app == "" && fr.view == "" {
 		answerText(w, http.StatusNotFound, "Not found.")
 
 		return
 	}
 
-	app, err := s.svc.GetMCPApp(r.Context(), fr.app)
+	html, declared, err := s.framedPage(r.Context(), fr)
 	if err != nil {
 		answerText(w, http.StatusNotFound, "Not found.")
 
@@ -153,16 +176,29 @@ func (s *Server) mcpAppFrame(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var csp mcpclient.AppCSP
-	_ = json.Unmarshal(app.CSP, &csp)
+	_ = json.Unmarshal(declared, &csp)
 
 	w.Header().Set("Content-Security-Policy", appPolicy(csp))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(app.HTML)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(html)))
 	w.WriteHeader(http.StatusOK)
 
 	if r.Method == http.MethodGet {
-		_, _ = io.WriteString(w, app.HTML)
+		_, _ = io.WriteString(w, html)
 	}
+}
+
+// framedPage is the page a frame's address is of, in a chat or opened from the menu, and the origins it declared.
+func (s *Server) framedPage(ctx context.Context, fr artifactFrame) (html string, csp json.RawMessage, err error) {
+	if fr.view != "" {
+		view, err := s.svc.GetMCPAppView(ctx, fr.view)
+
+		return view.HTML, view.CSP, err
+	}
+
+	app, err := s.svc.GetMCPApp(ctx, fr.app)
+
+	return app.HTML, app.CSP, err
 }
 
 // appPolicy is an app page's policy (apps.mdx "Host Behavior" and "Content Security Policy Enforcement"): sandboxed

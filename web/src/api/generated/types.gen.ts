@@ -7587,6 +7587,82 @@ export type McpApp = {
   created_at: string;
 };
 
+export type McpAppEntryName = {
+  /**
+   * The server's Connection label.
+   */
+  server: string;
+  /**
+   * The tool's own name on its server.
+   */
+  tool: string;
+};
+
+export type McpAppEntry = {
+  /**
+   * The server's Connection label (the <server> part of mcp:<server>).
+   */
+  server: string;
+  tool: string;
+  /**
+   * The server's own words, one line; not to be trusted.
+   */
+  title: string;
+};
+
+export type McpAppEntryList = {
+  data: Array<McpAppEntry>;
+  /**
+   * The servers whose tools could not be listed.
+   */
+  unread: Array<{
+    server: string;
+    error: string;
+  }>;
+};
+
+export type McpAppOpened = {
+  view?: McpAppView;
+  /**
+   * Why the entry did not open; absent when it did.
+   */
+  error?: string;
+  /**
+   * The opening waits for the owner's approval and has not run.
+   */
+  waiting?: boolean;
+};
+
+/**
+ * A page the owner opened, in no chat; one is kept for each entry.
+ */
+export type McpAppView = {
+  id: string;
+  server: string;
+  tool: string;
+  title: string;
+  resource_uri: string;
+  /**
+   * The page's short-lived path on this server, for the src of its sandboxed frame.
+   */
+  frame_url: string;
+  csp: McpAppCsp;
+  prefers_border?: boolean;
+  /**
+   * The opening call's arguments, always {}.
+   */
+  tool_input: {
+    [key: string]: unknown;
+  };
+  /**
+   * The tool's result, an MCP CallToolResult, credentials hidden.
+   */
+  tool_result: {
+    [key: string]: unknown;
+  };
+  opened_at: string;
+};
+
 export type McpAppToolCall = {
   /**
    * The tool's own name on the app's server.
@@ -20061,6 +20137,111 @@ export type DiffWorkspaceFileResponses = {
 };
 
 export type DiffWorkspaceFileResponse = DiffWorkspaceFileResponses[keyof DiffWorkspaceFileResponses];
+
+export type ListMcpAppEntriesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/mcp-app-entries';
+};
+
+export type ListMcpAppEntriesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListMcpAppEntriesError = ListMcpAppEntriesErrors[keyof ListMcpAppEntriesErrors];
+
+export type ListMcpAppEntriesResponses = {
+  /**
+   * The entries, by server and title.
+   */
+  200: McpAppEntryList;
+};
+
+export type ListMcpAppEntriesResponse = ListMcpAppEntriesResponses[keyof ListMcpAppEntriesResponses];
+
+export type GetMcpAppViewData = {
+  body?: never;
+  path?: never;
+  query: {
+    server: string;
+    tool: string;
+  };
+  url: '/mcp-app-views';
+};
+
+export type GetMcpAppViewErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetMcpAppViewError = GetMcpAppViewErrors[keyof GetMcpAppViewErrors];
+
+export type GetMcpAppViewResponses = {
+  /**
+   * The page, when one is kept.
+   */
+  200: McpAppOpened;
+};
+
+export type GetMcpAppViewResponse = GetMcpAppViewResponses[keyof GetMcpAppViewResponses];
+
+export type OpenMcpAppViewData = {
+  body: McpAppEntryName;
+  path?: never;
+  query?: never;
+  url: '/mcp-app-views';
+};
+
+export type OpenMcpAppViewErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type OpenMcpAppViewError = OpenMcpAppViewErrors[keyof OpenMcpAppViewErrors];
+
+export type OpenMcpAppViewResponses = {
+  /**
+   * The page, or why there is none.
+   */
+  200: McpAppOpened;
+};
+
+export type OpenMcpAppViewResponse = OpenMcpAppViewResponses[keyof OpenMcpAppViewResponses];
+
+export type CallMcpAppViewToolData = {
+  body: McpAppToolCall;
+  path: {
+    mcp_app_view_id: string;
+  };
+  query?: never;
+  url: '/mcp-app-views/{mcp_app_view_id}/tools/call';
+};
+
+export type CallMcpAppViewToolErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CallMcpAppViewToolError = CallMcpAppViewToolErrors[keyof CallMcpAppViewToolErrors];
+
+export type CallMcpAppViewToolResponses = {
+  /**
+   * The tool's result, or why it gave none.
+   */
+  200: McpAppToolResult;
+};
+
+export type CallMcpAppViewToolResponse = CallMcpAppViewToolResponses[keyof CallMcpAppViewToolResponses];
 
 export type GetMcpAppData = {
   body?: never;

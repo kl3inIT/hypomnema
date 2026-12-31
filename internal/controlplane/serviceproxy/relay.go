@@ -70,7 +70,12 @@ type Call struct {
 // RefusedError is a relayed request that was not sent: the owner's answer
 // for its action is never, it waits for or was refused an Approval, or it
 // could be read two ways. Message is what the caller is told.
-type RefusedError struct{ Message string }
+type RefusedError struct {
+	Message string
+	// Verdict is the decision Judge logged ("waiting", "rejected", "never"), for a caller that says it in its own
+	// words; empty for a relayed request.
+	Verdict string
+}
 
 func (e *RefusedError) Error() string { return e.Message }
 

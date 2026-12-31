@@ -27,6 +27,8 @@ export type AppHost = {
   result: CallToolResult
   csp: McpUiResourceCsp
   theme: "light" | "dark"
+  // fill says the frame is a page of its own, whose size is the host's and not the page's to ask for.
+  fill: boolean
   // callTool runs a tool of the app's server through the control plane.
   callTool: (name: string, args: Record<string, unknown>) => Promise<CallToolResult>
   // openLink opens an http(s) link the owner agreed to; false when he did not.
@@ -40,9 +42,15 @@ const hostInfo = { name: "Hypomnema", version: "1" }
 // hostContext is what the page is told of where it is shown (apps.mdx "Host Context"): inline only, at the chat's
 // width and up to the height a page may take, as LibreChat's useAppBridge tells it (theme, platform, locale,
 // timeZone, displayMode, availableDisplayModes, containerDimensions); touch and hover as OpenClaw's
-// mcp-app-frame.ts reads them.
-export function hostContext(theme: AppHost["theme"], width: number): McpUiHostContext {
+// mcp-app-frame.ts reads them. A page of its own (fill) is told fullscreen and its fixed size (apps.mdx "Container
+// Dimensions"), as OpenClaw's fullscreen view fills its container (ui/src/components/mcp-app-view-owner.ts:259).
+export function hostContext(
+  theme: AppHost["theme"],
+  { width, height }: { width: number; height: number },
+  fill: boolean,
+): McpUiHostContext {
   const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions()
+  const mode = fill ? "fullscreen" : "inline"
   const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false
 
   return {
@@ -50,9 +58,11 @@ export function hostContext(theme: AppHost["theme"], width: number): McpUiHostCo
     platform: "web",
     locale,
     timeZone,
-    displayMode: "inline",
-    availableDisplayModes: ["inline"],
-    containerDimensions: { width: Math.round(width), maxHeight: maxAppHeight },
+    displayMode: mode,
+    availableDisplayModes: [mode],
+    containerDimensions: fill
+      ? { width: Math.round(width), height: Math.round(height) }
+      : { width: Math.round(width), maxHeight: maxAppHeight },
     deviceCapabilities: { touch: coarse || navigator.maxTouchPoints > 0, hover: !coarse },
   }
 }
@@ -68,7 +78,7 @@ export async function connectApp(frame: HTMLIFrameElement, host: AppHost): Promi
     null,
     hostInfo,
     { openLinks: {}, serverTools: {}, logging: {}, sandbox: { csp: host.csp } },
-    { hostContext: hostContext(host.theme, frame.getBoundingClientRect().width) },
+    { hostContext: hostContext(host.theme, frame.getBoundingClientRect(), host.fill) },
   )
 
   bridge.oninitialized = () => {
@@ -93,8 +103,8 @@ export async function connectApp(frame: HTMLIFrameElement, host: AppHost): Promi
 
   bridge.oncalltool = async ({ name, arguments: args }) => host.callTool(name, args ?? {})
 
-  // Only inline is offered, so a page asking for another mode stays inline (apps.mdx "Display Modes").
-  bridge.onrequestdisplaymode = async () => ({ mode: "inline" })
+  // Only the mode it is in is offered, so a page asking for another stays in it (apps.mdx "Display Modes").
+  bridge.onrequestdisplaymode = async () => ({ mode: host.fill ? "fullscreen" : "inline" })
 
   bridge.onloggingmessage = () => undefined
 

@@ -5,6 +5,7 @@ import {
   PenLine,
   Repeat2,
   Telescope,
+  UserRound,
   type LucideIcon,
 } from "lucide-react"
 import type { ComponentType, SVGProps } from "react"
@@ -42,6 +43,7 @@ const marks: Record<Source, ComponentType<SVGProps<SVGSVGElement>> | LucideIcon>
   chat: BotMessageSquare,
   hand: PenLine,
   routine: Repeat2,
+  own: UserRound,
 }
 
 const brands = new Set<Source>(["zalo", "whatsapp", "telegram", "lark", "gmail"])

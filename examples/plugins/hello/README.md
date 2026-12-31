@@ -24,7 +24,7 @@ under `_meta["openai/ui"]`.
 
 ## Run
 
-Node 22 or later.
+Node 22.12 or later.
 
 ```sh
 cd server
@@ -37,13 +37,18 @@ npm test
 |---|---|---|
 | `PORT` | Port; `0` takes a free one, named on the first line printed | `3001` |
 | `HOST` | Address to listen on | `127.0.0.1` |
-| `ALLOWED_HOSTS` | Host names to answer besides this machine's, comma-separated | none |
+| `ALLOWED_HOSTS` | Host names to answer besides this machine's, as `Host` and as a browser's `Origin`, comma-separated | none |
 
 ## Use it from Hypomnema
 
 Hypomnema connects only to a public HTTPS address, so the server has to be hosted to be used: put it behind a reverse
 proxy that ends TLS, set `ALLOWED_HOSTS` to the public host name, and write `https://<host>/mcp` in `mcp.json`. The
 server asks for no credential and keeps nothing.
+
+Once it is connected (Settings, Integrations, MCP servers), the page is in the web client's menu under
+**Apps from MCP servers**, with the name you gave the server. Pressing it calls `open_hello` with `{}` and shows the
+page; a reload shows the same answer without calling again. The page's button calls `say_hello` as you, under the
+answer you set for that tool: when that is "ask", the approval card stands above the page.
 
 ## In a test
 

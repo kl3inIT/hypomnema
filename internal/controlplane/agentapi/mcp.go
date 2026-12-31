@@ -245,7 +245,13 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 		return nil, "the tools of MCP servers are not set up on this control plane", nil
 	}
 
-	hash := sha256.Sum256([]byte(strings.Join([]string{label, tool.Tool, string(canonical)}, "\x00")))
+	parts := []string{label, tool.Tool, string(canonical)}
+	if a.viewOf != "" {
+		// His approval in a page is for the server he saw, not for another the label is moved to.
+		parts = append(parts, a.viewOf)
+	}
+
+	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 
 	if refusal, err := s.judgeMCP(ctx, opened, a, serviceproxy.Act{
 		Integration: integration.MCPID, Label: label, Action: tool.Tool, ReadOnly: tool.ReadOnly, Subject: label,
@@ -302,6 +308,12 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
 
 	for round := 0; ; round++ {
+		// Read at each round, as late as can be: the owner may have set the tool to never while a card waited, and
+		// his approval of the card does not override that.
+		if refusal, err := s.neverMCP(ctx, a, label, tool); err != nil || refusal != "" {
+			return nil, refusal, err
+		}
+
 		res, err := s.remote.CallMCP(ctx, label, call)
 		if len(res.SkillDiagnostics) > 0 {
 			s.logger.WarnContext(ctx, "MCP skills were dropped",
@@ -369,18 +381,35 @@ func (s *Server) mcpToolOf(ctx context.Context, a agent, label string, wanted fu
 }
 
 // judgeMCP decides an act of a server's Connection for the agent: a refusal the agent is told, or nothing when it
-// may be done now.
+// may be done now. A refusal of the owner's own call from a page is returned as it is, a *serviceproxy.RefusedError:
+// its words are an agent's, and he is told in others (mcpappviews.go).
 func (s *Server) judgeMCP(ctx context.Context, opened *http.Request, a agent, act serviceproxy.Act) (string, error) {
 	act.Caller, act.ChatID, act.Opened = a.proxyCaller(), a.chatID, opened
 
 	err := s.judge.Judge(ctx, act)
 
 	var refused *serviceproxy.RefusedError
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) && a.viewOf == "" {
 		return refused.Message, nil
 	}
 
 	return "", err
+}
+
+// neverMCP refuses a tool the owner has set to never by now, as judgeMCP does.
+func (s *Server) neverMCP(ctx context.Context, a agent, label string, tool integration.MCPTool) (string, error) {
+	set, err := s.store.ActionPolicies(ctx, integration.MCPID, label)
+	if err != nil || set[tool.Tool] != orchestration.PolicyNever {
+		return "", err
+	}
+
+	message := serviceproxy.NeverMessage(serviceproxy.MCPAction(tool.Tool, "", "", tool.ReadOnly).Name,
+		orchestration.Use(integration.MCPID, label))
+	if a.viewOf != "" {
+		return "", &serviceproxy.RefusedError{Message: message, Verdict: serviceproxy.VerdictNever}
+	}
+
+	return message, nil
 }
 
 // mcpInput asks the owner what a server asks before its tool goes on, on his approval card, and gives the answers it
@@ -440,6 +469,9 @@ func (s *Server) mcpInput(ctx context.Context, opened *http.Request, a agent, la
 	var fields []orchestration.Field
 
 	parts := []string{label, tool, string(arguments)}
+	if a.viewOf != "" {
+		parts = append(parts, a.viewOf)
+	}
 
 	for _, it := range items {
 		fields = append(fields, orchestration.Field{Label: "Question", Value: it.message})
