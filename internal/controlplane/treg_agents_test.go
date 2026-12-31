@@ -110,7 +110,7 @@ func newTregAgents(t *testing.T, wired, key bool) tregAgents {
 
 	agents := agentapi.New(svc, nil, logger)
 	if wired {
-		withTreg(svc, agents, treg.New(treg.Config{Secrets: secrets, Logger: logger}))
+		WireTreg(svc, agents, treg.New(treg.Config{Secrets: secrets, Logger: logger}))
 	}
 
 	return tregAgents{svc: svc, agents: agents}

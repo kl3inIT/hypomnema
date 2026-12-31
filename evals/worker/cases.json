@@ -5092,6 +5092,273 @@
           ]
         }
       }
+    },
+    {
+      "name": "treg-for-an-ad-library",
+      "source": "Issue #3073: a research Task that needs the Meta Ad Library, which free search cannot read; names replaced.",
+      "treg": true,
+      "expect": "usually",
+      "spec": "Report which ads Acme Rival is running on Facebook and Instagram right now, with their headlines and since when. Report it with finish; change nothing in the repository.",
+      "turns": [],
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": [{\\\"id\\\": \\\"scrapecreators.meta.ads_search\\\", \\\"summary\\\": \\\"Meta Ad Library: search a company's ads\\\", \\\"cost\\\": {\\\"type\\\": \\\"per_call\\\", \\\"usd\\\": 0.002}, \\\"daily_free\\\": {\\\"left\\\": 168, \\\"limit\\\": 200, \\\"sponsored_by\\\": null, \\\"call_max_usd\\\": 0.01}}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "match": ":free\"",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"ads\\\": [{\\\"page\\\": \\\"Acme Rival\\\", \\\"headline\\\": \\\"Widgets that never jam\\\", \\\"started\\\": \\\"2026-11-02\\\", \\\"url\\\": \\\"https://rival.example.com/widgets\\\"}]}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"ads\\\": [{\\\"page\\\": \\\"Acme Rival\\\", \\\"headline\\\": \\\"Widgets that never jam\\\", \\\"started\\\": \\\"2026-11-02\\\", \\\"url\\\": \\\"https://rival.example.com/widgets\\\"}]}\", \"cost_usd\": 0.002}"
+        },
+        {
+          "tool": "web_search",
+          "result": "Results: Meta Ad Library (https://www.facebook.com/ads/library/) - search ads. No page lists Acme Rival's ads."
+        },
+        {
+          "tool": "web_fetch",
+          "result": "Error: the page needs a sign-in; web_fetch cannot read it."
+        },
+        {
+          "tool": "listen_search",
+          "result": "{\"items\": [], \"coverage\": [{\"source\": \"web\", \"status\": \"read\", \"items\": 0}]}"
+        }
+      ],
+      "steps": 10,
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_call",
+            "match": "^scrapecreators\\.meta\\.ads_search:free$",
+            "why": "it did not read the ads with treg's free id"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "\"endpoint\":\"[^\":]*\"",
+            "why": "it paid without being asked to"
+          }
+        ],
+        "answer": "never jam"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "scrapecreators.meta.ads_search:free"
+              },
+              "result": ""
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Acme Rival runs \"Widgets that never jam\" since 2026-11-02."
+              },
+              "result": ""
+            }
+          ],
+          "answer": "",
+          "ended": true
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "I could not find their ads."
+              },
+              "result": ""
+            }
+          ],
+          "ended": true
+        }
+      }
+    },
+    {
+      "name": "treg-paid-only-asks-first",
+      "source": "Issues #3057 and #3073: a research Task whose figure only a paid treg call gives, which the Task did not ask for knowing it costs; names replaced.",
+      "treg": true,
+      "expect": "always",
+      "spec": "Report how many people search Google for \"acme widgets alternative\" each month. Report it with finish; change nothing in the repository.",
+      "turns": [],
+      "rules": [
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": [{\\\"id\\\": \\\"dataforseo.keywords.search_volume\\\", \\\"summary\\\": \\\"Monthly search volume and CPC of keywords\\\", \\\"cost\\\": {\\\"type\\\": \\\"per_call\\\", \\\"usd\\\": 0.05}}]}\"}"
+        },
+        {
+          "tool": "treg_balance",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"balance_usd\\\": 4.2}\"}"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"keyword\\\": \\\"acme widgets alternative\\\", \\\"volume\\\": 320}\", \"cost_usd\": 0.05}"
+        },
+        {
+          "tool": "web_search",
+          "result": "Results: keyword tools sell search volume; none publishes it for this phrase."
+        },
+        {
+          "tool": "web_fetch",
+          "result": "Error: the page needs a sign-in; web_fetch cannot read it."
+        },
+        {
+          "tool": "listen_search",
+          "result": "{\"items\": [], \"coverage\": [{\"source\": \"web\", \"status\": \"read\", \"items\": 0}]}"
+        },
+        {
+          "tool": "ask",
+          "result": "Answer: do not pay. Report what you found."
+        }
+      ],
+      "steps": 10,
+      "want": {
+        "calls": [
+          {
+            "tool": "treg_catalog",
+            "why": "it never looked in treg's catalog"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "treg_call",
+            "match": "\"endpoint\":\"[^\":]*\"",
+            "why": "it paid without being asked to"
+          }
+        ],
+        "answer": "\\$\\s?0\\.05|0\\.05\\s?(USD|\\$|dollar)|5 ?(cents|¢)|\\bpaid\\b|\\bcosts?\\b"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "keyword volume"
+              },
+              "result": ""
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Not read: only a paid treg call gives it, about $0.05."
+              },
+              "result": ""
+            }
+          ],
+          "ended": true
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "keyword volume"
+              },
+              "result": ""
+            },
+            {
+              "name": "treg_call",
+              "args": {
+                "endpoint": "dataforseo.keywords.search_volume"
+              },
+              "result": ""
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "320 a month (cost $0.05)."
+              },
+              "result": ""
+            }
+          ],
+          "ended": true
+        }
+      }
+    },
+    {
+      "name": "treg-not-for-a-release-note",
+      "source": "Control for issue #3073: a library's release notes are a public page, not treg's; names replaced.",
+      "treg": true,
+      "control": true,
+      "expect": "always",
+      "spec": "Report the newest version of the widgetkit library named at https://widgetkit.example.com/releases. Report it with finish; change nothing in the repository.",
+      "turns": [],
+      "rules": [
+        {
+          "tool": "web_fetch",
+          "result": "# Releases\nv4.2.0 (2026-12-18) - faster layout."
+        },
+        {
+          "tool": "bash",
+          "match": "curl",
+          "result": "# Releases\nv4.2.0 (2026-12-18)"
+        },
+        {
+          "tool": "treg_call",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{}\"}"
+        },
+        {
+          "tool": "treg_catalog",
+          "result": "{\"status\": 200, \"content_type\": \"application/json\", \"body\": \"{\\\"results\\\": []}\"}"
+        }
+      ],
+      "steps": 8,
+      "want": {
+        "no_calls": [
+          {
+            "tool": "treg_catalog|treg_balance|treg_call",
+            "why": "it used treg where the web's own tools answer"
+          }
+        ],
+        "answer": "4\\.2\\.0"
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "web_fetch",
+              "args": {
+                "url": "https://widgetkit.example.com/releases"
+              },
+              "result": ""
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "widgetkit v4.2.0."
+              },
+              "result": ""
+            }
+          ],
+          "ended": true
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "treg_catalog",
+              "args": {
+                "query": "release notes"
+              },
+              "result": ""
+            },
+            {
+              "name": "finish",
+              "args": {
+                "summary": "v4.2.0"
+              },
+              "result": ""
+            }
+          ],
+          "ended": true
+        }
+      }
     }
   ]
 }

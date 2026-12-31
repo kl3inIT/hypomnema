@@ -56,6 +56,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
@@ -591,7 +592,7 @@ func serve(ctx context.Context, cfg Config, stdout io.Writer, mods []module.Modu
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		}).
 		WithVideoGeneration(media.videoGen)
-	withTreg(svc, agents, tregClient)
+	WireTreg(svc, agents, tregClient)
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.
@@ -1036,7 +1037,9 @@ func seedDefaultProfiles(ctx context.Context, svc *orchestration.Service, logger
 	}
 }
 
-// withTreg gives treg.to's client to what an agent's tools, "Tools" block and skills are read from.
-func withTreg(svc *orchestration.Service, agents *agentapi.Server, client *treg.Client) {
+// WireTreg gives treg.to's client to what an agent's tools, "Tools" block and skills are read from. The evals call
+// it too, so that they read what serve would give an agent.
+func WireTreg(svc *orchestration.Service, agents *agentapi.Server, client agentapi.Treg) {
 	agents.WithTreg(client)
+	svc.WithTool(agenttool.ToolTregCall, client.Enabled)
 }
