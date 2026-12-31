@@ -399,6 +399,21 @@ jobs:
           test "${#selected[@]}" -gt 0
           make race RACE_PACKAGES="${selected[*]}"
 
+  # The example plugins (issue #3081): run when any code changes, since either side could start to import the other.
+  examples:
+    name: Example plugins
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: make examples-check
+
   web:
     name: Web checks
     needs: changes
@@ -989,7 +1004,7 @@ jobs:
 
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, swift-api-client, macos, windows, windows-node, prompt-eval-check]
+    needs: [changes, static, unit, race, examples, web, web-build, web-e2e, web-e2e-server, swift-api-client, macos, windows, windows-node, prompt-eval-check]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -1004,6 +1019,7 @@ jobs:
           STATIC: ${{ needs.static.result }}
           UNIT: ${{ needs.unit.result }}
           RACE: ${{ needs.race.result }}
+          EXAMPLES: ${{ needs.examples.result }}
           WEB_CHECKS: ${{ needs.web.result }}
           WEB_BUILD: ${{ needs.web-build.result }}
           WEB_E2E: ${{ needs.web-e2e.result }}
@@ -1020,7 +1036,7 @@ jobs:
           PROMPT_EVAL_CHECK: ${{ needs.prompt-eval-check.result }}
         run: |
           echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, swift_api_client: $SWIFT_API_CLIENT, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE, prompt_eval: $PROMPT_EVAL"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER swift-api-client=$SWIFT_API_CLIENT_RESULT macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE examples=$EXAMPLES web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER swift-api-client=$SWIFT_API_CLIENT_RESULT macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -1039,6 +1055,7 @@ jobs:
           check static "$GO" "$STATIC"
           check unit "$GO" "$UNIT"
           check race "$GO" "$RACE"
+          check examples "$CODE" "$EXAMPLES"
           check web "$WEB" "$WEB_CHECKS"
           check web-build "$web_build_expected" "$WEB_BUILD"
           check web-e2e "$WEB" "$WEB_E2E"

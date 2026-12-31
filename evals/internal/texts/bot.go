@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,7 +30,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
@@ -128,10 +131,20 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 		return "", nil, err
 	}
 
+	sk, err := tregSkill()
+	if err != nil {
+		return "", nil, err
+	}
+
+	if _, err := svc.PublishBuiltinSkills(ctx, []skillpack.Skill{sk}, orchestration.SkillBuiltin+":eval"); err != nil {
+		return "", nil, err
+	}
+
 	api := agentapi.New(svc, func(context.Context, string, string) (agentapi.Token, error) {
 		return agentapi.Token{AccessToken: "eval", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{}).
-		WithVideoGeneration(noVideo{}).WithTreg(noTreg{})
+		WithVideoGeneration(noVideo{})
+	controlplane.WireTreg(svc, api, noTreg{})
 
 	if err := withModules(tb, api, module.Host{DB: db}); err != nil {
 		return "", nil, err
@@ -146,6 +159,20 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	tools, err := listTools(ctx, srv, token)
 	if err != nil {
 		return "", nil, err
+	}
+
+	skills, err := svc.BotSkills(ctx, bot.ID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if slices.ContainsFunc(skills, func(s nodeproto.Skill) bool { return s.Name == tregSkillName }) {
+		t, err := skillTool()
+		if err != nil {
+			return "", nil, err
+		}
+
+		tools = append(tools, t)
 	}
 
 	rules, err := BotRules()

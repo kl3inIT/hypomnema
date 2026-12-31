@@ -192,6 +192,11 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 		return nil
 	}
 
+	// treg's line and skill are treg_call's (issue #3073): without it the catalog and the balance read nothing.
+	if s.hasTregTools(ctx, a) && switches.Allows(agenttool.ToolTregCall) {
+		names = append(names, tregToolNames...)
+	}
+
 	out := make([]string, 0, len(names))
 
 	for _, name := range names {

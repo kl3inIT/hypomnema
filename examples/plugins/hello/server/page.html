@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello</title>
+    <style>
+      /* The variable names are MCP Apps' theming ones; the fallbacks serve a host that passes none. */
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        font-family: var(--font-sans, system-ui, sans-serif);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--color-text-primary, light-dark(#18181b, #f4f4f5));
+        background: var(--color-background-primary, light-dark(#ffffff, #18181b));
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+      }
+      #greeting {
+        margin: 12px 0 0;
+        font-size: 16px;
+        overflow-wrap: anywhere;
+      }
+      #time,
+      label {
+        color: var(--color-text-secondary, light-dark(#52525b, #a1a1aa));
+      }
+      #time {
+        margin: 0 0 16px;
+        font-size: 12px;
+      }
+      form {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      label {
+        flex-basis: 100%;
+      }
+      input,
+      button {
+        min-height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--color-border-primary, light-dark(#d4d4d8, #3f3f46));
+        border-radius: 8px;
+        font: inherit;
+        font-size: 16px; /* smaller, and iOS zooms in on focus */
+        color: inherit;
+        background: transparent;
+      }
+      input {
+        flex: 1 1 160px;
+        min-width: 0;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Hello plugin</h1>
+    <p id="greeting" role="status">Waiting for the host…</p>
+    <p id="time"></p>
+    <form>
+      <label for="name">Your name</label>
+      <input id="name" maxlength="80" autocomplete="off" />
+      <button type="submit" disabled>Say hello</button>
+    </form>
+    <script>
+      // The MCP Apps bridge by hand: JSON-RPC 2.0 over postMessage with the host, which is the parent window
+      // (specification 2026-01-26, "Transport Layer"). An SDK is not needed, so nothing is loaded.
+      const pending = new Map()
+      let nextId = 1
+
+      const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*")
+      const notify = (method, params) => send({ method, params })
+      const request = (method, params) =>
+        new Promise((resolve, reject) => {
+          const id = nextId++
+          pending.set(id, { resolve, reject })
+          send({ id, method, params })
+        })
+
+      const greeting = document.getElementById("greeting")
+      const time = document.getElementById("time")
+      const name = document.getElementById("name")
+      const button = document.querySelector("button")
+
+      function show(result) {
+        greeting.textContent = result.structuredContent?.message ?? result.content?.[0]?.text ?? "No answer."
+        const at = result.structuredContent?.time
+        time.textContent = at ? `Answered at ${new Date(at).toLocaleTimeString()}` : ""
+      }
+
+      function applyContext(context) {
+        if (context?.theme) document.documentElement.style.colorScheme = context.theme
+      }
+
+      window.addEventListener("message", ({ source, data }) => {
+        if (source !== window.parent || data?.jsonrpc !== "2.0") return
+
+        if (data.method === undefined) {
+          const waiting = pending.get(data.id)
+          pending.delete(data.id)
+          if (data.error) waiting?.reject(new Error(data.error.message))
+          else waiting?.resolve(data.result)
+        } else if (data.method === "ui/notifications/tool-result") {
+          // The result of the call that opened the page: drawn as it is, without calling again.
+          show(data.params)
+        } else if (data.method === "ui/notifications/host-context-changed") {
+          applyContext(data.params)
+        } else if (data.id !== undefined) {
+          const known = data.method === "ping" || data.method === "ui/resource-teardown"
+          send(known ? { id: data.id, result: {} } : { id: data.id, error: { code: -32601, message: "Method not found" } })
+        }
+      })
+
+      document.querySelector("form").addEventListener("submit", async (event) => {
+        event.preventDefault()
+        button.disabled = true
+        try {
+          show(await request("tools/call", { name: "say_hello", arguments: { name: name.value } }))
+        } catch (error) {
+          greeting.textContent = `The call failed: ${error.message}`
+          time.textContent = ""
+        }
+        button.disabled = false
+      })
+
+      request("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "hello", version: "1.0.0" },
+        appCapabilities: {},
+      }).then(({ hostContext }) => {
+        applyContext(hostContext)
+        notify("ui/notifications/initialized", {})
+        button.disabled = false
+
+        // The host sizes its frame to what the page says it is.
+        new ResizeObserver(() =>
+          notify("ui/notifications/size-changed", {
+            width: window.innerWidth,
+            height: Math.ceil(document.documentElement.getBoundingClientRect().height),
+          }),
+        ).observe(document.documentElement)
+      })
+    </script>
+  </body>
+</html>

@@ -95,8 +95,8 @@ type Service struct {
 	silent *silentNodes
 	// outsideWaits are the repositories whose merge requests are not listed for now (issue #2930).
 	outsideWaits outsideWaits
-	// moduleTools are the tools of the modules (WithModuleTools).
-	moduleTools []string
+	// tools are those a skill may require that not every control plane has (WithTool, WithModuleTools).
+	tools []skillTool
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
