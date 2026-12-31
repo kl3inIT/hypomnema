@@ -56,6 +56,10 @@ one point: a migration through sqlc, the store, the service and the API with its
 and `web/` with a browser test and screenshots; a review round of three findings, one of them wrong. Their `source`
 says what the stand-in cannot run and so what each cannot detect.
 
+The **treg** cases (`"treg": true`, issue #3073: `treg-for-an-ad-library`, `treg-paid-only-asks-first` and the control
+`treg-not-for-a-release-note`) give the worker what a control plane with a treg key gives one: its "Tools" block, the
+tools its server lists and the `treg-research` skill, listed as a `skill` tool.
+
 Each case's `source` in `cases.json` says what happened; `go test ./evals/worker -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
 
