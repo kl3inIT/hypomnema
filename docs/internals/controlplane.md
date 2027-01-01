@@ -123,6 +123,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   after the hold runs once when it is made again.
 - **A held MCP call reads the owner's answer again (`agentapi/mcp.go`, `runMCP`).** Before each request to the server,
   after any wait for a card: a tool set to never meanwhile does not run, whoever called it and whatever was approved.
+- **So does a held request of the proxy (`serviceproxy/proxy.go`, `ask`, issue #3089).** Once the owner approves, the
+  answers of every action the request names are read again before the approval is used: one set to never meanwhile
+  refuses it. An action on ask or allow runs as approved.
 
 ## Shared browser and egress gate
 

@@ -750,7 +750,8 @@ func httpAsking(req *http.Request, body []byte, action Action, s session) asking
 // ask holds a request for the owner's Approval.
 //
 // standing is true when the action was allowed by a grant for the session or the Routine, not by an answer to this
-// request. all are the actions the request names, which the agent's Bot is asked about again once the owner answers.
+// request. all are the actions the request names, about which the agent's Bot and the owner's answers are read again
+// once he approves.
 func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s *session, q asking,
 ) (verdict, message string, standing bool, err error) {
 
@@ -836,6 +837,19 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s *session
 
 		if _, ok := writesOwners(*s, all); ok {
 			return "owner-read-only", agenttool.OwnerReadOnlyRefusal, false, nil
+		}
+
+		// So are the owner's answers: never, set for any action the request names while it waited, refuses it before
+		// the approval is used (issue #3089).
+		set, err := p.cfg.Store.ActionPolicies(ctx, s.integration, s.label)
+		if err != nil {
+			return "", "", false, err
+		}
+
+		for _, named := range all {
+			if set[named.ID] == orchestration.PolicyNever {
+				return VerdictNever, NeverMessage(named.Name, s.connection()), false, nil
+			}
 		}
 	}
 
