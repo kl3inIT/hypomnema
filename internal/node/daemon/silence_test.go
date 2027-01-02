@@ -842,7 +842,8 @@ func TestAHelloUnderWayDoesNotHoldTheRelease(t *testing.T) {
 }
 
 // Scenario: a worker finished while the control plane was silent. Its final report, queued at the limit, still settles
-// its Dispatch: the hello lists it as held, and the report goes after it.
+// its Dispatch: the hello lists it as held, and the report goes after it. The outbox sends it until it is answered, so
+// the control plane may read it more than once, under the one report id it takes once.
 func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	t.Parallel()
 
@@ -877,6 +878,9 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	case <-time.After(silenceWait):
 		t.Fatal("the final report is not sent")
 	}
+	queued, err := n.db.Pending(t.Context())
+	require.NoError(t, err)
+	require.Len(t, queued, 1, "one final report is queued")
 	n.passes(14 * time.Minute)
 
 	hellos, _, _ := n.plane.count()
@@ -884,7 +888,7 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	n.jumps(time.Minute, time.Minute)
 	n.releases("dsp_runs")
 
-	hello, at := n.plane.nextHello(hellos)
+	hello, _ := n.plane.nextHello(hellos)
 	assert.Equal(t, []string{"dsp_done"}, hello.Held)
 	assert.Empty(t, hello.Claims)
 	require.Eventually(t, func() bool {
@@ -894,9 +898,11 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	}, silenceWait, time.Millisecond, "the report is taken")
 
 	readLate()
-	require.Eventually(t, func() bool { return len(n.plane.reportsSince(at, nodeproto.ReportFinished)) > 1 },
-		silenceWait, time.Millisecond, "the first send is read")
-	assert.Len(t, n.plane.reportsSince(at, nodeproto.ReportFinished), 1)
+	require.Eventually(t, func() bool { return len(n.plane.reportsSince(0, nodeproto.ReportFinished)) > 1 },
+		silenceWait, time.Millisecond, "the first send and the one after the hello are read")
+	for _, r := range n.plane.reportsSince(0, nodeproto.ReportFinished) {
+		assert.Equal(t, queued[0].ReportID, r.ReportID)
+	}
 }
 
 // Scenario: a worker finishes just as it is released. Its final report is queued, so its Dispatch stays held for it
