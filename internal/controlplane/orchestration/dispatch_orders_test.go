@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 
@@ -173,14 +174,17 @@ func ordersTemplate(t *testing.T) ([]byte, string) {
 
 // TestAFinishedResultOutlivesALostReattachAnswer is the order of issue #3103, which the generated fixed cases do not
 // meet: the worker finishes after the hello that claimed it and before its start is acknowledged, so its result waits
-// while the reattach goes, and the reattach's answer is lost.
+// while the reattach goes, and the reattach's answer is lost. It is one case: every draw reads from zero bytes.
 func TestAFinishedResultOutlivesALostReattachAnswer(t *testing.T) {
 	t.Parallel()
 
 	template, node := ordersTemplate(t)
 	dir := filepath.Join(t.TempDir(), "case")
 
-	rapid.Check(t, func(rt *rapid.T) {
+	// rapid skips a case that draws more than it was given, and a skip must not pass for this test.
+	t.Cleanup(func() { assert.False(t, t.Skipped(), "the case drew more than its input holds") })
+
+	rapid.MakeFuzz(func(rt *rapid.T) {
 		seen := map[string]int{}
 
 		m := newOrders(t, rt, dir, template, node, seen)
@@ -227,7 +231,7 @@ func TestAFinishedResultOutlivesALostReattachAnswer(t *testing.T) {
 		m.quiesce()
 
 		require.Equal(rt, 1, seen["finished result: recorded"])
-	})
+	})(t, make([]byte, 1<<16))
 }
 
 // orders is one case: the service, its database, the node and what the rules remember.

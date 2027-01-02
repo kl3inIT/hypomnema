@@ -11,9 +11,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   `internal/shared/nodeproto`, reconciles live shims, and drains its outbox with the Dispatch's fencing `epoch`.
 - **Reports that wait for a reattach.** While a Dispatch's reattach has no answer, its questions, answer and message
   acks, pull request bodies and final report (finished, exited, stopped) stay in the outbox: sent at the old epoch they
-  would be refused as stale. The answer moves them to the new epoch (the final report under a new id). A refused
-  reattach sends the final report as queued. This holds only with a control plane that says `asks_across_epochs`
-  (issues #1553, #3103).
+  would be refused as stale. A committed answer moves them to the new epoch (the final report under a new id), except
+  the message ack: it keeps its old epoch, so the next replay sends it and it is refused. A refused reattach sends the
+  final report as queued. This holds only with a control plane that says `asks_across_epochs` (issues #1553, #3103).
 - **Runtime registry (`internal/node`).** `runner.Supervisor` owns lifecycle mechanics (worktree, shim, journal
   forwarding, bridge mailbox, stop/release) once and delegates CLI specifics to `Runtime` implementations: `claude`,
   `codex`, and `acp` (`omp`, `opencode`, `agy`).
