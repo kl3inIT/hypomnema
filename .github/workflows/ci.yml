@@ -53,26 +53,26 @@ jobs:
         run: |
           gc=$HOME/.cache/go-build lc=$HOME/.cache/golangci-lint
           cp -a "$gc" "$RUNNER_TEMP/gc.restored"; cp -a "$lc" "$RUNNER_TEMP/lc.restored"
-          run() { # name gocache lintcache
+          run() { # name; both caches stay at their own paths
             start=$(date +%s.%N)
-            GOCACHE=$2 GOLANGCI_LINT_CACHE=$3 golangci-lint run -v --timeout 30m ./... > "$RUNNER_TEMP/out" 2>&1 || true
+            golangci-lint run -v --timeout 30m ./... > "$RUNNER_TEMP/out" 2>&1 || true
             echo "RESULT $1 $(echo "$(date +%s.%N) - $start" | bc) s"
             grep -E 'packages loading|Analyzers took|issues' "$RUNNER_TEMP/out" | cut -c1-400
           }
-          copy() { rm -rf "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"; cp -a "$RUNNER_TEMP/$1" "$RUNNER_TEMP/g"; cp -a "$RUNNER_TEMP/$2" "$RUNNER_TEMP/l"; }
+          copy() { rm -rf "${gc:?}" "${lc:?}"; cp -a "$RUNNER_TEMP/$1" "$gc"; cp -a "$RUNNER_TEMP/$2" "$lc"; }
           size() { echo "SIZE $1 $(tar -C "$2" -cf - . | zstd -q | wc -c) bytes compressed"; }
           size lint-restored "$RUNNER_TEMP/lc.restored"
-          run as-ci-restored-both "$gc" "$lc"
-          run again-both-current "$gc" "$lc"
+          run as-ci-restored-both
+          run again-both-current
           size lint-after-run "$lc"
           cp -a "$gc" "$RUNNER_TEMP/gc.current"; cp -a "$lc" "$RUNNER_TEMP/lc.current"; mkdir -p "$RUNNER_TEMP/empty"
-          copy gc.restored lc.current; run lint-cache-current_go-cache-restored "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"
-          copy gc.current lc.restored; run lint-cache-restored_go-cache-current "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"
-          copy gc.current empty; run lint-cache-empty_go-cache-current "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"
+          copy gc.restored lc.current; run lint-cache-current_go-cache-restored
+          copy gc.current lc.restored; run lint-cache-restored_go-cache-current
+          copy gc.current empty; run lint-cache-empty_go-cache-current
           for f in internal/controlplane/websearch internal/controlplane/orchestration; do
             file=$(ls $f/*.go | grep -v _test | head -1)
             cp "$file" "$RUNNER_TEMP/orig"; printf '\nvar _ = 0\n' >> "$file"
-            copy gc.current lc.current; run "changed-$(basename $f)" "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"
+            copy gc.current lc.current; run "changed-$(basename $f)"
             cp "$RUNNER_TEMP/orig" "$file"
           done
-          copy empty empty; run cold "$RUNNER_TEMP/g" "$RUNNER_TEMP/l"
+          copy empty empty; run cold
