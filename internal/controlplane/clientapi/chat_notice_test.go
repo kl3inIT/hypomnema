@@ -143,6 +143,38 @@ func TestShownChatMessageHumanizesSystemNotices(t *testing.T) {
 			want: "Connection not granted: slack:ops (the integration was removed)",
 		},
 		{
+			name: "generated video done, with its length and size",
+			msg: orchestration.ChatMessage{
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "The video vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa asked for in this chat is done (5 s, 720p, 16:9). " +
+					"To send it into the chat, put this line on a line of its own in your reply, outside a code block: " +
+					"MEDIA:generated-videos/vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa/video.mp4",
+			},
+			want: "Video ready (5 s, 720p, 16:9)",
+		},
+		{
+			name: "generated video done, without details",
+			msg: orchestration.ChatMessage{
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "The video vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa asked for in this chat is done. " +
+					"To send it into the chat, put this line on a line of its own in your reply, outside a code block: " +
+					"MEDIA:generated-videos/vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa/video.mp4",
+			},
+			want: "Video ready",
+		},
+		{
+			name: "generated video failed, with why",
+			msg: orchestration.ChatMessage{
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "The video vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa asked for in this chat failed: " +
+					"OutputVideoSensitiveContentDetected: the video may contain sensitive content. Tell the owner why.",
+			},
+			want: "Video failed: OutputVideoSensitiveContentDetected: the video may contain sensitive content",
+		},
+		{
 			name: "background command wake is hidden from human timeline",
 			msg: orchestration.ChatMessage{
 				Role: orchestration.ChatSystem,
