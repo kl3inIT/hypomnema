@@ -254,42 +254,45 @@ func TestAnOpenRouterModelTheCatalogPricesIsNotFreeByItsName(t *testing.T) {
 func TestOpenRouterRestsAModelUntilItsLatestReset(t *testing.T) {
 	t.Parallel()
 
-	now := time.Now()
+	inSeconds := func(at time.Time) string { return fmt.Sprint(at.Unix()) }
+	inMillis := func(at time.Time) string { return fmt.Sprint(at.UnixMilli()) }
 
 	for _, tc := range []struct {
 		name    string
 		headers map[string]string
+		resetIn time.Duration
+		reset   func(time.Time) string
 		message string
 		minWait time.Duration
 	}{
 		{
 			name:    "X-RateLimit-Reset in seconds",
-			headers: map[string]string{"X-Ratelimit-Reset": fmt.Sprint(now.Add(90 * time.Second).Unix())},
+			resetIn: 90 * time.Second,
+			reset:   inSeconds,
 			message: "Rate limit exceeded",
 			minWait: time.Minute,
 		},
 		{
-			name: "the daily quota's reset in milliseconds",
-			headers: map[string]string{
-				"X-Ratelimit-Limit": "1000", "X-Ratelimit-Remaining": "0",
-				"X-Ratelimit-Reset": fmt.Sprint(now.Add(8 * time.Hour).UnixMilli()),
-			},
+			name:    "the daily quota's reset in milliseconds",
+			headers: map[string]string{"X-Ratelimit-Limit": "1000", "X-Ratelimit-Remaining": "0"},
+			resetIn: 8 * time.Hour,
+			reset:   inMillis,
 			message: "Rate limit exceeded: free-models-per-day",
 			minWait: 7*time.Hour + 59*time.Minute,
 		},
 		{
-			name: "X-RateLimit-Reset later than Retry-After",
-			headers: map[string]string{
-				"Retry-After": "60", "X-Ratelimit-Reset": fmt.Sprint(now.Add(8 * time.Hour).UnixMilli()),
-			},
+			name:    "X-RateLimit-Reset later than Retry-After",
+			headers: map[string]string{"Retry-After": "60"},
+			resetIn: 8 * time.Hour,
+			reset:   inMillis,
 			message: "Rate limit exceeded",
 			minWait: 7*time.Hour + 59*time.Minute,
 		},
 		{
-			name: "Retry-After later than X-RateLimit-Reset",
-			headers: map[string]string{
-				"Retry-After": "3600", "X-Ratelimit-Reset": fmt.Sprint(now.Add(time.Minute).UnixMilli()),
-			},
+			name:    "Retry-After later than X-RateLimit-Reset",
+			headers: map[string]string{"Retry-After": "3600"},
+			resetIn: time.Minute,
+			reset:   inMillis,
 			message: "Rate limit exceeded",
 			minWait: 59 * time.Minute,
 		},
@@ -297,6 +300,8 @@ func TestOpenRouterRestsAModelUntilItsLatestReset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			// Taken here, not in the table: a parallel subtest may start minutes after the table is built.
+			reset := tc.reset(time.Now().Add(tc.resetIn))
 			calls := 0
 			srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 				calls++
@@ -305,6 +310,7 @@ func TestOpenRouterRestsAModelUntilItsLatestReset(t *testing.T) {
 				for name, value := range tc.headers {
 					w.Header().Set(name, value)
 				}
+				w.Header().Set("X-Ratelimit-Reset", reset)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = fmt.Fprintf(w, `{"error":{"code":429,"message":%q}}`, tc.message)
 			})
