@@ -1,8 +1,6 @@
 import { describe, expect, test } from "vitest"
 
-import type { ChatMessage } from "@/api/generated/types.gen"
-
-import { humanizeSystemNotice, isHiddenSystemNotice } from "./notice"
+import { humanizeSystemNotice } from "./notice"
 
 describe("humanizeSystemNotice", () => {
   test("rewrites run-custody, routing, adoption, connection, and legacy failure notices without raw IDs or pi", () => {
@@ -79,29 +77,5 @@ describe("humanizeSystemNotice", () => {
       expect(got).not.toContain("hypomnema runs show")
       expect(got).not.toContain("pi's")
     }
-  })
-})
-
-describe("isHiddenSystemNotice", () => {
-  test("hides LLM-only background command wakes while keeping normal notices", () => {
-    const bg: ChatMessage = {
-      seq: 1,
-      chat_id: "cht_1",
-      role: "system",
-      kind: "wake",
-      text: "Background command bg_0123456789ab exited with code 0 after 12s:\ndone",
-      created_at: "2026-11-09T10:00:00Z",
-    }
-    const normal: ChatMessage = {
-      seq: 2,
-      chat_id: "cht_1",
-      role: "system",
-      kind: "failed",
-      text: "Model call failed: overloaded",
-      created_at: "2026-11-09T10:01:00Z",
-    }
-
-    expect(isHiddenSystemNotice(bg)).toBe(true)
-    expect(isHiddenSystemNotice(normal)).toBe(false)
   })
 })

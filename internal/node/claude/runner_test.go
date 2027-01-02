@@ -553,6 +553,43 @@ func (g *rig) file(name string) string {
 	return string(raw)
 }
 
+// killAfterProof is the rig's runtime for a CLI that ignores the close of its input. The runner's close grace runs
+// from its own close, whatever the CLI has done by then, so this holds the kill until the fake has written all of
+// input-closed.txt, the last thing it writes before it hangs (issue #3036).
+func (g *rig) killAfterProof() runner.Runtime {
+	return proofRuntime{ClaudeRuntime: g.rt, rig: g}
+}
+
+type proofRuntime struct {
+	*ClaudeRuntime
+	rig *rig
+}
+
+func (rt proofRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.Launch, error) {
+	launch, err := rt.ClaudeRuntime.Prepare(ctx, d)
+	if inner, ok := launch.Turn.(*turn); ok {
+		launch.Turn = proofTurn{turn: inner, proof: filepath.Join(rt.rig.worktree, "input-closed.txt")}
+	}
+	// A proof that never came leaves the held CLI running past the failed test.
+	rt.rig.t.Cleanup(func() { _ = shim.KillRecorded(filepath.Join(rt.rig.sup.Home, "run", d.ID)) })
+
+	return launch, err
+}
+
+type proofTurn struct {
+	*turn
+	proof string
+}
+
+func (t proofTurn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool, string) {
+	changed, reason := t.turn.Poll(ctx, w, caughtUp)
+	if raw, err := os.ReadFile(t.proof); err != nil || string(raw) != "yes" {
+		reason = ""
+	}
+
+	return changed, reason
+}
+
 // Scenario: one turn that succeeds. The worker gets the prompt, its token and
 // the model; its permission prompt is allowed; the session id and the
 // result's summary and usage are reported.
@@ -920,7 +957,7 @@ func TestFinishedWorkerWaitingOnBackgroundIsStopped(t *testing.T) {
 	g := newRig(t, "finished-background-stuck")
 	g.rt.closeGrace = 500 * time.Millisecond
 	r := newReporter("dsp_1")
-	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	require.NoError(t, g.sup.Start(t.Context(), g.killAfterProof(), g.dispatch(r.ID()), r))
 	t.Cleanup(func() { g.sup.Release(r.ID()) })
 	r.wait(t)
 
@@ -954,7 +991,7 @@ func TestBackgroundContinuationThatIgnoresEOFIsKilled(t *testing.T) {
 	g := newRig(t, "stuck-after-eof")
 	g.rt.closeGrace = 500 * time.Millisecond
 	r := newReporter("dsp_1")
-	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	require.NoError(t, g.sup.Start(t.Context(), g.killAfterProof(), g.dispatch(r.ID()), r))
 	t.Cleanup(func() { g.sup.Release(r.ID()) })
 	r.wait(t)
 
@@ -1069,8 +1106,12 @@ func TestEmptyNotificationResultThenIdleEndsTheTurn(t *testing.T) {
 			t.Parallel()
 			g := newRig(t, test.mode)
 			g.rt.closeGrace = test.closeGrace
+			var rt runner.Runtime = g.rt
+			if test.closeGrace > 0 {
+				rt = g.killAfterProof()
+			}
 			r := newReporter("dsp_1")
-			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			require.NoError(t, g.sup.Start(t.Context(), rt, g.dispatch(r.ID()), r))
 			t.Cleanup(func() { g.sup.Release(r.ID()) })
 			select {
 			case <-r.done:
