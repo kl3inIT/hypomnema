@@ -1975,8 +1975,10 @@ func TestTasksShowWhyATaskWaits(t *testing.T) {
 	assert.Contains(t, out, "    waiting: no connected node can run its agent")
 }
 
-func TestDiskWaitUsesPlainLanguage(t *testing.T) {
+func TestAWaitUsesPlainLanguage(t *testing.T) {
 	t.Parallel()
+	assert.Equal(t, "the nodes that hold its memory ceiling are full; the free ones are too small for it",
+		waitingLine(orchestration.ReasonLargeNodesFull, "  "))
 	assert.Equal(t, "no suitable node has enough measured free disk space",
 		waitingLine(orchestration.ReasonNodesLowDisk, "  "))
 	assert.Equal(t, "every account of its agent reached its usage limit",

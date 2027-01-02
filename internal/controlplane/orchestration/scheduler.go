@@ -842,6 +842,10 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 		}
 
 		if runtime != "" && p.anyAtLimit(runtime, host) {
+			if p.onlySliceKeepsOut(runtime, host, avoided) {
+				return nil, ReasonLargeNodesFull
+			}
+
 			return nil, ReasonNodesFull
 		}
 
@@ -941,8 +945,8 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 // names offline. Such a wait is not escalated.
 func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
-		reason == ReasonNodesFull || reason == ReasonNodesLowDisk || reason == ReasonNodesBusy ||
-		strings.HasPrefix(reason, ReasonNamedNodeOffline)
+		reason == ReasonNodesFull || reason == ReasonLargeNodesFull || reason == ReasonNodesLowDisk ||
+		reason == ReasonNodesBusy || strings.HasPrefix(reason, ReasonNamedNodeOffline)
 }
 
 // waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane

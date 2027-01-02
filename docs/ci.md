@@ -25,7 +25,7 @@ A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 | --- | --- |
 | Static | `make verify-static`. On a PR, Go code generation checks run when schema, queries, generated files or generator inputs change. Migration checks refuse time-named migrations on both pull requests (comparing against main) and pushes to main (comparing against the previous push SHA). `govulncheck` runs on pushes to `main` and manual dispatches. |
 | Unit | `make unit` partitions all Go packages into five parallel shards (`videos`, `orchestration`, `core`, `node`, `other`), each with its own `go-build-unit-<group>` build cache (issue #2606). All five install pinned ffmpeg and ffprobe. `orchestration` holds the orchestration package and its subpackages (core ran over its 7m limit with them). `node` holds `internal/node` and its subpackages (`other` took 6m47s with them). `core` holds the other heavy control-plane packages (including `coordinator` and `routines`) and sets up and requires the coordinator's bubblewrap sandbox; it also builds the documents environment from its lock and requires it for the pdf skill's scripts. |
-| Race | `make race` partitions all Go packages into API, clients, control plane and other groups. PRs run the clients and control-plane groups. Pushes and manual dispatches run all five groups. The orchestration group is one package, run in two jobs (`orchestration-1of2`, `orchestration-2of2`) because it ran into the job's 15m limit (issue #3084): [`race_parts.sh`](../.github/race_parts.sh) gives each job every second test of `go test -list`, and each job first fails unless the parts the matrix names run every test of the package exactly once. `go test` is stopped after 11m, before the job, so that a hang prints its stacks. Unit covers all groups on PRs. Race does not check SQLite's engine (`modernc.org/sqlite/lib`, built with `-race=false`, issue #1427) nor `checkptr` in `modernc.org/...` (#517): it does not see races inside the engine, whose own locks are not instrumented; our code and the driver are. |
+| Race | `make race` partitions all Go packages into API, clients, control plane and other groups. PRs run the clients and control-plane groups. Pushes and manual dispatches run all five groups. The orchestration and control plane groups each run in two jobs (`<group>-1of2`, `<group>-2of2`, issues #3084, #3095) through [`race_parts.sh`](../.github/race_parts.sh): orchestration is one package, so each job takes every second test of `go test -list`; the control plane group is many packages, so each job takes every second package. Each job first fails unless the parts of each matrix list run every test or package exactly once, and unless every package's group is one that `main`'s list names and the pull request list names `clients` and `control-plane`. `go test` is stopped after 11m, before the job, so that a hang prints its stacks. Unit covers all groups on PRs. Race does not check SQLite's engine (`modernc.org/sqlite/lib`, built with `-race=false`, issue #1427) nor `checkptr` in `modernc.org/...` (#517): it does not see races inside the engine, whose own locks are not instrumented; our code and the driver are. |
 | Example plugins | `make examples-check`: fails when `examples/plugins` and Hypomnema import from one another, then runs each example's tests (its server over HTTP, the package against Agent Plugins 1.0.0) on a copy of its folder alone. Runs on every code change. |
 | Web checks | All code runs lint and unit test the web client. All code runs also check unused code (knip) and formatting. PRs check the generated web API client when its inputs or outputs change. Pushes and manual dispatches also run the Zalo bridge and pi extension checks. |
 | Web build | One production frontend build. The build also typechecks the web client. The cache uses the tracked web tree, Node version and runner platform. The job shares `web/dist` as a run artifact. |
@@ -44,15 +44,18 @@ The [Release](../.github/workflows/release.yml) workflow also uses `.github/acti
 to restore `main`'s shared `~/go/pkg/mod` cache read-only without writing tag-scoped caches
 (issue #2100).
 `Static` installs the prebuilt `golangci-lint` binary at the exact version
-pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
+pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, one archive for each new Go tree, while
 local `make lint` continues to run `go tool`. Main pushes seed the shared module
-and `golangci-lint` caches by exact key and restore-then-save per-job build caches
+cache by exact key, restore-then-save the `golangci-lint` cache (key: dependencies and Go files) and the per-job build caches
 with a Go-version-scoped prefix fallback so dependency bumps stay warm (#2204).
 A Go version bump starts the build cache cold: cmd/go hashes the compiler's
 `-V=full` line into every package's action ID (`cmd/go/internal/work/exec.go:367`,
 `buildid.go:146-183`), so an archive from another Go version never hits (#2591,
-#2606). The `golangci-lint` cache fallback ends at the lint version because its
-key hashes file contents only (`internal/cache/cache.go:159-181`);
+#2606). The `golangci-lint` cache starts cold after any `go.mod` change, a Go
+version bump included: golangci-lint salts its cache keys with the whole file
+(`pkg/commands/run.go:625-653`), so its prefix fallback stays within the Go and
+lint versions. It is keyed by the Go files so that it follows the code (Coder
+`ci.yaml`, #3095);
 PRs restore with prefix fallback without writing caches. The Playwright
 jobs restore the pnpm store and the headless Chromium cache; `Web e2e (server)`
 also runs `go mod download` before Playwright so it never downloads Go modules
