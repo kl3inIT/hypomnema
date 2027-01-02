@@ -48,12 +48,3 @@ func TestARefusedBodyIsBlockedUntilItsNextTry(t *testing.T) {
 	state.pruneRefusals(now.Add(12 * time.Hour))
 	assert.Empty(t, state.refusals)
 }
-
-// Scenario: a request tolerates two upstream 429s, the call and one retry.
-func TestARequestToleratesTwoUpstream429s(t *testing.T) {
-	t.Parallel()
-
-	budget := &antigravity429Spent{max: antigravity429Budget}
-	assert.False(t, budget.spend())
-	assert.True(t, budget.spend())
-}

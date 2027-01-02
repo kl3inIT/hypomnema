@@ -584,7 +584,7 @@ func TestUsageIsEstimatedWhenTheProviderReportsNone(t *testing.T) {
 // Scenario (PR #2136 review): an OpenAI-compatible provider that is not agy ends its stream with a usage of zeros,
 // as LocalAI v4.2.6 does for a request with tools (mudler/LocalAI#9927). The zeros are not a count: the record is
 // estimated from the bytes, as before issue #2106, and a priced alias gets a cost, through chat completions and
-// through Messages translated to chat. Only agy's reported zeros are kept (TestAgyTurnReportingAZeroCountIsNotEstimated).
+// through Messages translated to chat. Only agy's reported zeros are kept (TestAgyTurnTokensAreRecordedAsReported).
 func TestAnAllZeroUsageFromAProviderThatIsNotAgyIsEstimated(t *testing.T) {
 	t.Parallel()
 

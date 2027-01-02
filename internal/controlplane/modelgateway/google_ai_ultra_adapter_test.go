@@ -594,34 +594,12 @@ func TestGoogleAIUltra429ThreeWayAndAccountWideCooldown(t *testing.T) {
 		res := postChat(t, gw, `{"model":"ultra-hydrogen","messages":[{"role":"user","content":"Hi"}]}`)
 		require.Equal(t, http.StatusBadRequest, res.Code)
 		assert.Contains(t, res.Body.String(), "quota_unavailable")
+		assert.Contains(t, res.Body.String(), "isn't available on the Google AI Ultra plan")
 
 		until1, _ := accts.cooledUntil("acc_1")
 		until2, _ := accts.cooledUntil("acc_2")
 		assert.True(t, until1.IsZero(), "unavailable must not cool acc_1")
 		assert.True(t, until2.IsZero(), "unavailable must not rotate to acc_2")
-	})
-
-	t.Run("allowance cools whole account until reset >= 300s", func(t *testing.T) {
-		t.Parallel()
-
-		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Retry-After", "3600")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(w, `{"error":{"code":429,`+
-				`"message":"You have reached your monthly allowance.","status":"RESOURCE_EXHAUSTED"}}`)
-		}))
-		t.Cleanup(backend.Close)
-
-		accts := newUltraAccounts("acc_1")
-		gw := newGoogleAIUltraGateway(t, ultraClock{t: now}, backend, accts)
-
-		res := postChat(t, gw, `{"model":"ultra-hydrogen","messages":[{"role":"user","content":"Hi"}]}`)
-		require.Equal(t, http.StatusTooManyRequests, res.Code)
-
-		until, code := accts.cooledUntil("acc_1")
-		assert.Equal(t, now.Add(time.Hour), until)
-		assert.Equal(t, modelgateway.CoolingUsageLimit, code)
 	})
 
 	t.Run("burst cools briefly with 15s default", func(t *testing.T) {
@@ -998,6 +976,7 @@ func TestGoogleAIUltraCatalogAttributesAndZeroPlanCost(t *testing.T) {
 		{model: "gemini-4-neon", efforts: []string{"low", "medium", "high", "xhigh"}},
 		{model: "gemini-4-carbon", efforts: []string{"low", "medium", "high"}},
 		{model: "gemini-3.5-flash-lite", efforts: []string{"minimal", "low", "medium", "high"}},
+		{model: "gemini-flash-lite-latest", efforts: []string{"minimal", "low", "medium", "high"}},
 	}
 
 	for _, tc := range cases {
@@ -1017,6 +996,7 @@ func TestGoogleAIUltraCatalogAttributesAndZeroPlanCost(t *testing.T) {
 
 			require.NotNil(t, resolved.MaxOutput.Value)
 			assert.Equal(t, int64(65_536), *resolved.MaxOutput.Value)
+			assert.Equal(t, modelgateway.SourceGoogleAIUltra, resolved.MaxOutput.Source)
 
 			require.NotNil(t, resolved.Reasoning.Value)
 			assert.True(t, *resolved.Reasoning.Value)

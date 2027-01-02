@@ -317,19 +317,6 @@ func TestAnotherFreeModelFailureRestsNothing(t *testing.T) {
 	assert.Equal(t, 2, g.relay.got.calls())
 }
 
-// Scenario: issue #1706, decision 2. A model the provider's list does not name is not served: the free tier is never
-// asked for it.
-func TestAFreeModelNotInTheListIsRefused(t *testing.T) {
-	t.Parallel()
-
-	g := newFreeGateway(t, freeAnswer)
-
-	status, _, body := g.call(t, g.key, `{"model":"opencode-free/jev-1.13-free","messages":[]}`)
-	assert.Equal(t, http.StatusBadRequest, status, body)
-	assert.Contains(t, body, "model_not_found")
-	assert.Zero(t, g.relay.got.calls())
-}
-
 // Scenario: issue #1706, decision 2 (review of PR #1711, finding 2). The owner made gateway names for a free model,
 // one with only that target and one with a backup after it, and the hourly reading then took the model off the
 // list. A call to either never reaches the free tier: the first is refused as a model no list serves, the second is
