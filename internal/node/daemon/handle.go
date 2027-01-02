@@ -208,6 +208,10 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 		return d.release(ctx, r.DispatchID)
 	}
 
+	if r.Kind == nodeproto.ReportReattach && ack.Status == nodeproto.AckRejected {
+		return d.releaseFinal(ctx, r.DispatchID)
+	}
+
 	return nil
 }
 
