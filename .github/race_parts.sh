@@ -48,6 +48,10 @@ while IFS= read -r list; do
       ran+=$(items "${part#"$group"-}")$'\n'
     fi
   done
+  if grep -qF "\"$group\"" <<<"$list"; then
+    echo "$list in $workflow names $group whole beside its parts, which runs each twice" >&2
+    exit 1
+  fi
   if ! diff <(sort <<<"$all") <(sed '/^$/d' <<<"$ran" | sort) >&2; then
     echo "the $group jobs of $list in $workflow do not run each once: < is run by none, > is run twice" >&2
     exit 1
