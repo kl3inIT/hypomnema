@@ -202,7 +202,7 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     }
   }
 
-  test("says who asked whom, links the work chat, and forwards the question", async () => {
+  test("says who asked whom, links the work chat, and forwards the question once", async () => {
     const put = vi.fn<(text: string) => void>()
     const items = chatItems(chatReducer(emptyChat, { type: "message", message: notice("pending") }))
     render(
@@ -220,6 +220,11 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     )
     await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
     expect(put).toHaveBeenCalledWith("Ann asked Bao: How many orders shipped?", undefined)
+
+    const spent = screen.getByRole("button", { name: "Forwarded" })
+    expect(spent).toBeDisabled()
+    await userEvent.click(spent)
+    expect(put).toHaveBeenCalledTimes(1)
   })
 
   test("forwards the answer too once answered", async () => {
@@ -238,22 +243,6 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
       "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
       undefined,
     )
-  })
-
-  test("forwards once: the button is spent after a click", async () => {
-    const put = vi.fn<(text: string) => void>()
-    const items = chatItems(chatReducer(emptyChat, { type: "message", message: notice("pending") }))
-    render(
-      <ComposerPutContext value={put}>
-        <ChatItemView item={items[0]!} working={false} botName="Bao" />
-      </ComposerPutContext>,
-    )
-
-    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
-    const spent = screen.getByRole("button", { name: "Forwarded" })
-    expect(spent).toBeDisabled()
-    await userEvent.click(spent)
-    expect(put).toHaveBeenCalledTimes(1)
   })
 
   test("pending forwarded, then answered, forwards only the answer", async () => {

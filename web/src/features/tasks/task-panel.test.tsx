@@ -229,20 +229,17 @@ test("a Task whose worker's node read nothing shows no memory peak", async () =>
   expect(screen.queryByText(/Last worker:/)).toBeNull()
 })
 
-test("a running Task not asked to stop offers Cancel Task", async () => {
-  show(task({}))
-
-  expect(await screen.findByRole("button", { name: "Cancel Task" })).toBeVisible()
-  expect(screen.queryByText(/^Stopping/)).toBeNull()
-})
-
 // Scenario: the owner cancels a running Task from its panel (issue #695). He is asked first, as Stop on its row
 // asks; keeping it sends nothing, and confirming cancels the Task.
 test("Cancel Task asks first; keeping it cancels nothing, confirming cancels the Task", async () => {
   const user = userEvent.setup()
   const { canceled } = show(task({}))
 
-  await user.click(await screen.findByRole("button", { name: "Cancel Task" }))
+  const cancel = await screen.findByRole("button", { name: "Cancel Task" })
+  expect(cancel).toBeVisible()
+  expect(screen.queryByText(/^Stopping/)).toBeNull()
+
+  await user.click(cancel)
   let dialog = await screen.findByRole("alertdialog")
   expect(dialog).toHaveTextContent('Cancel the Task "Add the /health handler"?')
   expect(dialog).toHaveTextContent("Its worker is stopped and the Task is canceled.")

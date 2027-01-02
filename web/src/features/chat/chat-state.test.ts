@@ -177,7 +177,8 @@ describe("the conversation items", () => {
   })
 
   // Scenario: the owner pressed Stop, here or elsewhere; the server ends the turn with a stopped row, which reads
-  // as the stop. A failure after he wrote again is a failure, and an answered Approval is neither.
+  // as the stop. A failure after he wrote again is a failure, in the API's words now or those of a row kept before,
+  // and an answered Approval is neither.
   test("a stopped row is the stop, a failed row a failure", () => {
     const view = run(
       { type: "message", message: msg({ role: "owner", text: "refactor everything" }) },
@@ -195,12 +196,24 @@ describe("the conversation items", () => {
           text: "pi's model call failed: overloaded",
         }),
       },
+      {
+        type: "message",
+        message: msg({ role: "system", kind: "failed", text: "Model call failed: overloaded" }),
+      },
     )
     const items = chatItems(view)
 
-    expect(items.map((i) => i.kind)).toEqual(["owner", "stopped", "owner", "notice", "notice"])
+    expect(items.map((i) => i.kind)).toEqual([
+      "owner",
+      "stopped",
+      "owner",
+      "notice",
+      "notice",
+      "notice",
+    ])
     expect(items.filter((i) => i.kind === "notice").map((i) => failed(i.message))).toEqual([
       false,
+      true,
       true,
     ])
   })
