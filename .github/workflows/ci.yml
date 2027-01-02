@@ -238,9 +238,9 @@ jobs:
       # ~/.cache/golangci-lint is keyed by the Go files too, so that it follows the code: main saves one for each new
       # tree (about 6 MB) and everyone restores the newest by prefix (Coder ci.yaml). Keyed by go.sum alone, it stayed
       # as it was at the last dependency change and packages changed since were analyzed again on every run (issue
-      # #3095). Fallback ends at the lint version, not the Go version, so a Go bump warm-starts from the previous Go
-      # version's archive (issue #2591): golangci-lint's own cache key is a content hash of package files and imports,
-      # with no Go version in it.
+      # #3095). golangci-lint salts its own cache keys with the whole of go.mod (v2.16.0 pkg/commands/run.go:625-653),
+      # so after any change to it, the `go` line of a Go bump included, no older entry is used: the prefix does not
+      # reach across Go versions.
       - name: Restore or populate golangci-lint cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -249,7 +249,6 @@ jobs:
           key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
           restore-keys: |
             golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
-            golint-${{ runner.os }}-${{ runner.arch }}-go
       - name: Restore golangci-lint cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -258,7 +257,6 @@ jobs:
           key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
           restore-keys: |
             golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
-            golint-${{ runner.os }}-${{ runner.arch }}-go
       # A pull request is checked against main as it is now; a push to main against the commit before it (issue
       # #334). The refspec is forced: a shallow fetch cannot tell a fast-forward, and main's runs were refused.
       - name: Fetch what the migrations are checked against
@@ -408,6 +406,15 @@ jobs:
           module=$(go list -m)
           packages=$(CGO_ENABLED=1 go list -race ./...)
           name=${GROUP%-*of*}
+          # Each matrix list is checked on its own: a group named only by main's list runs on no pull request.
+          pull=$(grep -oE "== 'pull_request' && '\[[^']*\]'" .github/workflows/ci.yml)
+          main=$(grep -oE "\|\| '\[[^']*\]'" .github/workflows/ci.yml)
+          for group in clients control-plane; do
+            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" <<< "$pull"; then
+              echo "no Race job of a pull request runs the group $group" >&2
+              exit 1
+            fi
+          done
           selected=()
           while IFS= read -r package; do
             case "${package#"$module"/}" in
@@ -418,7 +425,7 @@ jobs:
               *) group=other ;;
             esac
             # A group the matrix does not name would have its packages run by no job.
-            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" .github/workflows/ci.yml; then
+            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" <<< "$main"; then
               echo "$package is in the group $group, which no Race job runs" >&2
               exit 1
             fi
