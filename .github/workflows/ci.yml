@@ -382,17 +382,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Unit covers all packages on PRs. Main adds the remaining Race groups. orchestration's tests under the
-        # detector ran into this job's limit, so each <name>-<part>of<parts> runs a part of them (issue #3084,
-        # .github/race_parts.sh).
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane"]' || '["api","clients","control-plane","other","orchestration-1of2","orchestration-2of2"]') }}
+        # Unit covers all packages on PRs. Main adds the remaining Race groups. Each <name>-<part>of<parts> runs a
+        # part of a group (.github/race_parts.sh): orchestration's tests ran into this job's limit (issue #3084), and
+        # control-plane's packages decided every pull request's wait (issue #3095).
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane-1of2","control-plane-2of2"]' || '["api","clients","control-plane-1of2","control-plane-2of2","other","orchestration-1of2","orchestration-2of2"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
-          # The parts of one package build the same, so they share a cache.
-          build-cache-scope: race-${{ startsWith(matrix.group, 'orchestration-') && 'orchestration' || matrix.group }}
+          # The parts of a group share a cache: on main one of them saves it, and the other restores the last one.
+          build-cache-scope: race-${{ startsWith(matrix.group, 'orchestration-') && 'orchestration' || startsWith(matrix.group, 'control-plane-') && 'control-plane' || matrix.group }}
           save-build-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # go test's limit ends before the job's, so that a hang prints its stacks instead of the job being canceled.
       - name: make race
@@ -412,13 +412,21 @@ jobs:
               internal/controlplane|internal/controlplane/*) group=control-plane ;;
               *) group=other ;;
             esac
+            # A group the matrix does not name would have its packages run by no job.
+            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" .github/workflows/ci.yml; then
+              echo "$package is in the group $group, which no Race job runs" >&2
+              exit 1
+            fi
             if [ "$group" = "$name" ]; then selected+=("$package"); fi
           done <<< "$packages"
           test "${#selected[@]}" -gt 0
           if [ "$name" != "$GROUP" ]; then
-            test "${#selected[@]}" -eq 1
-            RACE_RUN=$(bash .github/race_parts.sh .github/workflows/ci.yml "$GROUP" "${selected[0]}")
-            export RACE_RUN
+            part=$(bash .github/race_parts.sh .github/workflows/ci.yml "$GROUP" "${selected[@]}")
+            if [ "${#selected[@]}" -eq 1 ]; then
+              export RACE_RUN="$part"
+            else
+              mapfile -t selected <<< "$part"
+            fi
           fi
           make race RACE_PACKAGES="${selected[*]}"
 
