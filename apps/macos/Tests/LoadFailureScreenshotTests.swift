@@ -70,9 +70,8 @@ private final class FlakyServer: Sendable {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 let request = String(decoding: data ?? Data(), as: UTF8.self).split(whereSeparator: \.isNewline).first
                 let online = state.withLock { state in
-                    state.log.append(
-                        "+\(ContinuousClock.now - started) connection \(id) request \(request ?? "none") online=\(state.online)"
-                    )
+                    let at = ContinuousClock.now - started
+                    state.log.append("+\(at) connection \(id) request \(request ?? "none") online=\(state.online)")
                     return state.online
                 }
                 guard online else {
