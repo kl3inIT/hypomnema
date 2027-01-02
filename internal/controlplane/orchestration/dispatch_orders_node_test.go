@@ -164,11 +164,21 @@ func (n *orderNode) queued(dispatch string, kind reportKind, epoch int) bool {
 	})
 }
 
-// sendDurable is daemon.sendDurable: a final report waits behind its Dispatch's start (issue #1444).
+// sendDurable is daemon.sendDurable: a final report waits behind its Dispatch's start (issue #1444) and its reattach
+// (issue #3103).
 func (n *orderNode) sendDurable(r report) {
-	if !r.final() || !n.queued(r.dispatch, sendStarted, 0) {
+	if !r.final() || (!n.queued(r.dispatch, sendStarted, 0) && !n.reattachPending(r.dispatch)) {
 		n.send(r)
 	}
+}
+
+// reattachPending is statedb.ReattachPending.
+func (n *orderNode) reattachPending(id string) bool {
+	h := n.get(id)
+
+	return slices.ContainsFunc(n.outbox, func(r report) bool {
+		return r.dispatch == id && r.kind == sendReattach && (h == nil || r.epoch >= h.epoch)
+	})
 }
 
 func (n *orderNode) forget(id string) {
@@ -249,6 +259,19 @@ func (n *orderNode) acked(a ack) {
 		n.todo = []nodeStep{{"take the epoch", func() { n.accepted(a) }}, done}
 	default:
 		// A final report was answered, or an accept or a reattach refused.
+		settle := done
+		if a.kind == sendReattach {
+			settle = nodeStep{done.name, func() {
+				n.done(a.id)
+				// daemon.releaseFinal
+				for _, r := range n.outbox {
+					if r.dispatch == a.dispatch && r.final() {
+						n.sendDurable(r)
+					}
+				}
+			}}
+		}
+
 		n.todo = []nodeStep{{"forget the dispatch", func() {
 			if !(report{kind: a.kind}).final() {
 				n.release(a.dispatch)
@@ -256,7 +279,7 @@ func (n *orderNode) acked(a ack) {
 
 			n.forget(a.dispatch)
 			n.remove(a.dispatch)
-		}}, done}
+		}}, settle}
 	}
 }
 
@@ -323,19 +346,30 @@ func (n *orderNode) openSession() {
 	n.open = true
 
 	starting := map[string]bool{}
+	reattaching := map[string]bool{}
 
-	for _, r := range slices.Clone(n.outbox) {
+	// staleDispatchReport
+	stale := func(r report) bool {
 		h := n.get(r.dispatch)
 
-		// staleDispatchReport
-		if (h == nil && (r.kind == sendAccept || r.kind == sendReattach)) ||
-			(h != nil && r.kind == sendReattach && r.epoch < h.epoch) {
+		return (h == nil && (r.kind == sendAccept || r.kind == sendReattach)) ||
+			(h != nil && r.kind == sendReattach && r.epoch < h.epoch)
+	}
+
+	for _, r := range n.outbox {
+		if r.kind == sendReattach && !stale(r) {
+			reattaching[r.dispatch] = true
+		}
+	}
+
+	for _, r := range slices.Clone(n.outbox) {
+		if stale(r) {
 			n.done(r.id)
 
 			continue
 		}
 
-		if starting[r.dispatch] && r.final() {
+		if (starting[r.dispatch] || reattaching[r.dispatch]) && r.final() {
 			continue
 		}
 

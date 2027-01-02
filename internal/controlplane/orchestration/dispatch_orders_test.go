@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 
@@ -52,10 +53,6 @@ const (
 //
 //	go test ./internal/controlplane/orchestration -run TestGeneratedOrders -v -timeout 2h -rapid.checks=50000 -rapid.seed=1
 //	go test ./internal/controlplane/orchestration -run TestGeneratedOrders -v -rapid.failfile=<file>
-//
-// Known until issue #3103 is fixed: about one order in 20,000 breaks rule 2. A final report and a reattach both wait at
-// the node, the reattach's answer is lost, and the final report, sent again first, is refused as stale and dropped. The
-// fixed cases do not meet it; -rapid.seed=19117 -rapid.checks=1 does.
 func TestGeneratedOrdersOfRunTaskAndDispatchEvents(t *testing.T) {
 	t.Parallel()
 
@@ -173,6 +170,68 @@ func ordersTemplate(t *testing.T) ([]byte, string) {
 	require.NoError(t, err)
 
 	return file, w.node.ID
+}
+
+// TestAFinishedResultOutlivesALostReattachAnswer is the order of issue #3103, which the generated fixed cases do not
+// meet: the worker finishes after the hello that claimed it and before its start is acknowledged, so its result waits
+// while the reattach goes, and the reattach's answer is lost. It is one case: every draw reads from zero bytes.
+func TestAFinishedResultOutlivesALostReattachAnswer(t *testing.T) {
+	t.Parallel()
+
+	template, node := ordersTemplate(t)
+	dir := filepath.Join(t.TempDir(), "case")
+
+	// rapid skips a case that draws more than it was given, and a skip must not pass for this test.
+	t.Cleanup(func() { assert.False(t, t.Skipped(), "the case drew more than its input holds") })
+
+	rapid.MakeFuzz(func(rt *rapid.T) {
+		seen := map[string]int{}
+
+		m := newOrders(t, rt, dir, template, node, seen)
+		defer m.close()
+
+		step := func(name string) {
+			steps := m.steps()
+			i := slices.IndexFunc(steps, func(s orderStep) bool { return strings.HasPrefix(s.name, name) })
+			if i < 0 {
+				rt.Fatalf("no step %q", name)
+			}
+
+			m.run(steps[i])
+		}
+
+		for _, name := range []string{
+			"schedule", "the node says hello", "the node goes on: open the socket", "push", "the node takes a message",
+			"the control plane takes a message", "the node takes a message", "the node goes on: take the epoch",
+			"the node goes on: settle the report", "a worker is launched", "a worker says it started",
+			"the control plane takes a message", "a worker finishes", "a worker's process exits",
+		} {
+			step(name)
+		}
+
+		// The start's answer is lost with the connection; the leases run out.
+		m.drop()
+		m.clock.now = m.clock.now.Add(LeaseDuration + time.Second)
+		m.reap()
+		m.check()
+
+		for _, name := range []string{
+			"the node says hello", "the node reads the exit", "the node goes on: queue a reattach",
+			"the node goes on: adopt",
+			"the node goes on: open the socket",
+			"the control plane takes a message", // started
+			"the control plane takes a message", // reattach
+			"the node takes a message",          // the start's answer, and not the reattach's
+			"the node goes on: settle the report",
+		} {
+			step(name)
+		}
+
+		m.drop()
+		m.quiesce()
+
+		require.Equal(rt, 1, seen["finished result: recorded"])
+	})(t, make([]byte, 1<<16))
 }
 
 // orders is one case: the service, its database, the node and what the rules remember.

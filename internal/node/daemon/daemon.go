@@ -1147,14 +1147,17 @@ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
 }
 
 // waitsForReattach says a durable report of a Dispatch waits in the outbox behind its Dispatch's queued reattach that
-// was not answered yet, and goes once the answer moved it to the new epoch (issue #1553, Q1 and Q2): sent at the old
-// epoch, it would be refused as stale. It holds only when the control plane said asks_across_epochs (Q6). From: the
-// start hold (#1444, waitsForStart).
+// was not answered yet, and goes once the answer moved it to the new epoch (issue #1553, Q1 and Q2; a final report,
+// issue #3103): sent at the old epoch, it would be refused as stale. It holds only when the control plane said
+// asks_across_epochs (Q6). From: the start hold (#1444, waitsForStart).
 func waitsForReattach(r nodeproto.Report) bool {
-	return r.Kind == nodeproto.ReportQuestion ||
-		r.Kind == nodeproto.ReportAnswerAck ||
-		r.Kind == nodeproto.ReportMessageAck ||
-		r.Kind == nodeproto.ReportPublishedPRBody
+	switch r.Kind {
+	case nodeproto.ReportQuestion, nodeproto.ReportAnswerAck, nodeproto.ReportMessageAck,
+		nodeproto.ReportPublishedPRBody, nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
+		return true
+	default:
+		return false
+	}
 }
 
 // withdrawn says a queued question's ask was withdrawn, checked just before it is sent: it is taken out of the
@@ -1214,9 +1217,9 @@ func (d *Daemon) sendDurable(ctx context.Context, r nodeproto.Report) {
 	}
 }
 
-// superseded says a copy of a question or an answer-ack no longer is the row the outbox holds: a reattach's answer
-// moved the row to a later epoch after the copy was queued (issue #1553, Q1), or the report was settled. The row is
-// sent by the path that moved it, or by the next replay, so the copy at the old epoch is never sent: refused as stale,
+// superseded says a copy of a report that waits for a reattach no longer is the row the outbox holds: a reattach's
+// answer moved the row to a later epoch after the copy was queued (issue #1553, Q1), or the report was settled. The
+// row is sent by the path that moved it, or by the next replay, so the copy at the old epoch is never sent: refused as stale,
 // it would end the worker's ask and settle the row the control plane keeps at the new epoch (review round 1 of PR
 // #1722). It is read after held, so a reattach that was pending then holds the copy, and one answered since has moved
 // the row before this read: the reattach's answer moves the rows and makes itself stale in one transaction. A queued
@@ -1242,6 +1245,33 @@ func (d *Daemon) superseded(ctx context.Context, r nodeproto.Report) bool {
 	}
 
 	return stored.Epoch != r.Epoch
+}
+
+// releaseFinal sends the final report of a Dispatch that waited behind its reattach, now refused. The Dispatch is
+// forgotten and nothing moves the report to another epoch, so it goes as queued; the control plane's answer, whatever
+// it is, takes it out of the outbox. Without asks_across_epochs it never waited.
+func (d *Daemon) releaseFinal(ctx context.Context, dispatchID string) error {
+	d.mu.Lock()
+	across := d.asksAcrossEpochs
+	d.mu.Unlock()
+
+	if !across {
+		return nil
+	}
+
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range pending {
+		if r.DispatchID == dispatchID &&
+			(r.Kind == nodeproto.ReportFinished || r.Kind == nodeproto.ReportExited || r.Kind == nodeproto.ReportStopped) {
+			d.sendDurable(ctx, r)
+		}
+	}
+
+	return nil
 }
 
 // release sends the reports of a Dispatch that waited for its start, now settled, in the order queued.
