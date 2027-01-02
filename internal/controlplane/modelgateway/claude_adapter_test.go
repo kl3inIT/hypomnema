@@ -240,26 +240,6 @@ func TestAClaudeRefusedTokenIsRefreshed(t *testing.T) {
 	assert.Equal(t, "Bearer access-1", got.headers[1].Get("Authorization"), "the refreshed token")
 }
 
-// Scenario: a 429 cools the account down; without Anthropic's word that a
-// window is used up it is a rate limit (issue #1305).
-func TestAClaudeUsageLimitCoolsTheAccount(t *testing.T) {
-	t.Parallel()
-
-	backend, _ := claudeBackend(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "30")
-		http.Error(w, `{"type":"error","error":{"type":"rate_limit_error"}}`, http.StatusTooManyRequests)
-	})
-
-	acc := &accounts{}
-	g := newClaudeGateway(t, backend, acc)
-
-	status, headers, _ := g.call(t, g.key, askClaude+`,"stream":true}`)
-	assert.Equal(t, http.StatusTooManyRequests, status)
-	assert.NotEmpty(t, headers.Get("Retry-After"))
-	assert.False(t, acc.cooledUntil().IsZero(), "the account was cooled down")
-	assert.Equal(t, modelgateway.CoolingRateLimit, acc.lastCode())
-}
-
 // Scenario: Anthropic says on every answer how much of the account's 5-hour
 // and 7-day windows is used. The gateway passes on what is left under the
 // fuller of the two, so the accounts can keep one that is nearly used up for

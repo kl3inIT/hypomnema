@@ -246,103 +246,73 @@ func TestAnOpenRouterModelTheCatalogPricesIsNotFreeByItsName(t *testing.T) {
 	assert.Nil(t, u.CostMicros, "not priced 0 by its name")
 }
 
-// Scenario (issue #2679): OpenRouter answers 429 with the moment its rate limit starts again. The model rests until
-// then, and a second request for it is answered without asking OpenRouter again.
-func TestOpenRouterRestsAModelUntilItsRateLimitResets(t *testing.T) {
+// Scenario (issues #2679, #2683): OpenRouter answers 429 with the moment its rate limit starts again. The model rests
+// until then, and a second request for it is answered without asking OpenRouter again. The free models' daily quota
+// names midnight UTC, hours on: the rest is not cut to the two hours other providers' resets are (review of PR
+// #2682). When Retry-After and X-RateLimit-Reset name different times, the later one counts (OmniRoute
+// openrouterFreeWindow.ts:207-215).
+func TestOpenRouterRestsAModelUntilItsLatestReset(t *testing.T) {
 	t.Parallel()
 
-	reset := time.Now().Add(90 * time.Second).Unix()
-	calls := 0
-	srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset))
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded"}}`))
-	})
-	g := newOpenRouterGateway(t, srv, &accounts{})
-
-	status, _, body := g.call(t, g.key, askOpenRouter)
-	require.Equal(t, http.StatusTooManyRequests, status, body)
-	require.Equal(t, 1, calls)
-
-	status, header, body := g.call(t, g.key, askOpenRouter)
-	require.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
-	assert.NotEmpty(t, header.Get("Retry-After"))
-}
-
-// Scenario (review of PR #2682): the free models' daily quota is spent at 16:00 UTC and OpenRouter names midnight
-// as its reset, eight hours on. The model rests until that moment, not for the two hours other providers' resets
-// are cut to, so the gateway does not ask OpenRouter again before the quota is back.
-func TestOpenRouterRestsAModelUntilItsDailyQuotaResets(t *testing.T) {
-	t.Parallel()
-
-	reset := time.Now().Add(8 * time.Hour)
-	calls := 0
-	srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Ratelimit-Limit", "1000")
-		w.Header().Set("X-Ratelimit-Remaining", "0")
-		w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset.UnixMilli()))
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}`))
-	})
-	g := newOpenRouterGateway(t, srv, &accounts{})
-
-	status, _, body := g.call(t, g.key, askOpenRouter)
-	require.Equal(t, http.StatusTooManyRequests, status, body)
-
-	status, header, body := g.call(t, g.key, askOpenRouter)
-	require.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
-
-	after, err := strconv.Atoi(header.Get("Retry-After"))
-	require.NoError(t, err, header.Get("Retry-After"))
-	assert.Greater(t, after, int((7*time.Hour + 59*time.Minute).Seconds()), "the rest lasts until the daily reset")
-}
-
-// Scenario (issue #2683): OpenRouter answers 429 with both Retry-After and X-RateLimit-Reset naming different times.
-// The model rests until the later of the two, whether X-RateLimit-Reset is later (e.g. daily reset vs short
-// Retry-After) or Retry-After is later (OmniRoute openrouterFreeWindow.ts:207-215).
-func TestOpenRouter429TakesLaterOfRetryAfterAndRateLimitReset(t *testing.T) {
-	t.Parallel()
+	inSeconds := func(at time.Time) string { return fmt.Sprint(at.Unix()) }
+	inMillis := func(at time.Time) string { return fmt.Sprint(at.UnixMilli()) }
 
 	for _, tc := range []struct {
-		name       string
-		retryAfter string
-		resetIn    time.Duration
-		minWait    time.Duration
+		name    string
+		headers map[string]string
+		resetIn time.Duration
+		reset   func(time.Time) string
+		message string
+		minWait time.Duration
 	}{
 		{
-			name:       "X-RateLimit-Reset later than Retry-After",
-			retryAfter: "60",
-			resetIn:    8 * time.Hour,
-			minWait:    7*time.Hour + 59*time.Minute,
+			name:    "X-RateLimit-Reset in seconds",
+			resetIn: 90 * time.Second,
+			reset:   inSeconds,
+			message: "Rate limit exceeded",
+			minWait: time.Minute,
 		},
 		{
-			name:       "Retry-After later than X-RateLimit-Reset",
-			retryAfter: "3600",
-			resetIn:    60 * time.Second,
-			minWait:    59 * time.Minute,
+			name:    "the daily quota's reset in milliseconds",
+			headers: map[string]string{"X-Ratelimit-Limit": "1000", "X-Ratelimit-Remaining": "0"},
+			resetIn: 8 * time.Hour,
+			reset:   inMillis,
+			message: "Rate limit exceeded: free-models-per-day",
+			minWait: 7*time.Hour + 59*time.Minute,
+		},
+		{
+			name:    "X-RateLimit-Reset later than Retry-After",
+			headers: map[string]string{"Retry-After": "60"},
+			resetIn: 8 * time.Hour,
+			reset:   inMillis,
+			message: "Rate limit exceeded",
+			minWait: 7*time.Hour + 59*time.Minute,
+		},
+		{
+			name:    "Retry-After later than X-RateLimit-Reset",
+			headers: map[string]string{"Retry-After": "3600"},
+			resetIn: time.Minute,
+			reset:   inMillis,
+			message: "Rate limit exceeded",
+			minWait: 59 * time.Minute,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			reset := time.Now().Add(tc.resetIn)
+			// Taken here, not in the table: a parallel subtest may start minutes after the table is built.
+			reset := tc.reset(time.Now().Add(tc.resetIn))
 			calls := 0
 			srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 				calls++
 
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Retry-After", tc.retryAfter)
-				w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset.UnixMilli()))
+				for name, value := range tc.headers {
+					w.Header().Set(name, value)
+				}
+				w.Header().Set("X-Ratelimit-Reset", reset)
 				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded"}}`))
+				_, _ = fmt.Fprintf(w, `{"error":{"code":429,"message":%q}}`, tc.message)
 			})
 			g := newOpenRouterGateway(t, srv, &accounts{})
 
@@ -356,7 +326,7 @@ func TestOpenRouter429TakesLaterOfRetryAfterAndRateLimitReset(t *testing.T) {
 
 			after, err := strconv.Atoi(header.Get("Retry-After"))
 			require.NoError(t, err, header.Get("Retry-After"))
-			assert.Greater(t, after, int(tc.minWait.Seconds()), "the rest lasts until the later reset")
+			assert.Greater(t, after, int(tc.minWait.Seconds()), "the rest lasts until the latest reset")
 		})
 	}
 }
@@ -433,29 +403,6 @@ func TestGatewayMarksAliasWhoseOpenRouterTargetsAreAllPaidWhenFreeOnlyIsOn(t *te
 	assert.False(t, paid.HiddenByFreeModelsOnly, "mark cleared when free-models-only is off")
 }
 
-// Scenario (issue #2679): the gateway lists the provider's chat models as openrouter/<model>, as it lists a
-// subscription's.
-func TestOpenRouterListsItsChatModels(t *testing.T) {
-	t.Parallel()
-
-	srv, _ := openRouterProvider(t, plain(http.StatusOK, `{}`))
-	g := newOpenRouterGateway(t, srv, &accounts{})
-
-	models, err := g.svc.ListModels(t.Context())
-	require.NoError(t, err)
-
-	found := false
-	for _, m := range models {
-		if m.Name == "openrouter/meta/muse-ember-1.1:free" {
-			found = true
-			require.Len(t, m.Targets, 1)
-			assert.Equal(t, "openrouter", m.Targets[0].Provider)
-			assert.Equal(t, "meta/muse-ember-1.1:free", m.Targets[0].UpstreamModel)
-		}
-	}
-	assert.True(t, found, "the OpenRouter model is listed: %v", models)
-}
-
 // Scenario (issue #2572): OpenRouter supports prompt_cache_options
 // (https://openrouter.ai/docs/features/prompt-caching#disabling-prompt-caching), so a caller's
 // prompt_cache_options reaches OpenRouter intact instead of being stripped as for upstreams that do not support it.
@@ -501,6 +448,9 @@ func TestAFreeModelsOnlyOpenRouterProviderListsOnlyFreeModelsBeforeItsListIsSync
 		for _, m := range models {
 			if strings.HasPrefix(m.Name, "openrouter/") {
 				names = append(names, m.Name)
+				assert.Equal(t, []modelgateway.Target{{
+					Provider: "openrouter", UpstreamModel: strings.TrimPrefix(m.Name, "openrouter/"),
+				}}, m.Targets)
 			}
 		}
 
