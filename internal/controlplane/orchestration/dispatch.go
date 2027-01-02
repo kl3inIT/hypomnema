@@ -1086,7 +1086,7 @@ func reattached(ctx context.Context, q *store.Queries, now int64, d store.Dispat
 // again because its answer was lost, its receipt was trimmed, or a node of a release before #1498 queued two (issue
 // #1546). The same node, the same process and the epoch the taken reattach left, on a Dispatch still started, get the
 // answer the first one got and a renewed lease, and nothing is told again. Only a reattach raises a started
-// Dispatch's epoch, so that epoch is the one this reattach would have made. A lease that ran out once more since
+// Dispatch's epoch from 1 on, so that epoch is the one this reattach would have made. A lease that ran out once more since
 // (unknown, lease_lost, at that epoch) is restored first: the Dispatch runs again at that epoch, as the answer says
 // (review round 1 of PR #1708). Accepted is never answered when nothing was renewed. Anything else is refused. Temporal answers
 // a start repeated with its RequestId with the stored answer, the id kept with the entity
@@ -1097,7 +1097,8 @@ func reattachTaken(ctx context.Context, q *store.Queries, now int64, d store.Dis
 ) (Accepted, error) {
 	st := DispatchStatus(d.Status)
 
-	if d.NodeID != call.NodeID || d.Epoch != int64(call.Epoch)+1 || !d.ProcessRef.Valid ||
+	// The accept made epoch 1, not a reattach, so one that names an epoch before it was never taken (issue #3101).
+	if call.Epoch < 1 || d.NodeID != call.NodeID || d.Epoch != int64(call.Epoch)+1 || !d.ProcessRef.Valid ||
 		d.ProcessRef.String != processRef || st.settled() || st == DispatchQueued || st == DispatchStarting {
 		return Accepted{}, fmt.Errorf("%w: dispatch %s cannot be reattached (%s, epoch %d)",
 			ErrConflict, d.ID, d.Status, d.Epoch)
