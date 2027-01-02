@@ -227,14 +227,23 @@ func TestGoMarksTheFirst401AndTriesTheNextKeyWithoutRefresh(t *testing.T) {
 	assert.EqualValues(t, 9, *u.CostMicros)
 }
 
-// Scenario: pi chats with three Go models. Each is called on the wire Go's
-// list names for it, under the key's account: GLM on OpenAI's chat with a
-// Bearer key, MiniMax on Anthropic's Messages with x-api-key and the API
-// version, the GPT model on Responses; pi gets OpenAI's chunks from each.
+// Scenario: pi chats with three Go models. Each is called on the wire Go's list names for it, a POST under Go's
+// inference root with the key's account: GLM on OpenAI's chat with a Bearer key, MiniMax on Anthropic's Messages with
+// x-api-key and the API version, the GPT model on Responses; pi gets OpenAI's chunks from each. Go is sent these
+// headers and nothing else of the client's (issue #1707).
 func TestEachGoModelIsCalledOnItsOwnWire(t *testing.T) {
 	t.Parallel()
 
+	var (
+		mu    sync.Mutex
+		lines []string
+	)
+
 	backend := newGoBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lines = append(lines, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
+
 		switch r.URL.Path {
 		case "/openai/v1/chat/completions":
 			stream(
@@ -253,24 +262,46 @@ func TestEachGoModelIsCalledOnItsOwnWire(t *testing.T) {
 	})
 	g := newGoGateway(t, backend, &accounts{})
 
-	for model, want := range map[string]struct{ path, auth, apiKey, version string }{
-		"glm-5.3":    {"/openai/v1/chat/completions", "Bearer access-0", "", ""},
-		"minimax-m3": {"/anthropic/v1/messages", "", "access-0", "2023-06-01"},
-		"gpt-6-luna": {"/openai/v1/responses", "Bearer access-0", "", ""},
+	for model, want := range map[string]struct {
+		line    string
+		headers http.Header
+	}{
+		"glm-5.3":    {"POST /openai/v1/chat/completions", http.Header{"Authorization": {"Bearer access-0"}}},
+		"minimax-m3": {"POST /anthropic/v1/messages", http.Header{"X-Api-Key": {"access-0"}, "Anthropic-Version": {"2023-06-01"}}},
+		"gpt-6-luna": {"POST /openai/v1/responses", http.Header{"Authorization": {"Bearer access-0"}}},
 	} {
 		status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
 		require.Equal(t, http.StatusOK, status, "%s: %s", model, body)
-		assert.Equal(t, want.path, backend.lastPath(t), model)
 		assert.Contains(t, strings.Join(dataLines(body), ""), "hel", model)
 
+		mu.Lock()
+		line := lines[len(lines)-1]
+		mu.Unlock()
+		assert.Equal(t, want.line, line, model)
+
 		headers, sent := backend.got.last(t)
-		assert.Equal(t, want.auth, headers.Get("Authorization"), model)
-		assert.Equal(t, want.apiKey, headers.Get("X-Api-Key"), model)
-		assert.Equal(t, want.version, headers.Get("Anthropic-Version"), model)
-		assert.Empty(t, headers.Get("X-Client-Header"), "a client header never reaches Go")
+		session := headers.Get("X-Opencode-Session")
+		assert.Len(t, session, 32, model)
+
+		want.headers.Set("Accept", "text/event-stream")
+		want.headers.Set("Content-Type", "application/json")
+		want.headers.Set("User-Agent", "hypomnema/"+platform.Version)
+		want.headers.Set("X-Opencode-Session", session)
+
+		got := http.Header{}
+		for name := range headers {
+			switch name {
+			case "Accept-Encoding", "Content-Length":
+				// Go's HTTP client sets these itself.
+			default:
+				got[name] = headers.Values(name)
+			}
+		}
+
+		assert.Equal(t, want.headers, got, model)
 
 		var request map[string]any
-		require.NoError(t, json.Unmarshal([]byte(sent), &request))
+		require.NoError(t, json.Unmarshal([]byte(sent), &request), model)
 		assert.Equal(t, model, request["model"], "the model's name at Go")
 
 		if model == "minimax-m3" {
@@ -443,79 +474,6 @@ func TestGoRefusalsAreReadAsOpencodeReadsThem(t *testing.T) {
 
 		codes := []string{answer.Error.Type, answer.Error.Code, answer.Type}
 		assert.Equal(t, c.code, modelgateway.ClassifyFailure(c.status, codes, c.body), name)
-	}
-}
-
-// Scenario (issue #1707, OpenCode Zen removed): each of Go's wires is still sent the request it was sent before Zen
-// went: a POST to the same path under Go's inference root, with the same headers and nothing else of the client's.
-func TestGoIsSentTheSameRequestAfterZenWent(t *testing.T) {
-	t.Parallel()
-
-	var (
-		mu    sync.Mutex
-		lines []string
-	)
-
-	backend := newGoBackend(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		lines = append(lines, r.Method+" "+r.URL.RequestURI())
-		mu.Unlock()
-
-		switch r.URL.Path {
-		case "/openai/v1/chat/completions":
-			stream("data: "+`{"id":"c1","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}`+
-				"\n\n", "data: [DONE]\n\n")(w, r)
-		case "/anthropic/v1/messages":
-			stream(claudeHello...)(w, r)
-		case "/openai/v1/responses":
-			stream(helloEvents...)(w, r)
-		default:
-			http.Error(w, "unexpected "+r.URL.Path, http.StatusTeapot)
-		}
-	})
-	g := newGoGateway(t, backend, &accounts{})
-
-	for model, want := range map[string]http.Header{
-		"glm-5.3": {
-			"Authorization": {"Bearer access-0"}, "Accept": {"text/event-stream"},
-		},
-		"minimax-m3": {
-			"X-Api-Key": {"access-0"}, "Anthropic-Version": {"2023-06-01"}, "Accept": {"text/event-stream"},
-		},
-		"gpt-6-luna": {
-			"Authorization": {"Bearer access-0"}, "Accept": {"text/event-stream"},
-		},
-	} {
-		status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
-		require.Equal(t, http.StatusOK, status, "%s: %s", model, body)
-
-		mu.Lock()
-		line := lines[len(lines)-1]
-		mu.Unlock()
-		assert.Equal(t, map[string]string{
-			"glm-5.3": "POST /openai/v1/chat/completions", "minimax-m3": "POST /anthropic/v1/messages",
-			"gpt-6-luna": "POST /openai/v1/responses",
-		}[model], line, model)
-
-		headers, _ := backend.got.last(t)
-		session := headers.Get("X-Opencode-Session")
-		assert.Len(t, session, 32, model)
-
-		want.Set("Content-Type", "application/json")
-		want.Set("User-Agent", "hypomnema/"+platform.Version)
-		want.Set("X-Opencode-Session", session)
-
-		got := http.Header{}
-		for name := range headers {
-			switch name {
-			case "Accept-Encoding", "Content-Length":
-				// Go's HTTP client sets these itself.
-			default:
-				got[name] = headers.Values(name)
-			}
-		}
-
-		assert.Equal(t, want, got, model)
 	}
 }
 

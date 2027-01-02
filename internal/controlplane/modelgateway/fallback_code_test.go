@@ -177,6 +177,8 @@ func TestAClaude429RestsByItsCode(t *testing.T) {
 			status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
 			require.Equal(t, http.StatusTooManyRequests, status, body)
 			assert.Equal(t, c.code, acc.lastCode())
+			assert.Equal(t, "This request would exceed your account's rate limit. Please try again later.",
+				acc.lastReason())
 
 			want := reset
 			if c.wait > 0 {
@@ -190,28 +192,40 @@ func TestAClaude429RestsByItsCode(t *testing.T) {
 }
 
 // Scenario: Anthropic refuses the sign-in, even after a refresh (row 4): the account rests for the usage wait, an
-// hour, not two minutes, since nothing changes until the owner signs it in again; credits spent rest as long.
+// hour, not two minutes, since nothing changes until the owner signs it in again; credits spent rest as long. A
+// Retry-After of 30 s does not shorten it (ownersWait; review of PR #1342, P2).
 func TestARefusedSignInRestsForTheUsageWait(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct {
-		status int
-		body   string
-		code   modelgateway.CoolingCode
+		status     int
+		body       string
+		code       modelgateway.CoolingCode
+		retryAfter string
 	}{
 		"a 401": {
 			http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"invalid"}}`,
-			modelgateway.CoolingAuth,
+			modelgateway.CoolingAuth, "",
+		},
+		"a 401 with a short Retry-After": {
+			http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"no"}}`,
+			modelgateway.CoolingAuth, "30",
 		},
 		"a 402": {
 			http.StatusPaymentRequired, `{"type":"error","error":{"type":"billing_error","message":"no credits"}}`,
-			modelgateway.CoolingBilling,
+			modelgateway.CoolingBilling, "",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			backend, _ := claudeBackend(t, plain(c.status, c.body))
+			backend, _ := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+				if c.retryAfter != "" {
+					w.Header().Set("Retry-After", c.retryAfter)
+				}
+
+				plain(c.status, c.body)(w, r)
+			})
 			acc := &accounts{}
 			g := newClaudeGateway(t, backend, acc)
 

@@ -103,6 +103,8 @@ func pipeBotGateway(
 	return g, key
 }
 
+// A fallback that answers after a missed first event leaves both in the request's one usage row: the fallback's
+// result, and the miss it moved on from (review round 1 of PR #1760, P1).
 func TestBotStreamSilentBeforeItsFirstEventMovesToTheFallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		canceled := make(chan struct{})
@@ -127,11 +129,17 @@ func TestBotStreamSilentBeforeItsFirstEventMovesToTheFallback(t *testing.T) {
 			t.Fatal("the first attempt was not canceled upstream")
 		}
 
-		usage := g.lastUsage(t)
+		rows, err := g.svc.ListUsage(t.Context(), 10)
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "one request, one row")
+
+		usage := rows[0]
 		assert.Equal(t, "backup", usage.Model)
 		assert.Equal(t, "p2", usage.Provider)
 		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
 		assert.Equal(t, 2, usage.Attempts)
+		assert.Empty(t, usage.Error)
+		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
 		assert.Empty(t, usage.CoolingCode, "a missed deadline rests nothing and names no rest, as a timeout")
 	})
 }
@@ -397,33 +405,6 @@ func TestReviewTranslatedFirstDataFrameDisarmsDeadline(t *testing.T) {
 	}
 }
 
-// Review round 1 of PR #1760, P1: a fallback that answers after a missed first event leaves both in the request's
-// usage row: the fallback's result, and the miss it moved on from.
-func TestReviewUsageKeepsDeadlineAfterSuccessfulFallback(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		canceled := make(chan struct{})
-		var backupCalls atomic.Int32
-		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-			"p1": silentAfter(t, canceled),
-			"p2": answersAfter(0, &backupCalls),
-		}), primaryTarget, backupTarget)
-
-		status, _, body := g.call(t, key, askPrimaryStream)
-		require.Equal(t, http.StatusOK, status, body)
-
-		rows, err := g.svc.ListUsage(t.Context(), 10)
-		require.NoError(t, err)
-		require.Len(t, rows, 1, "one request, one row")
-
-		usage := rows[0]
-		assert.Equal(t, "backup", usage.Model)
-		assert.Equal(t, 2, usage.Attempts)
-		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-		assert.Empty(t, usage.Error)
-		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
-	})
-}
-
 // Review round 2 of PR #1760, P1: a Bot with two fallbacks keeps, in its one usage row, what each attempt it moved on
 // from ended on, in order: the primary's missed first event is not lost to the first fallback's failure.
 func TestRoundTwoUsageRetainsPrimaryDeadlineAcrossTwoFallbacks(t *testing.T) {
@@ -462,126 +443,66 @@ func TestRoundTwoUsageRetainsPrimaryDeadlineAcrossTwoFallbacks(t *testing.T) {
 	}
 }
 
-// Issue #1916: a worker/external key on a multi-target model gets the first-event deadline on non-last targets so a
-// stalled upstream fails over to the next target instead of hanging until responseHeaderTimeout.
+// Issue #1916: a worker/external key on a multi-target model gets the first-event deadline on non-last targets, on
+// each route, so a stalled upstream fails over to the next target instead of hanging until responseHeaderTimeout.
 func TestWorkerKeyWithSecondTargetMovesOnAtFirstEventDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		canceled := make(chan struct{})
-		var secondCalls atomic.Int32
-		multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
-		g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-			"p1": silentAfter(t, canceled, frameComment),
-			"p2": answersAfter(0, &secondCalls),
-		}), multiTarget)
+	for _, tc := range []struct {
+		name, path, ask string
+		answered        func(t *testing.T, body string)
+	}{
+		{"chat", "/v1/chat/completions", askPrimaryStream, func(t *testing.T, body string) {
+			t.Helper()
+			assert.Equal(t, strings.Join(whole, ""), body)
+		}},
+		{"responses", "/v1/responses", `{"model":"primary","input":"hi"}`, func(t *testing.T, body string) {
+			t.Helper()
+			assert.Contains(t, body, "response.completed")
+		}},
+		{
+			"messages", "/v1/messages",
+			`{"model":"primary","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`,
+			func(t *testing.T, body string) {
+				t.Helper()
+				assert.Contains(t, body, "message_stop")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				canceled := make(chan struct{})
+				var secondCalls atomic.Int32
+				multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
+				g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+					"p1": silentAfter(t, canceled, frameComment),
+					"p2": answersAfter(0, &secondCalls),
+				}), multiTarget)
 
-		_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
-		require.NoError(t, err)
+				_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+				require.NoError(t, err)
 
-		start := time.Now()
-		status, _, body := g.call(t, workerKey, askPrimaryStream)
-		assert.Equal(t, firstEventLimit, time.Since(start))
-		require.Equal(t, http.StatusOK, status, body)
-		assert.Equal(t, strings.Join(whole, ""), body)
-		assert.EqualValues(t, 1, secondCalls.Load())
+				start := time.Now()
+				status, _, body := g.send(t, tc.path, tc.ask, "Authorization", "Bearer "+workerKey)
+				assert.Equal(t, firstEventLimit, time.Since(start))
+				require.Equal(t, http.StatusOK, status, body)
+				tc.answered(t, body)
+				assert.EqualValues(t, 1, secondCalls.Load())
 
-		synctest.Wait()
-		select {
-		case <-canceled:
-		default:
-			t.Fatal("the first target was not canceled upstream")
-		}
+				synctest.Wait()
+				select {
+				case <-canceled:
+				default:
+					t.Fatal("the first target was not canceled upstream")
+				}
 
-		usage := g.lastUsage(t)
-		assert.Equal(t, "primary", usage.Model)
-		assert.Equal(t, "p2", usage.Provider)
-		assert.Equal(t, 2, usage.Attempts)
-		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
-	})
-}
-
-// Issue #1916: /v1/responses and /v1/messages streamed requests with a second target fail over at the first-event
-// deadline instead of hanging.
-func TestResponsesAndMessagesMoveOnAtFirstEventDeadline(t *testing.T) {
-	t.Run("responses", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			canceled := make(chan struct{})
-			var secondCalls atomic.Int32
-			multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
-			g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-				"p1": silentAfter(t, canceled, frameComment),
-				"p2": answersAfter(0, &secondCalls),
-			}), multiTarget)
-
-			_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
-			require.NoError(t, err)
-
-			start := time.Now()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses",
-				strings.NewReader(`{"model":"primary","input":"hi"}`))
-			req.Header.Set("Authorization", "Bearer "+workerKey)
-			rec := httptest.NewRecorder()
-			g.mux.ServeHTTP(rec, req)
-
-			assert.Equal(t, firstEventLimit, time.Since(start))
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "response.completed")
-			assert.EqualValues(t, 1, secondCalls.Load())
-
-			synctest.Wait()
-			select {
-			case <-canceled:
-			default:
-				t.Fatal("the first target was not canceled upstream")
-			}
-
-			usage := g.lastUsage(t)
-			assert.Equal(t, "p2", usage.Provider)
-			assert.Equal(t, 2, usage.Attempts)
-			assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-			assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
+				usage := g.lastUsage(t)
+				assert.Equal(t, "primary", usage.Model)
+				assert.Equal(t, "p2", usage.Provider)
+				assert.Equal(t, 2, usage.Attempts)
+				assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+				assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
+			})
 		})
-	})
-
-	t.Run("messages", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			canceled := make(chan struct{})
-			var secondCalls atomic.Int32
-			multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
-			g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-				"p1": silentAfter(t, canceled, frameComment),
-				"p2": answersAfter(0, &secondCalls),
-			}), multiTarget)
-
-			_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
-			require.NoError(t, err)
-
-			start := time.Now()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages",
-				strings.NewReader(`{"model":"primary","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
-			req.Header.Set("Authorization", "Bearer "+workerKey)
-			rec := httptest.NewRecorder()
-			g.mux.ServeHTTP(rec, req)
-
-			assert.Equal(t, firstEventLimit, time.Since(start))
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "message_stop")
-			assert.EqualValues(t, 1, secondCalls.Load())
-
-			synctest.Wait()
-			select {
-			case <-canceled:
-			default:
-				t.Fatal("the first target was not canceled upstream")
-			}
-
-			usage := g.lastUsage(t)
-			assert.Equal(t, "p2", usage.Provider)
-			assert.Equal(t, 2, usage.Attempts)
-			assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-			assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
-		})
-	})
+	}
 }
 
 // Issue #1916: Codex upstream_truncated (200 SSE closed with no output) stops cycling accounts after 2 accounts so the
