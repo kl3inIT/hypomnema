@@ -183,37 +183,35 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	assert.False(t, continued.Handoff)
 }
 
-// Scenario (issue #2627): a worker that reported a failure is a real failure in the role metrics, unlike a Dispatch
-// whose account hit a limit, which moved on.
-func TestRoleMetricsCountAWorkerErrorAsFailed(t *testing.T) {
+// Scenario: the role metrics count a Dispatch as failed, not as one whose account hit a limit and which moved on.
+func TestRoleMetricsCountAsFailed(t *testing.T) {
 	t.Parallel()
-	w := roleWorld(t)
-	w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
-	created := w.schedule().Created
-	require.Len(t, created, 1)
-	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureWorkerError}))
-	metrics, err := w.s.RoleMetrics(t.Context(), time.Time{})
-	require.NoError(t, err)
-	require.Len(t, metrics, 1)
-	assert.Equal(t, int64(1), metrics[0].Attempts)
-	assert.Equal(t, int64(1), metrics[0].Failed)
-	assert.Equal(t, int64(0), metrics[0].RateLimited)
-}
-
-// Scenario (issue #2644): an account refused for good (cooling code auth) is reported as rate_limited by its worker,
-// but hit no limit: as the chain's retry budget (limited), the role metrics count it as failed, not as moved on.
-func TestRoleMetricsCountAnAccountRefusedForGoodAsFailed(t *testing.T) {
-	t.Parallel()
-	w := roleWorld(t)
-	w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
-	created := w.schedule().Created
-	require.Len(t, created, 1)
-	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureRateLimited,
-		Result: Result{Summary: "account disabled", CoolingCode: CoolingAuth}}))
-	metrics, err := w.s.RoleMetrics(t.Context(), time.Time{})
-	require.NoError(t, err)
-	require.Len(t, metrics, 1)
-	assert.Equal(t, [3]int64{1, 1, 0}, [3]int64{metrics[0].Attempts, metrics[0].Failed, metrics[0].RateLimited})
+	for _, c := range []struct {
+		name string
+		end  Outcome
+	}{
+		// Issue #2627: a worker that reported a failure is a real failure.
+		{"a worker error", Outcome{Class: FailureWorkerError}},
+		// Issue #2644: an account refused for good (cooling code auth) is reported as rate_limited by its worker, but
+		// hit no limit, as in the chain's retry budget (limited).
+		{"an account refused for good", Outcome{Class: FailureRateLimited,
+			Result: Result{Summary: "account disabled", CoolingCode: CoolingAuth}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := roleWorld(t)
+			w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
+			created := w.schedule().Created
+			require.Len(t, created, 1)
+			require.NoError(t, w.finish(w.begin(created[0]), c.end))
+			metrics, err := w.s.RoleMetrics(t.Context(), time.Time{})
+			require.NoError(t, err)
+			require.Len(t, metrics, 1)
+			assert.Equal(t, int64(1), metrics[0].Attempts)
+			assert.Equal(t, int64(1), metrics[0].Failed)
+			assert.Equal(t, int64(0), metrics[0].RateLimited)
+		})
+	}
 }
 
 func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {

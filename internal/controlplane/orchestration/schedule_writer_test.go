@@ -123,6 +123,7 @@ func TestScheduleReloadsStaleVPASamplesOutsideTheWriter(t *testing.T) {
 	}
 
 	require.False(t, kill, "the kill was settled")
+	// max(used*1.2, used+100 MiB) with used the peak, then VPA's safety margin (issue #2921).
 	assert.Equal(t, int64(math.Ceil(float64(peak)*VPAOOMBumpUpRatio*(1+VPASafetyMarginFraction))), sizes[killed.ID])
 	assert.NotContains(t, writer.take(), "ListRecentDispatchResourceSamples",
 		"VPA samples must be reloaded on the read pool, not inside the writer")
