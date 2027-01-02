@@ -209,9 +209,8 @@ final class LoadFailureScreenshotTests: XCTestCase {
             host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: .tcp)
         defer { connection.cancel() }
         connection.start(queue: .global())
-        await eventually("the server accepts the connection", report: { server.log.joined(separator: "\n") }) {
-            server.accepted == 1
-        }
+        let report = { server.log.joined(separator: "\n") }
+        await eventually("the server accepts the connection", report: report) { server.accepted == 1 }
 
         server.setOnline(false)
         connection.send(content: Data("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8), completion: .idempotent)
