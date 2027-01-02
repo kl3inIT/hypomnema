@@ -448,6 +448,9 @@ func TestAFreeModelsOnlyOpenRouterProviderListsOnlyFreeModelsBeforeItsListIsSync
 		for _, m := range models {
 			if strings.HasPrefix(m.Name, "openrouter/") {
 				names = append(names, m.Name)
+				assert.Equal(t, []modelgateway.Target{{
+					Provider: "openrouter", UpstreamModel: strings.TrimPrefix(m.Name, "openrouter/"),
+				}}, m.Targets)
 			}
 		}
 

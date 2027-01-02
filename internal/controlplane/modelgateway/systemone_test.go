@@ -506,36 +506,40 @@ func TestADecisionWhoseAnswerBreaksIsNotPassedOn(t *testing.T) {
 		"not an answer":     plain(http.StatusOK, `{"error":{"message":"upstream ended early","code":502}}`),
 		"no model or usage": plain(http.StatusOK, `{"answers":{}}`),
 	} {
-		upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
-			"perplexity/pplx-decider-v1.3:free": handle,
-			"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"perplexity/pplx-decider-v1.3:free": handle,
+				"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+			})
+			g := newDecisionGateway(t, upstream, &accounts{})
+
+			status, _, body := g.decide(t, g.key, decisionAsk(""))
+			require.Equal(t, http.StatusOK, status, body)
+			assert.JSONEq(t, jevAnswer, body)
+			assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
+
+			rows, err := g.svc.ListUsage(t.Context(), 10)
+			require.NoError(t, err)
+			require.Len(t, rows, 1, "one row a request")
+			assert.Equal(t, "openrouter/typesafe/jev-1.13", rows[0].Model)
+			assert.Equal(t, 3, rows[0].Attempts)
+
+			// A gateway of its own: the refusal a 200 carries rests the free model as an upstream 502 does.
+			named := newDecisionGateway(t, upstream, &accounts{})
+
+			status, _, body = named.decide(t, named.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+			assert.Equal(t, http.StatusBadGateway, status, body)
+			assert.NotContains(t, body, "needs_reply")
+			if name != "not an answer" {
+				assert.Contains(t, body, "upstream_failed")
+			}
+
+			u := named.lastUsage(t)
+			assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", u.Model)
+			assert.NotEqual(t, modelgateway.OutcomeOK, u.Outcome)
 		})
-		g := newDecisionGateway(t, upstream, &accounts{})
-
-		status, _, body := g.decide(t, g.key, decisionAsk(""))
-		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
-		assert.JSONEq(t, jevAnswer, body, name)
-		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked(), name)
-
-		rows, err := g.svc.ListUsage(t.Context(), 10)
-		require.NoError(t, err, name)
-		require.Len(t, rows, 1, "%s: one row a request", name)
-		assert.Equal(t, "openrouter/typesafe/jev-1.13", rows[0].Model, name)
-		assert.Equal(t, 3, rows[0].Attempts, name)
-
-		// A gateway of its own: the refusal a 200 carries rests the free model as an upstream 502 does.
-		named := newDecisionGateway(t, upstream, &accounts{})
-
-		status, _, body = named.decide(t, named.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
-		assert.Equal(t, http.StatusBadGateway, status, "%s: %s", name, body)
-		assert.NotContains(t, body, "needs_reply", name)
-		if name != "not an answer" {
-			assert.Contains(t, body, "upstream_failed", name)
-		}
-
-		u := named.lastUsage(t)
-		assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", u.Model, name)
-		assert.NotEqual(t, modelgateway.OutcomeOK, u.Outcome, name)
 	}
 }
 
@@ -650,19 +654,23 @@ func TestAWrappedSafetyRefusalNeverMovesOn(t *testing.T) {
 		"in a 404, by code": {http.StatusNotFound, byCode, http.StatusNotFound, modelgateway.RefusalPolicy},
 		"in a 200, alone":   {http.StatusOK, flagged, http.StatusForbidden, ""},
 	} {
-		upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
-			"perplexity/pplx-decider-v1.3:free": plain(c.answered, c.refusal),
-			"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
-		})
-		g := newDecisionGateway(t, upstream, &accounts{})
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-		status, _, body := g.decide(t, g.key, decisionAsk(""))
-		assert.Equal(t, c.status, status, "%s: %s", name, body)
-		assert.JSONEq(t, c.refusal, body, name)
-		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked(), name)
-		if c.recorded != "" {
-			assert.Equal(t, c.recorded, g.lastUsage(t).Refusal, name)
-		}
+			upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"perplexity/pplx-decider-v1.3:free": plain(c.answered, c.refusal),
+				"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+			})
+			g := newDecisionGateway(t, upstream, &accounts{})
+
+			status, _, body := g.decide(t, g.key, decisionAsk(""))
+			assert.Equal(t, c.status, status, body)
+			assert.JSONEq(t, c.refusal, body)
+			assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked())
+			if c.recorded != "" {
+				assert.Equal(t, c.recorded, g.lastUsage(t).Refusal)
+			}
+		})
 	}
 }
 

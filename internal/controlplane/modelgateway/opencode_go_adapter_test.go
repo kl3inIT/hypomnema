@@ -270,44 +270,46 @@ func TestEachGoModelIsCalledOnItsOwnWire(t *testing.T) {
 		"minimax-m3": {"POST /anthropic/v1/messages", http.Header{"X-Api-Key": {"access-0"}, "Anthropic-Version": {"2023-06-01"}}},
 		"gpt-6-luna": {"POST /openai/v1/responses", http.Header{"Authorization": {"Bearer access-0"}}},
 	} {
-		status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
-		require.Equal(t, http.StatusOK, status, "%s: %s", model, body)
-		assert.Contains(t, strings.Join(dataLines(body), ""), "hel", model)
+		t.Run(model, func(t *testing.T) {
+			status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
+			require.Equal(t, http.StatusOK, status, body)
+			assert.Contains(t, strings.Join(dataLines(body), ""), "hel")
 
-		mu.Lock()
-		line := lines[len(lines)-1]
-		mu.Unlock()
-		assert.Equal(t, want.line, line, model)
+			mu.Lock()
+			line := lines[len(lines)-1]
+			mu.Unlock()
+			assert.Equal(t, want.line, line)
 
-		headers, sent := backend.got.last(t)
-		session := headers.Get("X-Opencode-Session")
-		assert.Len(t, session, 32, model)
+			headers, sent := backend.got.last(t)
+			session := headers.Get("X-Opencode-Session")
+			assert.Len(t, session, 32)
 
-		want.headers.Set("Accept", "text/event-stream")
-		want.headers.Set("Content-Type", "application/json")
-		want.headers.Set("User-Agent", "hypomnema/"+platform.Version)
-		want.headers.Set("X-Opencode-Session", session)
+			want.headers.Set("Accept", "text/event-stream")
+			want.headers.Set("Content-Type", "application/json")
+			want.headers.Set("User-Agent", "hypomnema/"+platform.Version)
+			want.headers.Set("X-Opencode-Session", session)
 
-		got := http.Header{}
-		for name := range headers {
-			switch name {
-			case "Accept-Encoding", "Content-Length":
-				// Go's HTTP client sets these itself.
-			default:
-				got[name] = headers.Values(name)
+			got := http.Header{}
+			for name := range headers {
+				switch name {
+				case "Accept-Encoding", "Content-Length":
+					// Go's HTTP client sets these itself.
+				default:
+					got[name] = headers.Values(name)
+				}
 			}
-		}
 
-		assert.Equal(t, want.headers, got, model)
+			assert.Equal(t, want.headers, got)
 
-		var request map[string]any
-		require.NoError(t, json.Unmarshal([]byte(sent), &request), model)
-		assert.Equal(t, model, request["model"], "the model's name at Go")
+			var request map[string]any
+			require.NoError(t, json.Unmarshal([]byte(sent), &request))
+			assert.Equal(t, model, request["model"], "the model's name at Go")
 
-		if model == "minimax-m3" {
-			assert.NotContains(t, sent, "x-anthropic-billing-header", "Go gets no Claude Code disguise")
-			assert.Nil(t, request["metadata"])
-		}
+			if model == "minimax-m3" {
+				assert.NotContains(t, sent, "x-anthropic-billing-header", "Go gets no Claude Code disguise")
+				assert.Nil(t, request["metadata"])
+			}
+		})
 	}
 }
 

@@ -594,6 +594,7 @@ func TestGoogleAIUltra429ThreeWayAndAccountWideCooldown(t *testing.T) {
 		res := postChat(t, gw, `{"model":"ultra-hydrogen","messages":[{"role":"user","content":"Hi"}]}`)
 		require.Equal(t, http.StatusBadRequest, res.Code)
 		assert.Contains(t, res.Body.String(), "quota_unavailable")
+		assert.Contains(t, res.Body.String(), "isn't available on the Google AI Ultra plan")
 
 		until1, _ := accts.cooledUntil("acc_1")
 		until2, _ := accts.cooledUntil("acc_2")

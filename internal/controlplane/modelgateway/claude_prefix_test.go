@@ -2,9 +2,11 @@ package modelgateway_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,4 +187,127 @@ func TestNonClaudeChatLeavesPrefixColumnsNull(t *testing.T) {
 	u := g.lastUsage(t)
 	assert.Nil(t, u.PrefixDivergedAt)
 	assert.Nil(t, u.PromptMessages)
+}
+
+// Scenario: local replay of a 3-turn Bot Opus 5.5 tool loop where turn 3 edits an earlier tool result at message 3,
+// triggering a cold cache rewrite (P4b: same key and account within 1h, cache_write > 50% of prompt >= 20k). The
+// gateway_usage row records prefix_diverged_at = 3 and prompt_messages = 8 (#2549).
+func TestClaudeChatToolLoopReplayP4b(t *testing.T) {
+	t.Parallel()
+
+	clock := newTestClock()
+	acc := &accounts{ids: []string{"acc_1"}}
+
+	opusTurn := func(id, text string, cw, cr int) []string {
+		start := fmt.Sprintf(
+			`{"type":"message_start","message":{"id":%q,"model":"claude-opus-5-5","usage":`+
+				`{"input_tokens":10,"cache_creation_input_tokens":%d,`+
+				`"cache_creation":{"ephemeral_1h_input_tokens":%d},"cache_read_input_tokens":%d}}}`,
+			id, cw, cw, cr,
+		)
+		return []string{
+			event(start),
+			event(`{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`),
+			event(fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, text)),
+			event(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":50}}`),
+			event(`{"type":"message_stop"}`),
+		}
+	}
+
+	// Turn 1: initial 55k cold write. Turn 2: warm read (55k read, 5k write). Turn 3: edited tool result at index 3
+	// causes a cold rewrite (17.2k system+tools read, 45k 1h write).
+	turns := [][]string{
+		opusTurn("msg_1", "t1", 55000, 0),
+		opusTurn("msg_2", "t2", 5000, 55000),
+		opusTurn("msg_3", "t3", 45000, 17200),
+	}
+	var turnIdx atomic.Int32
+	backend, _ := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		i := int(turnIdx.Add(1)) - 1
+		stream(turns[i]...)(w, r)
+	})
+
+	g := newClockedClaudeGateway(t, clock, backend, acc)
+	_, err := g.svc.ApplyModel(t.Context(),
+		"name: opus\ntargets:\n  - {provider: claude-subscription, model: claude-opus-5-5}\n")
+	require.NoError(t, err)
+
+	g.chat(t, "chat_replay", "bot_hypo")
+	_, botKey, err := g.svc.AddChatKey(t.Context(), "chat_replay", "bot_hypo", "opus")
+	require.NoError(t, err)
+
+	toolCall := func(id string) string {
+		return fmt.Sprintf(
+			`{"role":"assistant","content":"","tool_calls":[{"id":%q,"type":"function","function":{"name":"read","arguments":"{}"}}]}`,
+			id,
+		)
+	}
+	sys := `{"role":"system","content":"You are Hypo."}`
+	user0 := `{"role":"user","content":"audit"}`
+	asst0 := toolCall("call_1")
+	tool0 := `{"role":"tool","tool_call_id":"call_1","content":"original-result"}`
+	tool0Edited := `{"role":"tool","tool_call_id":"call_1","content":"edited-result"}`
+	asst1 := toolCall("call_2")
+	tool1 := `{"role":"tool","tool_call_id":"call_2","content":"second-result"}`
+	asst2 := toolCall("call_3")
+	tool2 := `{"role":"tool","tool_call_id":"call_3","content":"third-result"}`
+
+	reqBody := func(msgs ...string) string {
+		out := `{"model":"opus","stream":true,"messages":[`
+		for i, m := range msgs {
+			if i > 0 {
+				out += ","
+			}
+			out += m
+		}
+		return out + `]}`
+	}
+
+	status, _, body := g.call(t, botKey, reqBody(sys, user0, asst0, tool0))
+	require.Equal(t, http.StatusOK, status, body)
+
+	clock.Advance(20 * time.Second)
+	status, _, body = g.call(t, botKey, reqBody(sys, user0, asst0, tool0, asst1, tool1))
+	require.Equal(t, http.StatusOK, status, body)
+
+	clock.Advance(20 * time.Second)
+	status, _, body = g.call(t, botKey, reqBody(sys, user0, asst0, tool0Edited, asst1, tool1, asst2, tool2))
+	require.Equal(t, http.StatusOK, status, body)
+
+	rows, err := g.db.QueryContext(t.Context(), `
+		SELECT u.prompt_tokens, u.cached_tokens, u.cache_write_tokens, u.cache_write_1h_tokens,
+		       u.prefix_diverged_at, u.prompt_messages
+		FROM gateway_usage u
+		JOIN gateway_keys k ON k.id = u.key_id
+		WHERE k.bot_id IS NOT NULL AND u.provider = 'claude-subscription'
+		  AND u.upstream_model = 'claude-opus-5-5' AND u.outcome = 'ok'
+		ORDER BY u.created_at, u.rowid`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+
+	type row struct {
+		prompt, cached, cw, cw1h int64
+		diverged, msgs           sql.NullInt64
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		require.NoError(t, rows.Scan(&r.prompt, &r.cached, &r.cw, &r.cw1h, &r.diverged, &r.msgs))
+		got = append(got, r)
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, got, 3)
+
+	// Turn 1: new conversation -> no divergence, 4 messages.
+	assert.False(t, got[0].diverged.Valid)
+	assert.Equal(t, sql.NullInt64{Int64: 4, Valid: true}, got[0].msgs)
+
+	// Turn 2: warm loop, identical prefix -> no divergence, 6 messages.
+	assert.False(t, got[1].diverged.Valid)
+	assert.Equal(t, sql.NullInt64{Int64: 6, Valid: true}, got[1].msgs)
+
+	// Turn 3: P4b cold rewrite (cw 45000 > 0.5 * prompt 62210, same key+account within 1h) -> diverged at 3 of 8.
+	assert.Greater(t, got[2].cw, got[2].prompt/2)
+	assert.Equal(t, sql.NullInt64{Int64: 3, Valid: true}, got[2].diverged)
+	assert.Equal(t, sql.NullInt64{Int64: 8, Valid: true}, got[2].msgs)
 }

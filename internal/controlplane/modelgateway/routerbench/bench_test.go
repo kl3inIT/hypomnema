@@ -1286,6 +1286,99 @@ func TestJudgeSanityFailureStopsRunWithInsufficientData(t *testing.T) {
 	assert.Contains(t, human.String(), "judge_sanity=fail")
 }
 
+// TestComparableHardTurnAnsweredAndJudged verifies that comparable turns classified as "hard"
+// are still answered and judged for every cheap model, while the routing gate only routes "easy" turns (PR #2227 P1 #2).
+func TestComparableHardTurnAnsweredAndJudged(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		cheapCalls = map[string]int{}
+		judgeCalls int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			var req struct {
+				State struct {
+					Message string `json:"message"`
+				} `json:"state"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if strings.Contains(req.State.Message, "HARD_TURN") {
+				writeJSON(w, http.StatusOK, systemOneResp("hard", 0.92, 0.0001))
+				return
+			}
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.92, 0.0001))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model == "judge-m" {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				if handleSanityJudge(w, req.Model, prompt) {
+					return
+				}
+				mu.Lock()
+				judgeCalls++
+				mu.Unlock()
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+			mu.Lock()
+			cheapCalls[req.Model]++
+			mu.Unlock()
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{ChatID: "cht_1", UserSeq: 1, ReplySeq: 2, UserText: "EASY_TURN", ReplyText: "easy reply", Model: "opus"},
+				{ChatID: "cht_2", UserSeq: 1, ReplySeq: 2, UserText: "HARD_TURN", ReplyText: "hard reply", Model: "opus"},
+			}, nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           2,
+		CheapModels: []string{"cheap-a", "cheap-b"},
+		JudgeModel:  "judge-m",
+		Seed:        1,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, rep.ComparableTurns)
+	assert.Equal(t, 1, rep.DecisionEasy)
+	assert.Equal(t, 1, rep.DecisionHard)
+
+	mu.Lock()
+	callsA, callsB, jCalls := cheapCalls["cheap-a"], cheapCalls["cheap-b"], judgeCalls
+	mu.Unlock()
+
+	assert.Equal(t, 2, callsA, "cheap-a must answer both easy and hard comparable turns")
+	assert.Equal(t, 2, callsB, "cheap-b must answer both easy and hard comparable turns")
+	assert.Equal(t, 4, jCalls, "judge must score both easy and hard turns for both cheap models")
+	require.Len(t, rep.Models, 2)
+	for _, mr := range rep.Models {
+		assert.Equal(t, 2, mr.CheapAnswered, "model %s must answer both easy and hard turns", mr.Model)
+		assert.Equal(t, 2, mr.Judged, "model %s must be judged on both easy and hard turns", mr.Model)
+	}
+}
+
 // TestTruncatedRepliesCountedAndNotJudged verifies that cheap or judge responses with finish_reason="length"
 // are counted as truncated per model, never judged or scored as valid verdicts, and never produce PASS (PR #2227 P2).
 func TestTruncatedRepliesCountedAndNotJudged(t *testing.T) {
