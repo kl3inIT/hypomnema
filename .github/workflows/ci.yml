@@ -235,25 +235,28 @@ jobs:
           version: ${{ steps.golangci_version.outputs.version }}
           install-only: true
           skip-cache: true
-      # Cache ~/.cache/golangci-lint separately (main saves cleanly; PRs restore with prefix fallback) as Gitea
-      # go-cache and Coder ci.yaml do. Fallback ends at the lint version, not the Go version, so a Go bump
-      # warm-starts from the previous Go version's archive (issue #2591): golangci-lint's own cache key is a
-      # content hash of package files and imports, with no Go version in it.
+      # ~/.cache/golangci-lint is keyed by the Go files too, so that it follows the code: main saves one for each new
+      # tree (about 6 MB) and everyone restores the newest by prefix (Coder ci.yaml). Keyed by go.sum alone, it stayed
+      # as it was at the last dependency change and packages changed since were analyzed again on every run (issue
+      # #3095). golangci-lint salts its own cache keys with the whole of go.mod (v2.16.0 pkg/commands/run.go:625-653),
+      # so after any change to it, the `go` line of a Go bump included, no older entry is used: the prefix does not
+      # reach across Go versions.
       - name: Restore or populate golangci-lint cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/golangci-lint
-          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
       - name: Restore golangci-lint cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/golangci-lint
-          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
           restore-keys: |
             golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
-            golint-${{ runner.os }}-${{ runner.arch }}-go
       # A pull request is checked against main as it is now; a push to main against the commit before it (issue
       # #334). The refspec is forced: a shallow fetch cannot tell a fast-forward, and main's runs were refused.
       - name: Fetch what the migrations are checked against
@@ -382,17 +385,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Unit covers all packages on PRs. Main adds the remaining Race groups. orchestration's tests under the
-        # detector ran into this job's limit, so each <name>-<part>of<parts> runs a part of them (issue #3084,
-        # .github/race_parts.sh).
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane"]' || '["api","clients","control-plane","other","orchestration-1of2","orchestration-2of2"]') }}
+        # Unit covers all packages on PRs. Main adds the remaining Race groups. Each <name>-<part>of<parts> runs a
+        # part of a group (.github/race_parts.sh): orchestration's tests ran into this job's limit (issue #3084), and
+        # control-plane's packages decided every pull request's wait (issue #3095).
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["clients","control-plane-1of2","control-plane-2of2"]' || '["api","clients","control-plane-1of2","control-plane-2of2","other","orchestration-1of2","orchestration-2of2"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
-          # The parts of one package build the same, so they share a cache.
-          build-cache-scope: race-${{ startsWith(matrix.group, 'orchestration-') && 'orchestration' || matrix.group }}
+          # The parts of a group share a cache: on main one of them saves it, and the other restores the last one.
+          build-cache-scope: race-${{ startsWith(matrix.group, 'orchestration-') && 'orchestration' || startsWith(matrix.group, 'control-plane-') && 'control-plane' || matrix.group }}
           save-build-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # go test's limit ends before the job's, so that a hang prints its stacks instead of the job being canceled.
       - name: make race
@@ -403,6 +406,15 @@ jobs:
           module=$(go list -m)
           packages=$(CGO_ENABLED=1 go list -race ./...)
           name=${GROUP%-*of*}
+          # Each matrix list is checked on its own: a group named only by main's list runs on no pull request.
+          pull=$(grep -oE "== 'pull_request' && '\[[^']*\]'" .github/workflows/ci.yml)
+          main=$(grep -oE "\|\| '\[[^']*\]'" .github/workflows/ci.yml)
+          for group in clients control-plane; do
+            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" <<< "$pull"; then
+              echo "no Race job of a pull request runs the group $group" >&2
+              exit 1
+            fi
+          done
           selected=()
           while IFS= read -r package; do
             case "${package#"$module"/}" in
@@ -412,13 +424,21 @@ jobs:
               internal/controlplane|internal/controlplane/*) group=control-plane ;;
               *) group=other ;;
             esac
+            # A group the matrix does not name would have its packages run by no job.
+            if ! grep -qE "\"$group(-[0-9]+of[0-9]+)?\"" <<< "$main"; then
+              echo "$package is in the group $group, which no Race job runs" >&2
+              exit 1
+            fi
             if [ "$group" = "$name" ]; then selected+=("$package"); fi
           done <<< "$packages"
           test "${#selected[@]}" -gt 0
           if [ "$name" != "$GROUP" ]; then
-            test "${#selected[@]}" -eq 1
-            RACE_RUN=$(bash .github/race_parts.sh .github/workflows/ci.yml "$GROUP" "${selected[0]}")
-            export RACE_RUN
+            part=$(bash .github/race_parts.sh .github/workflows/ci.yml "$GROUP" "${selected[@]}")
+            if [ "${#selected[@]}" -eq 1 ]; then
+              export RACE_RUN="$part"
+            else
+              mapfile -t selected <<< "$part"
+            fi
           fi
           make race RACE_PACKAGES="${selected[*]}"
 

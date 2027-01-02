@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // The control plane started on a fresh path creates its database, reports
@@ -104,13 +105,12 @@ func TestLoadConfigTakesTheProfilerOnLoopbackOnly(t *testing.T) {
 func TestServeServesTheProfilerOnItsOwnListener(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "hypomnema.db")
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
 
 	cfg, err := controlplane.LoadConfig(func(name string) string {
 		return map[string]string{"HYPOMNEMA_DATABASE_PATH": path, "HYPOMNEMA_PPROF_ADDR": "127.0.0.1:0"}[name]
 	})
 	require.NoError(t, err)
-	require.NoError(t, controlplane.Migrate(t.Context(), cfg, io.Discard))
 
 	cfg.HTTPAddr = "127.0.0.1:0"
 	cfg.FFmpegOff = true

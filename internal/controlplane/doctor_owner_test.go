@@ -15,8 +15,10 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/doctor"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 func TestDoctorCommandMissingDatabaseReportsFailWithoutCreatingFile(t *testing.T) {
@@ -58,14 +60,11 @@ func TestDoctorCommandMigratedDatabaseJSON(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	dbPath := filepath.Join(t.TempDir(), "hypomnema.db")
+	dbPath := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := controlplane.Config{
 		HTTPAddr: strings.TrimPrefix(srv.URL, "http://"),
 		Database: sqlite.Config{Path: dbPath},
 	}
-
-	var migOut bytes.Buffer
-	require.NoError(t, controlplane.Migrate(t.Context(), cfg, &migOut))
 
 	var out bytes.Buffer
 	err := controlplane.Command(t.Context(), cfg, []string{"doctor", "--json"}, nil, &out)

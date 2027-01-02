@@ -7,7 +7,6 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -26,7 +25,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/module"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 const (
@@ -147,12 +148,11 @@ func Modules() []module.Module { return nil }
 func served(t *testing.T, mods []module.Module) (string, error) {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "hypomnema.db")
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg, err := LoadConfig(func(name string) string {
 		return map[string]string{"HYPOMNEMA_DATABASE_PATH": path, "HYPOMNEMA_BROWSER": "0"}[name]
 	})
 	require.NoError(t, err)
-	require.NoError(t, Migrate(t.Context(), cfg, io.Discard))
 
 	cfg.HTTPAddr, cfg.FFmpegOff = "127.0.0.1:0", true
 	cfg.Getenv = func(string) string { return "0" } // The modules install nothing.
