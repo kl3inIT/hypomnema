@@ -506,6 +506,41 @@ func TestReattachRecoversASleepingNode(t *testing.T) {
 	w.heartbeat(c)
 }
 
+// Scenario: a reattach naming epoch 0, from before the accept, is not one the control plane took and is sent again: it
+// neither renews the lease nor makes an unknown Dispatch run, and the node's true reattach is still taken (issue #3101).
+func TestReattachFromBeforeTheAcceptIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	d, c := w.start(task.ID)
+
+	before := w.again(c)
+	before.Epoch = 0
+
+	running := w.dispatchOf(d.ID)
+	w.advance(time.Second)
+	_, err := w.s.ReattachDispatch(t.Context(), before, "pid:42@1")
+	require.ErrorIs(t, err, ErrConflict)
+	assert.Equal(t, running, w.dispatchOf(d.ID))
+
+	w.loseLease()
+	unknown := w.dispatchOf(d.ID)
+	require.Equal(t, DispatchUnknown, unknown.Status)
+
+	// The same report twice: a refused one leaves no receipt to be answered from.
+	for range 2 {
+		_, err = w.s.ReattachDispatch(t.Context(), before, "pid:42@1")
+		require.ErrorIs(t, err, ErrConflict)
+		assert.Equal(t, unknown, w.dispatchOf(d.ID))
+		assert.Equal(t, TaskBlocked, w.task(task.ID).Status)
+	}
+
+	acc, err := w.s.ReattachDispatch(t.Context(), w.again(c), "pid:42@1")
+	require.NoError(t, err)
+	assert.Equal(t, 2, acc.Epoch)
+}
+
 // Scenario: the node came back without the unknown Dispatch, which is settled
 // as lost. A later reattach is refused, the Conversation is closed, and the
 // next Dispatch opens a new one with the recovery note.
