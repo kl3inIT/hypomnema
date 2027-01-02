@@ -67,6 +67,8 @@ type silencePlane struct {
 	down, holdHello bool
 	// deaf leaves the node's heartbeats unanswered.
 	deaf bool
+	// reading runs as a report is read, before it counts as come; the connection's later messages wait for it.
+	reading func(nodeproto.Report)
 	// answer is the answer of a report; false: the answer is lost.
 	answer func(nodeproto.Report) (nodeproto.ReportAck, bool)
 }
@@ -163,6 +165,14 @@ func (p *silencePlane) took(conn *websocket.Conn, msg nodeproto.Message) {
 		var report nodeproto.Report
 		if err := json.Unmarshal(msg.Payload, &report); err != nil {
 			p.t.Error(err)
+		}
+
+		p.mu.Lock()
+		reading := p.reading
+		p.mu.Unlock()
+
+		if reading != nil {
+			reading(report)
 		}
 
 		p.mu.Lock()
@@ -841,7 +851,32 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 	n.plane.saysKept("dsp_done", true)
 	n.plane.saysKept("dsp_runs", true)
 	n.plane.silent()
+
+	// The first send is read only after the next hello, as a loaded machine may order two connections.
+	held, late := make(chan struct{}), make(chan struct{})
+	readLate := sync.OnceFunc(func() { close(late) })
+	t.Cleanup(readLate)
+	var first sync.Once
+	n.plane.set(func() {
+		n.plane.reading = func(r nodeproto.Report) {
+			if r.Kind != nodeproto.ReportFinished {
+				return
+			}
+
+			isFirst := false
+			first.Do(func() { isFirst = true })
+			if isFirst {
+				close(held)
+				<-late
+			}
+		}
+	})
 	require.NoError(t, n.d.worker("dsp_done").Finished(t.Context(), nodeproto.Finished{Summary: "done"}))
+	select {
+	case <-held:
+	case <-time.After(silenceWait):
+		t.Fatal("the final report is not sent")
+	}
 	n.passes(14 * time.Minute)
 
 	hellos, _, _ := n.plane.count()
@@ -857,6 +892,10 @@ func TestAFinalReportQueuedAtTheLimitStillSettles(t *testing.T) {
 
 		return errors.Is(err, statedb.ErrNotFound)
 	}, silenceWait, time.Millisecond, "the report is taken")
+
+	readLate()
+	require.Eventually(t, func() bool { return len(n.plane.reportsSince(at, nodeproto.ReportFinished)) > 1 },
+		silenceWait, time.Millisecond, "the first send is read")
 	assert.Len(t, n.plane.reportsSince(at, nodeproto.ReportFinished), 1)
 }
 
