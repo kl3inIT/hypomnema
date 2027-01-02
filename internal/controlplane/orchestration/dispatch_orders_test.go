@@ -193,7 +193,7 @@ type orders struct {
 	offered, stopped map[string]bool
 	// late are the reports that were on their way when a connection dropped and that still arrive.
 	late []report
-	// taken are the reports the control plane took, with the epoch it answered.
+	// taken are the reports the control plane took, with what it answered.
 	taken []takenReport
 	was   state
 	// said are the results of the workers that finished, by Dispatch, until the rule on them was judged.
@@ -210,7 +210,7 @@ type orders struct {
 type takenReport struct {
 	report
 
-	answered int
+	answered ack
 }
 
 type orderStep struct {
@@ -698,13 +698,13 @@ func (m *orders) deliver(r report) *ack {
 
 		// A reattach that is no longer true is refused instead (ReattachDispatch), and changed nothing, as seen above.
 		refused := r.kind == sendReattach && a.rejected
-		if !refused && (a.rejected || a.epoch != m.taken[first].answered) {
-			m.rt.Fatalf("rule 5: %s was answered epoch %d, and now %d (%v)", r, m.taken[first].answered, a.epoch, err)
+		if !refused && a != m.taken[first].answered {
+			m.rt.Fatalf("rule 5: %s was answered %+v, and now %+v (%v)", r, m.taken[first].answered, a, err)
 		}
 	}
 
 	if first < 0 && !a.rejected {
-		m.taken = append(m.taken, takenReport{report: r, answered: a.epoch})
+		m.taken = append(m.taken, takenReport{report: r, answered: a})
 	}
 
 	return &a
@@ -870,11 +870,11 @@ func (m *orders) check() {
 			m.rt.Logf("          %s is %s", id, st)
 		}
 
-		if st.settled() {
-			m.final(prev, "dispatches", id, prev.text("dispatches", id, "status") != "" &&
-				DispatchStatus(prev.text("dispatches", id, "status")).settled(),
-				"status", "epoch", "failure_class", "result", "resets_at", "settled_at", "started_at", "stalled_reason")
+		was := prev.text("dispatches", id, "status")
+		m.final(prev, "dispatches", id, was != "" && DispatchStatus(was).settled(),
+			"status", "epoch", "failure_class", "result", "resets_at", "settled_at", "started_at", "stalled_reason")
 
+		if st.settled() {
 			if said, ok := m.said[id]; ok {
 				delete(m.said, id)
 				m.judge(id, said)
