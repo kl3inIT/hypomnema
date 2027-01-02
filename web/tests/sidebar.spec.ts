@@ -627,6 +627,37 @@ test("a Bot's row unfolds to what its workers do", async ({ page }) => {
   await shot(page, "sidebar-workers-ended")
 })
 
+// Scenario (issue #3098): the machines large enough for a queued Task are full and a free one is too small for it. Its
+// row and its panel say so, rather than that every machine is busy, and the sentence fits a phone.
+test("a Task too large for the free machine says the large ones are busy", async ({ page }) => {
+  const words =
+    "Waiting: the machines large enough for its memory are busy; the free ones are too small"
+  const phone = (page.viewportSize()?.width ?? 1280) < 768
+  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  const queued = workTasks.map((t) =>
+    t.id === "tsk_queued" ? { ...t, waiting_reason: "large_nodes_full" } : t,
+  )
+  await fakeServer(page, chats, [held], { ...busy, tasks: queued })
+  await page.goto("/chats/cht_5")
+  await openMenu(page)
+  await showList(page)
+  await bots(page)
+    .getByRole("button", { name: /^Show the 5 workers of coordinator/ })
+    .click()
+  await expect(
+    bots(page).getByRole("link", { name: /^Open Task Write the release notes/ }),
+  ).toContainText(words)
+  await shot(page, "large-nodes-full-sidebar")
+
+  await page.goto("/chats/cht_5?task=tsk_queued")
+  const panel = page.getByRole("dialog", { name: "Write the release notes" })
+  await expect(panel.getByText(words)).toBeVisible()
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+  await shot(page, "large-nodes-full-task")
+})
+
 // Scenario (issue #2783): a Bot's workers start folded, and its row has one chevron, the thread peek's; the count
 // folds the workers. Opening a Task shows its Bot's workers while it is open, and a reload folds them again.
 test("a Bot's workers start folded and a Task opened does not keep them unfolded", async ({

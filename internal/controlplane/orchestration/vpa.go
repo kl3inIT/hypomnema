@@ -46,7 +46,7 @@ type vpaSeries struct {
 	cpu []weightedSample // millicores
 	mem []weightedSample // bytes
 	// oomFloor is the largest dispatchOOMFloor in the window, in bytes: the ceiling the series' next worker gets at
-	// least, and the slice its node must hold (issue #2700).
+	// least, on a node whose slice holds it (issue #2700). It does not choose the node (issue #3098).
 	oomFloor float64
 }
 
@@ -147,20 +147,26 @@ func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64
 	return request{cpuMillis: cpuMillis, memoryBytes: memBytes}
 }
 
-// ceiling is the learned memory ceiling of a worker of (profile, host, repo) in bytes, its series' high mark with
-// VPA's margin, and at least its OOM floor (issue #2700); 0 with no history, for the node's default.
-func (r *vpaRecommender) ceiling(profile, host, repo string) int64 {
+// high is the high mark of the memory series of (profile, host, repo) in bytes, with VPA's margin: what the workers'
+// slice of a node must hold to take its worker (issue #3098); 0 with no history.
+func (r *vpaRecommender) high(profile, host, repo string) int64 {
 	repoKey := normalizeVPARepo(host, repo)
-	high := int64(math.Ceil(r.memoryPercentile(profile, repoKey, VPACeilingPercentile) * (1 + VPASafetyMarginFraction)))
 
-	return max(high, r.oomFloor(profile, host, repo))
+	return int64(math.Ceil(r.memoryPercentile(profile, repoKey, VPACeilingPercentile) * (1 + VPASafetyMarginFraction)))
+}
+
+// ceiling is the learned memory ceiling of a worker of (profile, host, repo) in bytes, its series' high mark, and at
+// least its OOM floor (issue #2700); 0 with no history, for the node's default.
+func (r *vpaRecommender) ceiling(profile, host, repo string) int64 {
+	return max(r.high(profile, host, repo), r.oomFloor(profile, host, repo))
 }
 
 // oomFloor is the largest OOM floor of the series the memory percentiles read, 0 with no OOM kill in the window. In
 // VPA one bumped sample dominates its container's 24 h peak of the day, of which the target and upper bound read
 // eight (model/container.go:150-231, aggregations_config.go:67-70), so the next recommendation is over the memory the
 // container was killed at; here a Dispatch is a sample of its own, and one among many moves no percentile, so the
-// floor holds it for the window (issue #2700, review of #2703).
+// floor holds it for the window (issue #2700, review of #2703). Only the ceiling: a node asked to hold the floor too
+// kept a whole series off every smaller node for the window after one kill (issue #3098).
 func (r *vpaRecommender) oomFloor(profile, host, repo string) int64 {
 	if s := r.memorySeries(profile, normalizeVPARepo(host, repo)); s != nil {
 		return int64(math.Ceil(s.oomFloor))

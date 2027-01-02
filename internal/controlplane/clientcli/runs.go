@@ -427,6 +427,8 @@ func waitingCode(code string) string {
 	switch kind {
 	case "nodes_full":
 		return "every node that can run it is full now"
+	case "large_nodes_full":
+		return "the nodes that hold its memory ceiling are full; the free ones are too small for it"
 	case "no_node_fits":
 		return "it asks for more CPU or memory than any node that can run it has to give"
 	case "nodes_low_memory":

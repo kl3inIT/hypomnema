@@ -78,8 +78,8 @@ type nodeLoad struct {
 // (helper/resource_fit.go:159-178) and a Nomad task's resources.
 type request struct {
 	cpuMillis, memoryBytes int64
-	// slice is the workers' slice a node must have for the Dispatch, 0 for any: room for its learned ceiling (issue
-	// #2700). It is not summed; placement only compares it with a node's allocatable.
+	// slice is the workers' slice a node must have for the Dispatch, 0 for any: room for its series' high mark (issues
+	// #2700, #3098). It is not summed; placement only compares it with a node's allocatable.
 	slice int64
 }
 
@@ -110,9 +110,10 @@ func requestOf(v store.ProfileVersion) request {
 
 // sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
 // profile's YAML did not explicitly declare that resource (issue #2287), and its learned memory ceiling when the YAML
-// sets no limits.memory, with a node whose workers' slice holds that ceiling to go to (issue #2700). Kubernetes and
-// Nomad fit on requests only; the slice is the replay's result: at three times the 8 days' load it gave 4 would-be OOM
-// kills where placing by request alone gave 10 (the same 2 and 5 at the real load and twice it), at no added wait.
+// sets no limits.memory, with a node whose workers' slice holds its series' high mark to go to (issue #2700), not the
+// floor an OOM kill leaves (issue #3098). Kubernetes and Nomad fit on requests only; the slice is the replay's result:
+// over 9 days it gave 11 would-be OOM kills where placing by request alone gave 69, and as many as a slice that holds
+// the floor too, which kept a series on the largest node after one kill (#3098).
 func (p *placement) sized(r resolved, w where) resolved {
 	if p == nil || p.vpa == nil {
 		return r
@@ -127,13 +128,13 @@ func (p *placement) sized(r resolved, w where) resolved {
 	}
 	if r.memoryLimit <= 0 {
 		r.learnedMax = p.vpa.ceiling(r.profile, w.host, w.repo)
-		r.req.slice = min(r.learnedMax, p.largestSlice(r.runtime, w))
+		r.req.slice = min(p.vpa.high(r.profile, w.host, w.repo), p.largestSlice(r.runtime, w))
 	}
 
 	return r
 }
 
-// largestSlice is the largest workers' slice of the nodes eligible for the work, busy or not: a learned ceiling above
+// largestSlice is the largest workers' slice of the nodes eligible for the work, busy or not: a high mark above
 // every slice asks for the largest, the most room there is, rather than for a node that does not exist or may not run
 // it (review of #2703).
 func (p *placement) largestSlice(runtime string, w where) int64 {
@@ -725,7 +726,7 @@ func (n *nodeLoad) room(r request) string {
 
 	alloc, used := n.allocatable(), n.requested.plus(r)
 	if r.slice > alloc.memoryBytes {
-		return fmt.Sprintf("its workers' slice of %d memory bytes is under the Dispatch's learned ceiling of %d",
+		return fmt.Sprintf("its workers' slice of %d memory bytes is under the high mark of %d of the Dispatch's series",
 			alloc.memoryBytes, r.slice)
 	}
 
@@ -970,6 +971,14 @@ func (p *placement) anyAtLimit(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
 		return p.eligible(n, runtime, w) && p.atLimit(n.row.ID, runtime, w)
 	})
+}
+
+// onlySliceKeepsOut reports whether a node would take a new Conversation of the work now but for the slice it asks for,
+// for work pickNode found no node for (issue #3098).
+func (p *placement) onlySliceKeepsOut(runtime string, w where, avoided map[string]avoid) bool {
+	w.req.slice = 0
+
+	return p.pickNode(runtime, w, avoided) != nil
 }
 
 // anyTooSmall reports whether a node with a worktree root could take a new

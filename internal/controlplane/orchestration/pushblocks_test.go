@@ -161,6 +161,7 @@ func TestAnEntryThatOnlyWaitsForRoomKeepsATaskFromBeingBlocked(t *testing.T) {
 		"a/b" + waitsForFirstAnswer:                               true,
 		"a/b" + nothingFits:                                       true,
 		"a/b" + nothingFits + " (" + ReasonNodesFull + ")":        true,
+		"a/b" + nothingFits + " (" + ReasonLargeNodesFull + ")":   true,
 		"a/b" + nothingFits + " (" + ReasonNodesBusy + ")":        true,
 		"a/b" + nothingFits + " (named_node_offline:mac)":         true,
 		"a/b" + nothingFits + " (nodes_low_disk)":                 false,
