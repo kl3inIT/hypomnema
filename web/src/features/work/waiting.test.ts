@@ -7,6 +7,9 @@ import { chainWaits, waitingText } from "./waiting"
 // reason this page does not know is still shown.
 test("why a queued Task waits is said in one sentence", () => {
   expect(waitingText("nodes_full")).toBe("Waiting: every machine that can run it is busy")
+  expect(waitingText("large_nodes_full")).toBe(
+    "Waiting: the machines large enough for its memory are busy; the free ones are too small",
+  )
   expect(waitingText("no_node_fits")).toBe(
     "Waiting: it asks for more CPU or memory than any machine that can run it has",
   )

@@ -78,10 +78,14 @@ func TestVPARecommenderPlacesByTypicalUseAndCapsAtTheHighMark(t *testing.T) {
 	rec := vpa.recommend("implementer", "github.com", "org/app", 0)
 	assert.Equal(t, int64(math.Ceil(600*1.15)), rec.cpuMillis)
 	assert.Equal(t, int64(math.Ceil(float64(3000*mib)*1.15)), rec.memoryBytes)
-	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), vpa.ceiling("implementer", "github.com", "org/app"))
+	high, learned := vpa.ceiling("implementer", "github.com", "org/app")
+	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), high)
+	assert.Equal(t, high, learned, "no OOM kill raises it")
 
 	// No history: no learned ceiling, so the node's default applies.
-	assert.Zero(t, newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app"))
+	high, learned = newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app")
+	assert.Zero(t, high)
+	assert.Zero(t, learned)
 }
 
 func TestVPARecommenderDecayAndWindow(t *testing.T) {
@@ -712,6 +716,117 @@ func TestAfterAnOOMKillTheNextWorkerWaitsForASliceThatHoldsTheBump(t *testing.T)
 	assert.Equal(t, big.ID, w.nodeOf(created[0]))
 	assert.GreaterOrEqual(t, w.effective(big.ID, created[0], 23*gib), int64(math.Ceil(float64(wall)*VPAOOMBumpUpRatio)),
 		"its ceiling holds the bump")
+}
+
+// Scenario (issue #3098): one worker of a series that uses 4 GiB is OOM-killed at 13 GiB. One sample of 31 does not
+// move the p95, so the floor the kill leaves, over the small node's slice, does not keep the next worker from that
+// node while the big one is full: it runs there, and its ceiling is the whole slice.
+func TestOneOOMKillRaisesTheCeilingButDoesNotChooseTheNode(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 16*gib)
+
+	for range 30 {
+		w.finish(w.place("implementer", "org/app"), 4*gib, success("done"), big, small)
+	}
+	w.finish(w.place("implementer", "org/app"), 13*gib, oomKilled(), big, small)
+	w.hog(big)
+
+	next := w.place("implementer", "org/app")
+	require.NotEmpty(t, next, "the small node's slice holds the series' p95 ceiling")
+	assert.Equal(t, small.ID, w.nodeOf(next))
+	assert.Equal(t, 15*gib, w.offered(small.ID, next), "the OOM floor, clamped to the slice")
+}
+
+// Scenario (issue #3098): a series' p95 ceiling is over the small node's slice and the big node is full. The Task says
+// the large machines are full only while the small one would take it but for that ceiling; a Task no free node would
+// take, one that names the full node, and one whose profile declares its memory limit say what they said before.
+func TestATaskSaysOnlyTheLargeNodesAreFull(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name  string
+		setup func(w ceilingWorld, big, small Node) NewTask
+		want  string // "" for a Task placed on the small node
+	}{
+		{name: "the small node is free", want: ReasonLargeNodesFull},
+		{name: "the small node is full too", want: ReasonNodesFull, setup: func(w ceilingWorld, _, small Node) NewTask {
+			w.tasks(NewTask{Ref: "filler", Spec: "work", Node: small.Name})
+			require.Len(w.t, w.schedule().Created, 1)
+			w.exec(`UPDATE nodes SET max_dispatches = 1 WHERE id = ?`, small.ID)
+			return NewTask{}
+		}},
+		{name: "the small node is low on disk", want: ReasonNodesFull, setup: func(w ceilingWorld, _, small Node) NewTask {
+			require.NoError(w.t, w.s.NodeDisk(w.t.Context(), small.ID, w.diskSample(2<<30)))
+			return NewTask{}
+		}},
+		{name: "the small node is busy", want: ReasonNodesFull, setup: func(w ceilingWorld, _, small Node) NewTask {
+			w.advance(StatsWindow + time.Second)
+			w.stats(small, SystemStats{CPUPercent: 90, MemoryUsedBytes: 2 * gib})
+			return NewTask{}
+		}},
+		{name: "the Task names the big node", want: ReasonNodesFull, setup: func(_ ceilingWorld, big, _ Node) NewTask {
+			return NewTask{Node: big.Name}
+		}},
+		// A declared limit alone is the request too, as in Kubernetes, and the small node never holds it.
+		{name: "the profile declares its limit", want: ReasonNodesFull, setup: func(w ceilingWorld, _, _ Node) NewTask {
+			return w.limited("limits: {memory: 12Gi}")
+		}},
+		{name: "the profile declares its request and limit", setup: func(w ceilingWorld, _, _ Node) NewTask {
+			return w.limited("requests: {memory: 1Gi}\nlimits: {memory: 12Gi}")
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := ceilingWorld{world: newScoreWorld(t), t: t}
+			big := w.sized("node_big", 16, 24*gib)
+			small := w.sized("node_small", 16, 8*gib)
+			for i := range 14 {
+				peak := 1 * gib
+				if i%4 == 3 {
+					peak = 9 * gib
+				}
+				w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+			}
+			w.hog(big)
+
+			task := NewTask{}
+			if scenario.setup != nil {
+				task = scenario.setup(w, big, small)
+			}
+			task.Ref, task.Spec, task.Profile = "t", "work", or(task.Profile, "implementer")
+			run, err := w.s.CreateRun(t.Context(), NewRun{Objective: "bimodal", Repo: "org/bimodal", CreatedBy: "owner"})
+			require.NoError(t, err)
+			made, err := w.s.CreateTasks(t.Context(), run.ID, []NewTask{task})
+			require.NoError(t, err)
+			w.alive(big)
+			w.alive(small)
+
+			out := w.schedule()
+			if scenario.want == "" {
+				require.Len(t, out.Created, 1, "wait: %s", w.task(made[0].ID).WaitingReason)
+				assert.Equal(t, small.ID, w.nodeOf(out.Created[0]))
+				return
+			}
+			assert.Empty(t, out.Created)
+			assert.Equal(t, scenario.want, w.task(made[0].ID).WaitingReason)
+		})
+	}
+}
+
+// limited is a Task of the profile the series ran under, now with the given resources in its YAML, so that its history
+// would still choose the node if the limit did not win.
+func (w ceilingWorld) limited(resources string) NewTask {
+	w.t.Helper()
+
+	_, _, err := w.s.Profiles().ApplyProfile(w.t.Context(), "", "name: implementer\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\n"+resources+"\n")
+	require.NoError(w.t, err)
+
+	return NewTask{Profile: "implementer"}
 }
 
 // hog fills the node with one running Dispatch that asks for 22 GiB.

@@ -425,6 +425,11 @@ const (
 	// runs or by its cap (issues #660, #731). Unlike ReasonNoNode it resolves
 	// by itself and is not escalated.
 	ReasonNodesFull = "nodes_full"
+	// ReasonLargeNodesFull: of the nodes whose workers' slice holds the series' high mark (p95 with VPA's margin), at
+	// least one is full now and none can take the Task, while a smaller one would but for that mark (issue #3098), as
+	// Kubernetes says which shortage each node has. Another large node may have room but be under heavy load. Like
+	// ReasonNodesFull it resolves by itself and is not escalated.
+	ReasonLargeNodesFull = "large_nodes_full"
 	// ReasonNoNodeFits: a node could run the Task, but its request is larger
 	// than the allocatable of every such node (issue #731), as Kubernetes
 	// marks such a pod Unresolvable (helper/resource_fit.go:166, 176). Waiting

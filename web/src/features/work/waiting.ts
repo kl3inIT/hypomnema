@@ -15,6 +15,8 @@ export function waitingText(reason: string | undefined): string | undefined {
   switch (kind) {
     case "nodes_full":
       return "Waiting: every machine that can run it is busy"
+    case "large_nodes_full":
+      return "Waiting: the machines large enough for its memory are busy; the free ones are too small"
     case "no_node_fits":
       return "Waiting: it asks for more CPU or memory than any machine that can run it has"
     case "nodes_low_memory":
