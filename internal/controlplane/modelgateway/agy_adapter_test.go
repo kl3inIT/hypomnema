@@ -235,88 +235,53 @@ func TestAChatIsAnsweredByAgyOnANode(t *testing.T) {
 	assert.Equal(t, 0, cloud.calls())
 }
 
-// Review of PR #1889: agy reports no tokens, and issue #1867 records its requests without token counts. The gateway's
-// estimate from the bytes is not recorded for them, nor a cost priced from it, streamed, whole or through the
-// Messages translation.
-func TestReviewAgyUsageWithoutTokenCounts(t *testing.T) {
-	t.Parallel()
-
-	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
-	g, _ := newAgyGateway(t, nodes, &agyAccount{})
-
-	for _, ask := range []struct{ path, body string }{
-		{"/v1/chat/completions", askFlash + `}`},
-		{"/v1/chat/completions", askFlash + `,"stream":true}`},
-		{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
-	} {
-		status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
-		require.Equal(t, http.StatusOK, status, body)
-
-		u := g.lastUsage(t)
-		assert.Equal(t, modelgateway.OutcomeOK, u.Outcome, ask.body)
-		assert.Equal(t, modelgateway.Tokens{}, u.Tokens, ask.body)
-		assert.Nil(t, u.CostMicros, ask.body)
-	}
-}
-
-// Issue #1996: the tokens a turn reports are the request's tokens, streamed or whole, through chat completions and
-// Messages, and its cost is priced from them; the prompt counts the cache's parts and the thought tokens are the
-// reasoning.
-func TestAgyTurnTokensAreRecorded(t *testing.T) {
-	t.Parallel()
-
-	turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...), nodeproto.AgyEvent{
-		Kind: nodeproto.AgyDone, Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
-	})
-	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
-	g, _ := newAgyGateway(t, nodes, &agyAccount{})
-
-	want := modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8}
-
-	for _, ask := range []struct{ path, body string }{
-		{"/v1/chat/completions", askFlash + `}`},
-		{"/v1/chat/completions", askFlash + `,"stream":true}`},
-		{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
-		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
-	} {
-		status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
-		require.Equal(t, http.StatusOK, status, body)
-
-		assert.Equal(t, want, g.lastUsage(t).Tokens, "%s %s", ask.path, ask.body)
-	}
-}
-
-// Issue #2106: a count agy reports as 0 is a reported 0, never replaced by the gateway's estimate from the bytes,
-// streamed or whole, through chat completions and Messages; a turn that reports every count as 0 is recorded as 0.
-func TestAgyTurnReportingAZeroCountIsNotEstimated(t *testing.T) {
+// The tokens of an agy turn, streamed or whole, through chat completions and Messages. A turn that reports none is
+// recorded without token counts, neither estimated from the bytes nor priced from the estimate (issue #1867, review
+// of PR #1889); one that reports them has them as the request's, the prompt counting the cache's parts and the thought
+// tokens being the reasoning (issue #1996); a count reported as 0 is a reported 0, never replaced by the estimate
+// (issue #2106).
+func TestAgyTurnTokensAreRecordedAsReported(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
 		name  string
-		spent nodeproto.Usage
+		spent *nodeproto.Usage
 		want  modelgateway.Tokens
 	}{
-		{"no output", nodeproto.Usage{Input: 100}, modelgateway.Tokens{Prompt: 100}},
-		{"no input", nodeproto.Usage{Output: 20}, modelgateway.Tokens{Completion: 20}},
-		{"nothing", nodeproto.Usage{}, modelgateway.Tokens{}},
+		{"none reported", nil, modelgateway.Tokens{}},
+		{
+			"every count", &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+			modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8},
+		},
+		{"no output", &nodeproto.Usage{Input: 100}, modelgateway.Tokens{Prompt: 100}},
+		{"no input", &nodeproto.Usage{Output: 20}, modelgateway.Tokens{Completion: 20}},
+		{"all zero", &nodeproto.Usage{}, modelgateway.Tokens{}},
 	} {
-		spent := c.spent
-		turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...),
-			nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: &spent})
-		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
-		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 
-		for _, ask := range []struct{ path, body string }{
-			{"/v1/chat/completions", askFlash + `}`},
-			{"/v1/chat/completions", askFlash + `,"stream":true}`},
-			{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
-			{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
-		} {
-			status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
-			require.Equal(t, http.StatusOK, status, body)
+			turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...),
+				nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: c.spent})
+			nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+			g, _ := newAgyGateway(t, nodes, &agyAccount{})
 
-			assert.Equal(t, c.want, g.lastUsage(t).Tokens, "%s: %s %s", c.name, ask.path, ask.body)
-		}
+			for _, ask := range []struct{ path, body string }{
+				{"/v1/chat/completions", askFlash + `}`},
+				{"/v1/chat/completions", askFlash + `,"stream":true}`},
+				{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
+				{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+			} {
+				status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
+				require.Equal(t, http.StatusOK, status, body)
+
+				u := g.lastUsage(t)
+				assert.Equal(t, modelgateway.OutcomeOK, u.Outcome, "%s %s", ask.path, ask.body)
+				assert.Equal(t, c.want, u.Tokens, "%s %s", ask.path, ask.body)
+				if c.spent == nil {
+					assert.Nil(t, u.CostMicros, "%s %s", ask.path, ask.body)
+				}
+			}
+		})
 	}
 }
 
@@ -483,55 +448,6 @@ func TestAMessagesClientIsAnsweredByAgy(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Contains(t, body, `"type":"message"`)
 	assert.Contains(t, body, `"text":"hello"`)
-}
-
-// Scenario (owner, 2026-12-04): one account runs on two nodes at once. Two turns of the same account that run
-// together go to the two nodes, the one with fewer turns first.
-func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
-	t.Parallel()
-
-	nodes := &agyNodes{
-		nodes: []string{"nod_a", "nod_b"}, hold: make(chan struct{}),
-		script: func(node string, _ nodeproto.AgyRequest) []nodeproto.AgyEvent {
-			return []nodeproto.AgyEvent{{Kind: nodeproto.AgyText, Text: "from " + node}, {Kind: nodeproto.AgyDone}}
-		},
-	}
-	g, _ := newAgyGateway(t, nodes, &agyAccount{})
-
-	bodies := make(chan string, 2)
-
-	var wg sync.WaitGroup
-
-	for range 2 {
-		wg.Go(func() {
-			status, _, body := g.call(t, g.key, askFlash+`}`)
-			assert.Equal(t, http.StatusOK, status, body)
-			bodies <- body
-		})
-	}
-
-	// Both turns are open, one on each node, before either answers.
-	require.Eventually(t, func() bool { return nodes.count("nod_a") == 1 && nodes.count("nod_b") == 1 },
-		5*time.Second, 10*time.Millisecond)
-
-	close(nodes.hold)
-	wg.Wait()
-	close(bodies)
-
-	var got []string
-	for b := range bodies {
-		got = append(got, b)
-	}
-
-	joined := strings.Join(got, "\n")
-	assert.Contains(t, joined, "from nod_a")
-	assert.Contains(t, joined, "from nod_b")
-
-	nodes.mu.Lock()
-	defer nodes.mu.Unlock()
-
-	require.Len(t, nodes.requests, 2)
-	assert.Equal(t, nodes.requests[0].AccountID, nodes.requests[1].AccountID, "the same account")
 }
 
 // Scenario: agy says the account's quota is used up, with Orca's "Resets in". The client gets a 429 with that

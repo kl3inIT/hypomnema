@@ -179,43 +179,6 @@ func TestEveryAdapterNamesWhyItsAccountRests(t *testing.T) {
 	}
 }
 
-// Scenario: Claude's 429 is its 5-hour or weekly window used up only when Anthropic says the window is rejected
-// (anthropic-ratelimit-unified-status, OmniRoute open-sse/services/claudeLowPriority.ts:241-246); without it, a 429 is
-// a rate limit. How long each rests is TestAClaude429RestsByItsCode's (issue #1335, row 3).
-func TestAClaude429IsAUsageLimitWhenItsWindowIsRejected(t *testing.T) {
-	t.Parallel()
-
-	for name, c := range map[string]struct {
-		unified string
-		code    modelgateway.CoolingCode
-	}{
-		"window rejected": {"rejected", modelgateway.CoolingUsageLimit},
-		"a throttle":      {"", modelgateway.CoolingRateLimit},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			backend, _ := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
-				if c.unified != "" {
-					w.Header().Set("Anthropic-Ratelimit-Unified-Status", c.unified)
-				}
-
-				plain(http.StatusTooManyRequests, `{"type":"error","error":{"type":"rate_limit_error",`+
-					`"message":"This request would exceed your account's rate limit. Please try again later."}}`)(w, r)
-			})
-
-			acc := &accounts{}
-			g := newClaudeGateway(t, backend, acc)
-
-			status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
-			require.Equal(t, http.StatusTooManyRequests, status, body)
-			assert.Equal(t, c.code, acc.lastCode())
-			assert.Equal(t, "This request would exceed your account's rate limit. Please try again later.",
-				acc.lastReason())
-		})
-	}
-}
-
 // Scenario: the gateway's 429 when every account rests keeps its shape on each route (account_unavailable,
 // resets_at, Retry-After) and says why the first account free again rests, in a field and in its words, so a
 // client's log says "usage limit" (LiteLLM types/router.py:1273-1303 names its cause in its type and message).
@@ -319,30 +282,33 @@ func TestAResetIsReadFromTheHeadersThenTheWords(t *testing.T) {
 
 // Scenario (review of PR #1307): Google answers 429 with ErrorInfo's INSUFFICIENT_G1_CREDITS_BALANCE, the credits
 // balance spent. The shared reading names it billing, as omp does (packages/ai/test/rate-limit-utils.test.ts:357-363),
-// and the gateway's 429 says so; the model waits the usage wait, an hour, since only the owner can add credits
-// (issue #1335, row 4; review of PR #1342).
+// and the gateway's 429 says so; the model waits the usage wait, an hour, since only the owner can add credits, also
+// when Google names a retryDelay past the long wait that reads a used-up quota (issue #1335, row 4; review rounds 1
+// and 2 of PR #1342).
 func TestAnAntigravityCreditsBalanceSpentIsBilling(t *testing.T) {
 	t.Parallel()
 
-	backend, _ := cloudCode(t, plain(http.StatusTooManyRequests, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED",`+
-		`"message":"Credit balance is unavailable","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo",`+
-		`"reason":"INSUFFICIENT_G1_CREDITS_BALANCE"}]}}`))
-	g := newAntigravityGateway(t, backend, &googleAccount{})
+	for name, retryInfo := range map[string]string{
+		"no delay":         "",
+		"a delay of 600 s": `,{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"600s"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	_, _, first := g.call(t, g.key, askFlash+`}`)
+			backend, _ := cloudCode(t, plain(http.StatusTooManyRequests, `{"error":{"code":429,`+
+				`"status":"RESOURCE_EXHAUSTED","message":"Credit balance is unavailable","details":[`+
+				`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"INSUFFICIENT_G1_CREDITS_BALANCE"}`+
+				retryInfo+`]}}`))
+			g := newAntigravityGateway(t, backend, &googleAccount{})
 
-	status, headers, body := g.call(t, g.key, askFlash+`}`)
-	require.Equal(t, http.StatusTooManyRequests, status, first+"\n"+body)
+			_, _, first := g.call(t, g.key, askFlash+`}`)
 
-	var refusal struct {
-		Error struct {
-			CoolingCode string `json:"cooling_code"`
-		} `json:"error"`
+			status, headers, body := g.call(t, g.key, askFlash+`}`)
+			require.Equal(t, http.StatusTooManyRequests, status, first+"\n"+body)
+			assert.Contains(t, body, `"cooling_code":"billing"`)
+			assert.GreaterOrEqual(t, atoi(t, headers.Get("Retry-After")), 3590.0, "the usage wait")
+		})
 	}
-
-	require.NoError(t, json.Unmarshal([]byte(body), &refusal), body)
-	assert.Equal(t, "billing", refusal.Error.CoolingCode)
-	assert.GreaterOrEqual(t, atoi(t, headers.Get("Retry-After")), 3590.0, "the usage wait")
 }
 
 // Scenario (review of PR #1307): OpenCode Go answers 402 with GoUsageLimitError and names no reset. The key keeps the

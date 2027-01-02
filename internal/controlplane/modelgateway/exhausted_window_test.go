@@ -124,24 +124,6 @@ func TestAUsedUpCodexWeekRestsUntilItsReset(t *testing.T) {
 	assert.Equal(t, 1, got.calls(), "a resting account is not sent to the backend")
 }
 
-// Scenario: a Codex usage refusal carries no reset. The gateway reads the
-// account's limits once, throttled, and rests it for the usage wait until the
-// reading says otherwise (issue #1826).
-func TestAUsedUpCodexWindowWithNoResetAsksForItsLimits(t *testing.T) {
-	t.Parallel()
-
-	backend, _ := codexBackend(t, plain(http.StatusTooManyRequests,
-		`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`))
-	subs := &limitReadingAccounts{accounts: &accounts{}}
-	g := newCodexGateway(t, backend, subs)
-
-	status, _, body := g.call(t, g.key, askSol+`}`)
-	require.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.Equal(t, []string{"acc_1"}, subs.asked())
-	assert.WithinDuration(t, time.Now().Add(time.Hour), subs.cooledUntil(), 3*time.Second)
-	assert.Equal(t, "usage_limit", string(subs.lastCode()))
-}
-
 // Scenario (issue #1835): a Claude SSE refusal for a usage limit without a
 // future reset triggers the throttled limits refresh, while an overload SSE
 // refusal does not.
@@ -182,43 +164,42 @@ func TestAClaudeStreamUsageLimitWithoutResetAsksForItsLimits(t *testing.T) {
 	})
 }
 
-// Scenario (issue #1835): a Codex SSE usage_limit_reached refusal without a
-// future reset, and a Codex HTTP 429 usage_limit_reached refusal with an
-// expired reset, both trigger the throttled limits refresh.
-func TestACodexStreamOrExpiredResetUsageLimitAsksForItsLimits(t *testing.T) {
+// Scenario: a Codex usage refusal names no future reset: an HTTP 429 with none or an expired one, or an SSE refusal
+// (issue #1835). The gateway reads the account's limits once, throttled, and rests it for the usage wait until the
+// reading says otherwise (issue #1826).
+func TestAUsedUpCodexWindowWithNoResetAsksForItsLimits(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SSE without reset", func(t *testing.T) {
-		t.Parallel()
-		backend, _ := codexBackend(t, func(w http.ResponseWriter, _ *http.Request) {
+	for _, tc := range []struct {
+		name   string
+		refuse http.HandlerFunc
+	}{
+		{"HTTP without reset", plain(http.StatusTooManyRequests,
+			`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`)},
+		{"HTTP with expired reset", plain(http.StatusTooManyRequests, fmt.Sprintf(
+			`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":%d}}`,
+			time.Now().Add(-time.Minute).Unix()))},
+		{"SSE without reset", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprint(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{"+
 				"\"error\":{\"code\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\"}}}\n\n")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			backend, _ := codexBackend(t, tc.refuse)
+			subs := &limitReadingAccounts{accounts: &accounts{}}
+			g := newCodexGateway(t, backend, subs)
+
+			status, _, body := g.call(t, g.key, askSol+`}`)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
+			assert.Equal(t, []string{"acc_1"}, subs.asked())
+			assert.WithinDuration(t, time.Now().Add(time.Hour), subs.cooledUntil(), 3*time.Second)
+			assert.Equal(t, "usage_limit", string(subs.lastCode()))
 		})
-		subs := &limitReadingAccounts{accounts: &accounts{}}
-		g := newCodexGateway(t, backend, subs)
-
-		status, _, body := g.call(t, g.key, askSol+`}`)
-		require.Equal(t, http.StatusTooManyRequests, status, body)
-		assert.Equal(t, []string{"acc_1"}, subs.asked())
-		assert.Equal(t, "usage_limit", string(subs.lastCode()))
-	})
-
-	t.Run("HTTP with expired reset", func(t *testing.T) {
-		t.Parallel()
-		expired := time.Now().Add(-time.Minute).Unix()
-		backend, _ := codexBackend(t, plain(http.StatusTooManyRequests, fmt.Sprintf(
-			`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":%d}}`,
-			expired)))
-		subs := &limitReadingAccounts{accounts: &accounts{}}
-		g := newCodexGateway(t, backend, subs)
-
-		status, _, body := g.call(t, g.key, askSol+`}`)
-		require.Equal(t, http.StatusTooManyRequests, status, body)
-		assert.Equal(t, []string{"acc_1"}, subs.asked())
-		assert.Equal(t, "usage_limit", string(subs.lastCode()))
-	})
+	}
 }
 
 // limitReadingAccounts is a subscriptions set whose live limits read a test can

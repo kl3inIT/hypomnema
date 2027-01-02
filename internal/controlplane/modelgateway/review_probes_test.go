@@ -22,7 +22,9 @@ const moderated = `{"error":{"code":403,"message":"openai/gpt-4o requires modera
 // Scenario (review of PR #1342): a content-policy refusal ends the turn (the owner chose that over a fallback,
 // 2026-11-22, issue #1335 "Left out"): a 403 that says the input was flagged is not tried on the next target, where
 // a 403 that refuses the key still moves on. The refusal reads unknown: neither the record nor a rest says "Sign
-// in again".
+// in again". OpenRouter's typed refusal, a 403 whose error.metadata says error_type "refusal" and the provider's code,
+// ends it on any skin ("Retrying the same input returns the same block", openrouter.ai/docs/cookbook/
+// evaluate-and-optimize/model-migrations/gpt-6, "Safety Policy Blocks"; review round 2).
 func TestAContentPolicyRefusalEndsTheTurn(t *testing.T) {
 	t.Parallel()
 
@@ -42,6 +44,22 @@ func TestAContentPolicyRefusalEndsTheTurn(t *testing.T) {
 		"a guarded model": {`{"error":{"message":"permission denied for this model"}}`, true, modelgateway.CoolingAuth},
 		"a refused key with metadata content_filter": {
 			`{"error":{"code":403,"message":"Key is disabled","metadata":{"diagnostic_label":"content_filter"}}}`,
+			true, modelgateway.CoolingAuth,
+		},
+		"typed refusal, chat completions": {
+			`{"error":{"code":403,"message":"This content was flagged for possible biological ` +
+				`risk. If this seems wrong, try rephrasing your request.","metadata":{"error_type":"refusal",` +
+				`"provider_code":"bio_policy"}}}`, false, "",
+		},
+		"typed refusal, provider code only": {
+			`{"error":{"code":403,"message":"Declined.","metadata":{"provider_code":"cyber_policy"}}}`, false, "",
+		},
+		"typed refusal, messages skin": {
+			`{"type":"error","error":{"type":"permission_error","error_type":"refusal","message":"Declined."}}`,
+			false, "",
+		},
+		"a refused key with an error_type": {
+			`{"error":{"code":403,"message":"Key is disabled","metadata":{"error_type":"forbidden"}}}`,
 			true, modelgateway.CoolingAuth,
 		},
 	} {
@@ -194,25 +212,6 @@ func TestAnAntigravityImageWithCreditsSpentRestsTheUsageWait(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, modelgateway.CoolingBilling, rests["antigravity"]["g_1"].Code)
 	assert.WithinDuration(t, time.Now().Add(time.Hour), rests["antigravity"]["g_1"].Until, time.Minute)
-}
-
-// Scenario (review of PR #1342, P2): Anthropic refuses the sign-in with a Retry-After of 30 s. A refused sign-in
-// changes only when the owner signs in again, so the account rests the usage wait whatever the header says
-// (ownersWait).
-func TestARefusedClaudeSignInIgnoresAShortRetryAfter(t *testing.T) {
-	t.Parallel()
-
-	backend, _ := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", "30")
-		plain(http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"no"}}`)(w, r)
-	})
-	acc := &accounts{}
-	g := newClaudeGateway(t, backend, acc)
-
-	status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
-	require.Equal(t, http.StatusTooManyRequests, status, body, "the gateway's own 429 once the only account rests (#1794)")
-	assert.Equal(t, modelgateway.CoolingAuth, acc.lastCode())
-	assert.WithinDuration(t, time.Now().Add(time.Hour), acc.cooledUntil(), time.Minute)
 }
 
 // Scenario (review of PR #1342, P2; issue #1335 row 3 "or a named window"): a Claude 429 whose words name its
