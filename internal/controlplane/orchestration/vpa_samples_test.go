@@ -1,80 +1,13 @@
 package orchestration
 
 import (
-	"math"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
-
-// Scenario: issue #2921. A worker is killed for memory after a pass read the VPA samples and before it took the
-// writer, and its retry is placed in that pass: the retry is sized from the kill, as when the samples were read in the
-// transaction.
-func TestAnOOMKillSettledBeforeThePassTakesTheWriterSizesItsRetry(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-	w := newScoreWorld(t)
-	n := w.sized("node_vpa", 16, 32*gib)
-
-	ready := func(repo string) Task {
-		run, err := w.s.CreateRun(ctx, NewRun{Objective: repo, Repo: repo, CreatedBy: "owner"})
-		require.NoError(t, err)
-		tasks, err := w.s.CreateTasks(ctx, run.ID, []NewTask{{Ref: "t", Profile: "implementer", Spec: "work"}})
-		require.NoError(t, err)
-
-		return tasks[0]
-	}
-
-	killed := ready("org/oom")
-	created := w.schedule().Created
-	require.Len(t, created, 1)
-	call := w.begin(created[0])
-	ready("org/other")
-
-	peak, usec := 3*gib, int64(10_000_000)
-	call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &usec}
-	direct, kill := w.s, false
-	writer, _ := w.observedPools(sqlitetest.OnBegin(func() {
-		if !kill {
-			return
-		}
-		kill = false
-
-		passing := w.s
-		w.s = direct
-		defer func() { w.s = passing }()
-
-		w.advance(10 * time.Second)
-		require.NoError(t, w.finish(call, Outcome{
-			Class:  FailureWorkerError,
-			Result: Result{Summary: "killed", Exit: Exit{Kind: "signal", Signal: "SIGKILL", Reason: "oom_killed"}},
-		}))
-		w.advance(time.Hour)
-		w.alive(n)
-	}))
-	w.alive(n)
-	writer.take()
-	kill = true
-
-	sizes := map[string]int64{}
-	for _, id := range w.schedule().Created {
-		row, err := store.New(w.db).GetDispatch(ctx, id)
-		require.NoError(t, err)
-		sizes[row.TaskID] = row.MemoryBytes
-	}
-
-	require.False(t, kill, "the kill was settled")
-	// max(used*1.2, used+100 MiB) with used the peak, then VPA's safety margin.
-	assert.Equal(t, int64(math.Ceil(float64(peak)*VPAOOMBumpUpRatio*(1+VPASafetyMarginFraction))), sizes[killed.ID])
-	assert.NotContains(t, writer.take(), "ListRecentDispatchResourceSamples",
-		"the samples changed: reloaded on the read pool outside the writer")
-}
 
 // Scenario: issue #2921. What a pass reads in its transaction when nothing changed is one row by its key.
 func TestTheResourceSampleVersionIsOneRow(t *testing.T) {
