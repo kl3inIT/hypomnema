@@ -325,22 +325,6 @@ func TestAPullRequestNamedByEvidenceThatIsNotFollowedKeepsTheRunOpen(t *testing.
 	assert.Empty(t, w.sweep(t), "the control plane could not read it: the coordinator or the owner finishes the Run")
 }
 
-func TestACanceledFollowUpDoesNotHideTheOpenPullRequestOfItsSucceededDispatch(t *testing.T) {
-	t.Parallel()
-
-	w := newWorld(t)
-	p := newPRRun(t, w)
-	p.state.Failed = []string{"Required"}
-	p.follow(t)
-	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
-	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID, AddressOwner))
-	p.deliver(t)
-
-	w.advance(24 * time.Hour)
-	assert.Empty(t, w.sweep(t), "its pull request is still open")
-	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
-}
-
 func TestTheWaitForTheCIOnTheBaseDoesNotHoldARunForEver(t *testing.T) {
 	t.Parallel()
 
@@ -403,6 +387,7 @@ func TestATrackedPullRequestSettlesAfterItsFollowUpIsCanceled(t *testing.T) {
 
 	w.advance(24 * time.Hour)
 	assert.Empty(t, w.sweep(t), "its pull request is still open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
 
 	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
 	p.follow(t)
