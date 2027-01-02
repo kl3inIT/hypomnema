@@ -187,32 +187,6 @@ test("groups three Neon variant rows under one Gemini 4 Neon row with Low, Mediu
   ])
 })
 
-test("shows a Claude row with its request effort", async () => {
-  mockUsageAPI([
-    {
-      id: "claude-opus-5-5",
-      name: "claude-opus-5-5",
-      base: "claude-opus-5-5",
-      effort: "high",
-      counts: counts(4, 4000),
-    },
-  ])
-
-  renderUsage()
-
-  const table = await screen.findByRole("table", { name: "Usage by model" })
-  const headers = headerTexts(table)
-  expect(headers).toContain("Effort")
-  const effortCol = headers.indexOf("Effort")
-
-  const rows = within(table).getAllByRole("row").slice(1)
-  expect(rows).toHaveLength(1)
-  const [claudeRow] = rows
-  if (!claudeRow) throw new Error("expected 1 Claude row")
-
-  expect(cellText(claudeRow, effortCol)).toBe("High")
-})
-
 test("shows a dash for a row with no effort", async () => {
   mockUsageAPI([
     {
@@ -264,13 +238,20 @@ test("does not group a non-variant model whose name merely contains -high elsewh
       name: "other-high-speed",
       counts: counts(1, 1000),
     },
+    {
+      id: "claude-opus-5-5",
+      name: "claude-opus-5-5",
+      base: "claude-opus-5-5",
+      effort: "high",
+      counts: counts(4, 4000),
+    },
   ])
 
   renderUsage()
 
   const table = await screen.findByRole("table", { name: "Usage by model" })
   const rows = within(table).getAllByRole("row").slice(1)
-  expect(rows).toHaveLength(3)
+  expect(rows).toHaveLength(4)
 
   const headers = headerTexts(table)
   expect(headers).toContain("Effort")
@@ -280,5 +261,6 @@ test("does not group a non-variant model whose name merely contains -high elsewh
     ["my-high-model", "—"],
     ["Gemini 4 Neon", "Low, High"],
     ["other-high-speed", "—"],
+    ["Claude Opus 5.5", "High"],
   ])
 })

@@ -10,6 +10,7 @@ import {
   lifetime,
   limitsWhy,
   needsFix,
+  providerDisplayName,
   resetLabel,
   restLabel,
   subscriptionState,
@@ -161,48 +162,45 @@ describe("a subscription", () => {
     expect(claude?.name).toBe("Claude")
   })
 
-  it("gives OpenCode Go its own keys and no other runtime's", () => {
-    const [go] = subscriptionsOf(
-      [provider("opencode-go", "opencode_go")],
-      [account("go-key", { runtime: "opencode_go" }), account("claude-key", { runtime: "claude" })],
-    )
-
-    expect(go).toMatchObject({
+  // Each provider whose accounts are keys, tokens or a plan of its own (issues #1216, #1736).
+  it.each([
+    {
       name: "OpenCode Go",
+      kind: "opencode_go",
       account: "OpenCode Go key",
       runtime: "opencode_go",
-    })
-    expect(go?.accounts.map((a) => a.id)).toEqual(["go-key"])
-  })
-
-  it("puts the OpenRouter keys under OpenRouter, a provider of its own kind (issue #1216)", () => {
-    const [router] = subscriptionsOf(
-      [provider("openrouter", "openrouter")],
-      [
-        account("router-key", { runtime: "openrouter" }),
-        account("go-key", { runtime: "opencode_go" }),
-      ],
-    )
-
-    expect(router).toMatchObject({
+      other: "claude",
+    },
+    {
       name: "OpenRouter",
+      kind: "openrouter",
       account: "OpenRouter key",
       runtime: "openrouter",
-    })
-    expect(router?.accounts.map((a) => a.id)).toEqual(["router-key"])
-  })
+      other: "opencode_go",
+    },
+    {
+      name: "Qoder",
+      kind: "qoder",
+      account: "Qoder token",
+      runtime: "qoder",
+      other: "openrouter",
+    },
+    {
+      name: "Google AI Ultra",
+      kind: "google_ai_ultra_subscription",
+      account: "Google AI Ultra plan",
+      runtime: "google-ai-ultra",
+      other: "antigravity",
+    },
+  ] as const)("gives $name its own accounts and no other runtime's", ({ kind, other, ...want }) => {
+    const served = provider(`${kind}-provider`, kind)
+    const own = account("own", { runtime: want.runtime })
+    const subscriptions = subscriptionsOf([served], [own, account("other", { runtime: other })])
 
-  it("puts the Qoder tokens under Qoder, whose refused token is replaced by a new one (issue #1736)", () => {
-    const [qoder] = subscriptionsOf(
-      [provider("qoder", "qoder")],
-      [
-        account("qoder-pat", { runtime: "qoder" }),
-        account("router-key", { runtime: "openrouter" }),
-      ],
-    )
-
-    expect(qoder).toMatchObject({ name: "Qoder", account: "Qoder token", runtime: "qoder" })
-    expect(qoder?.accounts.map((a) => a.id)).toEqual(["qoder-pat"])
+    expect(subscriptions).toHaveLength(1)
+    expect(subscriptions[0]).toMatchObject(want)
+    expect(subscriptions[0]?.accounts).toEqual([own])
+    expect(providerDisplayName(served)).toBe(want.name)
   })
 
   it("serves while one account can, and says why when none can", () => {
@@ -365,10 +363,6 @@ describe("a deactivated workspace", () => {
       ),
     ).toBe("Its workspace was deactivated: these are its limits as last read, not read again.")
   })
-
-  it("opens its provider's row: only the owner brings it back", () => {
-    expect(needsFix([account("ok"), off("a", "ws-1")], now)).toBe(true)
-  })
 })
 
 // Issue #1763: Anthropic refused a Claude account for good; it is off alone, says so with Anthropic's words, and
@@ -391,10 +385,6 @@ describe("an account refused for good", () => {
     })
   })
 
-  it("opens its provider's row: only the owner brings it back", () => {
-    expect(needsFix([account("ok"), refused], now)).toBe(true)
-  })
-
   it("lived from when it was added to when it went off, in days and hours, or hours and minutes", () => {
     expect(lifetime(refused.created_at, refused.off_at!)).toBe("2d 4h")
     expect(lifetime("2026-11-12T07:00:00Z", "2026-11-12T12:12:59Z")).toBe("5h 12m")
@@ -404,16 +394,19 @@ describe("an account refused for good", () => {
 })
 
 describe("a provider's row (issue #1401)", () => {
-  it("starts open on a credential only the owner can fix, not on a rest that ends by itself", () => {
-    const verification = { asked_at: earlier, next_try_at: later }
-    const fix = [
-      account("a", { sign_in: "login_required" }),
-      account("b", { sign_in: "no_tokens" }),
-      account("c", { verification }),
-      account("d", { cooling_until: later, cooling_code: "auth" }),
-    ]
-    for (const broken of fix) expect(needsFix([account("ok"), broken], now)).toBe(true)
+  // A deactivated workspace (issue #1414) and an account refused for good (issue #1763) are off until the owner acts.
+  it.each([
+    ["a refused sign-in", { sign_in: "login_required" }],
+    ["an account with no tokens", { sign_in: "no_tokens" }],
+    ["Google's verification", { verification: { asked_at: earlier, next_try_at: later } }],
+    ["a refused key", { cooling_until: later, cooling_code: "auth" }],
+    ["a deactivated workspace", { status: "disabled", off_code: "workspace_deactivated" }],
+    ["an account refused for good", { status: "disabled", off_code: "account_refused" }],
+  ] satisfies [string, Partial<Account>][])("starts open on %s", (_, broken) => {
+    expect(needsFix([account("ok"), account("a", broken)], now)).toBe(true)
+  })
 
+  it("does not start open on a rest that ends by itself", () => {
     const passing = [
       account("e", { cooling_until: later, cooling_code: "usage_limit" }),
       account("f", { cooling_until: later, cooling_code: "rate_limit" }),
