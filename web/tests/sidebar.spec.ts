@@ -628,13 +628,13 @@ test("a Bot's row unfolds to what its workers do", async ({ page }) => {
 })
 
 // Scenario (issue #3098): the machines large enough for a queued Task are full and a free one is too small for it. Its
-// row and its panel say so, rather than that every machine is busy, and the sentence fits a phone.
+// row and its panel say so, rather than that every machine is busy, and the panel fits a phone.
 test("a Task too large for the free machine says the large ones are busy", async ({ page }) => {
   const words =
     "Waiting: the machines large enough for its memory are busy; the free ones are too small"
   const phone = (page.viewportSize()?.width ?? 1280) < 768
   await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 })
-  const queued = workTasks.map((t) =>
+  const queued = busy.tasks.map((t) =>
     t.id === "tsk_queued" ? { ...t, waiting_reason: "large_nodes_full" } : t,
   )
   await fakeServer(page, chats, [held], { ...busy, tasks: queued })
