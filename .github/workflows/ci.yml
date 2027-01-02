@@ -235,22 +235,27 @@ jobs:
           version: ${{ steps.golangci_version.outputs.version }}
           install-only: true
           skip-cache: true
-      # Cache ~/.cache/golangci-lint separately (main saves cleanly; PRs restore with prefix fallback) as Gitea
-      # go-cache and Coder ci.yaml do. Fallback ends at the lint version, not the Go version, so a Go bump
-      # warm-starts from the previous Go version's archive (issue #2591): golangci-lint's own cache key is a
-      # content hash of package files and imports, with no Go version in it.
+      # ~/.cache/golangci-lint is keyed by the Go files too, so that it follows the code: main saves one for each new
+      # tree (about 6 MB) and everyone restores the newest by prefix (Coder ci.yaml). Keyed by go.sum alone, it stayed
+      # as it was at the last dependency change and packages changed since were analyzed again on every run (issue
+      # #3095). Fallback ends at the lint version, not the Go version, so a Go bump warm-starts from the previous Go
+      # version's archive (issue #2591): golangci-lint's own cache key is a content hash of package files and imports,
+      # with no Go version in it.
       - name: Restore or populate golangci-lint cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/golangci-lint
-          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
+            golint-${{ runner.os }}-${{ runner.arch }}-go
       - name: Restore golangci-lint cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/golangci-lint
-          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+          key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ hashFiles('**/*.go') }}
           restore-keys: |
             golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
             golint-${{ runner.os }}-${{ runner.arch }}-go
