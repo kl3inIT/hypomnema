@@ -265,6 +265,10 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
   detect it.
 - Persistence and concurrency are tested against a real SQLite file in `t.TempDir()`, with the settings of
   production: guarded transitions, lease expiry, two claimers on one Dispatch, stale epochs.
+- Orders of events that nobody thought of are generated with `pgregory.net/rapid`, as Temporal tests its scheduler
+  (`chasm/lib/scheduler/schedulertest`): `TestGeneratedOrdersOfRunTaskAndDispatchEvents` checks five rules on Runs,
+  Tasks and Dispatches, on cases fixed for CI. Its comment says how to run many more by hand and how to replay a
+  failure. A rule is never weakened to pass; a bug it finds gets its shortest order as an ordinary test (issue #3097).
 - A test opens a temporary database it made with `sqlitetest.Open`: `sqlite.Open` and all its checks, then
   `synchronous=OFF` on that connection, so a commit waits for no disk (issue #1436, as Grafana opens its test
   databases, `pkg/services/sqlstore/sqlutil/sqlutil.go`). A crash of the test process loses no committed data; a
