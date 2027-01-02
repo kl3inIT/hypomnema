@@ -234,34 +234,6 @@ func TestGoMarksTheFirst401AndTriesTheNextKeyWithoutRefresh(t *testing.T) {
 func TestEachGoModelIsCalledOnItsOwnWire(t *testing.T) {
 	t.Parallel()
 
-	var (
-		mu    sync.Mutex
-		lines []string
-	)
-
-	backend := newGoBackend(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		lines = append(lines, r.Method+" "+r.URL.RequestURI())
-		mu.Unlock()
-
-		switch r.URL.Path {
-		case "/openai/v1/chat/completions":
-			stream(
-				"data: "+`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello"},`+
-					`"finish_reason":"stop"}]}`+"\n\n",
-				"data: "+`{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":3,`+
-					`"completion_tokens":1,"total_tokens":4}}`+"\n\n",
-				"data: [DONE]\n\n")(w, r)
-		case "/anthropic/v1/messages":
-			stream(claudeHello...)(w, r)
-		case "/openai/v1/responses":
-			stream(helloEvents...)(w, r)
-		default:
-			http.Error(w, "unexpected "+r.URL.Path, http.StatusTeapot)
-		}
-	})
-	g := newGoGateway(t, backend, &accounts{})
-
 	for model, want := range map[string]struct {
 		line    string
 		headers http.Header
@@ -271,6 +243,36 @@ func TestEachGoModelIsCalledOnItsOwnWire(t *testing.T) {
 		"gpt-6-luna": {"POST /openai/v1/responses", http.Header{"Authorization": {"Bearer access-0"}}},
 	} {
 		t.Run(model, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				mu    sync.Mutex
+				lines []string
+			)
+
+			backend := newGoBackend(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				lines = append(lines, r.Method+" "+r.URL.RequestURI())
+				mu.Unlock()
+
+				switch r.URL.Path {
+				case "/openai/v1/chat/completions":
+					stream(
+						"data: "+`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello"},`+
+							`"finish_reason":"stop"}]}`+"\n\n",
+						"data: "+`{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":3,`+
+							`"completion_tokens":1,"total_tokens":4}}`+"\n\n",
+						"data: [DONE]\n\n")(w, r)
+				case "/anthropic/v1/messages":
+					stream(claudeHello...)(w, r)
+				case "/openai/v1/responses":
+					stream(helloEvents...)(w, r)
+				default:
+					http.Error(w, "unexpected "+r.URL.Path, http.StatusTeapot)
+				}
+			})
+			g := newGoGateway(t, backend, &accounts{})
+
 			status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
 			require.Equal(t, http.StatusOK, status, body)
 			assert.Contains(t, strings.Join(dataLines(body), ""), "hel")
