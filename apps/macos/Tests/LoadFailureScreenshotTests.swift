@@ -23,7 +23,8 @@ private final class ManualPath: NetworkPathWatching {
     }
 }
 
-/// A web server on this Mac that drops every connection while it is offline and serves one page once online.
+/// A web server on this Mac that serves one page while online. While offline it drops every connection, the ones opened
+/// while it was online too: WebKit opens a connection before it has a request for it (issue #2993).
 private final class FlakyServer: Sendable {
     private struct State {
         var online = false
@@ -68,10 +69,15 @@ private final class FlakyServer: Sendable {
             }
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 let request = String(decoding: data ?? Data(), as: UTF8.self).split(whereSeparator: \.isNewline).first
-                state.withLock { state in
+                let online = state.withLock { state in
                     state.log.append(
                         "+\(ContinuousClock.now - started) connection \(id) request \(request ?? "none") online=\(state.online)"
                     )
+                    return state.online
+                }
+                guard online else {
+                    connection.cancel()
+                    return
                 }
                 connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
@@ -95,10 +101,12 @@ private final class FlakyServer: Sendable {
     }
 
     func setOnline(_ value: Bool) {
-        state.withLock { state in
+        let ended = state.withLock { state in
             state.online = value
             state.log.append("+\(ContinuousClock.now - started) set online=\(value)")
+            return value ? [] : state.connections
         }
+        for connection in ended { connection.cancel() }
     }
 
     func stop() {
@@ -192,8 +200,6 @@ final class LoadFailureScreenshotTests: XCTestCase {
         add(attachment)
     }
 
-    /// WebKit may open a connection before it has a request for it, and send the request after the server has gone
-    /// offline (issue #2993).
     @MainActor
     func testAConnectionOpenedWhileOnlineGetsNoAnswerOnceOffline() async throws {
         let server = try FlakyServer()
@@ -265,7 +271,6 @@ final class LoadFailureScreenshotTests: XCTestCase {
             XCTAssertTrue(failure.isHidden)
             let recovered = try await controller.webView.takeSnapshot(configuration: nil)
             attach(recovered, String(format: "%02d-load-recovered%@", 52 + index, suffix))
-            print("PROBE\n" + report())
             controller.close()
         }
         await WebWindowController.forget(server: origin)

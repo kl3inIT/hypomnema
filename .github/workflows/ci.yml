@@ -29,14 +29,24 @@ jobs:
           echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $work/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$work/xcodegen.zip" -d "$work"
           "$work/xcodegen/bin/xcodegen" generate --spec apps/macos/project.yml
-      - name: Reproduction
-        run: |
-          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
-            -derivedDataPath "$RUNNER_TEMP/test-build" \
-            -only-testing:HypomnemaTests/LoadFailureScreenshotTests/testAConnectionOpenedWhileOnlineGetsNoAnswerOnceOffline
-      - name: The window test, many times
-        if: always()
+      - name: Reproduction and the window test, many times
         run: |
           xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
             -derivedDataPath "$RUNNER_TEMP/test-build" -test-iterations 300 \
-            -only-testing:HypomnemaTests/LoadFailureScreenshotTests/testTheFailedLoadAndItsRecovery
+            -only-testing:HypomnemaTests/LoadFailureScreenshotTests
+      - name: The window test still fails on a broken product
+        if: always()
+        run: |
+          file=apps/shared/HypomnemaKit/Sources/HypomnemaKit/LoadRecovery.swift
+          for broken in 's/^        state = .failed(url)$/        _ = url/' 's/^        retry()$/        _ = 0/'; do
+            git checkout -q -- "$file"
+            sed -i '' "$broken" "$file"
+            git diff --stat --exit-code -- "$file" && exit 1
+            if xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
+              -derivedDataPath "$RUNNER_TEMP/test-build" \
+              -only-testing:HypomnemaTests/LoadFailureScreenshotTests/testTheFailedLoadAndItsRecovery > out.log; then
+              echo "BROKEN PRODUCT PASSED: $broken"; exit 1
+            fi
+            echo "BROKEN: $broken"
+            grep -E "error: -|Executed" out.log | cut -c1-300 | head -8
+          done
