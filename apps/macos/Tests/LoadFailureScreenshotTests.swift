@@ -25,12 +25,25 @@ private final class ManualPath: NetworkPathWatching {
 
 /// A web server on this Mac that drops every connection while it is offline and serves one page once online.
 private final class FlakyServer: Sendable {
+    private struct State {
+        var online = false
+        var connections: [NWConnection] = []
+        var log: [String] = []
+    }
+
+    /// What the times of `log` count from.
+    let started = ContinuousClock.now
     private let listener: NWListener
-    private let online = OSAllocatedUnfairLock(initialState: false)
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     init() throws {
         listener = try NWListener(using: .tcp, on: .any)
     }
+
+    /// When each connection was accepted and its request arrived, and whether the server was online then.
+    var log: [String] { state.withLock { $0.log } }
+
+    var accepted: Int { state.withLock { $0.connections.count } }
 
     /// Starts listening and returns the port.
     func start(page: String) async throws -> UInt16 {
@@ -41,14 +54,25 @@ private final class FlakyServer: Sendable {
         ]
         var response = Data((head.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         response.append(body)
-        let online = online
-        listener.newConnectionHandler = { [response] connection in
+        listener.newConnectionHandler = { [response, state, started] connection in
             connection.start(queue: .global())
-            guard online.withLock({ $0 }) else {
+            let (id, online) = state.withLock { state in
+                state.connections.append(connection)
+                let id = state.connections.count
+                state.log.append("+\(ContinuousClock.now - started) connection \(id) accepted online=\(state.online)")
+                return (id, state.online)
+            }
+            guard online else {
                 connection.cancel()
                 return
             }
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let request = String(decoding: data ?? Data(), as: UTF8.self).split(whereSeparator: \.isNewline).first
+                state.withLock { state in
+                    state.log.append(
+                        "+\(ContinuousClock.now - started) connection \(id) request \(request ?? "none") online=\(state.online)"
+                    )
+                }
                 connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
@@ -71,7 +95,10 @@ private final class FlakyServer: Sendable {
     }
 
     func setOnline(_ value: Bool) {
-        online.withLock { $0 = value }
+        state.withLock { state in
+            state.online = value
+            state.log.append("+\(ContinuousClock.now - started) set online=\(value)")
+        }
     }
 
     func stop() {
@@ -82,11 +109,12 @@ private final class FlakyServer: Sendable {
 /// Stands between the web view and its window controller, keeping each navigation callback for a failure's report.
 private final class NavigationRecorder: NSObject, WKNavigationDelegate {
     private let controller: WebWindowController
-    private let started = ContinuousClock.now
+    private let started: ContinuousClock.Instant
     private(set) var callbacks: [String] = []
 
-    init(_ controller: WebWindowController) {
+    init(_ controller: WebWindowController, since started: ContinuousClock.Instant) {
         self.controller = controller
+        self.started = started
     }
 
     private func record(_ callback: String, _ navigation: WKNavigation?, _ detail: String = "") {
@@ -164,6 +192,32 @@ final class LoadFailureScreenshotTests: XCTestCase {
         add(attachment)
     }
 
+    /// WebKit may open a connection before it has a request for it, and send the request after the server has gone
+    /// offline (issue #2993).
+    @MainActor
+    func testAConnectionOpenedWhileOnlineGetsNoAnswerOnceOffline() async throws {
+        let server = try FlakyServer()
+        let port = try await server.start(page: Self.page)
+        defer { server.stop() }
+        server.setOnline(true)
+        let connection = NWConnection(
+            host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: .tcp)
+        defer { connection.cancel() }
+        connection.start(queue: .global())
+        await eventually("the server accepts the connection", report: { server.log.joined(separator: "\n") }) {
+            server.accepted == 1
+        }
+
+        server.setOnline(false)
+        connection.send(content: Data("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8), completion: .idempotent)
+        let ended = expectation(description: "the connection ends")
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+            XCTAssertNil(data, "answered while offline:\n\(server.log.joined(separator: "\n"))")
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 30)
+    }
+
     @MainActor
     func testTheFailedLoadAndItsRecovery() async throws {
         let server = try FlakyServer()
@@ -186,10 +240,11 @@ final class LoadFailureScreenshotTests: XCTestCase {
             controller.showWindow(nil)
             let recovery = try XCTUnwrap(controller.recovery)
             // Set before the first load, which the controller starts in a task of its own.
-            let recorder = NavigationRecorder(controller)
+            let recorder = NavigationRecorder(controller, since: server.started)
             controller.webView.navigationDelegate = recorder
             let report = {
-                (["window \(index) \(window.frame.size), recovery state: \(recovery.state)"] + recorder.callbacks)
+                (["window \(index) \(window.frame.size), recovery state: \(recovery.state)"] + recorder.callbacks
+                    + server.log)
                     .joined(separator: "\n")
             }
 
@@ -210,6 +265,7 @@ final class LoadFailureScreenshotTests: XCTestCase {
             XCTAssertTrue(failure.isHidden)
             let recovered = try await controller.webView.takeSnapshot(configuration: nil)
             attach(recovered, String(format: "%02d-load-recovered%@", 52 + index, suffix))
+            print("PROBE\n" + report())
             controller.close()
         }
         await WebWindowController.forget(server: origin)
