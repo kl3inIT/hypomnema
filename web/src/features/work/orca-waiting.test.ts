@@ -75,8 +75,7 @@ const questions = [
   question("q3", answered, { status: "answered" }),
 ]
 
-// Scenario: the plugin tells the owner of exactly the Tasks the Work page puts in its "you" column. A busy
-// account's wait is in neither; a usage limit is in both (issue #2027).
+// Scenario: the plugin tells the owner of exactly the Tasks the Work page puts in its "you" column.
 test("the plugin waits on the Tasks the Work page puts in its you column", () => {
   const b = board(tasks, [open, closed, stalled])
   const you = boardCards(b, questions)
@@ -93,4 +92,23 @@ test("the plugin waits on the Tasks the Work page puts in its you column", () =>
     "unknown",
     "review",
   ])
+})
+
+// Scenario (issue #2027 P1 1): busy accounts_cooling waits are not owner-only in either web or Orca;
+// explicit usage_limit waits are.
+test("both web and Orca exclude busy accounts_cooling and include usage_limit", () => {
+  const b = board(
+    [
+      task("busy-agy", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+      task("quota-agy", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
+    ],
+    [open],
+  )
+  const webYou = boardCards(b)
+    .filter((c) => c.column === "you")
+    .map((c) => c.task.id)
+  const orcaYou = waitingFor(b).map((i) => i.taskId)
+
+  expect(webYou).toEqual(["quota-agy"])
+  expect(orcaYou).toEqual(["quota-agy"])
 })

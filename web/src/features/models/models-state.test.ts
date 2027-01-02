@@ -49,6 +49,24 @@ const provider = (name: string, kind: Provider["kind"], models: string[] = []): 
   updated_at: later,
 })
 
+const off = (id: string, workspace: string, at = earlier) =>
+  account(id, {
+    status: "disabled",
+    off_code: "workspace_deactivated",
+    off_reason: "deactivated_workspace",
+    off_at: at,
+    workspace,
+  })
+
+const refused = account("a", {
+  runtime: "claude",
+  status: "disabled",
+  off_code: "account_refused",
+  off_reason: "permission_error: This organization has been disabled.",
+  off_at: "2026-11-12T12:20:00Z",
+  created_at: "2026-11-10T08:05:00Z",
+})
+
 describe("why an account rests", () => {
   // Issue #1305, row 6: the code in words, with when it ends; the provider's words stay as the title.
   it("says each code in words", () => {
@@ -166,6 +184,7 @@ describe("a subscription", () => {
   it.each([
     {
       name: "OpenCode Go",
+      id: "opencode-go",
       kind: "opencode_go",
       account: "OpenCode Go key",
       runtime: "opencode_go",
@@ -173,6 +192,7 @@ describe("a subscription", () => {
     },
     {
       name: "OpenRouter",
+      id: "openrouter",
       kind: "openrouter",
       account: "OpenRouter key",
       runtime: "openrouter",
@@ -180,6 +200,7 @@ describe("a subscription", () => {
     },
     {
       name: "Qoder",
+      id: "qoder",
       kind: "qoder",
       account: "Qoder token",
       runtime: "qoder",
@@ -187,21 +208,25 @@ describe("a subscription", () => {
     },
     {
       name: "Google AI Ultra",
+      id: "google-ai-ultra-subscription",
       kind: "google_ai_ultra_subscription",
       account: "Google AI Ultra plan",
       runtime: "google-ai-ultra",
       other: "antigravity",
     },
-  ] as const)("gives $name its own accounts and no other runtime's", ({ kind, other, ...want }) => {
-    const served = provider(`${kind}-provider`, kind)
-    const own = account("own", { runtime: want.runtime })
-    const subscriptions = subscriptionsOf([served], [own, account("other", { runtime: other })])
+  ] as const)(
+    "gives $name its own accounts and no other runtime's",
+    ({ id, kind, other, ...want }) => {
+      const served = provider(id, kind)
+      const own = account("own", { runtime: want.runtime })
+      const subscriptions = subscriptionsOf([served], [own, account("other", { runtime: other })])
 
-    expect(subscriptions).toHaveLength(1)
-    expect(subscriptions[0]).toMatchObject(want)
-    expect(subscriptions[0]?.accounts).toEqual([own])
-    expect(providerDisplayName(served)).toBe(want.name)
-  })
+      expect(subscriptions).toHaveLength(1)
+      expect(subscriptions[0]).toMatchObject(want)
+      expect(subscriptions[0]?.accounts).toEqual([own])
+      expect(providerDisplayName(served)).toBe(want.name)
+    },
+  )
 
   it("serves while one account can, and says why when none can", () => {
     const resting = account("r", { cooling_until: later })
@@ -308,15 +333,6 @@ describe("a 402", () => {
 // Issue #1414, row 5: an account of a deactivated workspace says so, with what the owner can do, never "Add credits";
 // the accounts of one workspace are one group, and the subscription says why none serves.
 describe("a deactivated workspace", () => {
-  const off = (id: string, workspace: string, at = earlier) =>
-    account(id, {
-      status: "disabled",
-      off_code: "workspace_deactivated",
-      off_reason: "deactivated_workspace",
-      off_at: at,
-      workspace,
-    })
-
   it("names the workspace's deactivation, not Off or credits", () => {
     expect(accountState(off("a", "ws-1"), now)).toEqual({
       label: "Workspace deactivated by OpenAI",
@@ -368,15 +384,6 @@ describe("a deactivated workspace", () => {
 // Issue #1763: Anthropic refused a Claude account for good; it is off alone, says so with Anthropic's words, and
 // counts how long it served from when it was added to when it went off.
 describe("an account refused for good", () => {
-  const refused = account("a", {
-    runtime: "claude",
-    status: "disabled",
-    off_code: "account_refused",
-    off_reason: "permission_error: This organization has been disabled.",
-    off_at: "2026-11-12T12:20:00Z",
-    created_at: "2026-11-10T08:05:00Z",
-  })
-
   it("names the refusal, with the provider's words, not Off", () => {
     expect(accountState(refused, now)).toEqual({
       label: "Refused for good",
@@ -396,14 +403,17 @@ describe("an account refused for good", () => {
 describe("a provider's row (issue #1401)", () => {
   // A deactivated workspace (issue #1414) and an account refused for good (issue #1763) are off until the owner acts.
   it.each([
-    ["a refused sign-in", { sign_in: "login_required" }],
-    ["an account with no tokens", { sign_in: "no_tokens" }],
-    ["Google's verification", { verification: { asked_at: earlier, next_try_at: later } }],
-    ["a refused key", { cooling_until: later, cooling_code: "auth" }],
-    ["a deactivated workspace", { status: "disabled", off_code: "workspace_deactivated" }],
-    ["an account refused for good", { status: "disabled", off_code: "account_refused" }],
-  ] satisfies [string, Partial<Account>][])("starts open on %s", (_, broken) => {
-    expect(needsFix([account("ok"), account("a", broken)], now)).toBe(true)
+    ["a refused sign-in", account("a", { sign_in: "login_required" })],
+    ["an account with no tokens", account("b", { sign_in: "no_tokens" })],
+    [
+      "Google's verification",
+      account("c", { verification: { asked_at: earlier, next_try_at: later } }),
+    ],
+    ["a refused key", account("d", { cooling_until: later, cooling_code: "auth" })],
+    ["a Codex account of a deactivated workspace", off("a", "ws-1")],
+    ["a Claude account refused for good", refused],
+  ])("starts open on %s", (_, broken) => {
+    expect(needsFix([account("ok"), broken], now)).toBe(true)
   })
 
   it("does not start open on a rest that ends by itself", () => {
