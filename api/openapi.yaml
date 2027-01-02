@@ -8477,9 +8477,10 @@ components:
           description: >-
             Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task
             that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what
-            it runs or by its cap; issue #731), large_nodes_full (every node that holds its memory ceiling is full now,
-            and a free one is too small for it; issue #3098), no_node_fits (its request is larger than what every node that could
-            run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor),
+            it runs or by its cap; issue #731), large_nodes_full (of the nodes large enough for the 95th percentile of
+            its past memory use plus a 15% margin, at least one is full now and none can take it, another being for
+            example under heavy load, while a smaller node would take it but for that mark; issue #3098),
+            no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor),
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
             available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what
             it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every

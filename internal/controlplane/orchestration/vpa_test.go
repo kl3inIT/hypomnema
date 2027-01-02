@@ -78,10 +78,14 @@ func TestVPARecommenderPlacesByTypicalUseAndCapsAtTheHighMark(t *testing.T) {
 	rec := vpa.recommend("implementer", "github.com", "org/app", 0)
 	assert.Equal(t, int64(math.Ceil(600*1.15)), rec.cpuMillis)
 	assert.Equal(t, int64(math.Ceil(float64(3000*mib)*1.15)), rec.memoryBytes)
-	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), vpa.ceiling("implementer", "github.com", "org/app"))
+	high, learned := vpa.ceiling("implementer", "github.com", "org/app")
+	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), high)
+	assert.Equal(t, high, learned, "no OOM kill raises it")
 
 	// No history: no learned ceiling, so the node's default applies.
-	assert.Zero(t, newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app"))
+	high, learned = newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app")
+	assert.Zero(t, high)
+	assert.Zero(t, learned)
 }
 
 func TestVPARecommenderDecayAndWindow(t *testing.T) {
@@ -813,15 +817,16 @@ func TestATaskSaysOnlyTheLargeNodesAreFull(t *testing.T) {
 	}
 }
 
-// limited is a Task of a profile with the given resources in its YAML.
+// limited is a Task of the profile the series ran under, now with the given resources in its YAML, so that its history
+// would still choose the node if the limit did not win.
 func (w ceilingWorld) limited(resources string) NewTask {
 	w.t.Helper()
 
-	_, _, err := w.s.Profiles().ApplyProfile(w.t.Context(), "", "name: limited\ndescription: d\nruntime: claude\n"+
+	_, _, err := w.s.Profiles().ApplyProfile(w.t.Context(), "", "name: implementer\ndescription: d\nruntime: claude\n"+
 		"model: {provider: model-gateway}\n"+resources+"\n")
 	require.NoError(w.t, err)
 
-	return NewTask{Profile: "limited"}
+	return NewTask{Profile: "implementer"}
 }
 
 // hog fills the node with one running Dispatch that asks for 22 GiB.

@@ -425,8 +425,9 @@ const (
 	// runs or by its cap (issues #660, #731). Unlike ReasonNoNode it resolves
 	// by itself and is not escalated.
 	ReasonNodesFull = "nodes_full"
-	// ReasonLargeNodesFull: every node whose workers' slice holds the series' p95 ceiling is full now, while a smaller
-	// one would take the Task but for that ceiling (issue #3098), as Kubernetes says which shortage each node has. Like
+	// ReasonLargeNodesFull: of the nodes whose workers' slice holds the series' high mark (p95 with VPA's margin), at
+	// least one is full now and none can take the Task, while a smaller one would but for that mark (issue #3098), as
+	// Kubernetes says which shortage each node has. Another large node may have room but be under heavy load. Like
 	// ReasonNodesFull it resolves by itself and is not escalated.
 	ReasonLargeNodesFull = "large_nodes_full"
 	// ReasonNoNodeFits: a node could run the Task, but its request is larger

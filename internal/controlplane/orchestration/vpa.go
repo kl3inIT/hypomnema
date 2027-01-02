@@ -147,18 +147,14 @@ func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64
 	return request{cpuMillis: cpuMillis, memoryBytes: memBytes}
 }
 
-// high is the high mark of the memory series of (profile, host, repo) in bytes, with VPA's margin: what the workers'
-// slice of a node must hold to take its worker (issue #3098); 0 with no history.
-func (r *vpaRecommender) high(profile, host, repo string) int64 {
-	repoKey := normalizeVPARepo(host, repo)
+// ceiling returns two marks of the memory series of (profile, host, repo) in bytes, both 0 with no history: high, its
+// high mark with VPA's margin, which the workers' slice of a node must hold to take its worker (issue #3098), and
+// learned, the worker's memory ceiling: high, and at least the series' OOM floor (issue #2700).
+func (r *vpaRecommender) ceiling(profile, host, repo string) (high, learned int64) {
+	p95 := r.memoryPercentile(profile, normalizeVPARepo(host, repo), VPACeilingPercentile)
+	high = int64(math.Ceil(p95 * (1 + VPASafetyMarginFraction)))
 
-	return int64(math.Ceil(r.memoryPercentile(profile, repoKey, VPACeilingPercentile) * (1 + VPASafetyMarginFraction)))
-}
-
-// ceiling is the learned memory ceiling of a worker of (profile, host, repo) in bytes, its series' high mark, and at
-// least its OOM floor (issue #2700); 0 with no history, for the node's default.
-func (r *vpaRecommender) ceiling(profile, host, repo string) int64 {
-	return max(r.high(profile, host, repo), r.oomFloor(profile, host, repo))
+	return high, max(high, r.oomFloor(profile, host, repo))
 }
 
 // oomFloor is the largest OOM floor of the series the memory percentiles read, 0 with no OOM kill in the window. In

@@ -158,8 +158,9 @@ worker itself.
   the window, at least at VPA's bump of the ceiling it was killed at, as one sample among many moves no percentile. A worker goes
   only to a node whose slice holds its series' high mark, `p95 × 1.15`, not that floor, which only raises its ceiling up
   to the slice of the node it lands on (issue #3098; owner, 2027-01-02): one kill keeps no series off a smaller node,
-  while kills that move the p95 do. While the nodes that hold the high mark are full and a smaller one would take the
-  Task but for it, the Task waits `large_nodes_full`, which resolves by itself. The slice asked for is at most
+  while kills that move the p95 do. While none of the nodes that hold the high mark can take the Task, at least
+  one of them being full (another may have room but be under heavy load), and a smaller one would take it but for that
+  mark, the Task waits `large_nodes_full`, which resolves by itself. The slice asked for is at most
   the largest of the nodes placement may choose for the Task, busy or not (not a drained, offline or named-only node, nor one the Task does not name, nor one without its tools, Task branch support or a worktree root). When a Dispatch is bound to one node (an open Conversation or a same-worktree hand-off), its CPU, memory and slice asks are capped to that node's allocatable capacity (`placement.capTo`) so VPA growth on larger nodes cannot strand it in `no_node_fits` (issue #2714; owner, 2026-12-13). Each role chain entry runs with its own effort,
   else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
   the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).

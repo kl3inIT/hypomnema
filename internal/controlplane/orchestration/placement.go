@@ -127,8 +127,9 @@ func (p *placement) sized(r resolved, w where) resolved {
 		r.req.memoryBytes = rec.memoryBytes
 	}
 	if r.memoryLimit <= 0 {
-		r.learnedMax = p.vpa.ceiling(r.profile, w.host, w.repo)
-		r.req.slice = min(p.vpa.high(r.profile, w.host, w.repo), p.largestSlice(r.runtime, w))
+		high, ceiling := p.vpa.ceiling(r.profile, w.host, w.repo)
+		r.learnedMax = ceiling
+		r.req.slice = min(high, p.largestSlice(r.runtime, w))
 	}
 
 	return r
